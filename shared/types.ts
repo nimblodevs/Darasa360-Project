@@ -1,4 +1,5 @@
 export type OperatingModel = 'STANDALONE' | 'MULTI_CAMPUS';
+export type SchoolType = 'PRIVATE' | 'PUBLIC';
 export type OrganizationSchoolStructure = 'SINGLE' | 'MULTIPLE';
 export type ScopeLevel = 'TENANT' | 'SCHOOL' | 'CAMPUS';
 export type RecordStatus = 'ACTIVE' | 'INACTIVE' | 'SUSPENDED';
@@ -56,6 +57,7 @@ export interface SchoolRecord {
   name: string;
   code: string;
   operatingModel: OperatingModel;
+  schoolType?: SchoolType;
   status: RecordStatus;
   createdAt: string;
   updatedAt: string;
@@ -68,6 +70,12 @@ export interface CampusRecord {
   schoolId: string;
   name: string;
   code: string;
+  location?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  nearestLandmark?: string | null;
+  phoneNumber?: string | null;
+  poAddress?: string | null;
   isDefault: boolean;
   status: RecordStatus;
   createdAt: string;
@@ -138,6 +146,7 @@ export interface RequestAuthContext {
   fullName: string;
   twoFactorEnabled: boolean;
   isPlatformAdmin?: boolean;
+  isDevRoleOverride?: boolean;
   tenantId: string | null;
   schoolId: string | null;
   campusId: string | null;
@@ -422,6 +431,9 @@ export const SYSTEM_PERMISSIONS: Array<{
   action: string;
   description: string;
 }> = [
+  { key: 'platform.tenants.read', resource: 'platform', action: 'tenants.read', description: 'View all organizations across the platform' },
+  { key: 'platform.tenants.manage', resource: 'platform', action: 'tenants.manage', description: 'Manage organization structure and platform-level governance' },
+  { key: 'platform.roles.manage', resource: 'platform', action: 'roles.manage', description: 'Manage Platform Administrator role permissions' },
   { key: 'tenant.read', resource: 'tenant', action: 'read', description: 'View tenant account details' },
   { key: 'tenant.create', resource: 'tenant', action: 'create', description: 'Create a new tenant organization' },
   { key: 'school.read', resource: 'school', action: 'read', description: 'View schools within authorized scope' },
@@ -453,8 +465,40 @@ export const SYSTEM_ROLES: Array<{
   permissionKeys: string[];
 }> = [
   {
+    key: 'platform_admin',
+    name: 'Platform Administrator',
+    scopeDefault: 'TENANT',
+    permissionKeys: [
+      'platform.tenants.read',
+      'platform.tenants.manage',
+      'platform.roles.manage',
+      'tenant.read',
+      'tenant.create',
+      'school.read',
+      'school.create',
+      'school.update',
+      'campus.read',
+      'campus.create',
+      'campus.update',
+      'campus.deactivate',
+      'membership.read',
+      'membership.create',
+      'membership.role.assign',
+      'audit.read',
+      'student.read',
+      'student.create',
+      'student.update',
+      'student.delete',
+      'academic.read',
+      'academic.manage',
+      'staff.read',
+      'staff.manage',
+      'finance.read',
+    ],
+  },
+  {
     key: 'tenant_admin',
-    name: 'Tenant Administrator',
+    name: 'Organization Administrator',
     scopeDefault: 'TENANT',
     permissionKeys: [
       'tenant.read',

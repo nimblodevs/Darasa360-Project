@@ -90,6 +90,14 @@ export function parseContextHeader(req: FastifyRequest): {
   return { tenantId: tenantId || null, schoolId: schoolId || null, campusId: campusId || null };
 }
 
+export function parseActiveRoleHeader(req: FastifyRequest): string | null {
+  const raw = getHeader(req, 'x-darasa-active-role');
+  if (!raw) return null;
+  const normalized = raw.trim().toLowerCase();
+  if (!/^[a-z0-9_-]{2,64}$/.test(normalized)) return null;
+  return normalized;
+}
+
 export function resolveSchoolScopeAndPermission(
   ctx: RequestAuthContext,
   schoolId: string,
@@ -98,6 +106,18 @@ export function resolveSchoolScopeAndPermission(
   memberships: AuthorizedContextsReader
 ): { tenantId: string; allowedCampusIds: string[] | null } {
   const { tenantId } = authz.assertSchoolAccess(ctx, schoolId);
+  if (ctx.isDevRoleOverride) {
+    if (!ctx.permissions.includes(permission)) {
+      throw new ApiError(403, 'FORBIDDEN_PERMISSION', `Missing required permission: ${permission}`);
+    }
+    const hasSchoolWide = ctx.isPlatformAdmin || ctx.scope === 'TENANT' || ctx.scope === 'SCHOOL';
+    const allowedCampusIds = hasSchoolWide
+      ? null
+      : ctx.campusId
+        ? [ctx.campusId]
+        : [];
+    return { tenantId, allowedCampusIds };
+  }
   const matchingContexts = memberships
     .getAuthorizedContextsForUser(ctx.userId)
     .filter(

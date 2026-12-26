@@ -75,6 +75,7 @@ export function createDarasaRuntime(): DarasaRuntime {
         requestedTenantId: input.requestedTenantId,
         requestedSchoolId: input.requestedSchoolId,
         requestedCampusId: input.requestedCampusId,
+        requestedRoleKey: input.requestedRoleKey ?? null,
         correlationId: input.correlationId,
         ip: input.ip,
         userAgent: input.userAgent,

@@ -336,6 +336,8 @@ export class DarasaDatabase {
         };
         this.state.roles.push(role);
         roleByKey.set(role.key, role);
+      } else if (role.isSystem && role.name !== def.name) {
+        role.name = def.name;
       }
       for (const permKey of def.permissionKeys) {
         const perm = permByKey.get(permKey);

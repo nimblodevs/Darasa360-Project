@@ -4,6 +4,7 @@ import type {
   OrganizationSchoolStructure,
   RecordStatus,
   SchoolRecord,
+  SchoolType,
   TenantRecord,
 } from '../../../../../shared/types.ts';
 import type { DarasaDatabase } from '../../../core/db.ts';
@@ -200,6 +201,7 @@ export class TenancyService {
     name: string;
     code: string;
     operatingModel: OperatingModel;
+    schoolType?: SchoolType;
     defaultCampusName?: string;
     actorUserId: string;
     correlationId: string;
@@ -239,6 +241,7 @@ export class TenancyService {
       name: input.name.trim(),
       code,
       operatingModel: input.operatingModel,
+      schoolType: input.schoolType ?? 'PRIVATE',
       status: 'ACTIVE',
       createdAt: now,
       updatedAt: now,
@@ -272,6 +275,7 @@ export class TenancyService {
         name: school.name,
         code: school.code,
         operatingModel: school.operatingModel,
+        schoolType: school.schoolType ?? 'PRIVATE',
         defaultCampusId: defaultCampus.id,
       },
       correlationId: input.correlationId,
@@ -319,6 +323,7 @@ export class TenancyService {
     schoolId: string;
     name?: string;
     operatingModel?: OperatingModel;
+    schoolType?: SchoolType;
     status?: RecordStatus;
     actorUserId: string;
     correlationId: string;
@@ -350,6 +355,7 @@ export class TenancyService {
     const patch: Partial<SchoolRecord> = {};
     if (input.name !== undefined) patch.name = input.name.trim();
     if (input.operatingModel !== undefined) patch.operatingModel = input.operatingModel;
+    if (input.schoolType !== undefined) patch.schoolType = input.schoolType;
     if (input.status !== undefined) patch.status = input.status;
 
     const updated = this.db.updateSchool(input.schoolId, input.tenantId, patch);
@@ -379,6 +385,12 @@ export class TenancyService {
     schoolId: string;
     name: string;
     code: string;
+    location?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
+    nearestLandmark?: string | null;
+    phoneNumber?: string | null;
+    poAddress?: string | null;
     actorUserId: string;
     correlationId: string;
     ip?: string | null;
@@ -404,6 +416,12 @@ export class TenancyService {
       throw new ApiError(409, 'CAMPUS_CODE_EXISTS', `Campus code "${code}" already exists in this school.`);
     }
 
+    const hasCoords =
+      typeof input.latitude === 'number' && typeof input.longitude === 'number';
+    const latitude = hasCoords ? Number(input.latitude!.toFixed(6)) : null;
+    const longitude = hasCoords ? Number(input.longitude!.toFixed(6)) : null;
+    const formattedCoords = hasCoords ? `${latitude!.toFixed(6)}, ${longitude!.toFixed(6)}` : null;
+
     const now = new Date().toISOString();
     const campus = this.db.insertCampus({
       id: generateUuid(),
@@ -411,6 +429,12 @@ export class TenancyService {
       schoolId: school.id,
       name: input.name.trim(),
       code,
+      location: input.location?.trim() || formattedCoords,
+      latitude,
+      longitude,
+      nearestLandmark: input.nearestLandmark?.trim() || null,
+      phoneNumber: input.phoneNumber?.trim() || null,
+      poAddress: input.poAddress?.trim() || null,
       isDefault: false,
       status: 'ACTIVE',
       createdAt: now,
@@ -426,7 +450,16 @@ export class TenancyService {
       action: 'campus.created',
       entityType: 'campus',
       entityId: campus.id,
-      metadata: { name: campus.name, code: campus.code },
+      metadata: {
+        name: campus.name,
+        code: campus.code,
+        location: campus.location,
+        latitude: campus.latitude,
+        longitude: campus.longitude,
+        nearestLandmark: campus.nearestLandmark,
+        phoneNumber: campus.phoneNumber,
+        poAddress: campus.poAddress,
+      },
       correlationId: input.correlationId,
       ip: input.ip,
       userAgent: input.userAgent,
@@ -479,6 +512,12 @@ export class TenancyService {
     schoolId: string;
     campusId: string;
     name?: string;
+    location?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
+    nearestLandmark?: string | null;
+    phoneNumber?: string | null;
+    poAddress?: string | null;
     status?: RecordStatus;
     actorUserId: string;
     correlationId: string;
@@ -487,6 +526,23 @@ export class TenancyService {
   }): CampusRecord {
     const patch: Partial<CampusRecord> = {};
     if (input.name !== undefined) patch.name = input.name.trim();
+    if (input.location !== undefined) patch.location = input.location?.trim() || null;
+    if (input.latitude !== undefined) {
+      patch.latitude = typeof input.latitude === 'number' ? Number(input.latitude.toFixed(6)) : null;
+    }
+    if (input.longitude !== undefined) {
+      patch.longitude = typeof input.longitude === 'number' ? Number(input.longitude.toFixed(6)) : null;
+    }
+    if (
+      input.location === undefined &&
+      typeof patch.latitude === 'number' &&
+      typeof patch.longitude === 'number'
+    ) {
+      patch.location = `${patch.latitude.toFixed(6)}, ${patch.longitude.toFixed(6)}`;
+    }
+    if (input.nearestLandmark !== undefined) patch.nearestLandmark = input.nearestLandmark?.trim() || null;
+    if (input.phoneNumber !== undefined) patch.phoneNumber = input.phoneNumber?.trim() || null;
+    if (input.poAddress !== undefined) patch.poAddress = input.poAddress?.trim() || null;
     if (input.status !== undefined) patch.status = input.status;
 
     const updated = this.db.updateCampus(input.campusId, input.schoolId, input.tenantId, patch);

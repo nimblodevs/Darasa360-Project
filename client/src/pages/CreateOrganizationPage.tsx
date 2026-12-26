@@ -24,6 +24,7 @@ import type {
   OperatingModel,
   OrganizationSchoolStructure,
   SchoolRecord,
+  SchoolType,
   TenantRecord,
 } from '../../../shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
@@ -39,6 +40,7 @@ interface DraftSchool {
   code: string;
   codeTouched: boolean;
   operatingModel: OperatingModel;
+  schoolType: SchoolType;
   defaultCampusName: string;
 }
 
@@ -54,6 +56,7 @@ function makeDraftSchool(): DraftSchool {
     code: '',
     codeTouched: false,
     operatingModel: 'STANDALONE',
+    schoolType: 'PRIVATE',
     defaultCampusName: '',
   };
 }
@@ -351,6 +354,7 @@ export function CreateOrganizationPage() {
       name: string;
       code: string;
       operatingModel: OperatingModel;
+      schoolType: SchoolType;
       defaultCampusName?: string;
     }> = [];
 
@@ -365,6 +369,7 @@ export function CreateOrganizationPage() {
         name: s.name.trim(),
         code: s.code.trim().toUpperCase(),
         operatingModel: s.operatingModel,
+        schoolType: s.schoolType,
         ...(s.defaultCampusName.trim() ? { defaultCampusName: s.defaultCampusName.trim() } : {}),
       }));
     }
@@ -1002,6 +1007,36 @@ export function CreateOrganizationPage() {
                             </div>
 
                             <div>
+                              <span className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                                School type
+                              </span>
+                              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-200/60 dark:bg-slate-800 rounded-lg">
+                                {([
+                                  { value: 'PRIVATE' as SchoolType, label: 'Private' },
+                                  { value: 'PUBLIC' as SchoolType, label: 'Public' },
+                                ]).map((opt) => {
+                                  const active = draft.schoolType === opt.value;
+                                  return (
+                                    <button
+                                      key={opt.value}
+                                      type="button"
+                                      onClick={() =>
+                                        handleUpdateDraft(draft.key, { schoolType: opt.value })
+                                      }
+                                      className={`h-8 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center transition-colors whitespace-nowrap ${
+                                        active
+                                          ? 'bg-white dark:bg-slate-900 text-[#228B22] dark:text-[#4ade80] shadow-xs'
+                                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                                      }`}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div className="sm:col-span-2">
                               <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
                                 Default campus name (optional)
                               </label>
@@ -1300,7 +1335,7 @@ export function CreateOrganizationPage() {
     const OnboardingSidebarContent = (
       <div className="flex flex-col h-full">
         {/* Sidebar Brand Zone */}
-        <div className="h-16 px-6 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 shrink-0">
+        <div className="h-16 px-6 flex items-center justify-between shrink-0">
           <BrandLogo size={26} />
           <button
             type="button"

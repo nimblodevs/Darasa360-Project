@@ -13,6 +13,7 @@ import type {
   OperatingModel,
   OrganizationSchoolStructure,
   SchoolRecord,
+  SchoolType,
   TenantRecord,
 } from '../../../shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
@@ -119,6 +120,7 @@ export function CreateSchoolPage() {
   const [code, setCode] = useState('');
   const [codeTouched, setCodeTouched] = useState(false);
   const [operatingModel, setOperatingModel] = useState<OperatingModel>('STANDALONE');
+  const [schoolType, setSchoolType] = useState<SchoolType>('PRIVATE');
   const [defaultCampusName, setDefaultCampusName] = useState('');
   const [branches, setBranches] = useState<DraftBranch[]>([]);
   const [showErrors, setShowErrors] = useState(false);
@@ -302,6 +304,7 @@ export function CreateSchoolPage() {
             name: trimmedName,
             code: normalizedCode,
             operatingModel,
+            schoolType,
             ...(trimmedDefaultCampus ? { defaultCampusName: trimmedDefaultCampus } : {}),
           }),
         }
@@ -641,6 +644,56 @@ export function CreateSchoolPage() {
                   );
                 })}
               </div>
+
+              <div className="pt-2">
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-2">
+                  School type
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  {([
+                    {
+                      value: 'PRIVATE' as SchoolType,
+                      title: 'Private',
+                      description: 'Independently owned and funded school.',
+                    },
+                    {
+                      value: 'PUBLIC' as SchoolType,
+                      title: 'Public',
+                      description: 'Government or state-funded school.',
+                    },
+                  ]).map((opt) => {
+                    const selected = schoolType === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setSchoolType(opt.value)}
+                        className={`text-left rounded-lg border p-3.5 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22] ${
+                          selected
+                            ? 'border-[#228B22] bg-[#228B22]/[0.05]'
+                            : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                            {opt.title}
+                          </span>
+                          <span
+                            className={`w-3.5 h-3.5 rounded-full border-2 shrink-0 ${
+                              selected
+                                ? 'border-[#228B22] bg-[#228B22]'
+                                : 'border-slate-300 dark:border-slate-600'
+                            }`}
+                          />
+                        </div>
+                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                          {opt.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             {/* Section 3: Default Campus & Optional Additional Branches */}
@@ -877,6 +930,8 @@ export function CreateSchoolPage() {
                     >
                       {operatingModel === 'MULTI_CAMPUS' ? 'Multi-campus' : 'Standalone'}
                     </span>
+                    <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
+                    <span>{schoolType === 'PUBLIC' ? 'Public' : 'Private'}</span>
                   </p>
                 </div>
               </div>

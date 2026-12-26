@@ -3,6 +3,7 @@ import { CheckCircle2, Play, XCircle } from 'lucide-react';
 import type { IsolationSuiteReport } from '../../../shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { DataTable } from '../components/DataTable.tsx';
+import { InfoCardStrip } from '../components/InfoCard.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useToast } from '../components/ToastProvider.tsx';
 
@@ -45,7 +46,7 @@ export function IsolationSuitePage() {
         </button>
       }
     >
-      <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-6">
+      <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-6 overflow-hidden">
         <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
           Phase 1 Isolation & Architecture Verification
         </h2>
@@ -54,38 +55,24 @@ export function IsolationSuitePage() {
         </p>
 
         {report && (
-          <div className="mt-5 pt-5 border-t border-slate-200 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Total Checks</p>
-              <p className="mt-1 font-mono text-xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                {report.total}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Passed</p>
-              <p className="mt-1 font-mono text-xl font-semibold text-[#1B6E1B] dark:text-[#4ade80] tabular-nums">
-                {report.passed}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Failed</p>
-              <p
-                className={`mt-1 font-mono text-xl font-semibold tabular-nums ${
-                  report.failed > 0
-                    ? 'text-red-600 dark:text-red-400'
-                    : 'text-slate-900 dark:text-slate-100'
-                }`}
-              >
-                {report.failed}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Boundary Violations</p>
-              <p className="mt-1 font-mono text-xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                {report.boundaryViolations.length}
-              </p>
-            </div>
-          </div>
+          <InfoCardStrip
+            embedded
+            className="mt-5 -mx-6 -mb-6 sm:-mx-6 sm:-mb-6"
+            items={[
+              { label: 'Total Checks', value: report.total },
+              { label: 'Passed', value: report.passed, tone: 'positive' },
+              {
+                label: 'Failed',
+                value: report.failed,
+                tone: report.failed > 0 ? 'danger' : 'default',
+              },
+              {
+                label: 'Boundary Violations',
+                value: report.boundaryViolations.length,
+                tone: report.boundaryViolations.length > 0 ? 'warning' : 'default',
+              },
+            ]}
+          />
         )}
       </div>
 

@@ -106,7 +106,7 @@ export async function createDarasaNestApp(): Promise<NestFastifyApplication> {
     authReq.correlationId = correlationId;
 
     reply.raw.setHeader('x-correlation-id', correlationId);
-    reply.raw.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    reply.raw.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
 
     const rawUrl = req.url || '';
     const pathname = rawUrl.split('?')[0] || '';

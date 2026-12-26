@@ -123,7 +123,7 @@ export class AcademicsController {
       this.memberships
     );
     if (allowedCampusIds !== null) {
-      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or tenant admins can manage academic years.');
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or organization admins can manage academic years.');
     }
     const body = createAcademicYearSchema.parse(rawBody);
     const academicYear = this.academics.createAcademicYear({
@@ -152,7 +152,7 @@ export class AcademicsController {
       this.memberships
     );
     if (allowedCampusIds !== null) {
-      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or tenant admins can activate academic years.');
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or organization admins can activate academic years.');
     }
     const academicYear = this.academics.activateAcademicYear(tenantId, raw.schoolId, raw.id, {
       actorUserId: ctx.userId,
@@ -179,7 +179,7 @@ export class AcademicsController {
       this.memberships
     );
     if (allowedCampusIds !== null) {
-      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or tenant admins can manage terms.');
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or organization admins can manage terms.');
     }
     const body = createTermSchema.parse(rawBody);
     const term = this.academics.createTerm({
@@ -211,7 +211,7 @@ export class AcademicsController {
       this.memberships
     );
     if (allowedCampusIds !== null) {
-      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or tenant admins can update term status.');
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or organization admins can update term status.');
     }
     const body = updateTermStatusSchema.parse(rawBody);
     const term = this.academics.updateTermStatus({
@@ -244,7 +244,7 @@ export class AcademicsController {
       this.memberships
     );
     if (allowedCampusIds !== null) {
-      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or tenant admins can configure grade levels.');
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or organization admins can configure grade levels.');
     }
     const body = createGradeLevelSchema.parse(rawBody);
     const gradeLevel = this.academics.createGradeLevel({
@@ -304,7 +304,7 @@ export class AcademicsController {
       this.memberships
     );
     if (allowedCampusIds !== null) {
-      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or tenant admins can manage subjects.');
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or organization admins can manage subjects.');
     }
     const body = createSubjectSchema.parse(rawBody);
     const subject = this.academics.createSubject({

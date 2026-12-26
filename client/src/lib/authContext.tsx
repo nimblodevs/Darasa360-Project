@@ -4,6 +4,7 @@ import {
   apiFetch,
   clearAuthTokens,
   setActiveContextHeader,
+  setActiveRoleHeader,
   setAuthTokens,
   setOnSessionExpired,
 } from './api.ts';
@@ -28,6 +29,9 @@ export type LoginOutcome =
 interface AuthContextValue {
   user: SafeUser | null;
   activeContext: AuthorizedContext | null;
+  activeRoleKey: string | null;
+  setActiveRoleKey: (roleKey: string | null) => void;
+  switchRole: (roleKey: string, ctx?: AuthorizedContext | null) => Promise<void>;
   serverContext: RequestAuthContext | null;
   contexts: AuthorizedContext[];
   contextsLoaded: boolean;
@@ -61,6 +65,39 @@ interface AuthContextValue {
   hasPermission: (permission: string) => boolean;
 }
 
+export function getSchoolsBranchAccess(
+  activeContext: AuthorizedContext | null,
+  activeRoleKey: string | null,
+  isPlatformAdmin: boolean
+): { canViewSchools: boolean; canViewBranches: boolean } {
+  if (!activeContext) {
+    return { canViewSchools: true, canViewBranches: true };
+  }
+  const effectiveRole = activeRoleKey ?? activeContext.roleKeys[0] ?? null;
+
+  if (effectiveRole === 'platform_admin' || effectiveRole === 'tenant_admin') {
+    return { canViewSchools: true, canViewBranches: true };
+  }
+  if (effectiveRole === 'school_admin') {
+    return { canViewSchools: false, canViewBranches: true };
+  }
+  if (
+    effectiveRole === 'campus_admin' ||
+    effectiveRole === 'teacher' ||
+    effectiveRole === 'bursar' ||
+    activeContext.scope === 'CAMPUS'
+  ) {
+    return { canViewSchools: false, canViewBranches: false };
+  }
+  if (effectiveRole === 'auditor' || activeContext.scope === 'SCHOOL') {
+    return { canViewSchools: false, canViewBranches: true };
+  }
+  if (activeContext.scope === 'TENANT' || isPlatformAdmin) {
+    return { canViewSchools: true, canViewBranches: true };
+  }
+  return { canViewSchools: false, canViewBranches: false };
+}
+
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -68,6 +105,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [contexts, setContexts] = useState<AuthorizedContext[]>([]);
   const [contextsLoaded, setContextsLoaded] = useState<boolean>(false);
   const [activeContext, setActiveContext] = useState<AuthorizedContext | null>(null);
+  const [activeRoleKey, setActiveRoleKey] = useState<string | null>(null);
   const [serverContext, setServerContext] = useState<RequestAuthContext | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [pendingVerification, setPendingVerification] = useState<PendingVerification | null>(null);
@@ -108,6 +146,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setContexts([]);
     setContextsLoaded(false);
     setActiveContext(null);
+    setActiveRoleKey(null);
     setServerContext(null);
     setPendingTwoFactor(null);
   }, []);
@@ -117,8 +156,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => setOnSessionExpired(null);
   }, [resetSession]);
 
-  const applyContext = useCallback((ctx: AuthorizedContext | null) => {
+  const applyContext = useCallback((ctx: AuthorizedContext | null, preserveRole = false) => {
     setActiveContext(ctx);
+    if (!preserveRole) {
+      setActiveRoleKey((prev) => {
+        const next =
+          !ctx || ctx.roleKeys.length === 0
+            ? null
+            : prev && ctx.roleKeys.includes(prev)
+              ? prev
+              : ctx.roleKeys[0];
+        setActiveRoleHeader(next);
+        return next;
+      });
+    }
     setActiveContextHeader(
       ctx?.tenantId ?? null,
       ctx?.schoolId ?? null,
@@ -154,14 +205,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         (activeContext ? data.contexts.find((c) => c.key === activeContext.key) : null) ??
         data.contexts[0] ??
         null;
-      applyContext(chosen);
+      applyContext(chosen, Boolean(activeRoleKey));
 
       const me = await apiFetch<{ user: SafeUser; activeContext: RequestAuthContext }>('/users/me');
       setUser(me.user);
       setServerContext(me.activeContext);
       return data.contexts;
     },
-    [activeContext, applyContext]
+    [activeContext, activeRoleKey, applyContext]
   );
 
   const login = useCallback(
@@ -344,6 +395,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const switchContext = useCallback(
     async (ctx: AuthorizedContext) => {
+      setActiveRoleHeader(null);
       const res = await apiFetch<{ activeContext: RequestAuthContext }>('/me/contexts/switch', {
         method: 'POST',
         body: JSON.stringify({
@@ -352,10 +404,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           campusId: ctx.campusId,
         }),
       });
-      applyContext(ctx);
+      applyContext(ctx, false);
       setServerContext(res.activeContext);
     },
     [applyContext]
+  );
+
+  const switchRole = useCallback(
+    async (roleKey: string, ctx?: AuthorizedContext | null) => {
+      const normalized = roleKey.trim().toLowerCase();
+      setActiveRoleHeader(normalized);
+      setActiveRoleKey(normalized);
+
+      if (ctx && ctx.key !== activeContext?.key) {
+        const res = await apiFetch<{ activeContext: RequestAuthContext }>('/me/contexts/switch', {
+          method: 'POST',
+          body: JSON.stringify({
+            tenantId: ctx.tenantId,
+            schoolId: ctx.schoolId,
+            campusId: ctx.campusId,
+          }),
+        });
+        applyContext(ctx, true);
+        setServerContext(res.activeContext);
+      }
+
+      const me = await apiFetch<{ user: SafeUser; activeContext: RequestAuthContext }>('/users/me');
+      setUser(me.user);
+      setServerContext(me.activeContext);
+    },
+    [activeContext?.key, applyContext]
   );
 
   const updateUserLocal = useCallback((updated: SafeUser) => {
@@ -374,6 +452,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     () => ({
       user,
       activeContext,
+      activeRoleKey,
+      setActiveRoleKey,
+      switchRole,
       serverContext,
       contexts,
       contextsLoaded,
@@ -401,6 +482,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [
       user,
       activeContext,
+      activeRoleKey,
+      switchRole,
       serverContext,
       contexts,
       contextsLoaded,

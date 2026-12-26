@@ -387,7 +387,7 @@ export class AcademicsService {
       throw new ApiError(
         403,
         'FORBIDDEN_SCOPE',
-        'Only school-wide or tenant administrators can change school-level curricula.'
+        'Only school-wide or organization administrators can change school-level curricula.'
       );
     }
 

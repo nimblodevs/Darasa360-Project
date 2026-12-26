@@ -11,6 +11,16 @@ export const LOCKED_TENANT_ADMIN_PERMISSIONS = [
   'audit.read',
 ] as const;
 
+export const LOCKED_PLATFORM_ADMIN_PERMISSIONS = [
+  'platform.tenants.read',
+  'platform.tenants.manage',
+  'platform.roles.manage',
+  'tenant.read',
+  'membership.read',
+  'membership.role.assign',
+  'audit.read',
+] as const;
+
 export class RbacService {
   constructor(
     private readonly db: DarasaDatabase,
@@ -322,6 +332,7 @@ export class RbacService {
     roleId: string;
     permissionKeys: string[];
     actorIsTenantScope: boolean;
+    actorIsPlatformAdmin?: boolean;
     actorUserId: string;
     correlationId: string;
     ip?: string | null;
@@ -332,16 +343,35 @@ export class RbacService {
       throw new ApiError(404, 'ROLE_NOT_FOUND', 'Role not found in this organization.');
     }
 
+    if (role.key === 'platform_admin' && !input.actorIsPlatformAdmin) {
+      throw new ApiError(
+        403,
+        'PLATFORM_ADMIN_REQUIRED',
+        'Only platform administrators can modify Platform Administrator permissions.'
+      );
+    }
+
     if (role.key === 'tenant_admin' && !input.actorIsTenantScope) {
       throw new ApiError(
         403,
         'FORBIDDEN_SCOPE',
-        'Only tenant administrators can modify Tenant Administrator permissions.'
+        'Only organization administrators can modify Organization Administrator permissions.'
       );
     }
 
     const validated = this.validatePermissionKeys(input.permissionKeys);
     const nextKeys = new Set(validated.map((p) => p.key));
+
+    if (role.key === 'platform_admin') {
+      const missing = LOCKED_PLATFORM_ADMIN_PERMISSIONS.filter((k) => !nextKeys.has(k));
+      if (missing.length > 0) {
+        throw new ApiError(
+          400,
+          'LOCKED_PERMISSIONS',
+          `Cannot remove core Platform Administrator permissions: ${missing.join(', ')}`
+        );
+      }
+    }
 
     if (role.key === 'tenant_admin') {
       const missing = LOCKED_TENANT_ADMIN_PERMISSIONS.filter((k) => !nextKeys.has(k));
@@ -349,7 +379,7 @@ export class RbacService {
         throw new ApiError(
           400,
           'LOCKED_PERMISSIONS',
-          `Cannot remove core Tenant Administrator permissions: ${missing.join(', ')}`
+          `Cannot remove core Organization Administrator permissions: ${missing.join(', ')}`
         );
       }
     }
@@ -404,6 +434,7 @@ export class RbacService {
     tenantId: string;
     roleId: string;
     actorIsTenantScope: boolean;
+    actorIsPlatformAdmin?: boolean;
     actorUserId: string;
     correlationId: string;
     ip?: string | null;
@@ -416,11 +447,18 @@ export class RbacService {
     if (!role.isSystem) {
       throw new ApiError(400, 'NOT_SYSTEM_ROLE', 'Only system roles have default permissions to reset.');
     }
+    if (role.key === 'platform_admin' && !input.actorIsPlatformAdmin) {
+      throw new ApiError(
+        403,
+        'PLATFORM_ADMIN_REQUIRED',
+        'Only platform administrators can reset Platform Administrator permissions.'
+      );
+    }
     if (role.key === 'tenant_admin' && !input.actorIsTenantScope) {
       throw new ApiError(
         403,
         'FORBIDDEN_SCOPE',
-        'Only tenant administrators can reset Tenant Administrator permissions.'
+        'Only organization administrators can reset Organization Administrator permissions.'
       );
     }
 

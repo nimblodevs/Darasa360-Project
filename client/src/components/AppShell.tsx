@@ -1,12 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Briefcase,
   Building2,
+  Check,
   ChevronDown,
   FileCode2,
+  GitBranch,
   GraduationCap,
   KeyRound,
+  Landmark,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -17,11 +20,12 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useAuth } from '../lib/authContext.tsx';
+import { getSchoolsBranchAccess, useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
 import { useToast } from './ToastProvider.tsx';
-import type { AuthorizedContext } from '../../../shared/types.ts';
+import { apiFetch } from '../lib/api.ts';
+import { SYSTEM_ROLES, type AuthorizedContext, type ScopeLevel } from '../../../shared/types.ts';
 
 interface NavItem {
   label: string;
@@ -35,7 +39,9 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Academics', path: '/app/academics', icon: BookOpen, permission: 'academic.read' },
   { label: 'Students', path: '/app/students', icon: GraduationCap, permission: 'student.read' },
   { label: 'Staff', path: '/app/staff', icon: Briefcase, permission: 'staff.read' },
+  { label: 'Organization', path: '/app/organization', icon: Landmark },
   { label: 'Schools', path: '/app/schools', icon: Building2 },
+  { label: 'Branches', path: '/app/branches', icon: GitBranch },
   { label: 'Memberships', path: '/app/memberships', icon: Users },
   { label: 'Roles', path: '/app/roles', icon: Shield },
   { label: 'Permissions', path: '/app/permissions', icon: KeyRound },
@@ -52,6 +58,26 @@ export function formatContextLabel(ctx: AuthorizedContext | null): string {
   return `${ctx.schoolName ?? ctx.tenantName} · ${ctx.campusName ?? 'Campus'}`;
 }
 
+function formatRoleLabel(roleKey: string | null | undefined): string {
+  if (!roleKey) return 'Member';
+  if (roleKey === 'platform_admin') return 'Platform Admin';
+  if (roleKey === 'tenant_admin') return 'Organization Admin';
+  if (roleKey === 'school_admin') return 'School Admin';
+  if (roleKey === 'campus_admin') return 'Campus Admin';
+  return roleKey
+    .split(/[_-]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(' ');
+}
+
+function formatScopeLabel(scope: ScopeLevel | 'PLATFORM'): string {
+  if (scope === 'PLATFORM') return 'Platform';
+  if (scope === 'TENANT') return 'Organization';
+  if (scope === 'SCHOOL') return 'School';
+  return 'Campus';
+}
+
 export function AppShell({
   title,
   breadcrumb,
@@ -63,14 +89,186 @@ export function AppShell({
   actions?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  const { user, activeContext, contexts, switchContext, logout, theme, toggleTheme, hasPermission } =
-    useAuth();
+  const {
+    user,
+    activeContext,
+    activeRoleKey,
+    switchRole,
+    contexts,
+    switchContext,
+    logout,
+    theme,
+    toggleTheme,
+    hasPermission,
+  } = useAuth();
   const { path, navigate } = useRouter();
   const { notify } = useToast();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [contextMenuOpen, setContextMenuOpen] = useState(false);
+  const [roleMenuOpen, setRoleMenuOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const switchersRef = useRef<HTMLDivElement | null>(null);
+
+  const profileInitials = useMemo(() => {
+    const raw = (user?.fullName || user?.email || 'U').trim();
+    const parts = raw.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    return raw.slice(0, 2).toUpperCase();
+  }, [user?.fullName, user?.email]);
+
+  useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      if (switchersRef.current && !switchersRef.current.contains(e.target as Node)) {
+        setContextMenuOpen(false);
+        setRoleMenuOpen(false);
+        setProfileMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setContextMenuOpen(false);
+        setRoleMenuOpen(false);
+        setProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
+  const [availableRoles, setAvailableRoles] = useState<
+    Array<{ key: string; name: string; scopeDefault: ScopeLevel }>
+  >(() =>
+    SYSTEM_ROLES.map((r) => ({
+      key: r.key,
+      name: r.name,
+      scopeDefault: r.scopeDefault,
+    }))
+  );
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    apiFetch<{ roles: Array<{ key: string; name: string; scopeDefault: ScopeLevel }> }>('/rbac/roles')
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.roles) && res.roles.length > 0) {
+          setAvailableRoles(res.roles);
+        }
+      })
+      .catch(() => {
+        // Keep SYSTEM_ROLES fallback if roles cannot be loaded
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, activeContext?.tenantId]);
+
+  const currentRoleKey =
+    activeRoleKey ?? activeContext?.roleKeys[0] ?? (user?.isPlatformAdmin ? 'platform_admin' : null);
+
+  const assignedRoleOptions = useMemo(() => {
+    const entries: Array<{
+      id: string;
+      roleKey: string;
+      label: string;
+      subtitle: string;
+      ctx: AuthorizedContext | null;
+      isActive: boolean;
+    }> = [];
+
+    if (user?.isPlatformAdmin) {
+      entries.push({
+        id: 'assigned:platform_admin',
+        roleKey: 'platform_admin',
+        label: 'Platform Admin',
+        subtitle: 'Platform scope',
+        ctx: null,
+        isActive: currentRoleKey === 'platform_admin',
+      });
+    }
+
+    for (const ctx of contexts) {
+      const roles = ctx.roleKeys.length > 0 ? ctx.roleKeys : ['member'];
+      for (const roleKey of roles) {
+        entries.push({
+          id: `${ctx.key}:${roleKey}`,
+          roleKey,
+          label: formatRoleLabel(roleKey),
+          subtitle: `${ctx.schoolName ?? ctx.tenantName}${ctx.campusName ? ` · ${ctx.campusName}` : ''}`,
+          ctx,
+          isActive: activeContext?.key === ctx.key && currentRoleKey === roleKey,
+        });
+      }
+    }
+    return entries;
+  }, [contexts, activeContext, currentRoleKey, user?.isPlatformAdmin]);
+
+  const allRoleOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const options: Array<{
+      id: string;
+      roleKey: string;
+      label: string;
+      subtitle: string;
+      ctx: AuthorizedContext | null;
+      isActive: boolean;
+      isAssigned: boolean;
+    }> = [];
+
+    const addOption = (
+      roleKey: string,
+      label: string,
+      scope: ScopeLevel | 'PLATFORM'
+    ) => {
+      if (seen.has(roleKey)) return;
+      seen.add(roleKey);
+      const isPlatform = roleKey === 'platform_admin';
+      const matchingCtx = isPlatform
+        ? null
+        : contexts.find((c) => c.roleKeys.includes(roleKey)) ?? null;
+      const isAssigned = isPlatform ? Boolean(user?.isPlatformAdmin) : Boolean(matchingCtx);
+      const isActive = isPlatform
+        ? currentRoleKey === 'platform_admin'
+        : matchingCtx
+          ? activeContext?.key === matchingCtx.key && currentRoleKey === roleKey
+          : currentRoleKey === roleKey;
+
+      options.push({
+        id: `all:${roleKey}`,
+        roleKey,
+        label,
+        subtitle: `${formatScopeLabel(scope)}${isAssigned ? '' : ' · Preview'}`,
+        ctx: matchingCtx,
+        isActive,
+        isAssigned,
+      });
+    };
+
+    addOption('platform_admin', 'Platform Admin', 'PLATFORM');
+    for (const r of availableRoles) {
+      addOption(
+        r.key,
+        formatRoleLabel(r.key) || r.name,
+        r.key === 'platform_admin' ? 'PLATFORM' : r.scopeDefault
+      );
+    }
+    return options;
+  }, [availableRoles, contexts, activeContext, currentRoleKey, user?.isPlatformAdmin]);
+
+  const currentRoleLabel = formatRoleLabel(currentRoleKey);
+
+  const { canViewSchools, canViewBranches } = getSchoolsBranchAccess(
+    activeContext,
+    activeRoleKey,
+    Boolean(user?.isPlatformAdmin)
+  );
 
   const visibleNav = NAV_ITEMS.filter((item) => {
+    if (item.path === '/app/schools') return canViewSchools;
+    if (item.path === '/app/branches') return canViewBranches;
     if (!item.permission) return true;
     // Always keep Audit Logs accessible for clarity if user has no tenant yet,
     // or strictly gate when inside an active context.
@@ -78,13 +276,38 @@ export function AppShell({
     return hasPermission(item.permission);
   });
 
-  const handleSwitch = async (ctx: AuthorizedContext) => {
-    setSwitcherOpen(false);
+  const handleSwitch = async (ctx: AuthorizedContext, nextRoleKey?: string) => {
+    setContextMenuOpen(false);
+    setRoleMenuOpen(false);
     try {
-      await switchContext(ctx);
-      notify('success', `Switched context to ${formatContextLabel(ctx)}.`);
+      if (nextRoleKey) {
+        await switchRole(nextRoleKey, ctx);
+        notify('success', `Switched to ${formatRoleLabel(nextRoleKey)} · ${formatContextLabel(ctx)}.`);
+      } else {
+        await switchContext(ctx);
+        notify('success', `Switched context to ${formatContextLabel(ctx)}.`);
+      }
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to switch context.');
+    }
+  };
+
+  const handleRoleSelect = async (entry: {
+    roleKey: string;
+    ctx: AuthorizedContext | null;
+    isAssigned?: boolean;
+  }) => {
+    setRoleMenuOpen(false);
+    try {
+      await switchRole(entry.roleKey, entry.ctx);
+      notify(
+        'success',
+        entry.isAssigned === false
+          ? `Switched to ${formatRoleLabel(entry.roleKey)} privileges.`
+          : `Active role set to ${formatRoleLabel(entry.roleKey)}.`
+      );
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to switch role.');
     }
   };
 
@@ -95,7 +318,7 @@ export function AppShell({
 
   const SidebarContent = (
     <div className="flex flex-col h-full">
-      <div className="h-16 px-5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 shrink-0">
+      <div className="h-16 px-5 flex items-center justify-between shrink-0">
         <button
           type="button"
           onClick={() => navigate('/app/dashboard')}
@@ -113,81 +336,14 @@ export function AppShell({
         </button>
       </div>
 
-      {/* Prominent Context Switcher */}
-      <div className="px-3.5 py-3 border-b border-slate-200 dark:border-slate-800 relative">
-        <p className="px-1.5 mb-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
-          Active Context
-        </p>
-        <button
-          type="button"
-          onClick={() => setSwitcherOpen((v) => !v)}
-          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 text-left rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22]"
-        >
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-              {activeContext ? activeContext.schoolName ?? activeContext.tenantName : 'No workspace'}
-            </p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-              {activeContext
-                ? `${activeContext.scope} · ${activeContext.roleKeys[0] ?? 'member'}`
-                : 'Create or join a tenant'}
-            </p>
-          </div>
-          <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
-        </button>
-
-        {switcherOpen && (
-          <div className="absolute left-3.5 right-3.5 top-full mt-1 z-40 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg max-h-64 overflow-y-auto">
-            {contexts.length === 0 ? (
-              <div className="p-3 text-xs text-slate-500 dark:text-slate-400">
-                No authorized contexts yet.
-              </div>
-            ) : (
-              contexts.map((ctx) => {
-                const isSelected = activeContext?.key === ctx.key;
-                return (
-                  <button
-                    key={ctx.key}
-                    type="button"
-                    onClick={() => handleSwitch(ctx)}
-                    className={`w-full px-3 py-2 text-left transition-colors border-b last:border-b-0 border-slate-100 dark:border-slate-800 ${
-                      isSelected
-                        ? 'bg-[#228B22]/8 text-slate-900 dark:text-slate-100'
-                        : 'hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    <p className="text-xs font-medium truncate">
-                      {ctx.schoolName ?? ctx.tenantName}
-                      {ctx.campusName ? ` — ${ctx.campusName}` : ''}
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                      {ctx.tenantName} · {ctx.scope} · {ctx.roleKeys.join(', ')}
-                    </p>
-                  </button>
-                );
-              })
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setSwitcherOpen(false);
-                navigate('/app/schools');
-              }}
-              className="w-full px-3 py-2 text-xs font-medium text-[#228B22] dark:text-[#4ade80] hover:bg-slate-50 dark:hover:bg-slate-800 border-t border-slate-200 dark:border-slate-800 text-left"
-            >
-              Manage schools
-            </button>
-          </div>
-        )}
-      </div>
-
       <nav className="flex-1 px-3 py-3 space-y-0.5 overflow-y-auto" aria-label="Primary navigation">
         {visibleNav.map((item) => {
           const Icon = item.icon;
           const active =
             path === item.path ||
+            (item.path === '/app/organization' && path === '/app/organizations/new') ||
             (item.path === '/app/schools' &&
-              (path.startsWith('/app/schools/') || path === '/app/organizations/new'));
+              (path.startsWith('/app/schools/') || path === '/app/tenancy'));
           return (
             <button
               key={item.path}
@@ -279,10 +435,277 @@ export function AppShell({
               </h1>
             </div>
           </div>
-          {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
+          <div className="flex items-center gap-2 shrink-0 min-w-0">
+            <div ref={switchersRef} className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {/* Context Switcher */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContextMenuOpen((v) => !v);
+                    setRoleMenuOpen(false);
+                    setProfileMenuOpen(false);
+                  }}
+                  aria-haspopup="listbox"
+                  aria-expanded={contextMenuOpen}
+                  aria-label="Switch workspace"
+                  className="h-9 max-w-[180px] sm:max-w-[200px] px-2 sm:px-2.5 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                >
+                  <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span className="hidden sm:inline truncate">
+                    {activeContext
+                      ? activeContext.schoolName ?? activeContext.tenantName
+                      : 'No workspace'}
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                </button>
+
+                {contextMenuOpen && (
+                  <div className="absolute right-0 top-full mt-1.5 w-72 z-50 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg overflow-hidden">
+                    <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Switch workspace
+                    </div>
+                    <div className="max-h-64 overflow-y-auto">
+                      {contexts.length === 0 ? (
+                        <div className="p-3 text-xs text-slate-500 dark:text-slate-400">
+                          No authorized contexts yet.
+                        </div>
+                      ) : (
+                        contexts.map((ctx) => {
+                          const isSelected = activeContext?.key === ctx.key;
+                          return (
+                            <button
+                              key={ctx.key}
+                              type="button"
+                              onClick={() => void handleSwitch(ctx)}
+                              className={`w-full px-3 py-2.5 text-left transition-colors border-b last:border-b-0 border-slate-100 dark:border-slate-800 flex items-start justify-between gap-2 ${
+                                isSelected
+                                  ? 'bg-[#228B22]/8 text-slate-900 dark:text-slate-100'
+                                  : 'hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium truncate">
+                                  {ctx.schoolName ?? ctx.tenantName}
+                                  {ctx.campusName ? ` — ${ctx.campusName}` : ''}
+                                </p>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                  {ctx.tenantName} · {ctx.scope}
+                                </p>
+                              </div>
+                              {isSelected && (
+                                <Check className="w-3.5 h-3.5 text-[#228B22] dark:text-[#4ade80] shrink-0 mt-0.5" />
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                    <div
+                      className={`border-t border-slate-100 dark:border-slate-800 ${
+                        canViewSchools || canViewBranches
+                          ? 'grid grid-cols-2 divide-x divide-slate-100 dark:divide-slate-800'
+                          : 'grid grid-cols-1'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setContextMenuOpen(false);
+                          navigate('/app/organization');
+                        }}
+                        className="px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-center"
+                      >
+                        Organizations
+                      </button>
+                      {(canViewSchools || canViewBranches) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setContextMenuOpen(false);
+                            navigate(canViewSchools ? '/app/schools' : '/app/branches');
+                          }}
+                          className="px-3 py-2 text-xs font-medium text-[#228B22] dark:text-[#4ade80] hover:bg-slate-50 dark:hover:bg-slate-800 text-center"
+                        >
+                          {canViewSchools ? 'Schools' : 'Branches'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Role Switcher */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRoleMenuOpen((v) => !v);
+                    setContextMenuOpen(false);
+                    setProfileMenuOpen(false);
+                  }}
+                  aria-haspopup="listbox"
+                  aria-expanded={roleMenuOpen}
+                  aria-label="Switch role"
+                  className="h-9 max-w-[150px] sm:max-w-[170px] px-2 sm:px-2.5 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                >
+                  <Shield className="w-3.5 h-3.5 text-[#228B22] dark:text-[#4ade80] shrink-0" />
+                  <span className="hidden sm:inline truncate">{currentRoleLabel}</span>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                </button>
+
+                {roleMenuOpen && (
+                  <div className="absolute right-0 top-full mt-1.5 w-64 z-50 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg overflow-hidden">
+                    <div className="max-h-80 overflow-y-auto">
+                      {assignedRoleOptions.length > 0 && (
+                        <>
+                          <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            Assigned roles
+                          </div>
+                          {assignedRoleOptions.map((entry) => (
+                            <button
+                              key={entry.id}
+                              type="button"
+                              onClick={() =>
+                                void handleRoleSelect({
+                                  roleKey: entry.roleKey,
+                                  ctx: entry.ctx,
+                                  isAssigned: true,
+                                })
+                              }
+                              className={`w-full px-3 py-2.5 text-left transition-colors border-b border-slate-100 dark:border-slate-800 flex items-start justify-between gap-2 ${
+                                entry.isActive
+                                  ? 'bg-[#228B22]/8 text-slate-900 dark:text-slate-100'
+                                  : 'hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium truncate">{entry.label}</p>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                  {entry.subtitle}
+                                </p>
+                              </div>
+                              {entry.isActive && (
+                                <Check className="w-3.5 h-3.5 text-[#228B22] dark:text-[#4ade80] shrink-0 mt-0.5" />
+                              )}
+                            </button>
+                          ))}
+                        </>
+                      )}
+
+                      <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        All roles
+                      </div>
+                      {allRoleOptions.map((entry) => (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          onClick={() =>
+                            void handleRoleSelect({
+                              roleKey: entry.roleKey,
+                              ctx: entry.ctx,
+                              isAssigned: entry.isAssigned,
+                            })
+                          }
+                          className={`w-full px-3 py-2 text-left transition-colors border-b last:border-b-0 border-slate-100 dark:border-slate-800 flex items-start justify-between gap-2 ${
+                            entry.isActive
+                              ? 'bg-[#228B22]/8 text-slate-900 dark:text-slate-100'
+                              : 'hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium truncate">{entry.label}</p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                              {entry.subtitle}
+                            </p>
+                          </div>
+                          {entry.isActive && (
+                            <Check className="w-3.5 h-3.5 text-[#228B22] dark:text-[#4ade80] shrink-0 mt-0.5" />
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+              {/* Profile Menu */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileMenuOpen((v) => !v);
+                    setContextMenuOpen(false);
+                    setRoleMenuOpen(false);
+                  }}
+                  aria-haspopup="menu"
+                  aria-expanded={profileMenuOpen}
+                  aria-label="Open profile menu"
+                  className="h-9 px-2 inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                >
+                  <span className="w-6 h-6 rounded-md bg-[#228B22]/15 text-[#1B6E1B] dark:text-[#4ade80] font-display text-[11px] font-semibold inline-flex items-center justify-center shrink-0">
+                    {profileInitials}
+                  </span>
+                  <span className="hidden md:inline max-w-[110px] truncate">
+                    {user?.fullName?.split(/\s+/)[0] ?? 'Profile'}
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                </button>
+
+                {profileMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 top-full mt-1.5 w-60 z-50 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg overflow-hidden"
+                  >
+                    <div className="px-3.5 py-3 border-b border-slate-100 dark:border-slate-800">
+                      <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {user?.fullName ?? 'Account'}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        {user?.email}
+                      </p>
+                      <p className="text-[11px] text-[#1B6E1B] dark:text-[#4ade80] font-medium mt-1">
+                        {currentRoleLabel}
+                      </p>
+                    </div>
+                    <div className="p-1.5 space-y-0.5">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          navigate('/app/account');
+                        }}
+                        className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 transition-colors"
+                      >
+                        <UserCircle2 className="w-3.5 h-3.5 text-slate-400" />
+                        <span>Profile &amp; account</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          void handleLogout();
+                        }}
+                        className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 flex items-center gap-2 transition-colors"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>Sign out</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
         </header>
 
         <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+          {actions && (
+            <div className="mb-5 flex flex-wrap items-center justify-end gap-2">
+              {actions}
+            </div>
+          )}
           {children}
         </main>
 
@@ -294,13 +717,15 @@ export function AppShell({
               School Management Platform
             </p>
             <nav className="flex flex-wrap items-center justify-center gap-5" aria-label="Footer navigation">
-              <button
-                type="button"
-                onClick={() => navigate('/app/schools')}
-                className="hover:text-slate-900 dark:hover:text-slate-100 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-              >
-                Schools
-              </button>
+              {(canViewSchools || canViewBranches) && (
+                <button
+                  type="button"
+                  onClick={() => navigate(canViewSchools ? '/app/schools' : '/app/branches')}
+                  className="hover:text-slate-900 dark:hover:text-slate-100 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+                >
+                  {canViewSchools ? 'Schools' : 'Branches'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => navigate('/app/api-docs')}

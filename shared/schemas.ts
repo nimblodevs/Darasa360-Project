@@ -67,6 +67,7 @@ export const createSchoolSchema = z.object({
     .regex(/^[A-Za-z0-9_-]+$/, 'Use letters, numbers, hyphens, or underscores')
     .transform((v) => v.toUpperCase()),
   operatingModel: z.enum(['STANDALONE', 'MULTI_CAMPUS']),
+  schoolType: z.enum(['PRIVATE', 'PUBLIC']).optional().default('PRIVATE'),
   defaultCampusName: z.string().trim().min(2).max(100).optional(),
 });
 
@@ -133,6 +134,7 @@ export const updateTenantSchema = z.object({
 export const updateSchoolSchema = z.object({
   name: z.string().trim().min(2).max(140).optional(),
   operatingModel: z.enum(['STANDALONE', 'MULTI_CAMPUS']).optional(),
+  schoolType: z.enum(['PRIVATE', 'PUBLIC']).optional(),
   status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional(),
 });
 
@@ -145,10 +147,52 @@ export const createCampusSchema = z.object({
     .max(24)
     .regex(/^[A-Za-z0-9_-]+$/, 'Use letters, numbers, hyphens, or underscores')
     .transform((v) => v.toUpperCase()),
+  location: z.string().trim().max(160, 'Location must be 160 characters or fewer').nullable().optional(),
+  latitude: z.number().finite().min(-90, 'Latitude must be between -90 and 90').max(90, 'Latitude must be between -90 and 90').nullable().optional(),
+  longitude: z.number().finite().min(-180, 'Longitude must be between -180 and 180').max(180, 'Longitude must be between -180 and 180').nullable().optional(),
+  nearestLandmark: z
+    .string()
+    .trim()
+    .max(160, 'Nearest landmark must be 160 characters or fewer')
+    .nullable()
+    .optional(),
+  phoneNumber: z
+    .string()
+    .trim()
+    .max(40, 'Phone number must be 40 characters or fewer')
+    .nullable()
+    .optional(),
+  poAddress: z
+    .string()
+    .trim()
+    .max(160, 'P.O. Address must be 160 characters or fewer')
+    .nullable()
+    .optional(),
 });
 
 export const updateCampusSchema = z.object({
   name: z.string().trim().min(2).max(100).optional(),
+  location: z.string().trim().max(160, 'Location must be 160 characters or fewer').nullable().optional(),
+  latitude: z.number().finite().min(-90, 'Latitude must be between -90 and 90').max(90, 'Latitude must be between -90 and 90').nullable().optional(),
+  longitude: z.number().finite().min(-180, 'Longitude must be between -180 and 180').max(180, 'Longitude must be between -180 and 180').nullable().optional(),
+  nearestLandmark: z
+    .string()
+    .trim()
+    .max(160, 'Nearest landmark must be 160 characters or fewer')
+    .nullable()
+    .optional(),
+  phoneNumber: z
+    .string()
+    .trim()
+    .max(40, 'Phone number must be 40 characters or fewer')
+    .nullable()
+    .optional(),
+  poAddress: z
+    .string()
+    .trim()
+    .max(160, 'P.O. Address must be 160 characters or fewer')
+    .nullable()
+    .optional(),
   status: z.enum(['ACTIVE', 'INACTIVE']).optional(),
 });
 

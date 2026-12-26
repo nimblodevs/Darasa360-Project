@@ -17,6 +17,7 @@ import type {
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
+import { InfoCard } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
@@ -34,7 +35,7 @@ function toRoleKey(name: string): string {
 }
 
 export function RolesPage() {
-  const { activeContext, contexts, hasPermission, refreshContexts } = useAuth();
+  const { user, activeContext, serverContext, contexts, hasPermission, refreshContexts } = useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
 
@@ -66,7 +67,8 @@ export function RolesPage() {
   });
 
   const tenantId = activeContext?.tenantId ?? contexts[0]?.tenantId ?? null;
-  const isTenantAdmin = activeContext?.scope === 'TENANT';
+  const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
+  const isTenantAdmin = (serverContext?.scope ?? activeContext?.scope) === 'TENANT';
   const canManageRoles = hasPermission('membership.role.assign');
 
   const loadRoles = useCallback(async () => {
@@ -132,8 +134,13 @@ export function RolesPage() {
   }, [loadMemberships]);
 
   const assignableRoles = useMemo(
-    () => roles.filter((r) => isTenantAdmin || r.key !== 'tenant_admin'),
-    [roles, isTenantAdmin]
+    () =>
+      roles.filter(
+        (r) =>
+          (isPlatformAdmin || r.key !== 'platform_admin') &&
+          (isTenantAdmin || r.key !== 'tenant_admin')
+      ),
+    [roles, isPlatformAdmin, isTenantAdmin]
   );
 
   const filteredMemberships = useMemo(() => {
@@ -320,7 +327,9 @@ export function RolesPage() {
             <span className="text-xs text-slate-400 dark:text-slate-500">No role assigned</span>
           ) : (
             m.roles.map((r) => {
-              const lockRemove = r.key === 'tenant_admin' && !isTenantAdmin;
+              const lockRemove =
+                (r.key === 'platform_admin' && !isPlatformAdmin) ||
+                (r.key === 'tenant_admin' && !isTenantAdmin);
               return (
                 <span key={r.id} className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap">
                   <button
@@ -417,7 +426,7 @@ export function RolesPage() {
       header: 'Default Scope',
       render: (r) => (
         <span className="font-mono text-xs text-slate-600 dark:text-slate-400">
-          {r.scopeDefault}
+          {r.key === 'platform_admin' ? 'PLATFORM' : r.scopeDefault}
         </span>
       ),
     },
@@ -545,30 +554,10 @@ export function RolesPage() {
     >
       {/* Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Total Roles</p>
-          <p className="mt-1 font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-            {roles.length}
-          </p>
-        </div>
-        <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Custom Roles</p>
-          <p className="mt-1 font-mono text-2xl font-semibold text-[#228B22] dark:text-[#4ade80] tabular-nums">
-            {customRolesCount}
-          </p>
-        </div>
-        <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Role Assignments</p>
-          <p className="mt-1 font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-            {totalAssignments}
-          </p>
-        </div>
-        <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Permissions Catalog</p>
-          <p className="mt-1 font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-            {totalPermissions}
-          </p>
-        </div>
+        <InfoCard label="Total Roles" value={roles.length} />
+        <InfoCard label="Custom Roles" value={customRolesCount} tone="positive" />
+        <InfoCard label="Role Assignments" value={totalAssignments} />
+        <InfoCard label="Permissions Catalog" value={totalPermissions} />
       </div>
 
       {/* Controls Row */}

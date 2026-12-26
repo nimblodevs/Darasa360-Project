@@ -19,6 +19,7 @@ import type {
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
+import { InfoCard } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
@@ -686,51 +687,46 @@ export function AcademicsPage() {
         <>
           {/* 4-column summary strip */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-5">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Current Year</p>
-              <p className="mt-1.5 font-display text-lg font-semibold text-slate-900 dark:text-slate-100 truncate">
-                {currentYear?.name ?? 'Not configured'}
-              </p>
-            </div>
-            <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-5">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Curricula</p>
-              <p className="mt-1.5 font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-                {enabledCurricula.length === 0 ? (
+            <InfoCard
+              label="Current Year"
+              value={currentYear?.name ?? 'Not configured'}
+              valueVariant="text"
+            />
+            <InfoCard
+              label="Curricula"
+              valueVariant="text"
+              value={
+                enabledCurricula.length === 0 ? (
                   'None'
                 ) : (
-                  <span className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-2">
                     {enabledCurricula.includes('CBE') && (
                       <span className="text-[#228B22] dark:text-[#4ade80]">CBE</span>
                     )}
-                    {enabledCurricula.length === 2 && <span className="text-slate-300 dark:text-slate-700">·</span>}
+                    {enabledCurricula.length === 2 && (
+                      <span className="text-slate-300 dark:text-slate-700">·</span>
+                    )}
                     {enabledCurricula.includes('IGCSE') && (
                       <span className="text-[#FF6347] dark:text-[#FF8A75]">IGCSE</span>
                     )}
                   </span>
-                )}
-              </p>
-            </div>
-            <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-5">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Classes & Streams</p>
-              <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                {overview.classes.length}
-              </p>
-            </div>
-            <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-5">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Subjects</p>
-              <div className="mt-1.5 flex items-baseline gap-2.5">
-                <span className="font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                  {overview.subjects.length}
-                </span>
-                {overview.subjects.length > 0 && (
-                  <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                    <span className="text-[#228B22] dark:text-[#4ade80]">{cbeCount} CBE</span>
+                )
+              }
+            />
+            <InfoCard label="Classes & Streams" value={overview.classes.length} />
+            <InfoCard
+              label="Subjects"
+              value={overview.subjects.length}
+              hint={
+                overview.subjects.length > 0 ? (
+                  <span className="font-mono tabular-nums">
+                    <span className="text-[#1B6E1B] dark:text-[#4ade80]">{cbeCount} CBE</span>
                     {' · '}
                     <span className="text-[#FF6347] dark:text-[#FF8A75]">{igcseCount} IGCSE</span>
                   </span>
-                )}
-              </div>
-            </div>
+                ) : undefined
+              }
+            />
           </div>
 
           {/* Segmented Tab Bar */}

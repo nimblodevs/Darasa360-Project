@@ -179,6 +179,7 @@ export class TenancyController {
           name: schoolInput.name,
           code: schoolInput.code,
           operatingModel: schoolInput.operatingModel,
+          schoolType: schoolInput.schoolType,
           defaultCampusName: schoolInput.defaultCampusName,
           actorUserId: ctx.userId,
           correlationId: req.correlationId,
@@ -245,6 +246,74 @@ export class TenancyController {
     return { tenants };
   }
 
+  @Get('tenants')
+  listMyTenants(@Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    if (ctx.isDevRoleOverride && ctx.isPlatformAdmin) {
+      const tenants = this.db.withRls({ currentTenantId: null, currentUserId: ctx.userId, systemBypass: true }, () =>
+        this.db.tables.tenants
+          .filter((t) => t.deletedAt === null)
+          .map((t) => {
+            const schoolCount = this.db.tables.schools.filter(
+              (s) => s.tenantId === t.id && s.deletedAt === null
+            ).length;
+            const campusCount = this.db.tables.campuses.filter(
+              (c) => c.tenantId === t.id && c.deletedAt === null
+            ).length;
+            return {
+              ...t,
+              schoolStructure: t.schoolStructure ?? 'MULTIPLE',
+              schoolCount,
+              campusCount,
+              canEdit: true,
+            };
+          })
+          .sort((a, b) => a.name.localeCompare(b.name))
+      );
+      return { tenants };
+    }
+    const userContexts = this.memberships.getAuthorizedContextsForUser(ctx.userId);
+    const tenantScopeMap = new Map<string, { hasTenantScope: boolean }>();
+    for (const c of userContexts) {
+      const prev = tenantScopeMap.get(c.tenantId);
+      tenantScopeMap.set(c.tenantId, {
+        hasTenantScope: Boolean(prev?.hasTenantScope || c.scope === 'TENANT'),
+      });
+    }
+
+    const tenants = Array.from(tenantScopeMap.entries())
+      .map(([tenantId, meta]) => {
+        const tenant = this.tenancy.getTenantById(tenantId);
+        if (!tenant) return null;
+        const schools = this.tenancy.listSchoolsByTenant(tenant.id);
+        const allowedSchoolIds = new Set(
+          userContexts
+            .filter((c) => c.tenantId === tenant.id && c.schoolId)
+            .map((c) => c.schoolId!)
+        );
+        const visibleSchools = meta.hasTenantScope
+          ? schools
+          : schools.filter((s) => allowedSchoolIds.has(s.id));
+        const campusCount = visibleSchools.reduce(
+          (sum, s) => sum + this.tenancy.listCampusesBySchool(tenant.id, s.id).length,
+          0
+        );
+        return {
+          ...tenant,
+          schoolStructure: tenant.schoolStructure ?? 'MULTIPLE',
+          schoolCount: visibleSchools.length,
+          campusCount,
+          canEdit: ctx.isDevRoleOverride
+            ? Boolean(ctx.isPlatformAdmin || ctx.scope === 'TENANT')
+            : Boolean(ctx.isPlatformAdmin || meta.hasTenantScope),
+        };
+      })
+      .filter((t): t is NonNullable<typeof t> => t !== null)
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    return { tenants };
+  }
+
   @Get('tenants/:id')
   getTenant(@Param('id') id: string, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
@@ -263,15 +332,25 @@ export class TenancyController {
     const isPlatformAdmin = Boolean(ctx.isPlatformAdmin);
     if (!isPlatformAdmin) {
       this.authz.assertTenantAccess(ctx, id);
-      const tenantContexts = this.memberships
-        .getAuthorizedContextsForUser(ctx.userId)
-        .filter((c) => c.tenantId === id && c.scope === 'TENANT');
-      if (tenantContexts.length === 0) {
-        throw new ApiError(
-          403,
-          'FORBIDDEN_SCOPE',
-          'Only organization administrators can update organization settings.'
-        );
+      if (ctx.isDevRoleOverride) {
+        if (ctx.scope !== 'TENANT') {
+          throw new ApiError(
+            403,
+            'FORBIDDEN_SCOPE',
+            'Only organization administrators can update organization settings.'
+          );
+        }
+      } else {
+        const tenantContexts = this.memberships
+          .getAuthorizedContextsForUser(ctx.userId)
+          .filter((c) => c.tenantId === id && c.scope === 'TENANT');
+        if (tenantContexts.length === 0) {
+          throw new ApiError(
+            403,
+            'FORBIDDEN_SCOPE',
+            'Only organization administrators can update organization settings.'
+          );
+        }
       }
     }
     const body = updateTenantSchema.parse(rawBody);
@@ -316,11 +395,17 @@ export class TenancyController {
   ) {
     const ctx = getAuthContext(req);
     this.authz.assertTenantAccess(ctx, tenantId);
-    const tenantContexts = this.memberships
-      .getAuthorizedContextsForUser(ctx.userId)
-      .filter((c) => c.tenantId === tenantId);
-    if (!tenantContexts.some((c) => c.permissions.includes('school.create'))) {
-      throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'Missing required permission: school.create');
+    if (ctx.isDevRoleOverride) {
+      if (!ctx.permissions.includes('school.create')) {
+        throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'Missing required permission: school.create');
+      }
+    } else {
+      const tenantContexts = this.memberships
+        .getAuthorizedContextsForUser(ctx.userId)
+        .filter((c) => c.tenantId === tenantId);
+      if (!tenantContexts.some((c) => c.permissions.includes('school.create'))) {
+        throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'Missing required permission: school.create');
+      }
     }
 
     const body = createSchoolSchema.parse(rawBody);
@@ -330,6 +415,7 @@ export class TenancyController {
         name: body.name,
         code: body.code,
         operatingModel: body.operatingModel,
+        schoolType: body.schoolType,
         defaultCampusName: body.defaultCampusName,
         actorUserId: ctx.userId,
         correlationId: req.correlationId,
@@ -355,13 +441,21 @@ export class TenancyController {
   listSchools(@Param('tenantId') tenantId: string, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
     this.authz.assertTenantAccess(ctx, tenantId);
-    const userContexts = this.memberships
-      .getAuthorizedContextsForUser(ctx.userId)
-      .filter((c) => c.tenantId === tenantId);
-    const hasTenantWide = userContexts.some((c) => c.scope === 'TENANT');
-    const allowedSchoolIds = new Set(
-      userContexts.map((c) => c.schoolId).filter((id): id is string => Boolean(id))
-    );
+    const hasTenantWide = ctx.isDevRoleOverride
+      ? Boolean(ctx.isPlatformAdmin || ctx.scope === 'TENANT')
+      : this.memberships
+          .getAuthorizedContextsForUser(ctx.userId)
+          .filter((c) => c.tenantId === tenantId)
+          .some((c) => c.scope === 'TENANT');
+    const allowedSchoolIds = ctx.isDevRoleOverride
+      ? new Set(ctx.schoolId ? [ctx.schoolId] : ctx.authorizedSchoolIds)
+      : new Set(
+          this.memberships
+            .getAuthorizedContextsForUser(ctx.userId)
+            .filter((c) => c.tenantId === tenantId)
+            .map((c) => c.schoolId)
+            .filter((id): id is string => Boolean(id))
+        );
 
     const schools = this.tenancy
       .listSchoolsByTenant(tenantId)
@@ -399,6 +493,7 @@ export class TenancyController {
         schoolId,
         name: body.name,
         operatingModel: body.operatingModel,
+        schoolType: body.schoolType,
         status: body.status,
         actorUserId: ctx.userId,
         correlationId: req.correlationId,
@@ -418,11 +513,17 @@ export class TenancyController {
   ) {
     const ctx = getAuthContext(req);
     const { tenantId } = this.authz.assertSchoolAccess(ctx, schoolId);
-    const schoolContexts = this.memberships
-      .getAuthorizedContextsForUser(ctx.userId)
-      .filter((c) => c.tenantId === tenantId && (c.scope === 'TENANT' || c.schoolId === schoolId));
-    if (!schoolContexts.some((c) => c.permissions.includes('campus.create') || c.scope === 'TENANT')) {
-      throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'Missing required permission: campus.create');
+    if (ctx.isDevRoleOverride) {
+      if (!ctx.isPlatformAdmin && !ctx.permissions.includes('campus.create') && ctx.scope !== 'TENANT') {
+        throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'Missing required permission: campus.create');
+      }
+    } else {
+      const schoolContexts = this.memberships
+        .getAuthorizedContextsForUser(ctx.userId)
+        .filter((c) => c.tenantId === tenantId && (c.scope === 'TENANT' || c.schoolId === schoolId));
+      if (!schoolContexts.some((c) => c.permissions.includes('campus.create') || c.scope === 'TENANT')) {
+        throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'Missing required permission: campus.create');
+      }
     }
 
     const body = createCampusSchema.parse(rawBody);
@@ -432,6 +533,12 @@ export class TenancyController {
         schoolId,
         name: body.name,
         code: body.code,
+        location: body.location,
+        latitude: body.latitude,
+        longitude: body.longitude,
+        nearestLandmark: body.nearestLandmark,
+        phoneNumber: body.phoneNumber,
+        poAddress: body.poAddress,
         actorUserId: ctx.userId,
         correlationId: req.correlationId,
         ip: ctx.ip,
@@ -445,6 +552,14 @@ export class TenancyController {
   listCampuses(@Param('schoolId') schoolId: string, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
     const { tenantId } = this.authz.assertSchoolAccess(ctx, schoolId);
+    if (ctx.isDevRoleOverride) {
+      const hasSchoolWide = Boolean(
+        ctx.isPlatformAdmin || ctx.scope === 'TENANT' || (ctx.scope === 'SCHOOL' && ctx.schoolId === schoolId)
+      );
+      const allowedCampusIds = hasSchoolWide ? null : ctx.campusId ? [ctx.campusId] : [];
+      const campuses = this.tenancy.listCampusesBySchool(tenantId, schoolId, allowedCampusIds);
+      return { campuses };
+    }
     const userContexts = this.memberships
       .getAuthorizedContextsForUser(ctx.userId)
       .filter((c) => c.tenantId === tenantId);
@@ -469,11 +584,17 @@ export class TenancyController {
   ) {
     const ctx = getAuthContext(req);
     const { tenantId, schoolId } = this.authz.assertCampusAccess(ctx, campusId);
-    const schoolContexts = this.memberships
-      .getAuthorizedContextsForUser(ctx.userId)
-      .filter((c) => c.tenantId === tenantId && (c.scope === 'TENANT' || c.schoolId === schoolId));
-    if (!schoolContexts.some((c) => c.permissions.includes('campus.update'))) {
-      throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'Missing required permission: campus.update');
+    if (ctx.isDevRoleOverride) {
+      if (!ctx.permissions.includes('campus.update')) {
+        throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'Missing required permission: campus.update');
+      }
+    } else {
+      const schoolContexts = this.memberships
+        .getAuthorizedContextsForUser(ctx.userId)
+        .filter((c) => c.tenantId === tenantId && (c.scope === 'TENANT' || c.schoolId === schoolId));
+      if (!schoolContexts.some((c) => c.permissions.includes('campus.update'))) {
+        throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'Missing required permission: campus.update');
+      }
     }
     const body = updateCampusSchema.parse(rawBody);
     const campus = this.db.transaction(() =>
@@ -482,6 +603,12 @@ export class TenancyController {
         schoolId,
         campusId,
         name: body.name,
+        location: body.location,
+        latitude: body.latitude,
+        longitude: body.longitude,
+        nearestLandmark: body.nearestLandmark,
+        phoneNumber: body.phoneNumber,
+        poAddress: body.poAddress,
         status: body.status,
         actorUserId: ctx.userId,
         correlationId: req.correlationId,
@@ -497,15 +624,25 @@ export class TenancyController {
   deactivateCampus(@Param('campusId') campusId: string, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
     const { tenantId, schoolId } = this.authz.assertCampusAccess(ctx, campusId);
-    const schoolContexts = this.memberships
-      .getAuthorizedContextsForUser(ctx.userId)
-      .filter((c) => c.tenantId === tenantId && (c.scope === 'TENANT' || c.schoolId === schoolId));
-    if (!schoolContexts.some((c) => c.permissions.includes('campus.deactivate'))) {
-      throw new ApiError(
-        403,
-        'FORBIDDEN_PERMISSION',
-        'Missing required permission: campus.deactivate'
-      );
+    if (ctx.isDevRoleOverride) {
+      if (!ctx.permissions.includes('campus.deactivate')) {
+        throw new ApiError(
+          403,
+          'FORBIDDEN_PERMISSION',
+          'Missing required permission: campus.deactivate'
+        );
+      }
+    } else {
+      const schoolContexts = this.memberships
+        .getAuthorizedContextsForUser(ctx.userId)
+        .filter((c) => c.tenantId === tenantId && (c.scope === 'TENANT' || c.schoolId === schoolId));
+      if (!schoolContexts.some((c) => c.permissions.includes('campus.deactivate'))) {
+        throw new ApiError(
+          403,
+          'FORBIDDEN_PERMISSION',
+          'Missing required permission: campus.deactivate'
+        );
+      }
     }
     const campus = this.db.transaction(() =>
       this.tenancy.deactivateCampus({

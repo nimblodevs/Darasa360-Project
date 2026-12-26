@@ -1,12 +1,14 @@
 import React, { useEffect } from 'react';
-import { AuthProvider, useAuth } from './lib/authContext.tsx';
+import { AuthProvider, getSchoolsBranchAccess, useAuth } from './lib/authContext.tsx';
 import { RouterProvider, useRouter } from './lib/router.tsx';
 import { ToastProvider } from './components/ToastProvider.tsx';
 import { AuthPage } from './pages/AuthPage.tsx';
 import { ConfirmEmailPage } from './pages/ConfirmEmailPage.tsx';
 import { TwoFactorPage } from './pages/TwoFactorPage.tsx';
 import { DashboardPage } from './pages/DashboardPage.tsx';
+import { OrganizationPage } from './pages/OrganizationPage.tsx';
 import { SchoolsPage } from './pages/SchoolsPage.tsx';
+import { BranchesPage } from './pages/BranchesPage.tsx';
 import { CreateSchoolPage } from './pages/CreateSchoolPage.tsx';
 import { CreateOrganizationPage } from './pages/CreateOrganizationPage.tsx';
 import { MembershipsPage } from './pages/MembershipsPage.tsx';
@@ -21,8 +23,14 @@ import { ApiDocsPage } from './pages/ApiDocsPage.tsx';
 import { AccountPage } from './pages/AccountPage.tsx';
 
 function AppRoutes() {
-  const { user, contexts, contextsLoaded } = useAuth();
+  const { user, activeContext, activeRoleKey, contexts, contextsLoaded } = useAuth();
   const { path, navigate } = useRouter();
+
+  const { canViewSchools, canViewBranches } = getSchoolsBranchAccess(
+    activeContext,
+    activeRoleKey,
+    Boolean(user?.isPlatformAdmin)
+  );
 
   const isAuthRoute =
     path === '/login' || path === '/register' || path === '/verify-email' || path === '/2fa';
@@ -41,9 +49,25 @@ function AppRoutes() {
         }
       } else if (isAuthRoute || path === '/' || path === '/app') {
         navigate('/app/dashboard', true);
+      } else if (
+        (path === '/app/schools' || path === '/app/schools/new' || path === '/app/tenancy') &&
+        !canViewSchools
+      ) {
+        navigate(canViewBranches ? '/app/branches' : '/app/dashboard', true);
+      } else if (path === '/app/branches' && !canViewBranches) {
+        navigate('/app/dashboard', true);
       }
     }
-  }, [user, contexts.length, contextsLoaded, isAuthRoute, path, navigate]);
+  }, [
+    user,
+    contexts.length,
+    contextsLoaded,
+    isAuthRoute,
+    path,
+    navigate,
+    canViewSchools,
+    canViewBranches,
+  ]);
 
   if (!user) {
     if (path === '/verify-email') {
@@ -56,10 +80,23 @@ function AppRoutes() {
   }
 
   switch (path) {
+    case '/app/organization':
+      return <OrganizationPage />;
     case '/app/schools':
     case '/app/tenancy':
+      if (!canViewSchools) {
+        return canViewBranches ? <BranchesPage /> : <DashboardPage />;
+      }
       return <SchoolsPage />;
+    case '/app/branches':
+      if (!canViewBranches) {
+        return <DashboardPage />;
+      }
+      return <BranchesPage />;
     case '/app/schools/new':
+      if (!canViewSchools) {
+        return canViewBranches ? <BranchesPage /> : <DashboardPage />;
+      }
       return <CreateSchoolPage />;
     case '/app/organizations/new':
       return <CreateOrganizationPage />;

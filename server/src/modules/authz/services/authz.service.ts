@@ -38,11 +38,15 @@ export class AuthzService {
     requestedTenantId?: string | null;
     requestedSchoolId?: string | null;
     requestedCampusId?: string | null;
+    requestedRoleKey?: string | null;
     correlationId: string;
     ip?: string | null;
     userAgent?: string | null;
   }): RequestAuthContext {
     const user = this.identity.getSafeUser(input.userId);
+    const isDevMode = this.config?.get().nodeEnv === 'development';
+    const normalizedRequestedRole =
+      isDevMode && input.requestedRoleKey ? input.requestedRoleKey.trim().toLowerCase() : null;
     const isPlatformAdmin = this.isPlatformAdminUser(user.email, user.emailVerified);
     const contexts = this.memberships.getAuthorizedContextsForUser(input.userId);
 
@@ -61,9 +65,82 @@ export class AuthzService {
       )
     );
 
+    const applyDevRoleOverride = (base: RequestAuthContext): RequestAuthContext => {
+      if (!isDevMode || !normalizedRequestedRole) return base;
+
+      if (normalizedRequestedRole === 'platform_admin') {
+        const tenantId = base.tenantId ?? input.requestedTenantId ?? contexts[0]?.tenantId ?? null;
+        return {
+          ...base,
+          tenantId,
+          scope: tenantId ? 'TENANT' : null,
+          isPlatformAdmin: true,
+          isDevRoleOverride: true,
+          roleKeys: ['platform_admin'],
+          permissions: this.rbac.getPermissionsForRoleKeys(['platform_admin'], tenantId),
+        };
+      }
+
+      const role = this.rbac.getRoleByKey(normalizedRequestedRole, base.tenantId);
+      if (!role) return base;
+
+      const tenantId = base.tenantId ?? contexts[0]?.tenantId ?? null;
+      const scope = role.scopeDefault;
+      let schoolId = base.schoolId;
+      let campusId = base.campusId;
+
+      if (tenantId) {
+        if (scope === 'SCHOOL') {
+          schoolId = schoolId ?? this.tenancy.listSchoolsByTenant(tenantId)[0]?.id ?? null;
+          campusId = null;
+        } else if (scope === 'CAMPUS') {
+          schoolId = schoolId ?? this.tenancy.listSchoolsByTenant(tenantId)[0]?.id ?? null;
+          if (schoolId) {
+            campusId = campusId ?? this.tenancy.listCampusesBySchool(tenantId, schoolId)[0]?.id ?? null;
+          }
+        }
+      }
+
+      const permissions = this.rbac.getPermissionsForRoleKeys([role.key], tenantId);
+      return {
+        ...base,
+        tenantId,
+        schoolId,
+        campusId,
+        scope,
+        isPlatformAdmin: false,
+        isDevRoleOverride: true,
+        roleKeys: [role.key],
+        permissions,
+        authorizedSchoolIds:
+          scope === 'TENANT'
+            ? tenantId
+              ? this.tenancy.listSchoolsByTenant(tenantId).map((s) => s.id)
+              : base.authorizedSchoolIds
+            : schoolId
+              ? [schoolId]
+              : base.authorizedSchoolIds,
+        authorizedCampusIds:
+          scope === 'CAMPUS' && campusId ? [campusId] : base.authorizedCampusIds,
+      };
+    };
+
     if (!input.requestedTenantId) {
       const first = contexts[0];
-      return {
+      const baseRoles = first?.roleKeys ?? [];
+      const basePerms = first?.permissions ?? [];
+      const roleKeys = isPlatformAdmin
+        ? Array.from(new Set(['platform_admin', ...baseRoles]))
+        : baseRoles;
+      const permissions = isPlatformAdmin
+        ? Array.from(
+            new Set([
+              ...basePerms,
+              ...this.rbac.getPermissionsForRoleKeys(['platform_admin'], first?.tenantId ?? null),
+            ])
+          ).sort()
+        : basePerms;
+      return applyDevRoleOverride({
         userId: user.id,
         sessionId: input.sessionId,
         email: user.email,
@@ -74,14 +151,14 @@ export class AuthzService {
         schoolId: first?.schoolId ?? null,
         campusId: first?.campusId ?? null,
         scope: first?.scope ?? null,
-        roleKeys: first?.roleKeys ?? [],
-        permissions: first?.permissions ?? [],
+        roleKeys,
+        permissions,
         authorizedCampusIds,
         authorizedSchoolIds,
         correlationId: input.correlationId,
         ip: input.ip ?? null,
         userAgent: input.userAgent ?? null,
-      };
+      });
     }
 
     const matched = this.matchRequestedContext(
@@ -92,6 +169,45 @@ export class AuthzService {
     );
 
     if (!matched) {
+      // In development only, a switched Platform Admin can inspect any valid tenant/school/campus.
+      if (isDevMode && normalizedRequestedRole === 'platform_admin') {
+        const tenant = this.tenancy.getTenantById(input.requestedTenantId);
+        if (tenant) {
+          const requestedSchool = input.requestedSchoolId
+            ? this.tenancy.getSchoolScoped(tenant.id, input.requestedSchoolId)
+            : null;
+          const requestedCampus =
+            requestedSchool && input.requestedCampusId
+              ? this.tenancy.getCampusById(input.requestedCampusId)
+              : null;
+          const validCampus =
+            requestedCampus &&
+            requestedCampus.tenantId === tenant.id &&
+            requestedCampus.schoolId === requestedSchool?.id
+              ? requestedCampus
+              : null;
+          return applyDevRoleOverride({
+            userId: user.id,
+            sessionId: input.sessionId,
+            email: user.email,
+            fullName: user.fullName,
+            twoFactorEnabled: user.twoFactorEnabled,
+            isPlatformAdmin: true,
+            isDevRoleOverride: true,
+            tenantId: tenant.id,
+            schoolId: requestedSchool?.id ?? null,
+            campusId: validCampus?.id ?? null,
+            scope: 'TENANT',
+            roleKeys: ['platform_admin'],
+            permissions: this.rbac.getPermissionsForRoleKeys(['platform_admin'], tenant.id),
+            authorizedCampusIds,
+            authorizedSchoolIds,
+            correlationId: input.correlationId,
+            ip: input.ip ?? null,
+            userAgent: input.userAgent ?? null,
+          });
+        }
+      }
       throw new ApiError(
         403,
         'FORBIDDEN_SCOPE',
@@ -99,7 +215,19 @@ export class AuthzService {
       );
     }
 
-    return {
+    const roleKeys = isPlatformAdmin
+      ? Array.from(new Set(['platform_admin', ...matched.roleKeys]))
+      : matched.roleKeys;
+    const permissions = isPlatformAdmin
+      ? Array.from(
+          new Set([
+            ...matched.permissions,
+            ...this.rbac.getPermissionsForRoleKeys(['platform_admin'], matched.tenantId),
+          ])
+        ).sort()
+      : matched.permissions;
+
+    return applyDevRoleOverride({
       userId: user.id,
       sessionId: input.sessionId,
       email: user.email,
@@ -110,14 +238,14 @@ export class AuthzService {
       schoolId: matched.schoolId,
       campusId: matched.campusId,
       scope: matched.scope,
-      roleKeys: matched.roleKeys,
-      permissions: matched.permissions,
+      roleKeys,
+      permissions,
       authorizedCampusIds,
       authorizedSchoolIds,
       correlationId: input.correlationId,
       ip: input.ip ?? null,
       userAgent: input.userAgent ?? null,
-    };
+    });
   }
 
   private matchRequestedContext(
@@ -200,6 +328,7 @@ export class AuthzService {
   }
 
   public assertTenantAccess(ctx: RequestAuthContext, tenantId: string): void {
+    if (ctx.isDevRoleOverride && ctx.isPlatformAdmin) return;
     const contexts = this.memberships.getAuthorizedContextsForUser(ctx.userId);
     const allowed = contexts.some((c) => c.tenantId === tenantId);
     if (!allowed) {
@@ -211,6 +340,9 @@ export class AuthzService {
     const school = this.tenancy.getSchoolById(schoolId);
     if (!school) {
       throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'School not found.');
+    }
+    if (ctx.isDevRoleOverride && ctx.isPlatformAdmin) {
+      return { tenantId: school.tenantId };
     }
     const contexts = this.memberships.getAuthorizedContextsForUser(ctx.userId);
     const allowed = contexts.some(
@@ -231,6 +363,9 @@ export class AuthzService {
     const campus = this.tenancy.getCampusById(campusId);
     if (!campus) {
       throw new ApiError(404, 'CAMPUS_NOT_FOUND', 'Campus not found.');
+    }
+    if (ctx.isDevRoleOverride && ctx.isPlatformAdmin) {
+      return { tenantId: campus.tenantId, schoolId: campus.schoolId };
     }
     const contexts = this.memberships.getAuthorizedContextsForUser(ctx.userId);
     const allowed = contexts.some(

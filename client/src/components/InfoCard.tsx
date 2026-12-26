@@ -1,0 +1,189 @@
+import React from 'react';
+import { ArrowRight } from 'lucide-react';
+
+export type InfoCardTone = 'default' | 'positive' | 'warning' | 'danger';
+
+export interface InfoCardItem {
+  label: string;
+  value: React.ReactNode;
+  hint?: React.ReactNode;
+  tone?: InfoCardTone;
+  valueVariant?: 'numeric' | 'text';
+  icon?: React.ComponentType<{ className?: string }>;
+  onClick?: () => void;
+}
+
+const VALUE_TONE_CLASS: Record<InfoCardTone, string> = {
+  default: 'text-slate-900 dark:text-slate-100',
+  positive: 'text-[#1B6E1B] dark:text-[#4ade80]',
+  warning: 'text-amber-700 dark:text-amber-400',
+  danger: 'text-red-600 dark:text-red-400',
+};
+
+const ICON_TONE_CLASS: Record<InfoCardTone, string> = {
+  default: 'text-slate-400 dark:text-slate-500 bg-slate-100 dark:bg-slate-800',
+  positive: 'text-[#1B6E1B] dark:text-[#4ade80] bg-[#228B22]/10 dark:bg-[#228B22]/20',
+  warning: 'text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/15',
+  danger: 'text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-500/15',
+};
+
+/**
+ * Single-elevation KPI / info card following Darasa360 SaaS design rules:
+ * hairline border, tabular numerals, zero pill clutter, optional click affordance.
+ */
+export function InfoCard({
+  label,
+  value,
+  hint,
+  tone = 'default',
+  valueVariant = 'numeric',
+  icon: Icon,
+  onClick,
+  loading = false,
+  className = '',
+}: InfoCardItem & { loading?: boolean; className?: string }) {
+  const interactive = Boolean(onClick);
+  const content = (
+    <>
+      <div className="flex items-start justify-between gap-3">
+        <span className="text-xs font-medium text-slate-500 dark:text-slate-400 leading-snug">
+          {label}
+        </span>
+        {interactive ? (
+          <ArrowRight
+            className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 group-hover:text-[#228B22] dark:group-hover:text-[#4ade80] group-hover:translate-x-0.5 transition-all duration-150 shrink-0 mt-0.5"
+            aria-hidden="true"
+          />
+        ) : Icon ? (
+          <span
+            className={`w-7 h-7 rounded-lg inline-flex items-center justify-center shrink-0 -mt-0.5 ${ICON_TONE_CLASS[tone]}`}
+            aria-hidden="true"
+          >
+            <Icon className="w-3.5 h-3.5" />
+          </span>
+        ) : null}
+      </div>
+
+      {loading ? (
+        <div className="mt-3 h-7 w-16 rounded-md bg-slate-100 dark:bg-slate-800 animate-pulse" />
+      ) : valueVariant === 'text' ? (
+        <div
+          className={`mt-2.5 font-display text-lg font-semibold tracking-tight leading-snug truncate ${VALUE_TONE_CLASS[tone]}`}
+        >
+          {value}
+        </div>
+      ) : (
+        <p
+          className={`mt-2.5 font-mono text-2xl sm:text-[26px] font-semibold tracking-tight leading-none tabular-nums ${VALUE_TONE_CLASS[tone]}`}
+        >
+          {value}
+        </p>
+      )}
+
+      {hint !== undefined && hint !== null && hint !== '' && (
+        <p className="mt-2.5 text-[11px] text-slate-500 dark:text-slate-400 leading-snug truncate">
+          {hint}
+        </p>
+      )}
+    </>
+  );
+
+  const baseClasses =
+    'flex flex-col justify-between rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 text-left transition-colors duration-150';
+
+  if (interactive) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className={`group ${baseClasses} hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50/50 dark:hover:bg-slate-800/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22] cursor-pointer ${className}`}
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return <div className={`${baseClasses} ${className}`}>{content}</div>;
+}
+
+/**
+ * Compact hairline-divided stat strip for embedding inside a hero panel
+ * or rendering standalone without nested card clutter.
+ */
+export function InfoCardStrip({
+  items,
+  embedded = false,
+  loading = false,
+  className = '',
+}: {
+  items: InfoCardItem[];
+  embedded?: boolean;
+  loading?: boolean;
+  className?: string;
+}) {
+  const wrapperClasses = embedded
+    ? `border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-4 ${className}`
+    : `rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 grid grid-cols-2 sm:grid-cols-4 overflow-hidden ${className}`;
+
+  return (
+    <div className={wrapperClasses}>
+      {items.map((item, idx) => {
+        const tone = item.tone ?? 'default';
+        const borderClasses = [
+          idx % 2 === 1 ? 'border-l border-slate-100 dark:border-slate-800' : '',
+          idx >= 2 ? 'border-t border-slate-100 dark:border-slate-800 sm:border-t-0' : '',
+          idx === 2 ? 'sm:border-l sm:border-slate-100 sm:dark:border-slate-800' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+
+        const inner = (
+          <>
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 leading-snug truncate">
+              {item.label}
+            </p>
+            {loading ? (
+              <div className="mt-1.5 h-6 w-12 rounded bg-slate-100 dark:bg-slate-800 animate-pulse" />
+            ) : item.valueVariant === 'text' ? (
+              <p
+                className={`mt-1 font-display text-base font-semibold tracking-tight leading-snug truncate ${VALUE_TONE_CLASS[tone]}`}
+              >
+                {item.value}
+              </p>
+            ) : (
+              <p
+                className={`mt-1 font-mono text-xl font-semibold tracking-tight leading-tight tabular-nums ${VALUE_TONE_CLASS[tone]}`}
+              >
+                {item.value}
+              </p>
+            )}
+            {item.hint !== undefined && item.hint !== null && item.hint !== '' && (
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                {item.hint}
+              </p>
+            )}
+          </>
+        );
+
+        if (item.onClick) {
+          return (
+            <button
+              key={item.label}
+              type="button"
+              onClick={item.onClick}
+              className={`px-5 py-3.5 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#228B22] ${borderClasses}`}
+            >
+              {inner}
+            </button>
+          );
+        }
+
+        return (
+          <div key={item.label} className={`px-5 py-3.5 ${borderClasses}`}>
+            {inner}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

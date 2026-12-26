@@ -14,6 +14,7 @@ import type {
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
+import { InfoCard } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
@@ -438,30 +439,10 @@ export function StaffPage() {
         <>
           {/* 4-col summary strip */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-5">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Total Staff</p>
-              <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                {stats.total}
-              </p>
-            </div>
-            <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-5">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Active</p>
-              <p className="mt-1.5 font-mono text-2xl font-semibold text-[#228B22] dark:text-[#4ade80] tabular-nums">
-                {stats.active}
-              </p>
-            </div>
-            <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-5">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Class Teachers</p>
-              <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                {stats.classTeachers}
-              </p>
-            </div>
-            <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-5">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Assignments</p>
-              <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                {stats.totalAssignments}
-              </p>
-            </div>
+            <InfoCard label="Total Staff" value={stats.total} />
+            <InfoCard label="Active" value={stats.active} tone="positive" />
+            <InfoCard label="Class Teachers" value={stats.classTeachers} />
+            <InfoCard label="Assignments" value={stats.totalAssignments} />
           </div>
 
           {/* Search & Filters */}

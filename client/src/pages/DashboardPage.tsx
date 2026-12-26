@@ -15,7 +15,8 @@ import {
 } from 'lucide-react';
 import type { AuditLogRecord, CampusRecord, TenantRecord } from '../../../shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
-import { useAuth } from '../lib/authContext.tsx';
+import { InfoCard } from '../components/InfoCard.tsx';
+import { getSchoolsBranchAccess, useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useToast } from '../components/ToastProvider.tsx';
@@ -109,15 +110,35 @@ function formatShortTime(iso: string): string {
 }
 
 function formatRoleLabel(roleKey: string): string {
+  if (roleKey === 'tenant_admin') return 'Organization Admin';
   return roleKey
     .replace(/[_-]+/g, ' ')
     .replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
 export function DashboardPage() {
-  const { user, activeContext, serverContext, contexts, refreshContexts, hasPermission } = useAuth();
+  const {
+    user,
+    activeContext,
+    activeRoleKey,
+    serverContext,
+    contexts,
+    refreshContexts,
+    hasPermission,
+  } = useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
+
+  const { canViewSchools, canViewBranches } = getSchoolsBranchAccess(
+    activeContext,
+    activeRoleKey,
+    Boolean(user?.isPlatformAdmin)
+  );
+  const schoolsOrBranchesPath = canViewSchools
+    ? '/app/schools'
+    : canViewBranches
+      ? '/app/branches'
+      : '/app/dashboard';
 
   const [seeding, setSeeding] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -258,13 +279,13 @@ export function DashboardPage() {
       label: 'Organization created',
       detail: 'Tenant record linked to your account.',
       done: Boolean(activeContext?.tenantId),
-      path: '/app/schools',
+      path: '/app/organization',
     },
     {
       label: 'School & campuses',
       detail: 'Standalone or multi-campus branch structure configured.',
       done: Boolean(activeContext?.schoolId),
-      path: '/app/schools',
+      path: schoolsOrBranchesPath,
     },
     {
       label: 'Academic structure',
@@ -300,10 +321,15 @@ export function DashboardPage() {
         ? 'Standalone'
         : 'Organization';
 
+  const effectiveScope = serverContext?.scope ?? activeContext?.scope ?? null;
+  const effectiveRoleKeys =
+    serverContext && serverContext.roleKeys.length > 0
+      ? serverContext.roleKeys
+      : activeContext?.roleKeys ?? [];
   const entityName = activeContext?.schoolName ?? activeContext?.tenantName ?? 'Darasa360';
   const roleLabel =
-    activeContext && activeContext.roleKeys.length > 0
-      ? activeContext.roleKeys.map(formatRoleLabel).join(', ')
+    effectiveRoleKeys.length > 0
+      ? effectiveRoleKeys.map(formatRoleLabel).join(', ')
       : null;
 
   const primaryAction = !activeContext ? (
@@ -324,14 +350,23 @@ export function DashboardPage() {
       <UserPlus className="w-3.5 h-3.5" />
       <span>Students directory</span>
     </button>
-  ) : (
+  ) : canViewSchools || canViewBranches ? (
     <button
       type="button"
-      onClick={() => navigate('/app/schools')}
+      onClick={() => navigate(canViewSchools ? '/app/schools' : '/app/branches')}
       className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
     >
       <Building2 className="w-3.5 h-3.5" />
-      <span>Manage schools</span>
+      <span>{canViewSchools ? 'Manage schools' : 'Manage branches'}</span>
+    </button>
+  ) : (
+    <button
+      type="button"
+      onClick={() => navigate('/app/academics')}
+      className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+    >
+      <BookOpen className="w-3.5 h-3.5" />
+      <span>Open academics</span>
     </button>
   );
 
@@ -354,12 +389,18 @@ export function DashboardPage() {
       path: '/app/staff',
       icon: Briefcase,
     },
-    {
-      title: 'Schools & campuses',
-      description: 'Manage branches, operating models, and defaults.',
-      path: '/app/schools',
-      icon: Building2,
-    },
+    ...(canViewSchools || canViewBranches
+      ? [
+          {
+            title: canViewSchools ? 'Schools & campuses' : 'Branches',
+            description: canViewSchools
+              ? 'Manage branches, operating models, and defaults.'
+              : 'View and manage branches under your school.',
+            path: canViewSchools ? '/app/schools' : '/app/branches',
+            icon: Building2,
+          },
+        ]
+      : []),
     {
       title: 'Roles & permissions',
       description: 'Configure team access and custom role boundaries.',
@@ -418,7 +459,7 @@ export function DashboardPage() {
           hint: `${data.schoolCount || uniqueSchoolCount || 1} ${
             (data.schoolCount || uniqueSchoolCount || 1) === 1 ? 'school' : 'schools'
           } in organization`,
-          path: '/app/schools',
+          path: schoolsOrBranchesPath,
         },
       ]
     : [
@@ -426,13 +467,13 @@ export function DashboardPage() {
           label: 'Organizations',
           value: String(uniqueTenantCount),
           hint: uniqueTenantCount === 0 ? 'None created yet' : 'Active school groups',
-          path: '/app/schools',
+          path: '/app/organization',
         },
         {
           label: 'Schools',
           value: String(uniqueSchoolCount),
           hint: uniqueSchoolCount === 0 ? 'Created inside an organization' : 'Across your workspace',
-          path: '/app/schools',
+          path: schoolsOrBranchesPath,
         },
         {
           label: 'Access contexts',
@@ -443,7 +484,7 @@ export function DashboardPage() {
         {
           label: 'Permissions',
           value: String(permissions.length),
-          hint: activeContext ? `${activeContext.scope} scope active` : 'Assigned after setup',
+          hint: effectiveScope ? `${effectiveScope} scope active` : 'Assigned after setup',
           path: '/app/roles',
         },
       ];
@@ -494,10 +535,14 @@ export function DashboardPage() {
                 {activeContext ? (
                   <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
                     <span>{operatingModelLabel}</span>
-                    <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
-                    <span>
-                      {activeContext.scope.charAt(0) + activeContext.scope.slice(1).toLowerCase()} scope
-                    </span>
+                    {effectiveScope && (
+                      <>
+                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+                        <span>
+                          {effectiveScope.charAt(0) + effectiveScope.slice(1).toLowerCase()} scope
+                        </span>
+                      </>
+                    )}
                     {activeCurricula.length > 0 && (
                       <>
                         <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
@@ -582,29 +627,14 @@ export function DashboardPage() {
           className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
         >
           {kpiCards.map((kpi) => (
-            <button
+            <InfoCard
               key={kpi.label}
-              type="button"
+              label={kpi.label}
+              value={kpi.value ?? 0}
+              hint={kpi.hint}
+              loading={kpi.value === null}
               onClick={() => navigate(kpi.path)}
-              className="group text-left border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-5 hover:border-slate-300 dark:hover:border-slate-700 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22]"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  {kpi.label}
-                </span>
-                <ArrowRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 group-hover:text-slate-500 dark:group-hover:text-slate-400 group-hover:translate-x-0.5 transition-all shrink-0" />
-              </div>
-              {kpi.value === null ? (
-                <div className="mt-2 h-8 w-16 rounded-md bg-slate-100 dark:bg-slate-800 animate-pulse" />
-              ) : (
-                <p className="mt-2 font-mono text-3xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
-                  {kpi.value}
-                </p>
-              )}
-              <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 truncate">
-                {kpi.hint}
-              </p>
-            </button>
+            />
           ))}
         </section>
 

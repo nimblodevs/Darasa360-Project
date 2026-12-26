@@ -7,6 +7,7 @@ export interface ResolveAuthContextInput {
   requestedTenantId: string | null;
   requestedSchoolId: string | null;
   requestedCampusId: string | null;
+  requestedRoleKey?: string | null;
   correlationId: string;
   ip: string;
   userAgent: string | null;

@@ -19,7 +19,11 @@ import type { AuthzService } from '../../authz/public.ts';
 import type { IdentityService } from '../public.ts';
 import type { MembershipService } from '../../memberships/public.ts';
 import { JwtAuthGuard } from '../../../common/guards/auth.guard.ts';
-import { getAuthContext, type AuthFastifyRequest } from '../../../common/utils/http.helpers.ts';
+import {
+  getAuthContext,
+  parseActiveRoleHeader,
+  type AuthFastifyRequest,
+} from '../../../common/utils/http.helpers.ts';
 import { TOKENS } from '../../../common/constants/tokens.ts';
 
 @Controller()
@@ -118,6 +122,7 @@ export class UsersController {
       requestedTenantId: body.tenantId,
       requestedSchoolId: body.schoolId ?? null,
       requestedCampusId: body.campusId ?? null,
+      requestedRoleKey: parseActiveRoleHeader(req),
       correlationId: req.correlationId,
       ip: current.ip,
       userAgent: current.userAgent,

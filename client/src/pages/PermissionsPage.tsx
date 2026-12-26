@@ -8,6 +8,7 @@ import {
 import type { PermissionRecord, RoleWithPermissions } from '../../../shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
+import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
@@ -16,16 +17,30 @@ import { useRouter } from '../lib/router.tsx';
 type ViewMode = 'editor' | 'matrix';
 
 const RESOURCE_LABEL: Record<string, string> = {
+  platform: 'Platform Governance',
   tenant: 'Tenant & Organization',
   school: 'Schools',
   campus: 'Campuses',
   membership: 'Memberships & Roles',
   student: 'Students & Guardians',
+  academic: 'Academics',
+  staff: 'Staff & Teachers',
   audit: 'Audit & Compliance',
   finance: 'Finance (Upcoming)',
 };
 
-const RESOURCE_ORDER = ['tenant', 'school', 'campus', 'membership', 'student', 'audit', 'finance'];
+const RESOURCE_ORDER = [
+  'platform',
+  'tenant',
+  'school',
+  'campus',
+  'membership',
+  'student',
+  'academic',
+  'staff',
+  'audit',
+  'finance',
+];
 
 function getInitialRoleIdFromUrl(): string | null {
   try {
@@ -37,7 +52,7 @@ function getInitialRoleIdFromUrl(): string | null {
 }
 
 export function PermissionsPage() {
-  const { activeContext, hasPermission, refreshContexts } = useAuth();
+  const { user, activeContext, serverContext, hasPermission, refreshContexts } = useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
 
@@ -45,6 +60,7 @@ export function PermissionsPage() {
   const [roles, setRoles] = useState<RoleWithPermissions[]>([]);
   const [permissions, setPermissions] = useState<PermissionRecord[]>([]);
   const [lockedTenantAdminPerms, setLockedTenantAdminPerms] = useState<string[]>([]);
+  const [lockedPlatformAdminPerms, setLockedPlatformAdminPerms] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
 
   const [selectedRoleId, setSelectedRoleId] = useState<string>('');
@@ -53,7 +69,8 @@ export function PermissionsPage() {
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
 
-  const isTenantAdmin = activeContext?.scope === 'TENANT';
+  const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
+  const isTenantAdmin = (serverContext?.scope ?? activeContext?.scope) === 'TENANT';
   const canEdit = hasPermission('membership.role.assign');
 
   const loadData = useCallback(async () => {
@@ -63,10 +80,12 @@ export function PermissionsPage() {
         roles: RoleWithPermissions[];
         permissions: PermissionRecord[];
         lockedTenantAdminPermissions: string[];
+        lockedPlatformAdminPermissions?: string[];
       }>('/rbac/roles');
       setRoles(res.roles);
       setPermissions(res.permissions);
       setLockedTenantAdminPerms(res.lockedTenantAdminPermissions ?? []);
+      setLockedPlatformAdminPerms(res.lockedPlatformAdminPermissions ?? []);
 
       const urlRoleId = getInitialRoleIdFromUrl();
       setSelectedRoleId((prev) => {
@@ -112,9 +131,10 @@ export function PermissionsPage() {
 
   const roleCanBeEdited = useMemo(() => {
     if (!selectedRole || !canEdit) return false;
+    if (selectedRole.key === 'platform_admin' && !isPlatformAdmin) return false;
     if (selectedRole.key === 'tenant_admin' && !isTenantAdmin) return false;
     return true;
-  }, [selectedRole, canEdit, isTenantAdmin]);
+  }, [selectedRole, canEdit, isPlatformAdmin, isTenantAdmin]);
 
   const diff = useMemo(() => {
     if (!selectedRole) return { added: [] as string[], removed: [] as string[], dirty: false };
@@ -125,7 +145,8 @@ export function PermissionsPage() {
   }, [selectedRole, draftPerms]);
 
   const isLockedPerm = (role: RoleWithPermissions, permKey: string) =>
-    role.key === 'tenant_admin' && lockedTenantAdminPerms.includes(permKey);
+    (role.key === 'platform_admin' && lockedPlatformAdminPerms.includes(permKey)) ||
+    (role.key === 'tenant_admin' && lockedTenantAdminPerms.includes(permKey));
 
   const togglePerm = (permKey: string) => {
     if (!selectedRole || !roleCanBeEdited) return;
@@ -196,7 +217,11 @@ export function PermissionsPage() {
   };
 
   const handleMatrixToggle = async (role: RoleWithPermissions, permKey: string) => {
-    const editable = canEdit && (role.key !== 'tenant_admin' || isTenantAdmin) && !isLockedPerm(role, permKey);
+    const editable =
+      canEdit &&
+      (role.key !== 'platform_admin' || isPlatformAdmin) &&
+      (role.key !== 'tenant_admin' || isTenantAdmin) &&
+      !isLockedPerm(role, permKey);
     if (!editable) return;
     const next = new Set(role.permissions);
     if (next.has(permKey)) next.delete(permKey);
@@ -323,7 +348,7 @@ export function PermissionsPage() {
                         </span>
                       </div>
                       <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                        {r.scopeDefault}
+                        {r.key === 'platform_admin' ? 'PLATFORM' : r.scopeDefault}
                         {' · '}
                         {r.isSystem ? (r.isCustomized ? 'Customized' : 'System') : 'Custom'}
                       </p>
@@ -346,7 +371,7 @@ export function PermissionsPage() {
                     <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                       <span className="font-mono">{selectedRole.key}</span>
                       {' · '}
-                      {selectedRole.scopeDefault} scope
+                      {selectedRole.key === 'platform_admin' ? 'PLATFORM' : selectedRole.scopeDefault} scope
                       {' · '}
                       {selectedRole.isSystem
                         ? selectedRole.isCustomized
@@ -354,7 +379,8 @@ export function PermissionsPage() {
                           : 'System default permissions'
                         : 'Custom organization role'}
                     </p>
-                    {selectedRole.key === 'tenant_admin' && (
+                    {(selectedRole.key === 'tenant_admin' ||
+                      selectedRole.key === 'platform_admin') && (
                       <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                         <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                         <span>
@@ -492,92 +518,83 @@ export function PermissionsPage() {
         </div>
       ) : (
         /* Matrix Overview Mode */
-        <div className="w-full overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900">
-                <th className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-900 px-4 py-3 text-xs font-semibold text-slate-600 dark:text-slate-400 min-w-[230px]">
-                  Permission
-                </th>
-                {roles.map((r) => (
-                  <th
-                    key={r.id}
-                    className="px-3 py-3 text-center text-xs font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap"
+        <DataTable<PermissionRecord>
+          dense
+          stickyHeader
+          loading={loading}
+          rows={permissions}
+          rowKey={(perm) => perm.key}
+          groups={groupedPermissions.map(([resource, items]) => ({
+            key: resource,
+            label: RESOURCE_LABEL[resource] ?? resource,
+            rows: items,
+          }))}
+          columns={[
+            {
+              key: 'permission',
+              header: 'Permission',
+              sticky: true,
+              className: 'min-w-[230px]',
+              render: (perm) => (
+                <p className="font-mono text-xs text-slate-900 dark:text-slate-100">
+                  {perm.key}
+                </p>
+              ),
+            },
+            ...roles.map<ColumnDef<PermissionRecord>>((r) => ({
+              key: r.id,
+              align: 'center',
+              header: (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedRoleId(r.id);
+                    setView('editor');
+                  }}
+                  className="hover:text-[#228B22] dark:hover:text-[#4ade80] transition-colors whitespace-nowrap"
+                >
+                  {r.name}
+                </button>
+              ),
+              render: (perm) => {
+                const has = r.permissions.includes(perm.key);
+                const locked = isLockedPerm(r, perm.key);
+                const editable =
+                  canEdit &&
+                  (r.key !== 'platform_admin' || isPlatformAdmin) &&
+                  (r.key !== 'tenant_admin' || isTenantAdmin) &&
+                  !locked;
+                return (
+                  <button
+                    type="button"
+                    disabled={!editable}
+                    onClick={() => handleMatrixToggle(r, perm.key)}
+                    aria-label={`${has ? 'Revoke' : 'Grant'} ${perm.key} for ${r.name}`}
+                    className={`inline-flex items-center justify-center w-6 h-6 rounded-md transition-colors ${
+                      has
+                        ? locked
+                          ? 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-300'
+                          : 'bg-[#228B22]/15 text-[#228B22] dark:text-[#4ade80] hover:bg-[#228B22]/25'
+                        : editable
+                          ? 'text-slate-300 dark:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-500'
+                          : 'text-transparent'
+                    } ${!editable ? 'cursor-not-allowed' : 'cursor-pointer'}`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedRoleId(r.id);
-                        setView('editor');
-                      }}
-                      className="hover:text-[#228B22] dark:hover:text-[#4ade80] transition-colors"
-                    >
-                      {r.name}
-                    </button>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
-              {groupedPermissions.map(([resource, items]) => (
-                <React.Fragment key={resource}>
-                  <tr className="bg-slate-50/50 dark:bg-slate-800/30">
-                    <td
-                      colSpan={roles.length + 1}
-                      className="px-4 py-2 font-display text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400"
-                    >
-                      {RESOURCE_LABEL[resource] ?? resource}
-                    </td>
-                  </tr>
-                  {items.map((perm) => (
-                    <tr key={perm.key} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
-                      <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 px-4 py-2.5">
-                        <p className="font-mono text-xs text-slate-900 dark:text-slate-100">
-                          {perm.key}
-                        </p>
-                      </td>
-                      {roles.map((r) => {
-                        const has = r.permissions.includes(perm.key);
-                        const locked = isLockedPerm(r, perm.key);
-                        const editable =
-                          canEdit && (r.key !== 'tenant_admin' || isTenantAdmin) && !locked;
-                        return (
-                          <td key={`${perm.key}-${r.id}`} className="px-3 py-2 text-center">
-                            <button
-                              type="button"
-                              disabled={!editable}
-                              onClick={() => handleMatrixToggle(r, perm.key)}
-                              aria-label={`${has ? 'Revoke' : 'Grant'} ${perm.key} for ${r.name}`}
-                              className={`inline-flex items-center justify-center w-6 h-6 rounded-md transition-colors ${
-                                has
-                                  ? locked
-                                    ? 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-300'
-                                    : 'bg-[#228B22]/15 text-[#228B22] dark:text-[#4ade80] hover:bg-[#228B22]/25'
-                                  : editable
-                                  ? 'text-slate-300 dark:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-500'
-                                  : 'text-transparent'
-                              } ${!editable ? 'cursor-not-allowed' : 'cursor-pointer'}`}
-                            >
-                              {has ? (
-                                locked ? (
-                                  <Lock className="w-3 h-3" />
-                                ) : (
-                                  <Check className="w-3.5 h-3.5" />
-                                )
-                              ) : (
-                                <span className="text-[11px]">·</span>
-                              )}
-                            </button>
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </React.Fragment>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                    {has ? (
+                      locked ? (
+                        <Lock className="w-3 h-3" />
+                      ) : (
+                        <Check className="w-3.5 h-3.5" />
+                      )
+                    ) : (
+                      <span className="text-[11px]">·</span>
+                    )}
+                  </button>
+                );
+              },
+            })),
+          ]}
+        />
       )}
 
       <ConfirmDialog

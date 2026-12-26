@@ -18,6 +18,7 @@ export class ApiClientError extends Error {
 let accessTokenMemory: string | null = null;
 let refreshTokenMemory: string | null = null;
 let activeContextHeaderMemory: string | null = null;
+let activeRoleHeaderMemory: string | null = null;
 let refreshInFlight: Promise<boolean> | null = null;
 let onSessionExpiredCallback: (() => void) | null = null;
 
@@ -30,6 +31,7 @@ export function clearAuthTokens() {
   accessTokenMemory = null;
   refreshTokenMemory = null;
   activeContextHeaderMemory = null;
+  activeRoleHeaderMemory = null;
 }
 
 export function hasAccessToken(): boolean {
@@ -50,6 +52,10 @@ export function setActiveContextHeader(
     return;
   }
   activeContextHeaderMemory = `${tenantId}|${schoolId ?? ''}|${campusId ?? ''}`;
+}
+
+export function setActiveRoleHeader(roleKey: string | null) {
+  activeRoleHeaderMemory = roleKey ? roleKey.trim().toLowerCase() : null;
 }
 
 export function setOnSessionExpired(cb: (() => void) | null) {
@@ -102,6 +108,9 @@ export async function apiFetch<T>(
   }
   if (!skipAuth && activeContextHeaderMemory) {
     headers.set('x-darasa-context', activeContextHeaderMemory);
+  }
+  if (!skipAuth && activeRoleHeaderMemory) {
+    headers.set('x-darasa-active-role', activeRoleHeaderMemory);
   }
 
   const res = await fetch(`/api/v1${path}`, { ...fetchInit, headers });

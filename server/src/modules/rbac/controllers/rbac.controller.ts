@@ -30,6 +30,7 @@ import type { IdentityService } from '../../identity/public.ts';
 import { runIsolationSuite } from '../../isolation/public.ts';
 import type { MembershipService } from '../../memberships/public.ts';
 import {
+  LOCKED_PLATFORM_ADMIN_PERMISSIONS,
   LOCKED_TENANT_ADMIN_PERMISSIONS,
   type RbacService,
 } from '../public.ts';
@@ -57,6 +58,7 @@ export class RbacController {
       roles: this.rbac.listRoles(ctx.tenantId),
       permissions: this.rbac.listPermissions(),
       lockedTenantAdminPermissions: LOCKED_TENANT_ADMIN_PERMISSIONS,
+      lockedPlatformAdminPermissions: LOCKED_PLATFORM_ADMIN_PERMISSIONS,
     };
   }
 
@@ -184,6 +186,7 @@ export class RbacController {
         roleId,
         permissionKeys: body.permissionKeys,
         actorIsTenantScope: ctx.scope === 'TENANT',
+        actorIsPlatformAdmin: Boolean(ctx.isPlatformAdmin),
         actorUserId: ctx.userId,
         correlationId: req.correlationId,
         ip: ctx.ip,
@@ -217,6 +220,7 @@ export class RbacController {
         tenantId: ctx.tenantId!,
         roleId,
         actorIsTenantScope: ctx.scope === 'TENANT',
+        actorIsPlatformAdmin: Boolean(ctx.isPlatformAdmin),
         actorUserId: ctx.userId,
         correlationId: req.correlationId,
         ip: ctx.ip,
@@ -255,11 +259,18 @@ export class RbacController {
     const { tenantId } = this.authz.assertSchoolAccess(ctx, schoolId);
     this.authz.assertPermission(ctx, 'membership.create');
     const body = createMembershipSchema.parse(rawBody);
+    if (body.roleKey === 'platform_admin' && !ctx.isPlatformAdmin) {
+      throw new ApiError(
+        403,
+        'PLATFORM_ADMIN_REQUIRED',
+        'Only platform administrators can assign the Platform Administrator role.'
+      );
+    }
     if (body.roleKey === 'tenant_admin' && ctx.scope !== 'TENANT') {
       throw new ApiError(
         403,
         'FORBIDDEN_SCOPE',
-        'Only tenant administrators can assign the Tenant Administrator role.'
+        'Only organization administrators can assign the Organization Administrator role.'
       );
     }
 
@@ -309,11 +320,18 @@ export class RbacController {
       : body.roleKey
       ? this.rbac.getRoleByKey(body.roleKey, membership.tenantId)
       : null;
+    if (targetRole?.key === 'platform_admin' && !ctx.isPlatformAdmin) {
+      throw new ApiError(
+        403,
+        'PLATFORM_ADMIN_REQUIRED',
+        'Only platform administrators can assign the Platform Administrator role.'
+      );
+    }
     if (targetRole?.key === 'tenant_admin' && ctx.scope !== 'TENANT') {
       throw new ApiError(
         403,
         'FORBIDDEN_SCOPE',
-        'Only tenant administrators can assign the Tenant Administrator role.'
+        'Only organization administrators can assign the Organization Administrator role.'
       );
     }
 
@@ -345,11 +363,18 @@ export class RbacController {
     this.authz.assertSchoolAccess(ctx, membership.schoolId);
     this.authz.assertPermission(ctx, 'membership.role.assign');
     const targetRole = this.rbac.getRoleById(roleId);
+    if (targetRole?.key === 'platform_admin' && !ctx.isPlatformAdmin) {
+      throw new ApiError(
+        403,
+        'PLATFORM_ADMIN_REQUIRED',
+        'Only platform administrators can remove the Platform Administrator role.'
+      );
+    }
     if (targetRole?.key === 'tenant_admin' && ctx.scope !== 'TENANT') {
       throw new ApiError(
         403,
         'FORBIDDEN_SCOPE',
-        'Only tenant administrators can remove the Tenant Administrator role.'
+        'Only organization administrators can remove the Organization Administrator role.'
       );
     }
 

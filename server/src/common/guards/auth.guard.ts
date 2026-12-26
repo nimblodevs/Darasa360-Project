@@ -7,6 +7,7 @@ import {
 import {
   getClientIp,
   getHeader,
+  parseActiveRoleHeader,
   parseContextHeader,
   type AuthFastifyRequest,
 } from '../utils/http.helpers.ts';
@@ -29,11 +30,13 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     const requested = parseContextHeader(req);
+    const requestedRoleKey = parseActiveRoleHeader(req);
     req.authContext = this.resolver.resolveFromBearerToken({
       token,
       requestedTenantId: requested.tenantId,
       requestedSchoolId: requested.schoolId,
       requestedCampusId: requested.campusId,
+      requestedRoleKey,
       correlationId: req.correlationId ?? 'unknown',
       ip: getClientIp(req),
       userAgent: getHeader(req, 'user-agent') ?? null,

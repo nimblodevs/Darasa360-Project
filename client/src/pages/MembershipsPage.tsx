@@ -247,7 +247,7 @@ export function MembershipsPage() {
               className="h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
             >
               {roles
-                .filter((r) => r.key !== 'tenant_admin')
+                .filter((r) => r.key !== 'tenant_admin' && r.key !== 'platform_admin')
                 .map((r) => (
                   <option key={r.id} value={r.key}>
                     {r.name}
