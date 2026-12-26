@@ -1,0 +1,136 @@
+import type { ErrorEnvelope } from '../../shared/types.ts';
+
+export class ApiClientError extends Error {
+  public readonly status: number;
+  public readonly code: string;
+  public readonly correlationId: string;
+
+  constructor(status: number, code: string, message: string, correlationId = '') {
+    super(message);
+    this.name = 'ApiClientError';
+    this.status = status;
+    this.code = code;
+    this.correlationId = correlationId;
+  }
+}
+
+// Security safeguard: auth tokens live strictly in JS memory (never localStorage/sessionStorage).
+let accessTokenMemory: string | null = null;
+let refreshTokenMemory: string | null = null;
+let activeContextHeaderMemory: string | null = null;
+let refreshInFlight: Promise<boolean> | null = null;
+let onSessionExpiredCallback: (() => void) | null = null;
+
+export function setAuthTokens(accessToken: string | null, refreshToken: string | null) {
+  accessTokenMemory = accessToken;
+  refreshTokenMemory = refreshToken;
+}
+
+export function clearAuthTokens() {
+  accessTokenMemory = null;
+  refreshTokenMemory = null;
+  activeContextHeaderMemory = null;
+}
+
+export function hasAccessToken(): boolean {
+  return Boolean(accessTokenMemory);
+}
+
+export function getRefreshTokenInMemory(): string | null {
+  return refreshTokenMemory;
+}
+
+export function setActiveContextHeader(
+  tenantId: string | null,
+  schoolId: string | null,
+  campusId: string | null
+) {
+  if (!tenantId) {
+    activeContextHeaderMemory = null;
+    return;
+  }
+  activeContextHeaderMemory = `${tenantId}|${schoolId ?? ''}|${campusId ?? ''}`;
+}
+
+export function setOnSessionExpired(cb: (() => void) | null) {
+  onSessionExpiredCallback = cb;
+}
+
+async function tryRefreshTokens(): Promise<boolean> {
+  if (!refreshTokenMemory) return false;
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    try {
+      const res = await fetch('/api/v1/auth/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken: refreshTokenMemory }),
+      });
+      if (!res.ok) {
+        clearAuthTokens();
+        onSessionExpiredCallback?.();
+        return false;
+      }
+      const data = (await res.json()) as { accessToken: string; refreshToken: string };
+      setAuthTokens(data.accessToken, data.refreshToken);
+      return true;
+    } catch {
+      clearAuthTokens();
+      onSessionExpiredCallback?.();
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
+export async function apiFetch<T>(
+  path: string,
+  options: RequestInit & { skipAuth?: boolean; retryOn401?: boolean } = {}
+): Promise<T> {
+  const { skipAuth = false, retryOn401 = true, ...fetchInit } = options;
+  const headers = new Headers(fetchInit.headers);
+
+  if (typeof fetchInit.body === 'string' && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (!skipAuth && accessTokenMemory) {
+    headers.set('Authorization', `Bearer ${accessTokenMemory}`);
+  }
+  if (!skipAuth && activeContextHeaderMemory) {
+    headers.set('x-darasa-context', activeContextHeaderMemory);
+  }
+
+  const res = await fetch(`/api/v1${path}`, { ...fetchInit, headers });
+
+  if (res.status === 401 && !skipAuth && retryOn401 && refreshTokenMemory) {
+    const refreshed = await tryRefreshTokens();
+    if (refreshed) {
+      return apiFetch<T>(path, { ...options, retryOn401: false });
+    }
+  }
+
+  if (!res.ok) {
+    let payload: ErrorEnvelope | null = null;
+    try {
+      payload = (await res.json()) as ErrorEnvelope;
+    } catch {
+      // ignore non-JSON error
+    }
+    throw new ApiClientError(
+      res.status,
+      payload?.error?.code ?? `HTTP_${res.status}`,
+      payload?.error?.message ?? 'Request failed. Please try again.',
+      payload?.error?.correlationId ?? ''
+    );
+  }
+
+  if (res.headers.get('content-type')?.includes('text/plain')) {
+    return (await res.text()) as unknown as T;
+  }
+
+  return (await res.json()) as T;
+}

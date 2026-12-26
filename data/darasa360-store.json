@@ -1,0 +1,829 @@
+{
+  "users": [
+    {
+      "id": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "email": "murichuchichi@gmail.com",
+      "passwordHash": "scrypt$fcf374b9fc4b4fced83ce037d399f19f$f5fd079cc88a5cd649ff96bb94b861a7963d9c5252a95c2aa0e69bd38466936d9c22bd74e751befe3d1e2834cf76e65cef4b1e705a9dcabcc86b6248d6310ecf",
+      "fullName": "Jacob Murichu Kimani",
+      "status": "ACTIVE",
+      "createdAt": "2026-12-26T08:33:24.826Z",
+      "updatedAt": "2026-12-26T08:35:05.791Z",
+      "deletedAt": null,
+      "twoFactorEnabled": false,
+      "twoFactorSecretEncrypted": "6c5142ed885bb27b83ecc427:27103950334169d760c6c7830430b8b3:8fc8bfa8f6c55f76907dfa199446d7fb1be6c81cf39a4a514a4591d433d25b3f",
+      "twoFactorRecoveryCodesHash": []
+    }
+  ],
+  "sessions": [
+    {
+      "id": "9d7bdd09-42ad-41b8-a564-9ebd5fc27108",
+      "userId": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "refreshTokenHash": "4db670ce968daf93b907576c4bb35b41ad9a14ff7b56c3088c35f947b16c6b54",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "ip": "169.254.169.126",
+      "expiresAt": "2027-01-02T08:33:24.886Z",
+      "revokedAt": null,
+      "createdAt": "2026-12-26T08:33:24.886Z"
+    },
+    {
+      "id": "f96d23ff-47eb-41a2-83a0-22ef72e87843",
+      "userId": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "refreshTokenHash": "13af81f6ab2ec8b2687619f2d5b43b0a840b7092404e7bbdfcb13c56d86c6c18",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "ip": "169.254.169.126",
+      "expiresAt": "2027-01-02T08:33:45.811Z",
+      "revokedAt": null,
+      "createdAt": "2026-12-26T08:33:45.811Z"
+    },
+    {
+      "id": "e8740dd6-d985-493b-9672-0050f5a76ebd",
+      "userId": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "refreshTokenHash": "330379aee434de077c9d65495dbc17ffbdc8dbca2231351901816d232b937391",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "ip": "169.254.169.126",
+      "expiresAt": "2027-01-02T08:36:05.364Z",
+      "revokedAt": null,
+      "createdAt": "2026-12-26T08:36:05.364Z"
+    },
+    {
+      "id": "1d4eb29f-6164-46b2-ba2b-65dc3b027626",
+      "userId": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "refreshTokenHash": "4d6cd109cf5eb452faf00ffec79c069228a84483c20a36ccd16c1385a34df6fc",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "ip": "169.254.169.126",
+      "expiresAt": "2027-01-02T09:01:54.394Z",
+      "revokedAt": null,
+      "createdAt": "2026-12-26T09:01:54.394Z"
+    }
+  ],
+  "refreshTokens": [
+    {
+      "id": "4ba3b749-ebe8-47a4-b37b-a16ec2412e6e",
+      "sessionId": "9d7bdd09-42ad-41b8-a564-9ebd5fc27108",
+      "tokenHash": "4db670ce968daf93b907576c4bb35b41ad9a14ff7b56c3088c35f947b16c6b54",
+      "rotatedFrom": null,
+      "expiresAt": "2027-01-02T08:33:24.886Z",
+      "usedAt": null,
+      "createdAt": "2026-12-26T08:33:24.886Z"
+    },
+    {
+      "id": "b25ebaab-81c9-4265-872a-46a03833516e",
+      "sessionId": "f96d23ff-47eb-41a2-83a0-22ef72e87843",
+      "tokenHash": "13af81f6ab2ec8b2687619f2d5b43b0a840b7092404e7bbdfcb13c56d86c6c18",
+      "rotatedFrom": null,
+      "expiresAt": "2027-01-02T08:33:45.811Z",
+      "usedAt": null,
+      "createdAt": "2026-12-26T08:33:45.811Z"
+    },
+    {
+      "id": "c5dc084a-59c3-4453-8233-e0e37a29799c",
+      "sessionId": "e8740dd6-d985-493b-9672-0050f5a76ebd",
+      "tokenHash": "330379aee434de077c9d65495dbc17ffbdc8dbca2231351901816d232b937391",
+      "rotatedFrom": null,
+      "expiresAt": "2027-01-02T08:36:05.364Z",
+      "usedAt": null,
+      "createdAt": "2026-12-26T08:36:05.364Z"
+    },
+    {
+      "id": "44e7e3be-e281-4ccc-8788-acf9747522e3",
+      "sessionId": "1d4eb29f-6164-46b2-ba2b-65dc3b027626",
+      "tokenHash": "4d6cd109cf5eb452faf00ffec79c069228a84483c20a36ccd16c1385a34df6fc",
+      "rotatedFrom": null,
+      "expiresAt": "2027-01-02T09:01:54.394Z",
+      "usedAt": null,
+      "createdAt": "2026-12-26T09:01:54.394Z"
+    }
+  ],
+  "tenants": [
+    {
+      "id": "fd4eafb2-b73c-43da-816c-ff088d69a84f",
+      "name": "Northwind Group of School",
+      "slug": "northwind-group-of-school",
+      "status": "ACTIVE",
+      "createdAt": "2026-12-26T08:33:24.885Z",
+      "updatedAt": "2026-12-26T08:33:24.885Z",
+      "deletedAt": null
+    },
+    {
+      "id": "56e6fcb3-6b8c-4703-86a1-02daaf336360",
+      "name": "Highlands Schools",
+      "slug": "highlands-schools",
+      "status": "ACTIVE",
+      "createdAt": "2026-12-26T08:34:34.577Z",
+      "updatedAt": "2026-12-26T08:34:34.577Z",
+      "deletedAt": null
+    }
+  ],
+  "schools": [],
+  "campuses": [],
+  "roles": [
+    {
+      "id": "1547c38e-a934-408e-b619-e11f340cc1ef",
+      "key": "tenant_admin",
+      "name": "Tenant Administrator",
+      "scopeDefault": "TENANT",
+      "isSystem": true,
+      "createdAt": "2026-12-26T08:30:38.911Z"
+    },
+    {
+      "id": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "key": "school_admin",
+      "name": "School Administrator",
+      "scopeDefault": "SCHOOL",
+      "isSystem": true,
+      "createdAt": "2026-12-26T08:30:38.911Z"
+    },
+    {
+      "id": "3d0d5815-c271-4eac-8b6f-fb8a181983ff",
+      "key": "campus_admin",
+      "name": "Campus Administrator",
+      "scopeDefault": "CAMPUS",
+      "isSystem": true,
+      "createdAt": "2026-12-26T08:30:38.911Z"
+    },
+    {
+      "id": "39ddd44b-41a0-48b3-9b9a-40cdf337ef36",
+      "key": "teacher",
+      "name": "Teacher",
+      "scopeDefault": "CAMPUS",
+      "isSystem": true,
+      "createdAt": "2026-12-26T08:30:38.911Z"
+    },
+    {
+      "id": "6f78904e-0e4f-487c-9538-c7b842f7eb01",
+      "key": "bursar",
+      "name": "Bursar",
+      "scopeDefault": "CAMPUS",
+      "isSystem": true,
+      "createdAt": "2026-12-26T08:30:38.911Z"
+    },
+    {
+      "id": "77dc6fa1-6240-4ac6-b8ad-7c33fe2ef996",
+      "key": "auditor",
+      "name": "Auditor",
+      "scopeDefault": "SCHOOL",
+      "isSystem": true,
+      "createdAt": "2026-12-26T08:30:38.911Z"
+    }
+  ],
+  "permissions": [
+    {
+      "id": "514acc83-368f-4701-921e-38aaa197a7b2",
+      "key": "tenant.read",
+      "resource": "tenant",
+      "action": "read",
+      "description": "View tenant account details"
+    },
+    {
+      "id": "d7c5e1a6-05e1-4d15-954c-cae6a8f5002f",
+      "key": "tenant.create",
+      "resource": "tenant",
+      "action": "create",
+      "description": "Create a new tenant organization"
+    },
+    {
+      "id": "528ce69f-62ce-46b4-94b1-28ee556ea725",
+      "key": "school.read",
+      "resource": "school",
+      "action": "read",
+      "description": "View schools within authorized scope"
+    },
+    {
+      "id": "879e0bdf-f2c4-4f39-9a15-2ed4a44f120c",
+      "key": "school.create",
+      "resource": "school",
+      "action": "create",
+      "description": "Create schools under a tenant"
+    },
+    {
+      "id": "00396cfb-dfb0-492b-9fc2-1edd79df0613",
+      "key": "school.update",
+      "resource": "school",
+      "action": "update",
+      "description": "Update school metadata and status"
+    },
+    {
+      "id": "7f9cb369-3daf-4e26-a39b-e36394646945",
+      "key": "campus.read",
+      "resource": "campus",
+      "action": "read",
+      "description": "View campuses within authorized scope"
+    },
+    {
+      "id": "a6e47a44-f5e2-4e57-88ab-919d7fcd082e",
+      "key": "campus.create",
+      "resource": "campus",
+      "action": "create",
+      "description": "Create additional campuses for multi-campus schools"
+    },
+    {
+      "id": "cb38b932-7a8d-4ac9-be90-05b4af35db75",
+      "key": "campus.update",
+      "resource": "campus",
+      "action": "update",
+      "description": "Update campus details"
+    },
+    {
+      "id": "67712b62-2df4-4ada-941d-ebf4f28efa97",
+      "key": "campus.deactivate",
+      "resource": "campus",
+      "action": "deactivate",
+      "description": "Deactivate a campus with no active dependents"
+    },
+    {
+      "id": "cd9c50fc-f316-48c4-969d-9f771c54de5d",
+      "key": "membership.read",
+      "resource": "membership",
+      "action": "read",
+      "description": "View school and campus memberships"
+    },
+    {
+      "id": "30d10542-29d0-4a67-b621-be4c1069c102",
+      "key": "membership.create",
+      "resource": "membership",
+      "action": "create",
+      "description": "Add users to a school or campus"
+    },
+    {
+      "id": "43fd170d-ae8d-4af4-ba7f-c18df0153812",
+      "key": "membership.role.assign",
+      "resource": "membership",
+      "action": "role.assign",
+      "description": "Assign or revoke roles on a membership"
+    },
+    {
+      "id": "3396c0de-c30e-4b18-94b0-03536ddeacdf",
+      "key": "audit.read",
+      "resource": "audit",
+      "action": "read",
+      "description": "Query scoped audit logs"
+    },
+    {
+      "id": "caea9db0-1e98-4626-8072-d55e734cb51c",
+      "key": "student.read",
+      "resource": "student",
+      "action": "read",
+      "description": "Read student records (Phase 3 enforcement)"
+    },
+    {
+      "id": "c66d4bf1-2369-4fd2-9f38-9c7901e572a9",
+      "key": "finance.read",
+      "resource": "finance",
+      "action": "read",
+      "description": "Read finance & fee records (Phase 5 enforcement)"
+    },
+    {
+      "id": "fd9b7bbf-bb7c-4e0e-8513-40d0ed13345b",
+      "key": "student.create",
+      "resource": "student",
+      "action": "create",
+      "description": "Enroll new students"
+    },
+    {
+      "id": "29d12121-4b89-4251-8c27-667bc405a1f5",
+      "key": "student.update",
+      "resource": "student",
+      "action": "update",
+      "description": "Update student profiles and guardians"
+    },
+    {
+      "id": "69c46c06-bfe4-4b90-bd93-0ccb0477d0d2",
+      "key": "student.delete",
+      "resource": "student",
+      "action": "delete",
+      "description": "Archive (soft-delete) student records"
+    },
+    {
+      "id": "850e00ca-09f1-4a98-9b8a-65177dfebdf8",
+      "key": "academic.read",
+      "resource": "academic",
+      "action": "read",
+      "description": "View academic years, terms, curricula, classes, and subjects"
+    },
+    {
+      "id": "14858c19-064a-4def-b521-56489fcadb87",
+      "key": "academic.manage",
+      "resource": "academic",
+      "action": "manage",
+      "description": "Configure academic years, terms, curricula, classes, subjects, and enrollments"
+    },
+    {
+      "id": "4d10acec-2015-46f8-bb11-baa814d86ebf",
+      "key": "staff.read",
+      "resource": "staff",
+      "action": "read",
+      "description": "View staff directory and teacher assignments"
+    },
+    {
+      "id": "64d93ea5-2f1b-46df-a730-65c9ad82ce76",
+      "key": "staff.manage",
+      "resource": "staff",
+      "action": "manage",
+      "description": "Manage staff profiles and assign teachers to classes and subjects"
+    }
+  ],
+  "rolePermissions": [
+    {
+      "roleId": "1547c38e-a934-408e-b619-e11f340cc1ef",
+      "permissionId": "514acc83-368f-4701-921e-38aaa197a7b2"
+    },
+    {
+      "roleId": "1547c38e-a934-408e-b619-e11f340cc1ef",
+      "permissionId": "d7c5e1a6-05e1-4d15-954c-cae6a8f5002f"
+    },
+    {
+      "roleId": "1547c38e-a934-408e-b619-e11f340cc1ef",
+      "permissionId": "528ce69f-62ce-46b4-94b1-28ee556ea725"
+    },
+    {
+      "roleId": "1547c38e-a934-408e-b619-e11f340cc1ef",
+      "permissionId": "879e0bdf-f2c4-4f39-9a15-2ed4a44f120c"
+    },
+    {
+      "roleId": "1547c38e-a934-408e-b619-e11f340cc1ef",
+      "permissionId": "00396cfb-dfb0-492b-9fc2-1edd79df0613"
+    },
+    {
+      "roleId": "1547c38e-a934-408e-b619-e11f340cc1ef",
+      "permissionId": "7f9cb369-3daf-4e26-a39b-e36394646945"
+    },
+    {
+      "roleId": "1547c38e-a934-408e-b619-e11f340cc1ef",
+      "permissionId": "cd9c50fc-f316-48c4-969d-9f771c54de5d"
+    },
+    {
+      "roleId": "1547c38e-a934-408e-b619-e11f340cc1ef",
+      "permissionId": "30d10542-29d0-4a67-b621-be4c1069c102"
+    },
+    {
+      "roleId": "1547c38e-a934-408e-b619-e11f340cc1ef",
+      "permissionId": "43fd170d-ae8d-4af4-ba7f-c18df0153812"
+    },
+    {
+      "roleId": "1547c38e-a934-408e-b619-e11f340cc1ef",
+      "permissionId": "3396c0de-c30e-4b18-94b0-03536ddeacdf"
+    },
+    {
+      "roleId": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "permissionId": "514acc83-368f-4701-921e-38aaa197a7b2"
+    },
+    {
+      "roleId": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "permissionId": "528ce69f-62ce-46b4-94b1-28ee556ea725"
+    },
+    {
+      "roleId": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "permissionId": "00396cfb-dfb0-492b-9fc2-1edd79df0613"
+    },
+    {
+      "roleId": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "permissionId": "7f9cb369-3daf-4e26-a39b-e36394646945"
+    },
+    {
+      "roleId": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "permissionId": "a6e47a44-f5e2-4e57-88ab-919d7fcd082e"
+    },
+    {
+      "roleId": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "permissionId": "cb38b932-7a8d-4ac9-be90-05b4af35db75"
+    },
+    {
+      "roleId": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "permissionId": "67712b62-2df4-4ada-941d-ebf4f28efa97"
+    },
+    {
+      "roleId": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "permissionId": "cd9c50fc-f316-48c4-969d-9f771c54de5d"
+    },
+    {
+      "roleId": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "permissionId": "30d10542-29d0-4a67-b621-be4c1069c102"
+    },
+    {
+      "roleId": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "permissionId": "43fd170d-ae8d-4af4-ba7f-c18df0153812"
+    },
+    {
+      "roleId": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "permissionId": "3396c0de-c30e-4b18-94b0-03536ddeacdf"
+    },
+    {
+      "roleId": "3d0d5815-c271-4eac-8b6f-fb8a181983ff",
+      "permissionId": "528ce69f-62ce-46b4-94b1-28ee556ea725"
+    },
+    {
+      "roleId": "3d0d5815-c271-4eac-8b6f-fb8a181983ff",
+      "permissionId": "7f9cb369-3daf-4e26-a39b-e36394646945"
+    },
+    {
+      "roleId": "3d0d5815-c271-4eac-8b6f-fb8a181983ff",
+      "permissionId": "cb38b932-7a8d-4ac9-be90-05b4af35db75"
+    },
+    {
+      "roleId": "3d0d5815-c271-4eac-8b6f-fb8a181983ff",
+      "permissionId": "cd9c50fc-f316-48c4-969d-9f771c54de5d"
+    },
+    {
+      "roleId": "3d0d5815-c271-4eac-8b6f-fb8a181983ff",
+      "permissionId": "30d10542-29d0-4a67-b621-be4c1069c102"
+    },
+    {
+      "roleId": "3d0d5815-c271-4eac-8b6f-fb8a181983ff",
+      "permissionId": "3396c0de-c30e-4b18-94b0-03536ddeacdf"
+    },
+    {
+      "roleId": "39ddd44b-41a0-48b3-9b9a-40cdf337ef36",
+      "permissionId": "528ce69f-62ce-46b4-94b1-28ee556ea725"
+    },
+    {
+      "roleId": "39ddd44b-41a0-48b3-9b9a-40cdf337ef36",
+      "permissionId": "7f9cb369-3daf-4e26-a39b-e36394646945"
+    },
+    {
+      "roleId": "39ddd44b-41a0-48b3-9b9a-40cdf337ef36",
+      "permissionId": "caea9db0-1e98-4626-8072-d55e734cb51c"
+    },
+    {
+      "roleId": "6f78904e-0e4f-487c-9538-c7b842f7eb01",
+      "permissionId": "528ce69f-62ce-46b4-94b1-28ee556ea725"
+    },
+    {
+      "roleId": "6f78904e-0e4f-487c-9538-c7b842f7eb01",
+      "permissionId": "7f9cb369-3daf-4e26-a39b-e36394646945"
+    },
+    {
+      "roleId": "6f78904e-0e4f-487c-9538-c7b842f7eb01",
+      "permissionId": "c66d4bf1-2369-4fd2-9f38-9c7901e572a9"
+    },
+    {
+      "roleId": "77dc6fa1-6240-4ac6-b8ad-7c33fe2ef996",
+      "permissionId": "514acc83-368f-4701-921e-38aaa197a7b2"
+    },
+    {
+      "roleId": "77dc6fa1-6240-4ac6-b8ad-7c33fe2ef996",
+      "permissionId": "528ce69f-62ce-46b4-94b1-28ee556ea725"
+    },
+    {
+      "roleId": "77dc6fa1-6240-4ac6-b8ad-7c33fe2ef996",
+      "permissionId": "7f9cb369-3daf-4e26-a39b-e36394646945"
+    },
+    {
+      "roleId": "77dc6fa1-6240-4ac6-b8ad-7c33fe2ef996",
+      "permissionId": "cd9c50fc-f316-48c4-969d-9f771c54de5d"
+    },
+    {
+      "roleId": "77dc6fa1-6240-4ac6-b8ad-7c33fe2ef996",
+      "permissionId": "3396c0de-c30e-4b18-94b0-03536ddeacdf"
+    },
+    {
+      "roleId": "1547c38e-a934-408e-b619-e11f340cc1ef",
+      "permissionId": "caea9db0-1e98-4626-8072-d55e734cb51c"
+    },
+    {
+      "roleId": "1547c38e-a934-408e-b619-e11f340cc1ef",
+      "permissionId": "fd9b7bbf-bb7c-4e0e-8513-40d0ed13345b"
+    },
+    {
+      "roleId": "1547c38e-a934-408e-b619-e11f340cc1ef",
+      "permissionId": "29d12121-4b89-4251-8c27-667bc405a1f5"
+    },
+    {
+      "roleId": "1547c38e-a934-408e-b619-e11f340cc1ef",
+      "permissionId": "69c46c06-bfe4-4b90-bd93-0ccb0477d0d2"
+    },
+    {
+      "roleId": "1547c38e-a934-408e-b619-e11f340cc1ef",
+      "permissionId": "850e00ca-09f1-4a98-9b8a-65177dfebdf8"
+    },
+    {
+      "roleId": "1547c38e-a934-408e-b619-e11f340cc1ef",
+      "permissionId": "14858c19-064a-4def-b521-56489fcadb87"
+    },
+    {
+      "roleId": "1547c38e-a934-408e-b619-e11f340cc1ef",
+      "permissionId": "4d10acec-2015-46f8-bb11-baa814d86ebf"
+    },
+    {
+      "roleId": "1547c38e-a934-408e-b619-e11f340cc1ef",
+      "permissionId": "64d93ea5-2f1b-46df-a730-65c9ad82ce76"
+    },
+    {
+      "roleId": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "permissionId": "caea9db0-1e98-4626-8072-d55e734cb51c"
+    },
+    {
+      "roleId": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "permissionId": "fd9b7bbf-bb7c-4e0e-8513-40d0ed13345b"
+    },
+    {
+      "roleId": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "permissionId": "29d12121-4b89-4251-8c27-667bc405a1f5"
+    },
+    {
+      "roleId": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "permissionId": "69c46c06-bfe4-4b90-bd93-0ccb0477d0d2"
+    },
+    {
+      "roleId": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "permissionId": "850e00ca-09f1-4a98-9b8a-65177dfebdf8"
+    },
+    {
+      "roleId": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "permissionId": "14858c19-064a-4def-b521-56489fcadb87"
+    },
+    {
+      "roleId": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "permissionId": "4d10acec-2015-46f8-bb11-baa814d86ebf"
+    },
+    {
+      "roleId": "b4186e74-0fdb-4f23-9394-cb9cb73ebef4",
+      "permissionId": "64d93ea5-2f1b-46df-a730-65c9ad82ce76"
+    },
+    {
+      "roleId": "3d0d5815-c271-4eac-8b6f-fb8a181983ff",
+      "permissionId": "caea9db0-1e98-4626-8072-d55e734cb51c"
+    },
+    {
+      "roleId": "3d0d5815-c271-4eac-8b6f-fb8a181983ff",
+      "permissionId": "fd9b7bbf-bb7c-4e0e-8513-40d0ed13345b"
+    },
+    {
+      "roleId": "3d0d5815-c271-4eac-8b6f-fb8a181983ff",
+      "permissionId": "29d12121-4b89-4251-8c27-667bc405a1f5"
+    },
+    {
+      "roleId": "3d0d5815-c271-4eac-8b6f-fb8a181983ff",
+      "permissionId": "850e00ca-09f1-4a98-9b8a-65177dfebdf8"
+    },
+    {
+      "roleId": "3d0d5815-c271-4eac-8b6f-fb8a181983ff",
+      "permissionId": "14858c19-064a-4def-b521-56489fcadb87"
+    },
+    {
+      "roleId": "3d0d5815-c271-4eac-8b6f-fb8a181983ff",
+      "permissionId": "4d10acec-2015-46f8-bb11-baa814d86ebf"
+    },
+    {
+      "roleId": "3d0d5815-c271-4eac-8b6f-fb8a181983ff",
+      "permissionId": "64d93ea5-2f1b-46df-a730-65c9ad82ce76"
+    },
+    {
+      "roleId": "39ddd44b-41a0-48b3-9b9a-40cdf337ef36",
+      "permissionId": "850e00ca-09f1-4a98-9b8a-65177dfebdf8"
+    },
+    {
+      "roleId": "39ddd44b-41a0-48b3-9b9a-40cdf337ef36",
+      "permissionId": "4d10acec-2015-46f8-bb11-baa814d86ebf"
+    },
+    {
+      "roleId": "6f78904e-0e4f-487c-9538-c7b842f7eb01",
+      "permissionId": "850e00ca-09f1-4a98-9b8a-65177dfebdf8"
+    },
+    {
+      "roleId": "77dc6fa1-6240-4ac6-b8ad-7c33fe2ef996",
+      "permissionId": "850e00ca-09f1-4a98-9b8a-65177dfebdf8"
+    },
+    {
+      "roleId": "77dc6fa1-6240-4ac6-b8ad-7c33fe2ef996",
+      "permissionId": "4d10acec-2015-46f8-bb11-baa814d86ebf"
+    }
+  ],
+  "tenantMemberships": [
+    {
+      "id": "1b545134-59fb-48d9-819c-78b174953af2",
+      "tenantId": "fd4eafb2-b73c-43da-816c-ff088d69a84f",
+      "userId": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "status": "ACTIVE",
+      "createdAt": "2026-12-26T08:33:24.885Z",
+      "updatedAt": "2026-12-26T08:33:24.885Z",
+      "deletedAt": null
+    },
+    {
+      "id": "6845b222-9b04-481a-a109-58a488e1c213",
+      "tenantId": "56e6fcb3-6b8c-4703-86a1-02daaf336360",
+      "userId": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "status": "ACTIVE",
+      "createdAt": "2026-12-26T08:34:34.577Z",
+      "updatedAt": "2026-12-26T08:34:34.577Z",
+      "deletedAt": null
+    }
+  ],
+  "schoolMemberships": [],
+  "campusMemberships": [],
+  "membershipRoles": [],
+  "auditLogs": [
+    {
+      "id": "bcad8009-dffc-4d11-af86-9757c764a9c8",
+      "tenantId": "fd4eafb2-b73c-43da-816c-ff088d69a84f",
+      "schoolId": null,
+      "campusId": null,
+      "actorUserId": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "action": "tenant.created",
+      "entityType": "tenant",
+      "entityId": "fd4eafb2-b73c-43da-816c-ff088d69a84f",
+      "metadata": {
+        "name": "Northwind Group of School",
+        "slug": "northwind-group-of-school"
+      },
+      "ip": "169.254.169.126",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "correlationId": "c150e6d5-0348-4549-8e88-17867aaf0177",
+      "createdAt": "2026-12-26T08:33:24.885Z"
+    },
+    {
+      "id": "9156075d-47c2-4ffb-ac7d-19265333aabc",
+      "tenantId": "fd4eafb2-b73c-43da-816c-ff088d69a84f",
+      "schoolId": null,
+      "campusId": null,
+      "actorUserId": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "action": "membership.tenant.created",
+      "entityType": "tenant_membership",
+      "entityId": "1b545134-59fb-48d9-819c-78b174953af2",
+      "metadata": {
+        "userId": "634cc3ec-8d10-4767-a10f-2677cfe4152e"
+      },
+      "ip": "169.254.169.126",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "correlationId": "c150e6d5-0348-4549-8e88-17867aaf0177",
+      "createdAt": "2026-12-26T08:33:24.886Z"
+    },
+    {
+      "id": "e7752ec8-a488-41fa-b974-89cef7ec401b",
+      "tenantId": "fd4eafb2-b73c-43da-816c-ff088d69a84f",
+      "schoolId": null,
+      "campusId": null,
+      "actorUserId": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "action": "auth.register",
+      "entityType": "user",
+      "entityId": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "metadata": {
+        "email": "murichuchichi@gmail.com",
+        "organizationCreated": true
+      },
+      "ip": "169.254.169.126",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "correlationId": "c150e6d5-0348-4549-8e88-17867aaf0177",
+      "createdAt": "2026-12-26T08:33:24.886Z"
+    },
+    {
+      "id": "33d486d6-7667-4d9e-9f36-0b64ac810713",
+      "tenantId": "fd4eafb2-b73c-43da-816c-ff088d69a84f",
+      "schoolId": null,
+      "campusId": null,
+      "actorUserId": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "action": "auth.login",
+      "entityType": "session",
+      "entityId": "f96d23ff-47eb-41a2-83a0-22ef72e87843",
+      "metadata": {
+        "email": "murichuchichi@gmail.com",
+        "twoFactorVerified": false
+      },
+      "ip": "169.254.169.126",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "correlationId": "3985173a-a363-4bff-8de5-3cbdef97d774",
+      "createdAt": "2026-12-26T08:33:45.813Z"
+    },
+    {
+      "id": "62add206-9eea-413c-b07e-18bfc06035b0",
+      "tenantId": "56e6fcb3-6b8c-4703-86a1-02daaf336360",
+      "schoolId": null,
+      "campusId": null,
+      "actorUserId": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "action": "tenant.created",
+      "entityType": "tenant",
+      "entityId": "56e6fcb3-6b8c-4703-86a1-02daaf336360",
+      "metadata": {
+        "name": "Highlands Schools",
+        "slug": "highlands-schools"
+      },
+      "ip": "169.254.169.126",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "correlationId": "520f9002-4a58-40f7-9cb7-76b20785dbe9",
+      "createdAt": "2026-12-26T08:34:34.577Z"
+    },
+    {
+      "id": "6e1145f4-5459-40c6-9a97-f06d88ca9983",
+      "tenantId": "56e6fcb3-6b8c-4703-86a1-02daaf336360",
+      "schoolId": null,
+      "campusId": null,
+      "actorUserId": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "action": "membership.tenant.created",
+      "entityType": "tenant_membership",
+      "entityId": "6845b222-9b04-481a-a109-58a488e1c213",
+      "metadata": {
+        "userId": "634cc3ec-8d10-4767-a10f-2677cfe4152e"
+      },
+      "ip": "169.254.169.126",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "correlationId": "520f9002-4a58-40f7-9cb7-76b20785dbe9",
+      "createdAt": "2026-12-26T08:34:34.577Z"
+    },
+    {
+      "id": "69efda4b-d83a-4f2b-9ea2-bb05f233d6cc",
+      "tenantId": "fd4eafb2-b73c-43da-816c-ff088d69a84f",
+      "schoolId": null,
+      "campusId": null,
+      "actorUserId": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "action": "context.switched",
+      "entityType": "context",
+      "entityId": "fd4eafb2-b73c-43da-816c-ff088d69a84f:*:*",
+      "metadata": {
+        "scope": "TENANT",
+        "roleKeys": [
+          "tenant_admin"
+        ]
+      },
+      "ip": "169.254.169.126",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "correlationId": "b7c8583d-ee78-4b94-b285-ae9a2546bce0",
+      "createdAt": "2026-12-26T08:34:43.200Z"
+    },
+    {
+      "id": "6e011526-2405-48ee-8d62-3325173949f4",
+      "tenantId": "56e6fcb3-6b8c-4703-86a1-02daaf336360",
+      "schoolId": null,
+      "campusId": null,
+      "actorUserId": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "action": "context.switched",
+      "entityType": "context",
+      "entityId": "56e6fcb3-6b8c-4703-86a1-02daaf336360:*:*",
+      "metadata": {
+        "scope": "TENANT",
+        "roleKeys": [
+          "tenant_admin"
+        ]
+      },
+      "ip": "169.254.169.126",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "correlationId": "0222037b-da30-4be6-ae76-f2f9030d64e8",
+      "createdAt": "2026-12-26T08:34:46.246Z"
+    },
+    {
+      "id": "03740825-9952-46ca-88f4-05a9498c1a35",
+      "tenantId": "56e6fcb3-6b8c-4703-86a1-02daaf336360",
+      "schoolId": null,
+      "campusId": null,
+      "actorUserId": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "action": "user.profile.updated",
+      "entityType": "user",
+      "entityId": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "metadata": {
+        "fullName": "Jacob Murichu Kimani"
+      },
+      "ip": "169.254.169.126",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "correlationId": "97277a91-e299-4002-af7d-15557859e9e7",
+      "createdAt": "2026-12-26T08:35:04.873Z"
+    },
+    {
+      "id": "70c4285f-618e-41bf-9257-1097035a9882",
+      "tenantId": "fd4eafb2-b73c-43da-816c-ff088d69a84f",
+      "schoolId": null,
+      "campusId": null,
+      "actorUserId": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "action": "auth.login",
+      "entityType": "session",
+      "entityId": "e8740dd6-d985-493b-9672-0050f5a76ebd",
+      "metadata": {
+        "email": "murichuchichi@gmail.com",
+        "twoFactorVerified": false
+      },
+      "ip": "169.254.169.126",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "correlationId": "0e376b09-ed7c-467a-8a8f-e10b64945fe5",
+      "createdAt": "2026-12-26T08:36:05.366Z"
+    },
+    {
+      "id": "9ac78173-3a2c-4fa7-bc56-2e797a52912b",
+      "tenantId": "fd4eafb2-b73c-43da-816c-ff088d69a84f",
+      "schoolId": null,
+      "campusId": null,
+      "actorUserId": "634cc3ec-8d10-4767-a10f-2677cfe4152e",
+      "action": "auth.login",
+      "entityType": "session",
+      "entityId": "1d4eb29f-6164-46b2-ba2b-65dc3b027626",
+      "metadata": {
+        "email": "murichuchichi@gmail.com",
+        "twoFactorVerified": false
+      },
+      "ip": "169.254.169.126",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "correlationId": "d463454d-9930-46a4-a82f-b87efddad965",
+      "createdAt": "2026-12-26T09:01:54.396Z"
+    }
+  ],
+  "students": [],
+  "guardians": [],
+  "studentGuardians": [],
+  "tenantRolePermissionOverrides": [],
+  "schoolCurricula": [],
+  "campusCurricula": [],
+  "academicYears": [],
+  "terms": [],
+  "gradeLevels": [],
+  "classes": [],
+  "subjects": [],
+  "studentEnrollments": [],
+  "staffProfiles": [],
+  "teacherAssignments": []
+}

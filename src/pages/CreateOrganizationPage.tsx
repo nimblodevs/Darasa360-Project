@@ -1,0 +1,1172 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  Check,
+  GitBranch,
+  ImagePlus,
+  MapPin,
+  Plus,
+  School,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  OperatingModel,
+  OrganizationSchoolStructure,
+  SchoolRecord,
+  TenantRecord,
+} from '../../shared/types.ts';
+import { AppShell } from '../components/AppShell.tsx';
+import { useAuth } from '../lib/authContext.tsx';
+import { useRouter } from '../lib/router.tsx';
+import { apiFetch } from '../lib/api.ts';
+import { useToast } from '../components/ToastProvider.tsx';
+
+interface DraftSchool {
+  key: string;
+  name: string;
+  code: string;
+  codeTouched: boolean;
+  operatingModel: OperatingModel;
+  defaultCampusName: string;
+}
+
+interface CreateOrganizationResult {
+  tenant: TenantRecord;
+  schools: SchoolRecord[];
+}
+
+function makeDraftSchool(): DraftSchool {
+  return {
+    key: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    name: '',
+    code: '',
+    codeTouched: false,
+    operatingModel: 'STANDALONE',
+    defaultCampusName: '',
+  };
+}
+
+function slugifyOrgName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, '')
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 64);
+}
+
+function suggestSchoolCode(name: string): string {
+  const words = name
+    .replace(/[^A-Za-z0-9\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return '';
+  if (words.length === 1) {
+    return `${words[0].slice(0, 4).toUpperCase()}-01`;
+  }
+  const initials = words
+    .slice(0, 4)
+    .map((w) => w[0])
+    .join('')
+    .toUpperCase();
+  return `${initials}-01`;
+}
+
+const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const CODE_REGEX = /^[A-Za-z0-9_-]+$/;
+const ALLOWED_LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+const MAX_LOGO_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_LOGO_DIMENSION = 384;
+
+function readAndNormalizeLogo(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!ALLOWED_LOGO_TYPES.includes(file.type)) {
+      reject(new Error('Upload a PNG, JPG, or WebP image file.'));
+      return;
+    }
+    if (file.size > MAX_LOGO_FILE_BYTES) {
+      reject(new Error('Logo file must be 2 MB or smaller.'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Unable to read image file.'));
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) {
+        reject(new Error('Unable to read image file.'));
+        return;
+      }
+      const img = new Image();
+      img.onerror = () => reject(new Error('The selected file is not a valid image.'));
+      img.onload = () => {
+        const largest = Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height);
+        if (largest <= MAX_LOGO_DIMENSION && dataUrl.length <= 280_000) {
+          resolve(dataUrl);
+          return;
+        }
+        const scale = Math.min(1, MAX_LOGO_DIMENSION / Math.max(1, largest));
+        const targetW = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
+        const targetH = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        const outputType = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+        const optimized =
+          outputType === 'image/jpeg'
+            ? canvas.toDataURL('image/jpeg', 0.88)
+            : canvas.toDataURL('image/png');
+        resolve(optimized);
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export function CreateOrganizationPage() {
+  const { refreshContexts } = useAuth();
+  const { navigate } = useRouter();
+  const { notify } = useToast();
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [step, setStep] = useState<1 | 2>(1);
+  const [orgName, setOrgName] = useState('');
+  const [slug, setSlug] = useState('');
+  const [slugTouched, setSlugTouched] = useState(false);
+  const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [logoError, setLogoError] = useState<string | null>(null);
+  const [logoDragging, setLogoDragging] = useState(false);
+  const [logoProcessing, setLogoProcessing] = useState(false);
+  const [motto, setMotto] = useState('');
+  const [vision, setVision] = useState('');
+  const [mission, setMission] = useState('');
+  const [structure, setStructure] = useState<OrganizationSchoolStructure>('SINGLE');
+  const [setupSchoolsNow, setSetupSchoolsNow] = useState(true);
+  const [draftSchools, setDraftSchools] = useState<DraftSchool[]>([makeDraftSchool()]);
+  const [submitting, setSubmitting] = useState(false);
+  const [stepError, setStepError] = useState<string | null>(null);
+  const [showStep2Errors, setShowStep2Errors] = useState(false);
+
+  const effectiveSlug = slug.trim();
+  const slugValid =
+    effectiveSlug.length === 0 || (effectiveSlug.length >= 2 && SLUG_REGEX.test(effectiveSlug));
+  const step1Valid = orgName.trim().length >= 2 && slugValid;
+
+  const duplicateCodes = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const d of draftSchools) {
+      const code = d.code.trim().toUpperCase();
+      if (code) counts.set(code, (counts.get(code) ?? 0) + 1);
+    }
+    const dupes = new Set<string>();
+    counts.forEach((count, code) => {
+      if (count > 1) dupes.add(code);
+    });
+    return dupes;
+  }, [draftSchools]);
+
+  const validateSchoolRow = (d: DraftSchool) => {
+    const name = d.name.trim();
+    const code = d.code.trim().toUpperCase();
+    const errors: { name?: string; code?: string; campus?: string } = {};
+
+    if (name.length < 2) {
+      errors.name = 'Enter at least 2 characters.';
+    }
+    if (code.length < 2) {
+      errors.code = 'Enter at least 2 characters.';
+    } else if (!CODE_REGEX.test(code)) {
+      errors.code = 'Use letters, numbers, hyphens, or underscores.';
+    } else if (duplicateCodes.has(code)) {
+      errors.code = `Duplicate code "${code}".`;
+    }
+    if (d.defaultCampusName.trim().length === 1) {
+      errors.campus = 'Use at least 2 characters or leave blank.';
+    }
+    return errors;
+  };
+
+  const handleStructureChange = (next: OrganizationSchoolStructure) => {
+    setStructure(next);
+    if (next === 'SINGLE' && draftSchools.length > 1) {
+      setDraftSchools([draftSchools[0]]);
+    } else if (draftSchools.length === 0) {
+      setDraftSchools([makeDraftSchool()]);
+    }
+  };
+
+  const handleUpdateDraft = (key: string, patch: Partial<DraftSchool>) => {
+    setDraftSchools((prev) =>
+      prev.map((row) => {
+        if (row.key !== key) return row;
+        const next = { ...row, ...patch };
+        if (patch.name !== undefined && !row.codeTouched && patch.code === undefined) {
+          next.code = suggestSchoolCode(patch.name);
+        }
+        return next;
+      })
+    );
+    if (stepError) setStepError(null);
+  };
+
+  const handleAddDraft = () => {
+    if (draftSchools.length >= 20) return;
+    setDraftSchools((prev) => [...prev, makeDraftSchool()]);
+  };
+
+  const handleRemoveDraft = (key: string) => {
+    setDraftSchools((prev) => (prev.length <= 1 ? prev : prev.filter((row) => row.key !== key)));
+  };
+
+  const handleUseOrgName = (key: string) => {
+    const trimmed = orgName.trim();
+    if (!trimmed) return;
+    handleUpdateDraft(key, {
+      name: trimmed,
+      code: suggestSchoolCode(trimmed),
+      codeTouched: false,
+    });
+  };
+
+  const handleLogoFile = async (file: File | undefined) => {
+    if (!file) return;
+    setLogoError(null);
+    setLogoProcessing(true);
+    try {
+      const normalized = await readAndNormalizeLogo(file);
+      if (normalized.length > 1_500_000) {
+        throw new Error('Processed logo is still too large. Please try a smaller image.');
+      }
+      setLogoUrl(normalized);
+    } catch (err) {
+      setLogoError(err instanceof Error ? err.message : 'Unable to load logo image.');
+    } finally {
+      setLogoProcessing(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleGoToStep2 = () => {
+    if (orgName.trim().length < 2) {
+      setStepError('Enter an organization name (at least 2 characters).');
+      return;
+    }
+    if (!slugValid) {
+      setStepError('Slug must be at least 2 characters and use lowercase letters, numbers, and hyphens.');
+      return;
+    }
+    setStepError(null);
+    setStep(2);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (step === 1) {
+      handleGoToStep2();
+      return;
+    }
+
+    let schoolsPayload: Array<{
+      name: string;
+      code: string;
+      operatingModel: OperatingModel;
+      defaultCampusName?: string;
+    }> = [];
+
+    if (setupSchoolsNow) {
+      setShowStep2Errors(true);
+      const hasRowError = draftSchools.some((d) => Object.keys(validateSchoolRow(d)).length > 0);
+      if (hasRowError) {
+        setStepError('Fix the highlighted school fields before creating the organization.');
+        return;
+      }
+      schoolsPayload = draftSchools.map((s) => ({
+        name: s.name.trim(),
+        code: s.code.trim().toUpperCase(),
+        operatingModel: s.operatingModel,
+        ...(s.defaultCampusName.trim() ? { defaultCampusName: s.defaultCampusName.trim() } : {}),
+      }));
+    }
+
+    setStepError(null);
+    setSubmitting(true);
+    try {
+      const res = await apiFetch<CreateOrganizationResult>('/tenants', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: orgName.trim(),
+          ...(effectiveSlug ? { slug: effectiveSlug } : {}),
+          schoolStructure: structure,
+          ...(logoUrl ? { logoUrl } : {}),
+          ...(motto.trim() ? { motto: motto.trim() } : {}),
+          ...(vision.trim() ? { vision: vision.trim() } : {}),
+          ...(mission.trim() ? { mission: mission.trim() } : {}),
+          initialSchools: schoolsPayload,
+        }),
+      });
+      await refreshContexts(`TENANT:${res.tenant.id}`);
+      const countMsg =
+        res.schools.length > 0
+          ? ` with ${res.schools.length} school${res.schools.length === 1 ? '' : 's'}`
+          : '';
+      notify('success', `Organization "${res.tenant.name}" created${countMsg}.`);
+      navigate('/app/schools');
+    } catch (err) {
+      setStepError(err instanceof Error ? err.message : 'Unable to create organization.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const previewSchoolCount = setupSchoolsNow ? draftSchools.length : 0;
+
+  return (
+    <AppShell
+      title="Create organization"
+      breadcrumb="Schools"
+      actions={
+        <button
+          type="button"
+          onClick={() => navigate('/app/schools')}
+          className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Back to Schools</span>
+        </button>
+      }
+    >
+      {/* Page Intro & Step Indicator */}
+      <div className="mb-6">
+        <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
+          Set up your organization identity, school structure, and initial school(s). You can update these details at any time from Schools.
+        </p>
+
+        <div className="mt-5 flex items-center gap-6 border-b border-slate-200 dark:border-slate-800 text-xs">
+          <button
+            type="button"
+            onClick={() => {
+              if (!submitting) {
+                setStepError(null);
+                setStep(1);
+              }
+            }}
+            className={`flex items-center gap-2 pb-3 border-b-2 -mb-px transition-colors whitespace-nowrap ${
+              step === 1
+                ? 'border-[#228B22] text-slate-900 dark:text-slate-100 font-semibold'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <span
+              className={`w-5 h-5 rounded-full inline-flex items-center justify-center font-mono text-[11px] tabular-nums ${
+                step === 2
+                  ? 'bg-[#228B22] text-white'
+                  : 'bg-[#228B22]/12 text-[#228B22] dark:text-[#4ade80] font-semibold'
+              }`}
+            >
+              {step === 2 ? <Check className="w-3 h-3" /> : '1'}
+            </span>
+            <span>Organization details</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (!submitting && step1Valid) handleGoToStep2();
+            }}
+            disabled={!step1Valid}
+            className={`flex items-center gap-2 pb-3 border-b-2 -mb-px transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
+              step === 2
+                ? 'border-[#228B22] text-slate-900 dark:text-slate-100 font-semibold'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <span
+              className={`w-5 h-5 rounded-full inline-flex items-center justify-center font-mono text-[11px] tabular-nums ${
+                step === 2
+                  ? 'bg-[#228B22]/12 text-[#228B22] dark:text-[#4ade80] font-semibold'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              2
+            </span>
+            <span>{structure === 'SINGLE' ? 'Initial school' : 'Initial schools'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Main 2-Column Layout: Form + Live Preview */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <form
+          onSubmit={handleSubmit}
+          className="lg:col-span-8 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden"
+        >
+          <div className="p-6 sm:p-7 space-y-6">
+            {step === 1 ? (
+              <>
+                {/* Unified Logo Uploader/Holder + Organization Name & Slug */}
+                <div className="flex flex-col sm:flex-row gap-6 items-start">
+                  <div className="shrink-0">
+                    <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      Organization logo
+                    </span>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="sr-only"
+                      onChange={(e) => {
+                        void handleLogoFile(e.target.files?.[0]);
+                      }}
+                    />
+                    <div className="relative w-32 h-32">
+                      <button
+                        type="button"
+                        disabled={logoProcessing}
+                        onClick={() => fileInputRef.current?.click()}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          setLogoDragging(true);
+                        }}
+                        onDragLeave={() => setLogoDragging(false)}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          setLogoDragging(false);
+                          void handleLogoFile(e.dataTransfer.files?.[0]);
+                        }}
+                        aria-label={logoUrl ? 'Change organization logo' : 'Upload organization logo'}
+                        className={`group relative w-full h-full rounded-xl overflow-hidden flex flex-col items-center justify-center text-center transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22] ${
+                          logoUrl
+                            ? 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 p-2'
+                            : logoDragging
+                              ? 'border-2 border-dashed border-[#228B22] bg-[#228B22]/8 text-[#228B22] dark:text-[#4ade80]'
+                              : 'border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 hover:border-[#228B22]/60 hover:bg-[#228B22]/4 text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {logoUrl ? (
+                          <>
+                            <img
+                              src={logoUrl}
+                              alt="Organization logo preview"
+                              className="w-full h-full object-contain"
+                            />
+                            <span className="absolute inset-0 bg-slate-950/55 text-white text-xs font-medium flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">
+                              Change logo
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <ImagePlus className="w-6 h-6 mb-1.5 text-slate-400 dark:text-slate-500 group-hover:text-[#228B22] dark:group-hover:text-[#4ade80] transition-colors" />
+                            <span className="text-xs font-medium leading-tight px-2">
+                              {logoProcessing ? 'Loading…' : 'Upload logo'}
+                            </span>
+                            <span className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
+                              or drop image
+                            </span>
+                          </>
+                        )}
+                      </button>
+                      {logoUrl && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setLogoUrl(null);
+                            setLogoError(null);
+                            if (fileInputRef.current) fileInputRef.current.value = '';
+                          }}
+                          aria-label="Remove logo"
+                          className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-[#FF6347] dark:hover:text-[#FF8A75] shadow-sm flex items-center justify-center transition-colors"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      PNG, JPG, WebP · 2 MB
+                    </p>
+                    {logoError && (
+                      <p className="mt-1 text-[11px] text-red-600 dark:text-red-400 max-w-[10rem]">
+                        {logoError}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex-1 min-w-0 w-full space-y-4">
+                    <div>
+                      <label
+                        htmlFor="create-org-name"
+                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                      >
+                        Organization name *
+                      </label>
+                      <input
+                        id="create-org-name"
+                        type="text"
+                        required
+                        autoFocus
+                        maxLength={120}
+                        value={orgName}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setOrgName(next);
+                          if (!slugTouched) {
+                            setSlug(slugifyOrgName(next));
+                          }
+                          if (stepError) setStepError(null);
+                        }}
+                        placeholder="e.g. Highlands Education Trust or Mlimani Academy"
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      />
+                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                        Top-level account owning your school records, staff, and permissions.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="create-org-slug"
+                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                      >
+                        Workspace identifier (slug)
+                      </label>
+                      <div
+                        className={`flex items-center rounded-lg border overflow-hidden bg-white dark:bg-slate-950 transition-colors focus-within:ring-2 focus-within:ring-[#228B22]/35 focus-within:border-[#228B22] ${
+                          !slugValid
+                            ? 'border-red-400 dark:border-red-500'
+                            : 'border-slate-300 dark:border-slate-700'
+                        }`}
+                      >
+                        <span className="h-10 px-3 flex items-center bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap select-none">
+                          darasa360.app/
+                        </span>
+                        <input
+                          id="create-org-slug"
+                          type="text"
+                          maxLength={64}
+                          value={slug}
+                          onChange={(e) => {
+                            setSlugTouched(true);
+                            setSlug(
+                              e.target.value
+                                .toLowerCase()
+                                .replace(/[^a-z0-9-]/g, '-')
+                                .replace(/-+/g, '-')
+                            );
+                            if (stepError) setStepError(null);
+                          }}
+                          placeholder="highlands-education-trust"
+                          className="flex-1 min-w-0 h-10 px-3 bg-transparent text-xs font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+                        />
+                      </div>
+                      {!slugValid ? (
+                        <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                          Use at least 2 lowercase letters, numbers, or single hyphens (no leading or trailing hyphen).
+                        </p>
+                      ) : (
+                        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                          Auto-generated from the organization name. Customize if needed.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Motto, Vision & Mission */}
+                <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
+                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    Motto, vision &amp; mission
+                    <span className="ml-1.5 font-normal text-slate-500 dark:text-slate-400">
+                      (optional)
+                    </span>
+                  </p>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label
+                        htmlFor="create-org-motto"
+                        className="text-xs font-medium text-slate-700 dark:text-slate-300"
+                      >
+                        Motto
+                      </label>
+                      <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                        {motto.length}/160
+                      </span>
+                    </div>
+                    <input
+                      id="create-org-motto"
+                      type="text"
+                      maxLength={160}
+                      value={motto}
+                      onChange={(e) => setMotto(e.target.value)}
+                      placeholder="e.g. Excellence, Integrity & Service"
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <label
+                          htmlFor="create-org-vision"
+                          className="text-xs font-medium text-slate-700 dark:text-slate-300"
+                        >
+                          Vision
+                        </label>
+                        <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                          {vision.length}/500
+                        </span>
+                      </div>
+                      <textarea
+                        id="create-org-vision"
+                        rows={3}
+                        maxLength={500}
+                        value={vision}
+                        onChange={(e) => setVision(e.target.value)}
+                        placeholder="The future your organization aspires to shape for learners."
+                        className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 resize-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <label
+                          htmlFor="create-org-mission"
+                          className="text-xs font-medium text-slate-700 dark:text-slate-300"
+                        >
+                          Mission
+                        </label>
+                        <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                          {mission.length}/500
+                        </span>
+                      </div>
+                      <textarea
+                        id="create-org-mission"
+                        rows={3}
+                        maxLength={500}
+                        value={mission}
+                        onChange={(e) => setMission(e.target.value)}
+                        placeholder="How your schools deliver quality education every day."
+                        className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 resize-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* School Structure Selector */}
+                <div className="pt-5 border-t border-slate-100 dark:border-slate-800">
+                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 mb-3">
+                    How many schools will this organization run? *
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    {([
+                      {
+                        value: 'SINGLE' as OrganizationSchoolStructure,
+                        title: 'One school',
+                        description:
+                          'Ideal for a single institution managing its students, staff, and academics under one roof.',
+                        note: 'Can upgrade to multiple later',
+                        icon: School,
+                      },
+                      {
+                        value: 'MULTIPLE' as OrganizationSchoolStructure,
+                        title: 'Multiple schools',
+                        description:
+                          'Built for school groups, trusts, or networks operating two or more independent schools.',
+                        note: 'Up to 20 schools at setup',
+                        icon: Building2,
+                      },
+                    ]).map((option) => {
+                      const selected = structure === option.value;
+                      const Icon = option.icon;
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          onClick={() => handleStructureChange(option.value)}
+                          className={`text-left rounded-xl border p-4 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22] flex flex-col justify-between ${
+                            selected
+                              ? 'border-[#228B22] bg-[#228B22]/6'
+                              : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                          }`}
+                        >
+                          <div>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div
+                                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                                    selected
+                                      ? 'bg-[#228B22] text-white'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                                  }`}
+                                >
+                                  <Icon className="w-4 h-4" />
+                                </div>
+                                <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                                  {option.title}
+                                </span>
+                              </div>
+                              <span
+                                className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                                  selected
+                                    ? 'border-[#228B22] bg-[#228B22] text-white'
+                                    : 'border-slate-300 dark:border-slate-600'
+                                }`}
+                              >
+                                {selected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                              </span>
+                            </div>
+                            <p className="mt-2.5 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                              {option.description}
+                            </p>
+                          </div>
+                          <p className="mt-3 pt-2.5 border-t border-slate-200/70 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            {option.note}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                {/* Step 2: Add schools now vs later */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                      {structure === 'SINGLE' ? 'Set up your school' : 'Set up your schools'}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Each school automatically receives one default campus in the same transaction.
+                    </p>
+                  </div>
+
+                  <div
+                    role="tablist"
+                    aria-label="School setup timing"
+                    className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg shrink-0 self-start"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={setupSchoolsNow}
+                      onClick={() => {
+                        setSetupSchoolsNow(true);
+                        setStepError(null);
+                      }}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                        setupSchoolsNow
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      Add now
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={!setupSchoolsNow}
+                      onClick={() => {
+                        setSetupSchoolsNow(false);
+                        setStepError(null);
+                        setShowStep2Errors(false);
+                      }}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                        !setupSchoolsNow
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      Skip for now
+                    </button>
+                  </div>
+                </div>
+
+                {setupSchoolsNow ? (
+                  <div className="space-y-4">
+                    {draftSchools.map((draft, idx) => {
+                      const errs = showStep2Errors ? validateSchoolRow(draft) : {};
+                      return (
+                        <div
+                          key={draft.key}
+                          className="border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4 bg-slate-50/50 dark:bg-slate-950/40"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 tabular-nums">
+                              {structure === 'SINGLE' ? 'School 1' : `School ${idx + 1}`}
+                            </p>
+                            <div className="flex items-center gap-3">
+                              {idx === 0 &&
+                                orgName.trim().length >= 2 &&
+                                draft.name.trim() !== orgName.trim() && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUseOrgName(draft.key)}
+                                    className="text-xs font-medium text-[#228B22] dark:text-[#4ade80] hover:underline whitespace-nowrap"
+                                  >
+                                    Use organization name
+                                  </button>
+                                )}
+                              {structure === 'MULTIPLE' && draftSchools.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveDraft(draft.key)}
+                                  aria-label={`Remove school ${idx + 1}`}
+                                  className="text-xs font-medium text-slate-500 hover:text-[#FF6347] inline-flex items-center gap-1 transition-colors"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Remove</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                            <div className="sm:col-span-2">
+                              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                                School name *
+                              </label>
+                              <input
+                                type="text"
+                                autoFocus={idx === 0}
+                                value={draft.name}
+                                onChange={(e) =>
+                                  handleUpdateDraft(draft.key, { name: e.target.value })
+                                }
+                                placeholder={
+                                  structure === 'SINGLE'
+                                    ? 'e.g. Mlimani Academy'
+                                    : 'e.g. Highlands Primary'
+                                }
+                                className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
+                                  errs.name
+                                    ? 'border-red-400 dark:border-red-500'
+                                    : 'border-slate-300 dark:border-slate-700'
+                                }`}
+                              />
+                              {errs.name && (
+                                <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                                  {errs.name}
+                                </p>
+                              )}
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                                School code *
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={24}
+                                value={draft.code}
+                                onChange={(e) =>
+                                  handleUpdateDraft(draft.key, {
+                                    code: e.target.value.toUpperCase(),
+                                    codeTouched: true,
+                                  })
+                                }
+                                placeholder="KLB-01"
+                                className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-xs font-mono uppercase text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
+                                  errs.code
+                                    ? 'border-red-400 dark:border-red-500'
+                                    : 'border-slate-300 dark:border-slate-700'
+                                }`}
+                              />
+                              {errs.code && (
+                                <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                                  {errs.code}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
+                            <div>
+                              <span className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                                Operating model
+                              </span>
+                              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-200/60 dark:bg-slate-800 rounded-lg">
+                                {([
+                                  {
+                                    value: 'STANDALONE' as OperatingModel,
+                                    label: 'Standalone',
+                                    icon: MapPin,
+                                  },
+                                  {
+                                    value: 'MULTI_CAMPUS' as OperatingModel,
+                                    label: 'Multi-Campus',
+                                    icon: GitBranch,
+                                  },
+                                ]).map((opt) => {
+                                  const active = draft.operatingModel === opt.value;
+                                  const Icon = opt.icon;
+                                  return (
+                                    <button
+                                      key={opt.value}
+                                      type="button"
+                                      onClick={() =>
+                                        handleUpdateDraft(draft.key, { operatingModel: opt.value })
+                                      }
+                                      className={`h-8 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                                        active
+                                          ? 'bg-white dark:bg-slate-900 text-[#228B22] dark:text-[#4ade80] shadow-xs'
+                                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                                      }`}
+                                    >
+                                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                                      <span>{opt.label}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                                Default campus name (optional)
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={100}
+                                value={draft.defaultCampusName}
+                                onChange={(e) =>
+                                  handleUpdateDraft(draft.key, {
+                                    defaultCampusName: e.target.value,
+                                  })
+                                }
+                                placeholder="Main Campus"
+                                className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
+                                  errs.campus
+                                    ? 'border-red-400 dark:border-red-500'
+                                    : 'border-slate-300 dark:border-slate-700'
+                                }`}
+                              />
+                              {errs.campus && (
+                                <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                                  {errs.campus}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {structure === 'MULTIPLE' && draftSchools.length < 20 && (
+                      <button
+                        type="button"
+                        onClick={handleAddDraft}
+                        className="w-full h-11 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs font-medium text-[#228B22] dark:text-[#4ade80] hover:bg-[#228B22]/5 hover:border-[#228B22]/50 transition-colors inline-flex items-center justify-center gap-1.5"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Add another school</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-6 bg-slate-50/50 dark:bg-slate-950/40">
+                    <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                      Organization will be created empty
+                    </p>
+                    <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400 leading-relaxed max-w-lg">
+                      You will be assigned as organization administrator immediately. Use the{' '}
+                      <span className="font-medium text-slate-800 dark:text-slate-200">
+                        Create school
+                      </span>{' '}
+                      button on the Schools page whenever you are ready.
+                    </p>
+                  </div>
+                )}
+              </>
+            )}
+
+            {stepError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-xs text-red-700 dark:text-red-300"
+              >
+                {stepError}
+              </div>
+            )}
+          </div>
+
+          {/* Footer Actions */}
+          <div className="px-6 sm:px-7 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-between gap-3">
+            {step === 2 ? (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  setStepError(null);
+                  setStep(1);
+                }}
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => navigate('/app/schools')}
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+              >
+                Cancel
+              </button>
+            )}
+
+            {step === 1 ? (
+              <button
+                type="button"
+                onClick={handleGoToStep2}
+                disabled={!step1Valid}
+                className="px-5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+              >
+                <span>Continue</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={submitting}
+                className="px-5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>
+                  {submitting
+                    ? 'Creating organization…'
+                    : setupSchoolsNow
+                      ? `Create organization & ${draftSchools.length === 1 ? 'school' : `${draftSchools.length} schools`}`
+                      : 'Create organization'}
+                </span>
+              </button>
+            )}
+          </div>
+        </form>
+
+        {/* Sticky Live Preview Sidebar */}
+        <aside className="lg:col-span-4 lg:sticky lg:top-20 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-6 space-y-5">
+          <div>
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              Live preview
+            </p>
+            <div className="mt-4 flex items-start gap-3.5">
+              {logoUrl ? (
+                <div className="w-12 h-12 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                  <img
+                    src={logoUrl}
+                    alt=""
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="w-12 h-12 rounded-xl bg-[#228B22]/10 text-[#228B22] dark:text-[#4ade80] flex items-center justify-center shrink-0">
+                  <Building2 className="w-5 h-5" />
+                </div>
+              )}
+              <div className="min-w-0">
+                <p className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 break-words">
+                  {orgName.trim() || 'Your organization'}
+                </p>
+                <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                  /{effectiveSlug || 'organization-slug'}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  <span
+                    className={
+                      structure === 'MULTIPLE'
+                        ? 'text-[#228B22] dark:text-[#4ade80] font-medium'
+                        : 'text-[#FF6347] dark:text-[#FF8A75] font-medium'
+                    }
+                  >
+                    {structure === 'MULTIPLE' ? 'Multiple schools' : 'One school'}
+                  </span>
+                  <span aria-hidden="true"> · </span>
+                  <span className="font-mono tabular-nums">{previewSchoolCount}</span>{' '}
+                  {previewSchoolCount === 1 ? 'school' : 'schools'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {(motto.trim() || vision.trim() || mission.trim()) && (
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+              {motto.trim() && (
+                <div>
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Motto
+                  </p>
+                  <p className="mt-0.5 text-xs italic text-slate-700 dark:text-slate-300">
+                    &ldquo;{motto.trim()}&rdquo;
+                  </p>
+                </div>
+              )}
+              {vision.trim() && (
+                <div>
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Vision
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                    {vision.trim()}
+                  </p>
+                </div>
+              )}
+              {mission.trim() && (
+                <div>
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Mission
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                    {mission.trim()}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-2">
+              Initial schools
+            </p>
+            {!setupSchoolsNow ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Skipped — add schools after creation.
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {draftSchools.map((d, i) => (
+                  <li
+                    key={d.key}
+                    className="text-xs flex items-baseline justify-between gap-2 text-slate-700 dark:text-slate-300"
+                  >
+                    <span className="truncate font-medium">
+                      {d.name.trim() || `School ${i + 1}`}
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                      {d.code.trim().toUpperCase() || '—'} ·{' '}
+                      {d.operatingModel === 'MULTI_CAMPUS' ? 'Multi' : 'Single'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </aside>
+      </div>
+    </AppShell>
+  );
+}

@@ -1,0 +1,901 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Briefcase, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import type {
+  AcademicYearRecord,
+  CampusRecord,
+  ClassRecord,
+  EmploymentType,
+  SchoolRecord,
+  StaffStatus,
+  StaffWithAssignments,
+  SubjectRecord,
+  TeacherAssignmentRole,
+} from '../../shared/types.ts';
+import { AppShell } from '../components/AppShell.tsx';
+import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
+import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
+import { useToast } from '../components/ToastProvider.tsx';
+import { apiFetch } from '../lib/api.ts';
+import { useAuth } from '../lib/authContext.tsx';
+
+function staffStatusClass(status: StaffStatus): string {
+  if (status === 'ACTIVE') return 'text-[#228B22] dark:text-[#4ade80] font-medium';
+  if (status === 'ON_LEAVE') return 'text-[#FF6347] dark:text-[#FF8A75] font-medium';
+  return 'text-slate-500 dark:text-slate-400 font-medium';
+}
+
+const STATUS_LABEL: Record<StaffStatus, string> = {
+  ACTIVE: 'Active',
+  ON_LEAVE: 'On Leave',
+  INACTIVE: 'Inactive',
+};
+
+export function StaffPage() {
+  const { activeContext, contexts, hasPermission } = useAuth();
+  const { notify } = useToast();
+
+  const [schools, setSchools] = useState<SchoolRecord[]>([]);
+  const [selectedSchoolId, setSelectedSchoolId] = useState('');
+  const [campuses, setCampuses] = useState<CampusRecord[]>([]);
+  const [staffList, setStaffList] = useState<StaffWithAssignments[]>([]);
+  const [classes, setClasses] = useState<ClassRecord[]>([]);
+  const [subjects, setSubjects] = useState<SubjectRecord[]>([]);
+  const [academicYears, setAcademicYears] = useState<AcademicYearRecord[]>([]);
+
+  const [loading, setLoading] = useState(false);
+  const [seeding, setSeeding] = useState(false);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | StaffStatus>('ALL');
+  const [campusFilter, setCampusFilter] = useState('ALL');
+
+  const [addOpen, setAddOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [selectedStaff, setSelectedStaff] = useState<StaffWithAssignments | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<StaffWithAssignments | null>(null);
+
+  const [createForm, setCreateForm] = useState({
+    campusId: '',
+    staffNumber: '',
+    fullName: '',
+    email: '',
+    phone: '',
+    department: '',
+    designation: '',
+    employmentType: 'PERMANENT' as EmploymentType,
+  });
+
+  const [editForm, setEditForm] = useState({
+    fullName: '',
+    phone: '',
+    department: '',
+    designation: '',
+    employmentType: 'PERMANENT' as EmploymentType,
+    status: 'ACTIVE' as StaffStatus,
+  });
+
+  const [assignForm, setAssignForm] = useState({
+    academicYearId: '',
+    classId: '',
+    subjectId: '',
+    roleType: 'CLASS_TEACHER' as TeacherAssignmentRole,
+  });
+
+  const canManage = !activeContext || hasPermission('staff.manage');
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadSchools() {
+      const tenantId = activeContext?.tenantId;
+      if (!tenantId) {
+        setSchools([]);
+        setSelectedSchoolId('');
+        return;
+      }
+      try {
+        const res = await apiFetch<{ schools: SchoolRecord[] }>(`/tenants/${tenantId}/schools`);
+        if (cancelled) return;
+        setSchools(res.schools);
+        setSelectedSchoolId((prev) => {
+          if (prev && res.schools.some((s) => s.id === prev)) return prev;
+          if (activeContext.schoolId && res.schools.some((s) => s.id === activeContext.schoolId)) {
+            return activeContext.schoolId;
+          }
+          return res.schools[0]?.id ?? '';
+        });
+      } catch {
+        const fallback = contexts
+          .filter((c) => c.tenantId === tenantId && c.schoolId)
+          .map((c) => ({
+            id: c.schoolId!,
+            tenantId,
+            name: c.schoolName ?? 'School',
+            code: '',
+            operatingModel: c.operatingModel ?? 'STANDALONE',
+            status: 'ACTIVE' as const,
+            createdAt: '',
+            updatedAt: '',
+            deletedAt: null,
+          }));
+        const unique = Array.from(new Map(fallback.map((s) => [s.id, s])).values());
+        if (!cancelled) {
+          setSchools(unique);
+          setSelectedSchoolId(unique[0]?.id ?? '');
+        }
+      }
+    }
+    loadSchools();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeContext?.tenantId, activeContext?.schoolId, contexts]);
+
+  const selectedSchool = useMemo(
+    () => schools.find((s) => s.id === selectedSchoolId) ?? null,
+    [schools, selectedSchoolId]
+  );
+  const isStandalone = selectedSchool?.operatingModel === 'STANDALONE';
+
+  const loadData = useCallback(async () => {
+    if (!selectedSchoolId) return;
+    setLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (search.trim()) params.set('search', search.trim());
+      if (statusFilter !== 'ALL') params.set('status', statusFilter);
+      if (campusFilter !== 'ALL') params.set('campusId', campusFilter);
+
+      const [staffRes, campusRes, acadRes] = await Promise.all([
+        apiFetch<{ staff: StaffWithAssignments[] }>(`/schools/${selectedSchoolId}/staff?${params.toString()}`),
+        apiFetch<{ campuses: CampusRecord[] }>(`/schools/${selectedSchoolId}/campuses`),
+        apiFetch<{ classes: ClassRecord[]; subjects: SubjectRecord[]; academicYears: AcademicYearRecord[] }>(
+          `/schools/${selectedSchoolId}/academics`
+        ).catch(() => ({ classes: [], subjects: [], academicYears: [] })),
+      ]);
+
+      setStaffList(staffRes.staff);
+      setCampuses(campusRes.campuses.filter((c) => c.status === 'ACTIVE'));
+      setClasses(acadRes.classes);
+      setSubjects(acadRes.subjects);
+      setAcademicYears(acadRes.academicYears);
+      setSelectedStaff((prev) => (prev ? staffRes.staff.find((s) => s.id === prev.id) ?? null : null));
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to load staff directory.');
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedSchoolId, search, statusFilter, campusFilter, notify]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const stats = useMemo(() => {
+    let active = 0;
+    let totalAssignments = 0;
+    const classTeacherIds = new Set<string>();
+    for (const s of staffList) {
+      if (s.status === 'ACTIVE') active += 1;
+      totalAssignments += s.assignments.length;
+      if (s.assignments.some((a) => a.roleType === 'CLASS_TEACHER')) classTeacherIds.add(s.id);
+    }
+    return {
+      total: staffList.length,
+      active,
+      classTeachers: classTeacherIds.size,
+      totalAssignments,
+    };
+  }, [staffList]);
+
+  const openDrawer = (member: StaffWithAssignments) => {
+    setSelectedStaff(member);
+    setEditForm({
+      fullName: member.fullName,
+      phone: member.phone ?? '',
+      department: member.department ?? '',
+      designation: member.designation,
+      employmentType: member.employmentType,
+      status: member.status,
+    });
+    const currentYear = academicYears.find((y) => y.isCurrent) ?? academicYears[0];
+    const campusClasses = classes.filter((c) => c.campusId === member.campusId);
+    setAssignForm({
+      academicYearId: currentYear?.id ?? '',
+      classId: campusClasses[0]?.id ?? '',
+      subjectId: subjects[0]?.id ?? '',
+      roleType: 'CLASS_TEACHER',
+    });
+  };
+
+  const handleSeedSample = async () => {
+    if (!selectedSchoolId) return;
+    setSeeding(true);
+    try {
+      const res = await apiFetch<{ createdCount: number }>(`/schools/${selectedSchoolId}/staff/seed-sample`, {
+        method: 'POST',
+      });
+      await loadData();
+      notify('success', `Added ${res.createdCount} sample staff profiles.`);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to seed sample staff.');
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  const handleCreateStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedSchoolId) return;
+    setSubmitting(true);
+    try {
+      await apiFetch(`/schools/${selectedSchoolId}/staff`, {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(!isStandalone && createForm.campusId ? { campusId: createForm.campusId } : {}),
+          staffNumber: createForm.staffNumber,
+          fullName: createForm.fullName,
+          email: createForm.email,
+          phone: createForm.phone || null,
+          department: createForm.department || null,
+          designation: createForm.designation,
+          employmentType: createForm.employmentType,
+        }),
+      });
+      setAddOpen(false);
+      setCreateForm({
+        campusId: campuses[0]?.id ?? '',
+        staffNumber: '',
+        fullName: '',
+        email: '',
+        phone: '',
+        department: '',
+        designation: '',
+        employmentType: 'PERMANENT',
+      });
+      await loadData();
+      notify('success', `Added staff member ${createForm.fullName}.`);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to add staff member.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleUpdateStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedStaff) return;
+    setSubmitting(true);
+    try {
+      const res = await apiFetch<{ staff: StaffWithAssignments }>(`/staff/${selectedStaff.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          fullName: editForm.fullName,
+          phone: editForm.phone || null,
+          department: editForm.department || null,
+          designation: editForm.designation,
+          employmentType: editForm.employmentType,
+          status: editForm.status,
+        }),
+      });
+      setSelectedStaff(res.staff);
+      await loadData();
+      notify('success', 'Staff profile updated.');
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to update staff profile.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAssignTeacher = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedStaff) return;
+    setSubmitting(true);
+    try {
+      const res = await apiFetch<{ staff: StaffWithAssignments }>(`/staff/${selectedStaff.id}/assignments`, {
+        method: 'POST',
+        body: JSON.stringify({
+          academicYearId: assignForm.academicYearId,
+          classId: assignForm.classId,
+          roleType: assignForm.roleType,
+          ...(assignForm.roleType === 'SUBJECT_TEACHER' && assignForm.subjectId
+            ? { subjectId: assignForm.subjectId }
+            : {}),
+        }),
+      });
+      setSelectedStaff(res.staff);
+      await loadData();
+      notify('success', 'Teacher assigned successfully.');
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to assign teacher.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRemoveAssignment = async (assignmentId: string) => {
+    if (!selectedStaff) return;
+    try {
+      const res = await apiFetch<{ staff: StaffWithAssignments }>(
+        `/staff/${selectedStaff.id}/assignments/${assignmentId}`,
+        { method: 'DELETE' }
+      );
+      setSelectedStaff(res.staff);
+      await loadData();
+      notify('success', 'Assignment removed.');
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to remove assignment.');
+    }
+  };
+
+  const handleArchiveStaff = async () => {
+    if (!archiveTarget) return;
+    setSubmitting(true);
+    try {
+      await apiFetch(`/staff/${archiveTarget.id}`, { method: 'DELETE' });
+      setArchiveTarget(null);
+      setSelectedStaff(null);
+      await loadData();
+      notify('success', `${archiveTarget.fullName} archived.`);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to archive staff profile.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const columns = useMemo<ColumnDef<StaffWithAssignments>[]>(() => {
+    const cols: ColumnDef<StaffWithAssignments>[] = [
+      {
+        key: 'name',
+        header: 'Staff Member',
+        render: (row) => (
+          <div>
+            <p className="font-medium text-slate-900 dark:text-slate-100">{row.fullName}</p>
+            <p className="text-xs font-mono text-slate-500 dark:text-slate-400">{row.staffNumber}</p>
+          </div>
+        ),
+      },
+      {
+        key: 'role',
+        header: 'Designation',
+        render: (row) => (
+          <div>
+            <p className="text-slate-900 dark:text-slate-100">{row.designation}</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{row.department ?? 'General'}</p>
+          </div>
+        ),
+      },
+    ];
+    if (!isStandalone) {
+      cols.push({
+        key: 'campus',
+        header: 'Campus',
+        render: (row) => row.campusName ?? '—',
+      });
+    }
+    cols.push(
+      {
+        key: 'assignments',
+        header: 'Assignments',
+        align: 'right',
+        render: (row) => <span className="font-mono text-xs tabular-nums">{row.assignments.length}</span>,
+      },
+      {
+        key: 'status',
+        header: 'Status',
+        render: (row) => <span className={`text-xs ${staffStatusClass(row.status)}`}>{STATUS_LABEL[row.status]}</span>,
+      }
+    );
+    return cols;
+  }, [isStandalone]);
+
+  return (
+    <AppShell
+      title="Staff"
+      actions={
+        <div className="flex items-center gap-2">
+          {schools.length > 1 && (
+            <select
+              aria-label="Select school"
+              value={selectedSchoolId}
+              onChange={(e) => setSelectedSchoolId(e.target.value)}
+              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+            >
+              {schools.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {canManage && selectedSchoolId && (
+            <button
+              type="button"
+              onClick={() => {
+                setCreateForm((f) => ({ ...f, campusId: campuses[0]?.id ?? '' }));
+                setAddOpen(true);
+              }}
+              className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add staff</span>
+            </button>
+          )}
+        </div>
+      }
+    >
+      {!selectedSchool ? (
+        <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 text-center">
+          <Briefcase className="w-8 h-8 text-slate-400 mx-auto" />
+          <h2 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+            No school selected
+          </h2>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+            Create an organization and school first in Schools to manage staff and teacher assignments.
+          </p>
+        </div>
+      ) : (
+        <>
+          {/* 4-col summary strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-5">
+              <p className="text-xs text-slate-500 dark:text-slate-400">Total Staff</p>
+              <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                {stats.total}
+              </p>
+            </div>
+            <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-5">
+              <p className="text-xs text-slate-500 dark:text-slate-400">Active</p>
+              <p className="mt-1.5 font-mono text-2xl font-semibold text-[#228B22] dark:text-[#4ade80] tabular-nums">
+                {stats.active}
+              </p>
+            </div>
+            <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-5">
+              <p className="text-xs text-slate-500 dark:text-slate-400">Class Teachers</p>
+              <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                {stats.classTeachers}
+              </p>
+            </div>
+            <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-5">
+              <p className="text-xs text-slate-500 dark:text-slate-400">Assignments</p>
+              <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                {stats.totalAssignments}
+              </p>
+            </div>
+          </div>
+
+          {/* Search & Filters */}
+          <div className="mt-6 flex flex-wrap items-center gap-3">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search name, staff number, email, department…"
+                className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <select
+              aria-label="Filter by status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'ALL' | StaffStatus)}
+              className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+            >
+              <option value="ALL">All statuses</option>
+              <option value="ACTIVE">Active</option>
+              <option value="ON_LEAVE">On Leave</option>
+              <option value="INACTIVE">Inactive</option>
+            </select>
+
+            {!isStandalone && campuses.length > 1 && (
+              <select
+                aria-label="Filter by campus"
+                value={campusFilter}
+                onChange={(e) => setCampusFilter(e.target.value)}
+                className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+              >
+                <option value="ALL">All campuses</option>
+                {campuses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <div className="mt-4">
+            <DataTable
+              columns={columns}
+              rows={staffList}
+              rowKey={(r) => r.id}
+              loading={loading}
+              onRowClick={openDrawer}
+              emptyTitle="No staff profiles yet"
+              emptyDescription="Add faculty and administrative staff or load realistic sample records."
+              emptyAction={
+                canManage ? (
+                  <button
+                    type="button"
+                    onClick={handleSeedSample}
+                    disabled={seeding}
+                    className="px-4 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${seeding ? 'animate-spin' : ''}`} />
+                    <span>{seeding ? 'Loading…' : 'Load sample staff'}</span>
+                  </button>
+                ) : undefined
+              }
+            />
+          </div>
+        </>
+      )}
+
+      {/* Add Staff Modal */}
+      {addOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50">
+          <div className="w-full max-w-lg rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">Add Staff Member</h3>
+              <button type="button" onClick={() => setAddOpen(false)} aria-label="Close modal" className="p-1 text-slate-400 hover:text-slate-700">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleCreateStaff} className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">Staff Number</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="STF-006"
+                    value={createForm.staffNumber}
+                    onChange={(e) => setCreateForm((f) => ({ ...f, staffNumber: e.target.value.toUpperCase() }))}
+                    className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+                {!isStandalone && (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">Campus</label>
+                    <select
+                      value={createForm.campusId}
+                      onChange={(e) => setCreateForm((f) => ({ ...f, campusId: e.target.value }))}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    >
+                      {campuses.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">Full Name</label>
+                <input
+                  type="text"
+                  required
+                  value={createForm.fullName}
+                  onChange={(e) => setCreateForm((f) => ({ ...f, fullName: e.target.value }))}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">Email</label>
+                  <input
+                    type="email"
+                    required
+                    value={createForm.email}
+                    onChange={(e) => setCreateForm((f) => ({ ...f, email: e.target.value }))}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">Phone</label>
+                  <input
+                    type="text"
+                    placeholder="+254 7.."
+                    value={createForm.phone}
+                    onChange={(e) => setCreateForm((f) => ({ ...f, phone: e.target.value }))}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">Designation</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Teacher"
+                    value={createForm.designation}
+                    onChange={(e) => setCreateForm((f) => ({ ...f, designation: e.target.value }))}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">Department</label>
+                  <input
+                    type="text"
+                    placeholder="Sciences"
+                    value={createForm.department}
+                    onChange={(e) => setCreateForm((f) => ({ ...f, department: e.target.value }))}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">Contract</label>
+                  <select
+                    value={createForm.employmentType}
+                    onChange={(e) => setCreateForm((f) => ({ ...f, employmentType: e.target.value as EmploymentType }))}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  >
+                    <option value="PERMANENT">Permanent</option>
+                    <option value="CONTRACT">Contract</option>
+                    <option value="PART_TIME">Part-Time</option>
+                    <option value="INTERN">Intern</option>
+                  </select>
+                </div>
+              </div>
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAddOpen(false)}
+                  className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
+                >
+                  {submitting ? 'Saving…' : 'Create staff'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Slide-over Detail & Assignments Drawer */}
+      {selectedStaff && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/40">
+          <div className="w-full max-w-lg h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col">
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4">
+              <div>
+                <p className="font-mono text-xs text-slate-500 dark:text-slate-400">{selectedStaff.staffNumber}</p>
+                <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+                  {selectedStaff.fullName}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {selectedStaff.email}
+                  {!isStandalone && selectedStaff.campusName ? ` · ${selectedStaff.campusName}` : ''}
+                </p>
+              </div>
+              <button type="button" onClick={() => setSelectedStaff(null)} aria-label="Close drawer" className="p-1 text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              {/* Profile Edit */}
+              <form onSubmit={handleUpdateStaff} className="space-y-3">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Profile Details
+                </h3>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-slate-500 mb-1">Full Name</label>
+                    <input
+                      type="text"
+                      disabled={!canManage}
+                      value={editForm.fullName}
+                      onChange={(e) => setEditForm((f) => ({ ...f, fullName: e.target.value }))}
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-500 mb-1">Phone</label>
+                    <input
+                      type="text"
+                      disabled={!canManage}
+                      value={editForm.phone}
+                      onChange={(e) => setEditForm((f) => ({ ...f, phone: e.target.value }))}
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-slate-500 mb-1">Designation</label>
+                    <input
+                      type="text"
+                      disabled={!canManage}
+                      value={editForm.designation}
+                      onChange={(e) => setEditForm((f) => ({ ...f, designation: e.target.value }))}
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-500 mb-1">Department</label>
+                    <input
+                      type="text"
+                      disabled={!canManage}
+                      value={editForm.department}
+                      onChange={(e) => setEditForm((f) => ({ ...f, department: e.target.value }))}
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-slate-500 mb-1">Contract</label>
+                    <select
+                      disabled={!canManage}
+                      value={editForm.employmentType}
+                      onChange={(e) => setEditForm((f) => ({ ...f, employmentType: e.target.value as EmploymentType }))}
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    >
+                      <option value="PERMANENT">Permanent</option>
+                      <option value="CONTRACT">Contract</option>
+                      <option value="PART_TIME">Part-Time</option>
+                      <option value="INTERN">Intern</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-500 mb-1">Status</label>
+                    <select
+                      disabled={!canManage}
+                      value={editForm.status}
+                      onChange={(e) => setEditForm((f) => ({ ...f, status: e.target.value as StaffStatus }))}
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    >
+                      <option value="ACTIVE">Active</option>
+                      <option value="ON_LEAVE">On Leave</option>
+                      <option value="INACTIVE">Inactive</option>
+                    </select>
+                  </div>
+                </div>
+                {canManage && (
+                  <div className="pt-1 flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => setArchiveTarget(selectedStaff)}
+                      className="text-xs font-medium text-[#FF6347] dark:text-[#FF8A75] hover:underline inline-flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Archive staff</span>
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
+                    >
+                      Save changes
+                    </button>
+                  </div>
+                )}
+              </form>
+
+              {/* Teacher Assignments */}
+              <div className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Class & Subject Assignments
+                </h3>
+
+                {selectedStaff.assignments.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    No active teaching assignments linked yet.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg">
+                    {selectedStaff.assignments.map((a) => (
+                      <div key={a.id} className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                        <div>
+                          <p className="font-medium text-slate-900 dark:text-slate-100">
+                            {a.className ?? 'Class'}
+                            {a.subjectName ? ` · ${a.subjectName}` : ''}
+                          </p>
+                          <p className="text-slate-500 dark:text-slate-400">
+                            {a.roleType === 'CLASS_TEACHER' ? 'Class Teacher' : 'Subject Teacher'} · {a.academicYearName}
+                          </p>
+                        </div>
+                        {canManage && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveAssignment(a.id)}
+                            className="text-slate-400 hover:text-[#FF6347] p-1"
+                            aria-label="Remove assignment"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {canManage && classes.some((c) => c.campusId === selectedStaff.campusId) && academicYears.length > 0 && (
+                  <form onSubmit={handleAssignTeacher} className="space-y-3 pt-2">
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <select
+                        value={assignForm.academicYearId}
+                        onChange={(e) => setAssignForm((f) => ({ ...f, academicYearId: e.target.value }))}
+                        className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      >
+                        {academicYears.map((y) => (
+                          <option key={y.id} value={y.id}>
+                            {y.name}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={assignForm.roleType}
+                        onChange={(e) => setAssignForm((f) => ({ ...f, roleType: e.target.value as TeacherAssignmentRole }))}
+                        className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      >
+                        <option value="CLASS_TEACHER">Class Teacher</option>
+                        <option value="SUBJECT_TEACHER">Subject Teacher</option>
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <select
+                        value={assignForm.classId}
+                        onChange={(e) => setAssignForm((f) => ({ ...f, classId: e.target.value }))}
+                        className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      >
+                        {classes
+                          .filter((c) => c.campusId === selectedStaff.campusId)
+                          .map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                      </select>
+                      {assignForm.roleType === 'SUBJECT_TEACHER' && (
+                        <select
+                          value={assignForm.subjectId}
+                          onChange={(e) => setAssignForm((f) => ({ ...f, subjectId: e.target.value }))}
+                          className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                        >
+                          {subjects.map((sub) => (
+                            <option key={sub.id} value={sub.id}>
+                              {sub.name} ({sub.curriculumCode})
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-[#228B22]/50 text-[#228B22] dark:text-[#4ade80] hover:bg-[#228B22]/5"
+                    >
+                      Assign teacher
+                    </button>
+                  </form>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(archiveTarget)}
+        title={`Archive ${archiveTarget?.fullName ?? 'staff member'}?`}
+        description="This soft-deletes the staff profile and ends active class/subject assignments while preserving audit history."
+        confirmLabel="Archive"
+        destructive
+        busy={submitting}
+        onCancel={() => setArchiveTarget(null)}
+        onConfirm={handleArchiveStaff}
+      />
+    </AppShell>
+  );
+}

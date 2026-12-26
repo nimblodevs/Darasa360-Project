@@ -1,0 +1,427 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Check, Copy, ShieldCheck } from 'lucide-react';
+import type { SafeUser, UserSessionInfo } from '../../shared/types.ts';
+import { AppShell } from '../components/AppShell.tsx';
+import { DataTable } from '../components/DataTable.tsx';
+import { useAuth } from '../lib/authContext.tsx';
+import { apiFetch } from '../lib/api.ts';
+import { useToast } from '../components/ToastProvider.tsx';
+
+interface EnrollResponse {
+  secret: string;
+  otpauthUri: string;
+  issuer: string;
+}
+
+export function AccountPage() {
+  const { user, updateUserLocal } = useAuth();
+  const { notify } = useToast();
+
+  const [fullName, setFullName] = useState(user?.fullName ?? '');
+  const [saving, setSaving] = useState(false);
+  const [sessions, setSessions] = useState<UserSessionInfo[]>([]);
+  const [loadingSessions, setLoadingSessions] = useState(false);
+
+  // 2FA state
+  const [enrollData, setEnrollData] = useState<EnrollResponse | null>(null);
+  const [verifyCode, setVerifyCode] = useState('');
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const [disablePassword, setDisablePassword] = useState('');
+  const [twoFactorBusy, setTwoFactorBusy] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const loadSessions = useCallback(async () => {
+    setLoadingSessions(true);
+    try {
+      const data = await apiFetch<{ sessions: UserSessionInfo[] }>('/users/me/sessions');
+      setSessions(data.sessions);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to load sessions.');
+    } finally {
+      setLoadingSessions(false);
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    setFullName(user?.fullName ?? '');
+  }, [user?.fullName]);
+
+  useEffect(() => {
+    void loadSessions();
+  }, [loadSessions]);
+
+  const handleCopy = async (label: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(label);
+      window.setTimeout(() => setCopiedKey(null), 2000);
+      notify('success', `${label} copied.`);
+    } catch {
+      notify('error', 'Unable to copy to clipboard.');
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const res = await apiFetch<{ user: SafeUser }>('/users/me', {
+        method: 'PATCH',
+        body: JSON.stringify({ fullName: fullName.trim() }),
+      });
+      updateUserLocal(res.user);
+      notify('success', 'Profile updated.');
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to update profile.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleStart2FA = async () => {
+    setTwoFactorBusy(true);
+    setRecoveryCodes(null);
+    try {
+      const res = await apiFetch<EnrollResponse>('/auth/2fa/enroll', { method: 'POST' });
+      setEnrollData(res);
+      setVerifyCode('');
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to start 2FA setup.');
+    } finally {
+      setTwoFactorBusy(false);
+    }
+  };
+
+  const handleVerify2FA = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTwoFactorBusy(true);
+    try {
+      const res = await apiFetch<{ user: SafeUser; recoveryCodes: string[] }>('/auth/2fa/verify', {
+        method: 'POST',
+        body: JSON.stringify({ code: verifyCode.trim() }),
+      });
+      updateUserLocal(res.user);
+      setRecoveryCodes(res.recoveryCodes);
+      setEnrollData(null);
+      setVerifyCode('');
+      notify('success', 'Two-factor authentication (2FA) enabled.');
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Invalid verification code.');
+    } finally {
+      setTwoFactorBusy(false);
+    }
+  };
+
+  const handleDisable2FA = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTwoFactorBusy(true);
+    try {
+      const res = await apiFetch<{ user: SafeUser }>('/auth/2fa/disable', {
+        method: 'POST',
+        body: JSON.stringify({ password: disablePassword }),
+      });
+      updateUserLocal(res.user);
+      setDisablePassword('');
+      setRecoveryCodes(null);
+      notify('success', 'Two-factor authentication (2FA) disabled.');
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to disable 2FA.');
+    } finally {
+      setTwoFactorBusy(false);
+    }
+  };
+
+  const handleRevokeSession = async (sessionId: string) => {
+    try {
+      await apiFetch(`/users/me/sessions/${sessionId}/revoke`, { method: 'POST' });
+      await loadSessions();
+      notify('success', 'Session revoked.');
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to revoke session.');
+    }
+  };
+
+  return (
+    <AppShell title="Account">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+        {/* Global Profile */}
+        <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-6">
+          <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+            Global Identity Profile
+          </h2>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            This profile applies across every school and campus linked to your email address.
+          </p>
+
+          <form onSubmit={handleSaveProfile} className="mt-5 space-y-4">
+            <div>
+              <label
+                htmlFor="acct-email"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+              >
+                Email
+              </label>
+              <input
+                id="acct-email"
+                type="email"
+                disabled
+                value={user?.email ?? ''}
+                className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-sm text-slate-500 dark:text-slate-400"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="acct-name"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Full name
+              </label>
+              <input
+                id="acct-name"
+                type="text"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-[#228B22]/40 focus:border-[#228B22]"
+              />
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
+              >
+                {saving ? 'Saving…' : 'Save changes'}
+              </button>
+            </div>
+          </form>
+        </section>
+
+        {/* Optional Two-Factor Authentication (2FA) */}
+        <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-6">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                Two-Factor Authentication (2FA)
+              </h2>
+              <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                Optional extra sign-in protection using an authenticator app and one-time recovery codes.
+              </p>
+            </div>
+            <span
+              className={`text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
+                user?.twoFactorEnabled
+                  ? 'text-[#1B6E1B] dark:text-[#4ade80]'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {user?.twoFactorEnabled && <ShieldCheck className="w-3.5 h-3.5" />}
+              {user?.twoFactorEnabled ? 'Enabled' : 'Off'}
+            </span>
+          </div>
+
+          {!user?.twoFactorEnabled && !enrollData && (
+            <div className="mt-5">
+              <button
+                type="button"
+                disabled={twoFactorBusy}
+                onClick={handleStart2FA}
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors disabled:opacity-60"
+              >
+                {twoFactorBusy ? 'Preparing…' : 'Enable 2FA'}
+              </button>
+            </div>
+          )}
+
+          {enrollData && (
+            <div className="mt-5 pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4">
+              <div>
+                <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  1. Add this setup key to your authenticator app
+                </p>
+                <div className="mt-2 flex items-center gap-2">
+                  <code className="flex-1 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-slate-100 break-all">
+                    {enrollData.secret}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopy('Setup key', enrollData.secret)}
+                    className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+                    aria-label="Copy setup key"
+                  >
+                    {copiedKey === 'Setup key' ? (
+                      <Check className="w-4 h-4 text-[#228B22]" />
+                    ) : (
+                      <Copy className="w-4 h-4 text-slate-500" />
+                    )}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopy('otpauth URI', enrollData.otpauthUri)}
+                  className="mt-2 text-xs text-[#00A8A8] hover:underline"
+                >
+                  Copy otpauth:// link instead
+                </button>
+              </div>
+
+              <form onSubmit={handleVerify2FA} className="space-y-3">
+                <div>
+                  <label
+                    htmlFor="twofa-verify-code"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  >
+                    2. Enter the 6-digit code shown in your app
+                  </label>
+                  <input
+                    id="twofa-verify-code"
+                    type="text"
+                    inputMode="numeric"
+                    required
+                    maxLength={6}
+                    value={verifyCode}
+                    onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="123456"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono tracking-widest focus:outline-none focus:ring-2 focus:ring-[#228B22]/40 focus:border-[#228B22]"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="submit"
+                    disabled={twoFactorBusy || verifyCode.length !== 6}
+                    className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
+                  >
+                    {twoFactorBusy ? 'Verifying…' : 'Verify and enable 2FA'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEnrollData(null)}
+                    className="px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {recoveryCodes && (
+            <div className="mt-5 pt-5 border-t border-slate-200 dark:border-slate-800">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Save your one-time recovery codes
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleCopy('Recovery codes', recoveryCodes.join('\n'))}
+                  className="text-xs font-medium text-[#228B22] dark:text-[#4ade80] hover:underline"
+                >
+                  Copy all
+                </button>
+              </div>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Each code works once if you lose access to your authenticator app. Store them safely now — they will not be shown again.
+              </p>
+              <div className="mt-3 grid grid-cols-2 gap-2 p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-xs text-slate-800 dark:text-slate-200">
+                {recoveryCodes.map((code) => (
+                  <span key={code}>{code}</span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {user?.twoFactorEnabled && (
+            <form
+              onSubmit={handleDisable2FA}
+              className="mt-5 pt-5 border-t border-slate-200 dark:border-slate-800 space-y-3"
+            >
+              <label
+                htmlFor="twofa-disable-pwd"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+              >
+                Confirm your current password to turn off 2FA
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  id="twofa-disable-pwd"
+                  type="password"
+                  required
+                  value={disablePassword}
+                  onChange={(e) => setDisablePassword(e.target.value)}
+                  placeholder="Current password"
+                  className="flex-1 h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-[#228B22]/40 focus:border-[#228B22]"
+                />
+                <button
+                  type="submit"
+                  disabled={twoFactorBusy}
+                  className="h-10 px-4 rounded-lg border border-red-300 dark:border-red-800 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-semibold whitespace-nowrap disabled:opacity-60"
+                >
+                  Disable 2FA
+                </button>
+              </div>
+            </form>
+          )}
+        </section>
+      </div>
+
+      <section className="mt-8">
+        <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100 mb-3">
+          Active & Recent Sessions
+        </h2>
+        <DataTable
+          loading={loadingSessions}
+          rows={sessions}
+          rowKey={(s) => s.id}
+          emptyTitle="No sessions found"
+          columns={[
+            {
+              key: 'created',
+              header: 'Signed In',
+              render: (s) => (
+                <span className="font-mono text-xs text-slate-600 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                  {new Date(s.createdAt).toLocaleString()}
+                </span>
+              ),
+            },
+            {
+              key: 'ip',
+              header: 'IP',
+              render: (s) => <span className="font-mono text-xs">{s.ip ?? '—'}</span>,
+            },
+            {
+              key: 'status',
+              header: 'State',
+              render: (s) =>
+                s.revokedAt ? (
+                  <span className="text-xs text-slate-500">Revoked</span>
+                ) : s.isCurrent ? (
+                  <span className="text-xs font-semibold text-[#1B6E1B] dark:text-[#4ade80]">
+                    Current session
+                  </span>
+                ) : (
+                  <span className="text-xs text-slate-700 dark:text-slate-300">Active</span>
+                ),
+            },
+            {
+              key: 'action',
+              header: 'Actions',
+              align: 'right',
+              render: (s) =>
+                !s.revokedAt && !s.isCurrent ? (
+                  <button
+                    type="button"
+                    onClick={() => handleRevokeSession(s.id)}
+                    className="text-xs font-medium text-red-600 dark:text-red-400 hover:underline whitespace-nowrap"
+                  >
+                    Revoke
+                  </button>
+                ) : (
+                  <span className="text-xs text-slate-400">—</span>
+                ),
+            },
+          ]}
+        />
+      </section>
+    </AppShell>
+  );
+}

@@ -1,0 +1,365 @@
+import { z } from 'zod';
+
+export const registerSchema = z.object({
+  email: z.string().trim().email('Enter a valid email address').max(255).toLowerCase(),
+  password: z
+    .string()
+    .min(10, 'Password must be at least 10 characters')
+    .max(128, 'Password must be 128 characters or fewer')
+    .regex(/[A-Z]/, 'Password must include an uppercase letter')
+    .regex(/[a-z]/, 'Password must include a lowercase letter')
+    .regex(/[0-9]/, 'Password must include a number'),
+  fullName: z.string().trim().min(2, 'Full name is required').max(120),
+  organizationName: z.string().trim().min(2).max(120).optional(),
+  organizationSchoolStructure: z.enum(['SINGLE', 'MULTIPLE']).optional(),
+});
+
+export const loginSchema = z.object({
+  email: z.string().trim().email('Enter a valid email address').max(255).toLowerCase(),
+  password: z.string().min(1, 'Password is required').max(128),
+  twoFactorCode: z.string().trim().min(6).max(16).optional(),
+});
+
+export const twoFactorVerifySchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Enter the 6-digit code from your authenticator app'),
+});
+
+export const twoFactorDisableSchema = z.object({
+  password: z.string().min(1, 'Current password is required').max(128),
+});
+
+export const refreshSchema = z.object({
+  refreshToken: z.string().min(16, 'Refresh token is required').max(512),
+});
+
+export const logoutSchema = z.object({
+  refreshToken: z.string().min(1).max(512).optional(),
+});
+
+export const updateProfileSchema = z.object({
+  fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(120),
+});
+
+export const createSchoolSchema = z.object({
+  name: z.string().trim().min(2, 'School name is required').max(140),
+  code: z
+    .string()
+    .trim()
+    .min(2, 'School code is required')
+    .max(24)
+    .regex(/^[A-Za-z0-9_-]+$/, 'Use letters, numbers, hyphens, or underscores')
+    .transform((v) => v.toUpperCase()),
+  operatingModel: z.enum(['STANDALONE', 'MULTI_CAMPUS']),
+  defaultCampusName: z.string().trim().min(2).max(100).optional(),
+});
+
+const orgLogoDataUrlSchema = z
+  .string()
+  .trim()
+  .max(1_500_000, 'Logo image is too large (max ~1 MB)')
+  .regex(
+    /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/,
+    'Logo must be a PNG, JPG, or WebP image'
+  )
+  .nullable()
+  .optional();
+
+export const createTenantSchema = z
+  .object({
+    name: z.string().trim().min(2, 'Organization name is required').max(120),
+    slug: z
+      .string()
+      .trim()
+      .min(2)
+      .max(64)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Slug must use lowercase letters, numbers, and hyphens')
+      .optional(),
+    schoolStructure: z.enum(['SINGLE', 'MULTIPLE']).optional().default('MULTIPLE'),
+    logoUrl: orgLogoDataUrlSchema,
+    motto: z.string().trim().max(160, 'Motto must be 160 characters or fewer').nullable().optional(),
+    vision: z.string().trim().max(500, 'Vision must be 500 characters or fewer').nullable().optional(),
+    mission: z.string().trim().max(500, 'Mission must be 500 characters or fewer').nullable().optional(),
+    initialSchools: z.array(createSchoolSchema).max(20).optional(),
+  })
+  .superRefine((val, ctx) => {
+    const schools = val.initialSchools ?? [];
+    if (val.schoolStructure === 'SINGLE' && schools.length > 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['initialSchools'],
+        message: 'A single-school organization can include at most one school.',
+      });
+    }
+    const seen = new Set<string>();
+    schools.forEach((s, idx) => {
+      const code = s.code.toUpperCase();
+      if (seen.has(code)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['initialSchools', idx, 'code'],
+          message: `Duplicate school code "${code}".`,
+        });
+      }
+      seen.add(code);
+    });
+  });
+
+export const updateTenantSchema = z.object({
+  name: z.string().trim().min(2, 'Organization name is required').max(120).optional(),
+  schoolStructure: z.enum(['SINGLE', 'MULTIPLE']).optional(),
+  logoUrl: orgLogoDataUrlSchema,
+  motto: z.string().trim().max(160, 'Motto must be 160 characters or fewer').nullable().optional(),
+  vision: z.string().trim().max(500, 'Vision must be 500 characters or fewer').nullable().optional(),
+  mission: z.string().trim().max(500, 'Mission must be 500 characters or fewer').nullable().optional(),
+});
+
+export const updateSchoolSchema = z.object({
+  name: z.string().trim().min(2).max(140).optional(),
+  status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional(),
+});
+
+export const createCampusSchema = z.object({
+  name: z.string().trim().min(2, 'Campus name is required').max(100),
+  code: z
+    .string()
+    .trim()
+    .min(2, 'Campus code is required')
+    .max(24)
+    .regex(/^[A-Za-z0-9_-]+$/, 'Use letters, numbers, hyphens, or underscores')
+    .transform((v) => v.toUpperCase()),
+});
+
+export const updateCampusSchema = z.object({
+  name: z.string().trim().min(2).max(100).optional(),
+  status: z.enum(['ACTIVE', 'INACTIVE']).optional(),
+});
+
+export const createMembershipSchema = z.object({
+  email: z.string().trim().email('Valid email required').max(255).toLowerCase(),
+  fullName: z.string().trim().min(2).max(120).optional(),
+  scope: z.enum(['SCHOOL', 'CAMPUS']),
+  campusIds: z.array(z.string().uuid()).optional(),
+  roleKey: z.string().trim().min(2).max(60),
+});
+
+export const assignRoleSchema = z.object({
+  roleId: z.string().uuid().optional(),
+  roleKey: z.string().trim().min(2).max(60).optional(),
+}).refine((val) => Boolean(val.roleId || val.roleKey), {
+  message: 'Either roleId or roleKey is required',
+});
+
+export const switchContextSchema = z.object({
+  tenantId: z.string().uuid(),
+  schoolId: z.string().uuid().nullable().optional(),
+  campusId: z.string().uuid().nullable().optional(),
+});
+
+export const auditQuerySchema = z.object({
+  action: z.string().trim().max(80).optional(),
+  entityType: z.string().trim().max(60).optional(),
+  search: z.string().trim().max(120).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
+
+export const createStudentSchema = z.object({
+  campusId: z.string().uuid().optional(),
+  admissionNumber: z
+    .string()
+    .trim()
+    .min(2, 'Admission number is required')
+    .max(32)
+    .regex(/^[A-Za-z0-9/_-]+$/, 'Use letters, numbers, slashes, hyphens, or underscores')
+    .transform((v) => v.toUpperCase()),
+  firstName: z.string().trim().min(1, 'First name is required').max(80),
+  middleName: z.string().trim().max(80).optional().nullable(),
+  lastName: z.string().trim().min(1, 'Last name is required').max(80),
+  dateOfBirth: z.string().regex(isoDateRegex, 'Use YYYY-MM-DD format'),
+  gender: z.enum(['FEMALE', 'MALE', 'OTHER']),
+  gradeLevel: z.string().trim().min(1, 'Grade level is required').max(40),
+  stream: z.string().trim().min(1, 'Stream is required').max(40),
+  admissionDate: z.string().regex(isoDateRegex, 'Use YYYY-MM-DD format').optional(),
+  nationalNemisUpi: z.string().trim().max(32).optional().nullable(),
+  medicalNotes: z.string().trim().max(500).optional().nullable(),
+});
+
+export const updateStudentSchema = z.object({
+  campusId: z.string().uuid().optional(),
+  firstName: z.string().trim().min(1).max(80).optional(),
+  middleName: z.string().trim().max(80).optional().nullable(),
+  lastName: z.string().trim().min(1).max(80).optional(),
+  dateOfBirth: z.string().regex(isoDateRegex, 'Use YYYY-MM-DD format').optional(),
+  gender: z.enum(['FEMALE', 'MALE', 'OTHER']).optional(),
+  gradeLevel: z.string().trim().min(1).max(40).optional(),
+  stream: z.string().trim().min(1, 'Stream is required').max(40).optional(),
+  status: z.enum(['ACTIVE', 'GRADUATED', 'TRANSFERRED', 'WITHDRAWN']).optional(),
+  nationalNemisUpi: z.string().trim().max(32).optional().nullable(),
+  medicalNotes: z.string().trim().max(500).optional().nullable(),
+});
+
+export const linkGuardianSchema = z.object({
+  fullName: z.string().trim().min(2, 'Guardian name is required').max(120),
+  phone: z.string().trim().min(7, 'Phone number is required').max(30),
+  email: z.string().trim().email('Enter a valid email').max(255).toLowerCase().optional().or(z.literal('')),
+  occupation: z.string().trim().max(80).optional().nullable(),
+  relationship: z.enum(['MOTHER', 'FATHER', 'GUARDIAN', 'SPONSOR', 'OTHER']),
+  isPrimary: z.boolean().default(false),
+  isEmergencyContact: z.boolean().default(true),
+});
+
+export const studentQuerySchema = z.object({
+  search: z.string().trim().max(120).optional(),
+  status: z.enum(['ACTIVE', 'GRADUATED', 'TRANSFERRED', 'WITHDRAWN']).optional(),
+  campusId: z.string().uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+export const createRoleSchema = z.object({
+  name: z.string().trim().min(2, 'Role name is required').max(60),
+  key: z
+    .string()
+    .trim()
+    .min(2)
+    .max(48)
+    .regex(/^[a-z0-9_]+$/, 'Use lowercase letters, numbers, and underscores')
+    .optional(),
+  description: z.string().trim().max(200).optional().nullable(),
+  scopeDefault: z.enum(['SCHOOL', 'CAMPUS']),
+  permissionKeys: z.array(z.string().trim().min(1).max(60)).max(100).default([]),
+});
+
+export const updateRoleSchema = z.object({
+  name: z.string().trim().min(2, 'Role name is required').max(60).optional(),
+  description: z.string().trim().max(200).optional().nullable(),
+  scopeDefault: z.enum(['SCHOOL', 'CAMPUS']).optional(),
+});
+
+export const updateRolePermissionsSchema = z.object({
+  permissionKeys: z.array(z.string().trim().min(1).max(60)).max(100),
+});
+
+export const setCurriculumSchema = z.object({
+  curriculumCode: z.enum(['CBE', 'IGCSE']),
+  isEnabled: z.boolean(),
+  campusId: z.string().uuid().optional(),
+});
+
+export const createAcademicYearSchema = z.object({
+  name: z.string().trim().min(2, 'Academic year name is required').max(60),
+  startDate: z.string().regex(isoDateRegex, 'Use YYYY-MM-DD format'),
+  endDate: z.string().regex(isoDateRegex, 'Use YYYY-MM-DD format'),
+  setCurrent: z.boolean().optional().default(false),
+});
+
+export const createTermSchema = z.object({
+  academicYearId: z.string().uuid(),
+  name: z.string().trim().min(2, 'Term name is required').max(60),
+  sequenceOrder: z.coerce.number().int().min(1).max(12),
+  startDate: z.string().regex(isoDateRegex, 'Use YYYY-MM-DD format'),
+  endDate: z.string().regex(isoDateRegex, 'Use YYYY-MM-DD format'),
+  setCurrent: z.boolean().optional().default(false),
+});
+
+export const updateTermStatusSchema = z.object({
+  status: z.enum(['PLANNED', 'ACTIVE', 'CLOSED']),
+  setCurrent: z.boolean().optional(),
+});
+
+export const createGradeLevelSchema = z.object({
+  name: z.string().trim().min(1, 'Grade name is required').max(60),
+  code: z
+    .string()
+    .trim()
+    .min(1, 'Grade code is required')
+    .max(20)
+    .regex(/^[A-Za-z0-9_-]+$/, 'Use letters, numbers, hyphens, or underscores')
+    .transform((v) => v.toUpperCase()),
+  curriculumCode: z.enum(['CBE', 'IGCSE', 'SHARED']),
+  sequenceOrder: z.coerce.number().int().min(1).max(100).default(1),
+});
+
+export const createClassSchema = z.object({
+  campusId: z.string().uuid().optional(),
+  gradeLevelId: z.string().uuid(),
+  name: z.string().trim().min(1, 'Class name is required').max(80),
+  streamName: z.string().trim().max(40).optional().nullable(),
+  code: z
+    .string()
+    .trim()
+    .min(1, 'Class code is required')
+    .max(24)
+    .regex(/^[A-Za-z0-9/_-]+$/, 'Use letters, numbers, slashes, hyphens, or underscores')
+    .transform((v) => v.toUpperCase()),
+  capacity: z.coerce.number().int().min(1).max(500).optional().nullable(),
+});
+
+export const createSubjectSchema = z.object({
+  name: z.string().trim().min(2, 'Subject name is required').max(80),
+  code: z
+    .string()
+    .trim()
+    .min(1, 'Subject code is required')
+    .max(24)
+    .regex(/^[A-Za-z0-9/_-]+$/, 'Use letters, numbers, slashes, hyphens, or underscores')
+    .transform((v) => v.toUpperCase()),
+  curriculumCode: z.enum(['CBE', 'IGCSE', 'SHARED']),
+  syllabusRef: z.string().trim().max(60).optional().nullable(),
+  isElective: z.boolean().optional().default(false),
+});
+
+export const placeStudentSchema = z.object({
+  studentId: z.string().uuid(),
+  academicYearId: z.string().uuid(),
+  classId: z.string().uuid(),
+  notes: z.string().trim().max(300).optional().nullable(),
+});
+
+export const transitionEnrollmentSchema = z.object({
+  status: z.enum(['PROMOTED', 'TRANSFERRED', 'WITHDRAWN', 'GRADUATED']),
+  targetClassId: z.string().uuid().optional(),
+  targetAcademicYearId: z.string().uuid().optional(),
+  notes: z.string().trim().max(300).optional().nullable(),
+});
+
+export const createStaffSchema = z.object({
+  campusId: z.string().uuid().optional(),
+  staffNumber: z
+    .string()
+    .trim()
+    .min(2, 'Staff number is required')
+    .max(32)
+    .regex(/^[A-Za-z0-9/_-]+$/, 'Use letters, numbers, slashes, hyphens, or underscores')
+    .transform((v) => v.toUpperCase()),
+  fullName: z.string().trim().min(2, 'Full name is required').max(120),
+  email: z.string().trim().email('Valid email required').max(255).toLowerCase(),
+  phone: z.string().trim().max(30).optional().nullable(),
+  department: z.string().trim().max(80).optional().nullable(),
+  designation: z.string().trim().min(2, 'Designation is required').max(80),
+  employmentType: z.enum(['PERMANENT', 'CONTRACT', 'PART_TIME', 'INTERN']).default('PERMANENT'),
+});
+
+export const updateStaffSchema = z.object({
+  campusId: z.string().uuid().optional(),
+  fullName: z.string().trim().min(2).max(120).optional(),
+  phone: z.string().trim().max(30).optional().nullable(),
+  department: z.string().trim().max(80).optional().nullable(),
+  designation: z.string().trim().min(2).max(80).optional(),
+  employmentType: z.enum(['PERMANENT', 'CONTRACT', 'PART_TIME', 'INTERN']).optional(),
+  status: z.enum(['ACTIVE', 'ON_LEAVE', 'INACTIVE']).optional(),
+});
+
+export const createTeacherAssignmentSchema = z.object({
+  academicYearId: z.string().uuid(),
+  classId: z.string().uuid(),
+  subjectId: z.string().uuid().optional().nullable(),
+  roleType: z.enum(['CLASS_TEACHER', 'SUBJECT_TEACHER']),
+});
+
+

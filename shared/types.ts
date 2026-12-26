@@ -1,0 +1,540 @@
+export type OperatingModel = 'STANDALONE' | 'MULTI_CAMPUS';
+export type OrganizationSchoolStructure = 'SINGLE' | 'MULTIPLE';
+export type ScopeLevel = 'TENANT' | 'SCHOOL' | 'CAMPUS';
+export type RecordStatus = 'ACTIVE' | 'INACTIVE' | 'SUSPENDED';
+
+export interface ErrorEnvelope {
+  error: {
+    code: string;
+    message: string;
+    correlationId: string;
+    details?: unknown;
+  };
+}
+
+export interface SafeUser {
+  id: string;
+  email: string;
+  fullName: string;
+  status: RecordStatus;
+  twoFactorEnabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UserSessionInfo {
+  id: string;
+  userAgent: string | null;
+  ip: string | null;
+  expiresAt: string;
+  revokedAt: string | null;
+  createdAt: string;
+  isCurrent: boolean;
+}
+
+export interface TenantRecord {
+  id: string;
+  name: string;
+  slug: string;
+  schoolStructure?: OrganizationSchoolStructure;
+  logoUrl?: string | null;
+  motto?: string | null;
+  vision?: string | null;
+  mission?: string | null;
+  status: RecordStatus;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface SchoolRecord {
+  id: string;
+  tenantId: string;
+  name: string;
+  code: string;
+  operatingModel: OperatingModel;
+  status: RecordStatus;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface CampusRecord {
+  id: string;
+  tenantId: string;
+  schoolId: string;
+  name: string;
+  code: string;
+  isDefault: boolean;
+  status: RecordStatus;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface RoleRecord {
+  id: string;
+  key: string;
+  name: string;
+  description?: string | null;
+  scopeDefault: ScopeLevel;
+  isSystem: boolean;
+  tenantId?: string | null;
+  createdAt: string;
+}
+
+export interface RoleWithPermissions extends RoleRecord {
+  permissions: string[];
+  isCustomized?: boolean;
+  assignedCount?: number;
+}
+
+export interface PermissionRecord {
+  id: string;
+  key: string;
+  resource: string;
+  action: string;
+  description: string;
+}
+
+export interface MembershipSummary {
+  id: string;
+  tenantId: string;
+  schoolId: string;
+  userId: string;
+  userEmail: string;
+  userFullName: string;
+  scope: 'SCHOOL' | 'CAMPUS';
+  status: RecordStatus;
+  campuses: Array<{ id: string; name: string; code: string; isDefault: boolean }>;
+  roles: Array<{ id: string; key: string; name: string; scopeDefault: ScopeLevel }>;
+  createdAt: string;
+}
+
+export interface AuthorizedContext {
+  key: string;
+  scope: ScopeLevel;
+  tenantId: string;
+  tenantName: string;
+  schoolId: string | null;
+  schoolName: string | null;
+  schoolCode: string | null;
+  operatingModel: OperatingModel | null;
+  campusId: string | null;
+  campusName: string | null;
+  campusCode: string | null;
+  isDefaultCampus: boolean;
+  roleKeys: string[];
+  permissions: string[];
+}
+
+export interface RequestAuthContext {
+  userId: string;
+  sessionId: string;
+  email: string;
+  fullName: string;
+  twoFactorEnabled: boolean;
+  tenantId: string | null;
+  schoolId: string | null;
+  campusId: string | null;
+  scope: ScopeLevel | null;
+  roleKeys: string[];
+  permissions: string[];
+  authorizedCampusIds: string[];
+  authorizedSchoolIds: string[];
+  correlationId: string;
+  ip: string | null;
+  userAgent: string | null;
+}
+
+export interface AuditLogRecord {
+  id: string;
+  tenantId: string | null;
+  schoolId: string | null;
+  campusId: string | null;
+  actorUserId: string | null;
+  actorEmail?: string | null;
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  metadata: Record<string, unknown>;
+  ip: string | null;
+  userAgent: string | null;
+  correlationId: string;
+  createdAt: string;
+}
+
+export interface IsolationTestResult {
+  id: string;
+  criterion: string;
+  category: 'Auth & 2FA' | 'Tenancy & Scope' | 'DB Constraints & RLS' | 'Audit & Boundaries';
+  name: string;
+  expected: string;
+  actual: string;
+  status: 'PASSED' | 'FAILED';
+  durationMs: number;
+}
+
+export interface IsolationSuiteReport {
+  runAt: string;
+  total: number;
+  passed: number;
+  failed: number;
+  results: IsolationTestResult[];
+  boundaryViolations: Array<{
+    file: string;
+    importedPath: string;
+    reason: string;
+  }>;
+}
+
+export type StudentStatus = 'ACTIVE' | 'GRADUATED' | 'TRANSFERRED' | 'WITHDRAWN';
+export type Gender = 'FEMALE' | 'MALE' | 'OTHER';
+export type GuardianRelationship = 'MOTHER' | 'FATHER' | 'GUARDIAN' | 'SPONSOR' | 'OTHER';
+
+export interface GuardianLinkRecord {
+  linkId: string;
+  guardianId: string;
+  fullName: string;
+  phone: string;
+  email: string | null;
+  occupation: string | null;
+  relationship: GuardianRelationship;
+  isPrimary: boolean;
+  isEmergencyContact: boolean;
+}
+
+export interface StudentRecord {
+  id: string;
+  tenantId: string;
+  schoolId: string;
+  campusId: string;
+  campusName?: string;
+  admissionNumber: string;
+  firstName: string;
+  middleName: string | null;
+  lastName: string;
+  dateOfBirth: string;
+  gender: Gender;
+  gradeLevel: string;
+  stream: string | null;
+  admissionDate: string;
+  status: StudentStatus;
+  nationalNemisUpi: string | null;
+  medicalNotes: string | null;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface StudentWithGuardians extends StudentRecord {
+  guardians: GuardianLinkRecord[];
+}
+
+export interface StudentSummaryStats {
+  total: number;
+  active: number;
+  graduated: number;
+  transferred: number;
+  withdrawn: number;
+  guardiansLinked: number;
+}
+
+export type CurriculumCode = 'CBE' | 'IGCSE';
+export type SubjectCurriculumScope = 'CBE' | 'IGCSE' | 'SHARED';
+export type AcademicStatus = 'PLANNED' | 'ACTIVE' | 'CLOSED';
+export type EnrollmentStatus = 'ENROLLED' | 'PROMOTED' | 'TRANSFERRED' | 'WITHDRAWN' | 'GRADUATED';
+export type EmploymentType = 'PERMANENT' | 'CONTRACT' | 'PART_TIME' | 'INTERN';
+export type StaffStatus = 'ACTIVE' | 'ON_LEAVE' | 'INACTIVE';
+export type TeacherAssignmentRole = 'CLASS_TEACHER' | 'SUBJECT_TEACHER';
+
+export interface SchoolCurriculumRecord {
+  id: string;
+  tenantId: string;
+  schoolId: string;
+  curriculumCode: CurriculumCode;
+  isEnabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CampusCurriculumRecord {
+  id: string;
+  tenantId: string;
+  schoolId: string;
+  campusId: string;
+  curriculumCode: CurriculumCode;
+  isEnabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AcademicYearRecord {
+  id: string;
+  tenantId: string;
+  schoolId: string;
+  name: string;
+  startDate: string;
+  endDate: string;
+  status: AcademicStatus;
+  isCurrent: boolean;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface TermRecord {
+  id: string;
+  tenantId: string;
+  schoolId: string;
+  academicYearId: string;
+  name: string;
+  sequenceOrder: number;
+  startDate: string;
+  endDate: string;
+  status: AcademicStatus;
+  isCurrent: boolean;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface GradeLevelRecord {
+  id: string;
+  tenantId: string;
+  schoolId: string;
+  name: string;
+  code: string;
+  curriculumCode: SubjectCurriculumScope;
+  sequenceOrder: number;
+  createdAt: string;
+  deletedAt: string | null;
+}
+
+export interface ClassRecord {
+  id: string;
+  tenantId: string;
+  schoolId: string;
+  campusId: string;
+  campusName?: string;
+  gradeLevelId: string;
+  gradeLevelName?: string;
+  curriculumCode?: SubjectCurriculumScope;
+  name: string;
+  streamName: string | null;
+  code: string;
+  capacity: number | null;
+  status: 'ACTIVE' | 'ARCHIVED';
+  studentCount?: number;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface SubjectRecord {
+  id: string;
+  tenantId: string;
+  schoolId: string;
+  name: string;
+  code: string;
+  curriculumCode: SubjectCurriculumScope;
+  syllabusRef: string | null;
+  isElective: boolean;
+  status: 'ACTIVE' | 'ARCHIVED';
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface StudentEnrollmentRecord {
+  id: string;
+  tenantId: string;
+  schoolId: string;
+  campusId: string;
+  campusName?: string;
+  studentId: string;
+  studentName?: string;
+  admissionNumber?: string;
+  academicYearId: string;
+  academicYearName?: string;
+  classId: string;
+  className?: string;
+  gradeLevelName?: string;
+  curriculumCode?: SubjectCurriculumScope;
+  status: EnrollmentStatus;
+  enrolledAt: string;
+  endedAt: string | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StaffProfileRecord {
+  id: string;
+  tenantId: string;
+  schoolId: string;
+  campusId: string;
+  campusName?: string;
+  userId: string | null;
+  staffNumber: string;
+  fullName: string;
+  email: string;
+  phone: string | null;
+  department: string | null;
+  designation: string;
+  employmentType: EmploymentType;
+  status: StaffStatus;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface TeacherAssignmentRecord {
+  id: string;
+  tenantId: string;
+  schoolId: string;
+  campusId: string;
+  campusName?: string;
+  staffId: string;
+  staffName?: string;
+  academicYearId: string;
+  academicYearName?: string;
+  classId: string;
+  className?: string;
+  subjectId: string | null;
+  subjectName?: string | null;
+  roleType: TeacherAssignmentRole;
+  createdAt: string;
+  deletedAt: string | null;
+}
+
+export interface StaffWithAssignments extends StaffProfileRecord {
+  assignments: TeacherAssignmentRecord[];
+}
+
+export const SYSTEM_PERMISSIONS: Array<{
+  key: string;
+  resource: string;
+  action: string;
+  description: string;
+}> = [
+  { key: 'tenant.read', resource: 'tenant', action: 'read', description: 'View tenant account details' },
+  { key: 'tenant.create', resource: 'tenant', action: 'create', description: 'Create a new tenant organization' },
+  { key: 'school.read', resource: 'school', action: 'read', description: 'View schools within authorized scope' },
+  { key: 'school.create', resource: 'school', action: 'create', description: 'Create schools under a tenant' },
+  { key: 'school.update', resource: 'school', action: 'update', description: 'Update school metadata and status' },
+  { key: 'campus.read', resource: 'campus', action: 'read', description: 'View campuses within authorized scope' },
+  { key: 'campus.create', resource: 'campus', action: 'create', description: 'Create additional campuses for multi-campus schools' },
+  { key: 'campus.update', resource: 'campus', action: 'update', description: 'Update campus details' },
+  { key: 'campus.deactivate', resource: 'campus', action: 'deactivate', description: 'Deactivate a campus with no active dependents' },
+  { key: 'membership.read', resource: 'membership', action: 'read', description: 'View school and campus memberships' },
+  { key: 'membership.create', resource: 'membership', action: 'create', description: 'Add users to a school or campus' },
+  { key: 'membership.role.assign', resource: 'membership', action: 'role.assign', description: 'Assign or revoke roles on a membership' },
+  { key: 'audit.read', resource: 'audit', action: 'read', description: 'Query scoped audit logs' },
+  { key: 'student.read', resource: 'student', action: 'read', description: 'Read student and guardian records' },
+  { key: 'student.create', resource: 'student', action: 'create', description: 'Enroll new students' },
+  { key: 'student.update', resource: 'student', action: 'update', description: 'Update student profiles and guardians' },
+  { key: 'student.delete', resource: 'student', action: 'delete', description: 'Archive (soft-delete) student records' },
+  { key: 'academic.read', resource: 'academic', action: 'read', description: 'View academic years, terms, curricula, classes, and subjects' },
+  { key: 'academic.manage', resource: 'academic', action: 'manage', description: 'Configure academic years, terms, curricula, classes, subjects, and enrollments' },
+  { key: 'staff.read', resource: 'staff', action: 'read', description: 'View staff directory and teacher assignments' },
+  { key: 'staff.manage', resource: 'staff', action: 'manage', description: 'Manage staff profiles and assign teachers to classes and subjects' },
+  { key: 'finance.read', resource: 'finance', action: 'read', description: 'Read finance & fee records (Phase 5 enforcement)' },
+];
+
+export const SYSTEM_ROLES: Array<{
+  key: string;
+  name: string;
+  scopeDefault: ScopeLevel;
+  permissionKeys: string[];
+}> = [
+  {
+    key: 'tenant_admin',
+    name: 'Tenant Administrator',
+    scopeDefault: 'TENANT',
+    permissionKeys: [
+      'tenant.read',
+      'tenant.create',
+      'school.read',
+      'school.create',
+      'school.update',
+      'campus.read',
+      'membership.read',
+      'membership.create',
+      'membership.role.assign',
+      'audit.read',
+      'student.read',
+      'student.create',
+      'student.update',
+      'student.delete',
+      'academic.read',
+      'academic.manage',
+      'staff.read',
+      'staff.manage',
+    ],
+  },
+  {
+    key: 'school_admin',
+    name: 'School Administrator',
+    scopeDefault: 'SCHOOL',
+    permissionKeys: [
+      'tenant.read',
+      'school.read',
+      'school.update',
+      'campus.read',
+      'campus.create',
+      'campus.update',
+      'campus.deactivate',
+      'membership.read',
+      'membership.create',
+      'membership.role.assign',
+      'audit.read',
+      'student.read',
+      'student.create',
+      'student.update',
+      'student.delete',
+      'academic.read',
+      'academic.manage',
+      'staff.read',
+      'staff.manage',
+    ],
+  },
+  {
+    key: 'campus_admin',
+    name: 'Campus Administrator',
+    scopeDefault: 'CAMPUS',
+    permissionKeys: [
+      'school.read',
+      'campus.read',
+      'campus.update',
+      'membership.read',
+      'membership.create',
+      'audit.read',
+      'student.read',
+      'student.create',
+      'student.update',
+      'academic.read',
+      'academic.manage',
+      'staff.read',
+      'staff.manage',
+    ],
+  },
+  {
+    key: 'teacher',
+    name: 'Teacher',
+    scopeDefault: 'CAMPUS',
+    permissionKeys: ['school.read', 'campus.read', 'student.read', 'academic.read', 'staff.read'],
+  },
+  {
+    key: 'bursar',
+    name: 'Bursar',
+    scopeDefault: 'CAMPUS',
+    permissionKeys: ['school.read', 'campus.read', 'academic.read', 'finance.read'],
+  },
+  {
+    key: 'auditor',
+    name: 'Auditor',
+    scopeDefault: 'SCHOOL',
+    permissionKeys: ['tenant.read', 'school.read', 'campus.read', 'membership.read', 'academic.read', 'staff.read', 'audit.read'],
+  },
+];

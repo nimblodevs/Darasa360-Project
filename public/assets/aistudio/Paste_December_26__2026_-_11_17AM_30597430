@@ -1,0 +1,571 @@
+Darasa360 — Phase 1: Architecture & Foundation
+Document type: Phase implementation plan + deliverables specification
+Phase: 1 of 10
+Status: Ready for execution
+Prerequisite: None (entry point of the roadmap)
+Architecture style: Modular Monolith (single deployable API, strict module boundaries via public.ts)
+Exit gate: All Phase 1 acceptance criteria and automated tests must pass before Phase 2 begins.
+
+1. Scope and Acceptance Criteria
+1.1 In Scope
+Phase 1 establishes the architectural, security, and data foundation on which every later module depends. It delivers:
+
+Monorepo project structure and engineering baseline (linting, formatting, env validation, CI).
+
+Neon PostgreSQL provisioning and Drizzle ORM migration workflow.
+
+Foundational relational schema: global identity, authentication, sessions, tenancy (tenant → school → campus), memberships, RBAC with scoped permissions, and audit logging.
+
+Authentication: registration, login, refresh-token rotation, logout, password hashing, rate limiting, MFA scaffolding for privileged roles.
+
+Authorization: scope-aware context resolution (tenant / school / campus), permission guards, and service-layer enforcement.
+
+School operating models (STANDALONE, MULTI_CAMPUS) with automatic default-campus creation.
+
+Audit logging for sensitive actions, written transactionally.
+
+Tenant/school/campus isolation enforced at both application and database layers (composite FKs + RLS).
+
+Minimal frontend shell: login, protected routes, context switcher.
+
+Isolation test harness with positive and negative tests.
+
+Modular monolith boundaries defined and enforced (module ownership, no cross-module DB access, public.ts contracts only).
+
+1.2 Out of Scope (deferred to later phases)
+Onboarding wizard UI (Phase 2) — Phase 1 provides the APIs and schema only.
+
+Student, guardian, staff, academic year, class, subject entities (Phase 3).
+
+Curriculum configuration and assessment (Phase 4).
+
+Finance, payments, M-Pesa (Phase 5).
+
+Attendance, timetabling (Phase 6).
+
+Role-specific portals (Phase 7).
+
+Messaging, analytics (Phase 8).
+
+Optional ERP modules (Phase 9).
+
+Production hardening, load testing, penetration testing (Phase 10).
+
+1.3 Acceptance Criteria (Exit Gate)
+Phase 1 is complete only when all of the following are demonstrably true:
+
+#	Criterion	Verification
+AC-1	A user can register, log in, refresh tokens, and log out securely.	API + E2E tests
+AC-2	Access tokens are short-lived; refresh tokens rotate and are stored hashed.	Unit + integration tests
+AC-3	A single global user can hold memberships in multiple schools.	Integration test with seeded fixtures
+AC-4	A user can switch active context (school/campus) and receives only authorized data.	API + E2E tests
+AC-5	Cross-tenant access is denied (403/404) across all endpoints.	Negative isolation tests
+AC-6	Cross-school access is denied unless explicitly authorized at tenant scope.	Negative isolation tests
+AC-7	Cross-campus access is denied unless the membership grants school-wide scope.	Negative isolation tests
+AC-8	Composite foreign keys prevent cross-tenant/cross-school references at the DB level.	DB constraint tests
+AC-9	Row-Level Security policies are active and verified against bypass attempts.	DB tests + manual review
+AC-10	Every school created gets exactly one default campus automatically.	Integration test
+AC-11	STANDALONE and MULTI_CAMPUS operate through the same data model.	Integration test creating both
+AC-12	Sensitive actions (login, membership creation, context switch, role assignment) are written to audit_logs in the same transaction.	Integration test
+AC-13	Privileged roles support MFA enrollment (TOTP) and enforcement.	API test
+AC-14	Auth endpoints are rate-limited.	API test
+AC-15	Swagger/OpenAPI documents all Phase 1 endpoints.	Manual + CI check
+AC-16	Migrations run cleanly from empty DB and are reversible/documented.	CI migration check
+AC-17	CI pipeline runs lint, typecheck, unit, integration, and isolation tests.	CI green
+AC-18	Module boundaries are enforced: no module imports another module's files except public.ts (and event payload types).	dependency-cruiser CI rule + code review
+2. Architecture and Design Decisions
+2.1 Architecture Style — Modular Monolith
+Darasa360 is built as a modular monolith: a single deployable NestJS API with strict internal module boundaries, plus a single React SPA. This gives transactional simplicity and operational efficiency while preserving the option to extract modules into services later if scale demands.
+
+Rules of the modular monolith:
+
+One deployable API (apps/api) — no microservices, no separate auth service, no message broker required in Phase 1.
+
+Each module owns its tables. A module's Drizzle schema files and repositories live inside that module. No other module may import them directly.
+
+Cross-module communication only via:
+
+Public service contracts (public.ts — the single importable surface of a module), and/or
+
+Domain events dispatched in-process through a lightweight event bus (e.g. Nest EventEmitter2 or an in-house DomainEventBus), consumed asynchronously within the same process.
+
+No shared tables across modules. If two modules need the same data, one owns it and exposes a query contract; the other calls it.
+
+Enforced by tooling: dependency-cruiser (or ESLint import/no-restricted-paths) fails CI if a module imports a file outside its own directory except another module's public.ts (and shared packages).
+
+Database migrations are centralized (packages/db) but schema files are organized per module namespace so ownership is visible.
+
+Extraction-ready: each module has an explicit public contract and no in-process assumptions beyond the event bus, so any module (e.g. finance, messaging) can later be extracted behind an API boundary without rewriting callers.
+
+Why modular monolith (not microservices) for Phase 1:
+
+Financial integrity (Phase 5) requires multi-step transactions across invoices, payments, allocations, and audit — trivial in a monolith, complex across services.
+
+Tenant isolation is simpler to reason about and test in one process with one DB and RLS.
+
+Kenyan school deployments favor operational simplicity (single deploy, single DB, predictable costs).
+
+Module boundaries + event bus keep future extraction open without paying distributed-systems costs now.
+
+2.2 Module Map and Ownership
+Module	Owns tables	Public contract (exports)	Depends on (contracts only)
+identity	users, sessions, refresh_tokens, mfa_*	IdentityContract (get user, verify credentials)	—
+auth	(uses identity tables via identity contract)	AuthContract (issue/rotate/revoke tokens)	identity, audit
+tenancy	tenants, schools, campuses	TenancyContract (resolve school/campus, operating model)	audit
+memberships	tenant_memberships, school_memberships, campus_memberships	MembershipContract (memberships for user, scope resolution)	tenancy, rbac, audit
+rbac	roles, permissions, role_permissions, membership_roles	RbacContract (permission check, role assignment)	audit
+authz	— (stateless)	AuthzContract (resolve context, guard helpers)	memberships, rbac, tenancy
+audit	audit_logs	AuditContract (record event in tx)	—
+config	—	ConfigService (validated env)	—
+health	—	health endpoints	config
+Rule: a module may depend only on another module's public.ts, never on its services, repositories, or Drizzle schema files. audit and config are leaf modules with no module dependencies.
+
+2.3 System Architecture (High Level)
+text
+┌─────────────────────────────────────────────────────────────┐
+│                        Clients                              │
+│   React SPA (apps/web) — desktop / tablet / mobile          │
+└───────────────────────────┬─────────────────────────────────┘
+                            │ HTTPS / REST /api/v1
+┌───────────────────────────▼─────────────────────────────────┐
+│        API (apps/api) — NestJS + Fastify (modular monolith) │
+│                                                             │
+│  ┌────────────┐  ┌────────────┐  ┌────────────┐             │
+│  │  identity  │  │    auth    │  │  tenancy   │             │
+│  │  ─ public  │  │  ─ public  │  │  ─ public  │             │
+│  └─────┬──────┘  └─────┬──────┘  └─────┬──────┘             │
+│  ┌─────▼──────┐  ┌─────▼──────┐  ┌─────▼──────┐             │
+│  │ memberships│  │    rbac    │  │   authz    │             │
+│  │  ─ public  │  │  ─ public  │  │  ─ public  │             │
+│  └─────┬──────┘  └─────┬──────┘  └─────┬──────┘             │
+│  ┌─────▼────────────────▼────────────────▼──────┐           │
+│  │            in-process DomainEventBus          │           │
+│  └──────────────────────┬────────────────────────┘           │
+│  ┌──────────────────────▼────────────────────────┐           │
+│  │  audit (leaf)   config (leaf)   health        │           │
+│  └───────────────────────────────────────────────┘           │
+└───────────────────────────┬─────────────────────────────────┘
+                            │ Drizzle ORM (parameterized)
+┌───────────────────────────▼─────────────────────────────────┐
+│              Neon PostgreSQL (branch per env)               │
+│  Composite FKs • RLS policies • Unique constraints • Indexes│
+└─────────────────────────────────────────────────────────────┘
+2.4 Key Architecture Decisions (ADRs)
+ADR	Decision	Rationale
+ADR-001	Modular monolith with enforced module boundaries and public.ts contracts	Transactional integrity, operational simplicity, future extraction path
+ADR-002	Authorization context object resolved per request and passed to all services	Centralizes scope enforcement; makes negative tests straightforward
+ADR-003	Composite foreign keys encode hierarchy (tenant_id, school_id, campus_id)	DB-level prevention of cross-scope references; app code alone is insufficient
+ADR-004	Row-Level Security in PostgreSQL as defense-in-depth	Belt-and-braces tenant isolation if an application filter is missed
+ADR-005	Global identity separate from memberships and role assignments	Supports one person belonging to multiple schools/campuses
+ADR-006	Every school receives a default campus on creation	Unifies standalone and multi-campus data paths; no special-case schema
+ADR-007	Soft delete (deleted_at) on mutable entities; financial/academic history never hard-deleted	Preserves auditability and historical integrity
+ADR-008	Refresh tokens stored hashed with rotation and reuse detection	Limits blast radius of token theft
+ADR-009	Audit logs written in the same DB transaction as the mutation	Guarantees traceability; no silent actions
+ADR-010	Permission model is granular (resource + action + scope), not role-name checks	Role names are labels; authorization is permission-based
+ADR-011	MFA (TOTP) scaffolding for privileged roles from Phase 1	Security baseline for admin-class access
+ADR-012	In-process DomainEventBus for cross-module side effects	Decouples modules without a broker; keeps extraction option open
+ADR-013	Module boundaries enforced by dependency-cruiser in CI	Prevents architectural drift as the monolith grows
+2.5 Tenant → School → Campus Model
+Tenant — the SaaS customer / organization account. Owns one or more schools. Tenant-level users manage only assigned schools and do not automatically gain access to student/financial/academic detail; that requires explicit permission and is audited.
+
+School — an educational institution under a tenant. Has an operating model:
+
+STANDALONE — one independent school; no additional branch administration required; default campus is an internal operational unit hidden from campus-management UI.
+
+MULTI_CAMPUS — one school identity with multiple campuses; each campus has its own operational records; campus admins are restricted to assigned campuses unless granted school-wide scope.
+
+Campus — the operational unit where records (enrollment, attendance, fees, timetables) live. Every school has at least one (the default campus).
+
+text
+Tenant
+ └── School (operating_model: STANDALONE | MULTI_CAMPUS)
+      └── Campus (default campus auto-created; additional campuses for MULTI_CAMPUS)
+2.6 Global Identity and Membership Model
+users — global identity and credentials (email, password hash, MFA fields, status).
+
+sessions / refresh_tokens — authentication state; refresh tokens hashed, rotated, revocable.
+
+tenant_memberships — optional membership linking a user to a tenant (for tenant admins).
+
+school_memberships — links a user to a school with a status and scope.
+
+campus_memberships — links a membership/user to specific campuses (for campus-scoped roles).
+
+roles, permissions, role_permissions, membership_roles — RBAC.
+
+Permission scope is one of TENANT, SCHOOL, CAMPUS.
+
+A user may:
+
+Teach at two schools (two school_memberships).
+
+Be a parent with children in different schools (relationships verified in Phase 3/7).
+
+Administer all campuses of one school (school-wide scope).
+
+Administer only assigned campuses (campus memberships).
+
+Manage assigned schools at tenant level (tenant membership + scoped permissions).
+
+2.7 School and Campus Permission Scopes
+Tenant scope — applies across schools explicitly assigned to the tenant membership; never bypasses school/campus data permissions.
+
+School scope — applies across all campuses of that school (used by school administrators, principals).
+
+Campus scope — applies only to campuses in campus_memberships (used by campus admins, teachers, bursars assigned to a branch).
+
+Authorization resolution order: authenticate → resolve memberships → resolve active context (tenantId, schoolId, campusId) → compute effective permissions for that context → guard and service enforce.
+
+2.8 Foundational PostgreSQL / Drizzle Schema (Proposed)
+Full column-level detail and Drizzle definitions are produced as migration 0001_foundation. Schema files are organized per module in packages/db/src/schema/<module>/ to make ownership visible.
+
+Identity & Auth
+
+users — id, email (unique, citext), password_hash, full_name, status, mfa_enabled, mfa_secret_encrypted, created_at, updated_at, deleted_at.
+
+sessions — id, user_id, refresh_token_hash, user_agent, ip, expires_at, revoked_at, created_at.
+
+refresh_tokens — (or embedded in sessions; separate table if rotation history is retained) id, session_id, token_hash, rotated_from, expires_at, used_at.
+
+Tenancy
+
+tenants — id, name, slug (unique), status, timestamps.
+
+schools — id, tenant_id, name, code, operating_model (enum), status, timestamps. Unique (tenant_id, code).
+
+campuses — id, tenant_id, school_id, name, code, is_default, status, timestamps. Unique (school_id, code); composite FK (school_id, tenant_id) → schools(id, tenant_id).
+
+Memberships
+
+tenant_memberships — id, tenant_id, user_id, status, timestamps. Unique (tenant_id, user_id).
+
+school_memberships — id, tenant_id, school_id, user_id, scope (SCHOOL | CAMPUS), status, timestamps. Composite FK to schools(id, tenant_id).
+
+campus_memberships — id, school_membership_id, campus_id, tenant_id, school_id, timestamps. Composite FK to campuses(id, school_id, tenant_id).
+
+RBAC
+
+roles — id, key (unique), name, scope_default, is_system.
+
+permissions — id, key (unique, e.g. student.read), resource, action, description.
+
+role_permissions — role_id, permission_id.
+
+membership_roles — id, school_membership_id, role_id, granted_by, granted_at.
+
+Audit
+
+audit_logs — id, tenant_id, school_id, campus_id, actor_user_id, action, entity_type, entity_id, metadata (jsonb), ip, user_agent, correlation_id, created_at. Append-only (no update/delete permissions for app role).
+
+Constraints & Indexes
+
+Composite FKs encode hierarchy: e.g. school_memberships(school_id, tenant_id) → schools(id, tenant_id); campus_memberships(campus_id, school_id, tenant_id) → campuses(id, school_id, tenant_id).
+
+Partial unique index: one default campus per school — UNIQUE (school_id) WHERE is_default = true.
+
+Indexes on tenant_id, school_id, campus_id, user_id for scope filtering.
+
+Check constraints: operating_model IN ('STANDALONE','MULTI_CAMPUS'); scope IN ('TENANT','SCHOOL','CAMPUS'); status enums.
+
+audit_logs has no FK cascade delete; it is append-only.
+
+2.9 Tenant Isolation and Database Constraints
+Three layers of defense:
+
+Application layer — every repository query receives the authorization context and filters by tenant_id (and school_id / campus_id where applicable). Services never accept raw IDs without scope validation.
+
+Database constraint layer — composite foreign keys make cross-tenant/cross-school references impossible to insert, regardless of application code.
+
+Row-Level Security — PostgreSQL RLS policies keyed on session variables (app.current_tenant_id, app.current_user_id) set per connection/transaction; policies restrict SELECT/INSERT/UPDATE/DELETE to matching rows. Verified with bypass-attempt tests.
+
+2.10 Authentication and Session Architecture
+Registration: email + password; password hashed with Argon2id; email verification hook (stubbed for Phase 1, completed in Phase 2 onboarding).
+
+Login: validates credentials, enforces rate limit, issues short-lived access JWT (15 min) and rotating refresh token (opaque, stored hashed).
+
+Refresh: validates refresh token, rotates it, detects reuse (revokes session on reuse), issues new access token.
+
+Logout: revokes session; refresh token invalidated.
+
+MFA: TOTP enrollment for privileged roles (tenant admin, school admin, campus admin); enforcement flag per role; recovery codes scaffolded.
+
+Rate limiting: per-IP and per-account on auth routes.
+
+Secrets: JWT signing keys, MFA encryption key, DB URL from environment/vault — never in source control.
+
+2.11 Critical Security Risks and Mitigations
+Risk	Mitigation
+Cross-tenant data leakage	Context guard + composite FKs + RLS + negative isolation tests in CI
+Broken access control (IDOR)	Scope validation in service layer; never trust client-supplied IDs; permission guard
+Token theft	Short-lived access tokens; hashed rotating refresh tokens; reuse detection; secure headers
+Credential stuffing	Rate limiting, account lockout policy, Argon2id, MFA for privileged roles
+SQL injection	Drizzle parameterized queries only; no raw string concatenation
+XSS / CSRF	React escaping, CSP headers, SameSite cookies if cookies used, CSRF token for state-changing requests
+Insecure file uploads	Deferred to Phase 2+ but upload policy defined now (type/size allowlist, virus scan hook, signed URLs)
+Secret leakage	Env validation at boot; secrets in vault; no secrets in repo; structured logging redacts tokens/passwords
+Audit tampering	Append-only audit_logs; app DB role has no UPDATE/DELETE on it
+Privilege escalation via role assignment	Only authorized permissions can assign roles; every assignment audited
+Session fixation	New session ID on login; rotation on refresh
+Module boundary erosion	dependency-cruiser CI rule; public.ts-only imports; code review checklist
+3. Database Schema and Relationships (Deliverable Detail)
+Migration file: packages/db/migrations/0001_foundation.sql
+Drizzle schema: packages/db/src/schema/{identity,tenancy,memberships,rbac,audit}/*.ts (per-module namespaces)
+
+3.1 Entity Relationship Summary
+text
+tenants 1──* schools 1──* campuses
+users 1──* tenant_memberships *──1 tenants
+users 1──* school_memberships *──1 schools
+school_memberships 1──* campus_memberships *──1 campuses
+school_memberships 1──* membership_roles *──1 roles
+roles *──* permissions (role_permissions)
+users 1──* sessions 1──* refresh_tokens
+*──* audit_logs (actor_user_id, tenant/school/campus scope)
+3.2 Migration and Data Preservation
+Phase 1 is the first migration; no existing data to preserve.
+
+Migration is written to be idempotent where practical and reversible via a documented down migration.
+
+CI runs drizzle-kit generate diff check to ensure schema and migrations are in sync.
+
+Future migrations will include an explicit "data preservation" section as required by the master prompt.
+
+4. Backend Modules, Services, Controllers and DTOs
+4.1 Module Structure (enforced modular monolith)
+Each module follows this internal layout — no internal/ directory; privacy is enforced by the public.ts import boundary:
+
+text
+modules/<module>/
+├── <module>.module.ts        # Nest module wiring
+├── public.ts                 # PUBLIC CONTRACT — the only importable surface
+├── services/                 # module-private services
+├── repositories/             # module-private repositories
+├── dto/                      # module-private DTOs / Zod schemas
+├── controllers/              # HTTP endpoints (module-owned)
+├── events/                   # emitted/consumed domain events (typed)
+├── entities/                 # module-private domain types (optional)
+└── tests/                    # unit + integration tests for this module
+Enforcement: dependency-cruiser rule — a file outside modules/<X>/ may import only modules/<X>/public.ts and modules/<X>/events/* types (event payload types only, not handlers). All other imports of modules/<X>/** fail CI. Repository/schema files remain module-private by convention and by the boundary rule.
+
+4.2 Module Map (apps/api/src/modules)
+Module	Responsibilities	Public contract
+identity	User profile read/update, credentials, status, MFA storage	IdentityContract
+auth	Register, login, refresh, logout, MFA enroll/verify, password hashing, token issuance	AuthContract
+tenancy	Tenant CRUD, school CRUD, campus CRUD, default campus creation, operating model	TenancyContract
+memberships	Tenant/school/campus membership lifecycle, invitations scaffold	MembershipContract
+rbac	Roles, permissions, role-permission mapping, membership-role assignment, permission guard	RbacContract
+authz	Context resolver, scope computation, authorization guard (stateless)	AuthzContract
+audit	Audit log writer (transactional), audit query (admin-only)	AuditContract
+health	Liveness/readiness, config validation status	—
+config	Env schema (Zod), typed config service	ConfigService
+4.3 Core Services
+IdentityService (module-private to identity) — user CRUD, credential verification.
+
+AuthService — register, login, refresh (rotation + reuse detection), logout, MFA.
+
+ContextService (authz) — resolves active {tenantId, schoolId, campusId, permissions[]} from token + memberships via MembershipContract and RbacContract.
+
+TenancyService — create tenant, create school (auto default campus in same transaction), create campus, list scoped schools/campuses.
+
+MembershipService — add membership, assign roles (via RbacContract), deactivate membership, list memberships for user.
+
+RbacService — permission checks, role assignment validation.
+
+AuditService — record(event, context, tx) used inside mutation transactions; subscribers may also consume domain events for non-critical audit trails.
+
+IsolationGuard / PermissionsGuard — Nest guards invoking ContextService and RbacService.
+
+4.4 Domain Events (in-process bus)
+Phase 1 emits events consumed within the monolith (e.g., UserRegistered, TenantCreated, SchoolCreated, CampusCreated, MembershipCreated, RoleAssigned, ContextSwitched). Event payload types live in packages/shared/events; handlers live inside consuming modules and may only call public.ts contracts.
+
+4.5 DTOs and Validation
+All request bodies, path params, and query params validated with Zod schemas in packages/shared.
+
+DTOs are inferred from Zod schemas; no untyped any.
+
+Consistent error envelope:
+
+json
+{
+  "error": {
+    "code": "FORBIDDEN_SCOPE",
+    "message": "Access denied for the requested scope.",
+    "correlationId": "…"
+  }
+}
+4.6 API Endpoints (Phase 1)
+All under /api/v1.
+
+Auth
+
+Method	Path	Description
+POST	/auth/register	Register global user
+POST	/auth/login	Authenticate, issue tokens
+POST	/auth/refresh	Rotate refresh token
+POST	/auth/logout	Revoke session
+POST	/auth/mfa/enroll	Begin TOTP enrollment
+POST	/auth/mfa/verify	Verify TOTP
+Users
+| GET | /users/me | Current user profile |
+| PATCH | /users/me | Update profile |
+
+Tenancy
+| POST | /tenants | Create tenant |
+| GET | /tenants/:id | Read tenant (scoped) |
+| POST | /tenants/:tenantId/schools | Create school (+ default campus) |
+| GET | /tenants/:tenantId/schools | List schools (scoped) |
+| GET | /schools/:schoolId | Read school |
+| PATCH | /schools/:schoolId | Update school |
+| POST | /schools/:schoolId/campuses | Create campus (MULTI_CAMPUS) |
+| GET | /schools/:schoolId/campuses | List campuses |
+| PATCH | /campuses/:campusId | Update campus |
+| POST | /campuses/:campusId/deactivate | Deactivate campus (blocked if dependents) |
+
+Memberships & RBAC
+| POST | /schools/:schoolId/memberships | Add user membership |
+| GET | /schools/:schoolId/memberships | List memberships |
+| POST | /memberships/:id/roles | Assign role |
+| DELETE | /memberships/:id/roles/:roleId | Remove role |
+| GET | /me/contexts | List authorized contexts for switcher |
+
+Audit
+| GET | /audit-logs | Query audit logs (permission-gated) |
+
+Every endpoint enforces authentication (except register/login/refresh) and scope-aware authorization. Unimplemented endpoints return 501 NOT_IMPLEMENTED with a backlog reference — never a fake success.
+
+5. Frontend Pages and Reusable Components
+5.1 Pages (Phase 1 minimal shell)
+/login — email/password + MFA step.
+
+/register — account creation.
+
+/app — protected shell with sidebar + top bar.
+
+/app/contexts — context switcher (list authorized tenant/school/campus contexts).
+
+/app/dashboard — placeholder scoped dashboard shell (KPIs deferred to Phase 2+).
+
+5.2 Reusable Components
+AuthLayout, ProtectedRoute, ContextSwitcher, PermissionGate (UI-level hint only — never a substitute for backend authz).
+
+DataTable (searchable, filterable, server-paginated scaffold).
+
+Form primitives from shadcn/ui with Zod + React Hook Form integration.
+
+ConfirmDialog for sensitive/destructive actions.
+
+Loading skeletons, empty states, error/success toasts.
+
+Theme provider (light/dark), brand tokens: tomato #FF6347, forest green #228B22; orange/teal as accents only.
+
+5.3 UX Requirements Enforced in Phase 1
+Responsive desktop/tablet/mobile layouts.
+
+Keyboard navigation and visible focus states.
+
+Accessible forms with validation messages.
+
+Context switcher prominent for multi-school users.
+
+Role-aware navigation (menu items gated by permissions).
+
+No campus-management UI shown for STANDALONE schools.
+
+6. Authorization Rules
+Rule	Enforcement
+Unauthenticated requests to protected endpoints → 401	Auth guard
+Missing permission → 403	Permissions guard
+Record outside active context scope → 403/404	Context guard + service scope filter
+Tenant admin cannot read student/financial detail without explicit permission	Permission check + audit
+Campus-scoped membership cannot act on another campus	Context + composite FK + RLS
+School-wide scope required to manage all campuses	Scope computation in ContextService
+Role assignment requires membership.role.assign permission and is audited	RbacService + AuditService
+Audit logs readable only with audit.read permission	Permissions guard
+MFA required for privileged roles (configurable enforcement)	AuthService login flow
+No module may import another module's files except public.ts (and event payload types)	dependency-cruiser CI rule
+Documented permission key conventions: <resource>.<action> (e.g. tenant.read, school.create, campus.update, membership.role.assign, audit.read).
+
+7. Automated Tests
+7.1 Test Pyramid (Phase 1)
+Unit: password hashing, token signing/verification, permission computation, context resolution logic.
+
+Integration: repositories against a real Neon test branch; composite FK enforcement; RLS policies; default campus creation; audit log written in same transaction.
+
+API: auth flows, refresh rotation and reuse detection, MFA enroll/verify, rate limiting, endpoint authorization.
+
+E2E (Playwright): register → login → context switch → protected route access → denial path.
+
+Isolation suite (gating): seeded fixtures with two tenants, three schools (one standalone, one multi-campus with 3 campuses), users with overlapping memberships; negative tests for every endpoint and every scope boundary.
+
+Architecture tests (gating): dependency-cruiser verifies no module imports another module's files except public.ts and event payload types.
+
+7.2 Required Negative Tests (must pass)
+User in Tenant A cannot read Tenant B's schools, campuses, memberships, audit logs.
+
+School admin of School 1 cannot read School 2 records.
+
+Campus admin of Campus A cannot read Campus B records.
+
+Campus-scoped user cannot query school-wide lists without scope.
+
+Parent/teacher/student-specific authorization is scaffolded (full enforcement in Phase 3/7).
+
+Refresh token reuse revokes session.
+
+Rate-limited login returns 429 after threshold.
+
+Direct DB insert of cross-tenant FK fails with constraint error.
+
+RLS bypass attempt (query without session var) returns no rows or error.
+
+Module boundary violation (importing modules/rbac/services/rbac.service.ts from another module) fails architecture test.
+
+7.3 CI Gates
+Lint, typecheck, unit, integration, API, E2E, isolation suite.
+
+dependency-cruiser architecture boundary check.
+
+Drizzle migration drift check.
+
+OpenAPI diff check.
+
+Secret scanning.
+
+Dependency vulnerability scan.
+
+8. Security and Privacy Considerations
+Kenya Data Protection Act, 2019 alignment: consent capture hooks, access/correction/export/deletion workflow scaffolding, children's data handling policy documented; legal review scheduled before production (Phase 10 gate).
+
+Encryption: TLS in transit; Neon encryption at rest; MFA secrets encrypted with app-level key.
+
+Secrets management: environment/vault; Zod env validation at boot; no secrets in source control.
+
+Logging: structured logs with correlation IDs; tokens, passwords, MFA secrets, and unnecessary student data redacted.
+
+Headers/CORS: secure headers (HSTS, CSP, X-Content-Type-Options, etc.); strict CORS allowlist.
+
+Rate limiting: auth routes and sensitive endpoints.
+
+Audit: append-only, transactional, queryable by authorized admins.
+
+Backups: Neon point-in-time recovery enabled; restore drill scheduled in Phase 10.
+
+Uploads: policy defined (allowlist, size caps, signed URLs, scan hook) — implementation deferred to first module that needs it (Phase 2 documents, Phase 3 student documents).
+
+9. Setup and Migration Instructions
+9.1 Prerequisites
+Node.js LTS, pnpm, Docker (optional local Postgres), Neon account.
+
+Environment variables (validated by Zod at boot):
+
+DATABASE_URL
+
+JWT_ACCESS_SECRET, JWT_ACCESS_TTL
+
+REFRESH_TOKEN_TTL, REFRESH_TOKEN_PEPPER
+
+MFA_ENCRYPTION_KEY
+
+CORS_ORIGINS
+
+LOG_LEVEL, NODE_ENV
