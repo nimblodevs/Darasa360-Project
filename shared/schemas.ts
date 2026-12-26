@@ -20,6 +20,14 @@ export const loginSchema = z.object({
   twoFactorCode: z.string().trim().min(6).max(16).optional(),
 });
 
+export const verifyEmailSchema = z.object({
+  token: z.string().trim().min(16, 'Enter a valid confirmation code').max(256),
+});
+
+export const resendVerificationSchema = z.object({
+  email: z.string().trim().email('Enter a valid email address').max(255).toLowerCase(),
+});
+
 export const twoFactorVerifySchema = z.object({
   code: z
     .string()

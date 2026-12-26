@@ -1,0 +1,226 @@
+import type { AuthorizedContext, RequestAuthContext } from '../../../../../shared/types.ts';
+import { ApiError } from '../../../core/errors.ts';
+import type { IdentityService } from '../../identity/public.ts';
+import type { MembershipService } from '../../memberships/public.ts';
+import type { RbacService } from '../../rbac/public.ts';
+import type { TenancyService } from '../../tenancy/public.ts';
+
+export class AuthzService {
+  constructor(
+    private readonly identity: IdentityService,
+    private readonly memberships: MembershipService,
+    private readonly rbac: RbacService,
+    private readonly tenancy: TenancyService
+  ) {}
+
+  public resolveContext(input: {
+    userId: string;
+    sessionId: string;
+    requestedTenantId?: string | null;
+    requestedSchoolId?: string | null;
+    requestedCampusId?: string | null;
+    correlationId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): RequestAuthContext {
+    const user = this.identity.getSafeUser(input.userId);
+    const contexts = this.memberships.getAuthorizedContextsForUser(input.userId);
+
+    const authorizedSchoolIds = Array.from(
+      new Set(
+        contexts
+          .map((c) => c.schoolId)
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+    const authorizedCampusIds = Array.from(
+      new Set(
+        contexts
+          .map((c) => c.campusId)
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+
+    if (!input.requestedTenantId) {
+      const first = contexts[0];
+      return {
+        userId: user.id,
+        sessionId: input.sessionId,
+        email: user.email,
+        fullName: user.fullName,
+        twoFactorEnabled: user.twoFactorEnabled,
+        tenantId: first?.tenantId ?? null,
+        schoolId: first?.schoolId ?? null,
+        campusId: first?.campusId ?? null,
+        scope: first?.scope ?? null,
+        roleKeys: first?.roleKeys ?? [],
+        permissions: first?.permissions ?? [],
+        authorizedCampusIds,
+        authorizedSchoolIds,
+        correlationId: input.correlationId,
+        ip: input.ip ?? null,
+        userAgent: input.userAgent ?? null,
+      };
+    }
+
+    const matched = this.matchRequestedContext(
+      contexts,
+      input.requestedTenantId,
+      input.requestedSchoolId ?? null,
+      input.requestedCampusId ?? null
+    );
+
+    if (!matched) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN_SCOPE',
+        'Access denied for the requested tenant, school, or campus context.'
+      );
+    }
+
+    return {
+      userId: user.id,
+      sessionId: input.sessionId,
+      email: user.email,
+      fullName: user.fullName,
+      twoFactorEnabled: user.twoFactorEnabled,
+      tenantId: matched.tenantId,
+      schoolId: matched.schoolId,
+      campusId: matched.campusId,
+      scope: matched.scope,
+      roleKeys: matched.roleKeys,
+      permissions: matched.permissions,
+      authorizedCampusIds,
+      authorizedSchoolIds,
+      correlationId: input.correlationId,
+      ip: input.ip ?? null,
+      userAgent: input.userAgent ?? null,
+    };
+  }
+
+  private matchRequestedContext(
+    contexts: AuthorizedContext[],
+    tenantId: string,
+    schoolId: string | null,
+    campusId: string | null
+  ): AuthorizedContext | null {
+    // Exact campus match
+    if (campusId && schoolId) {
+      const exact = contexts.find(
+        (c) => c.tenantId === tenantId && c.schoolId === schoolId && c.campusId === campusId
+      );
+      if (exact) return exact;
+
+      // School-wide scope authorizes any campus in that school
+      const schoolScope = contexts.find(
+        (c) => c.tenantId === tenantId && c.schoolId === schoolId && c.scope === 'SCHOOL'
+      );
+      if (schoolScope) {
+        const campus = this.tenancy.getCampusById(campusId);
+        if (campus && campus.tenantId === tenantId && campus.schoolId === schoolId) {
+          return {
+            ...schoolScope,
+            campusId: campus.id,
+            campusName: campus.name,
+            campusCode: campus.code,
+            isDefaultCampus: campus.isDefault,
+          };
+        }
+      }
+      return null;
+    }
+
+    // School match
+    if (schoolId) {
+      const exactSchool = contexts.find(
+        (c) => c.tenantId === tenantId && c.schoolId === schoolId && c.scope === 'SCHOOL'
+      );
+      if (exactSchool) return exactSchool;
+
+      // Tenant membership explicitly grants school management access within tenant
+      const tenantCtx = contexts.find(
+        (c) => c.tenantId === tenantId && c.scope === 'TENANT'
+      );
+      if (tenantCtx) {
+        const school = this.tenancy.getSchoolScoped(tenantId, schoolId);
+        if (school) {
+          return {
+            ...tenantCtx,
+            schoolId: school.id,
+            schoolName: school.name,
+            schoolCode: school.code,
+            operatingModel: school.operatingModel,
+          };
+        }
+      }
+
+      // Campus-scoped user selecting their school can act only within their assigned campus
+      const campusCtx = contexts.find(
+        (c) => c.tenantId === tenantId && c.schoolId === schoolId && c.scope === 'CAMPUS'
+      );
+      return campusCtx ?? null;
+    }
+
+    // Tenant match
+    return contexts.find((c) => c.tenantId === tenantId && c.scope === 'TENANT') ??
+      contexts.find((c) => c.tenantId === tenantId) ??
+      null;
+  }
+
+  public assertPermission(ctx: RequestAuthContext, permission: string): void {
+    if (!this.rbac.hasPermission(ctx.permissions, permission)) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN_PERMISSION',
+        `Missing required permission: ${permission}`
+      );
+    }
+  }
+
+  public assertTenantAccess(ctx: RequestAuthContext, tenantId: string): void {
+    const contexts = this.memberships.getAuthorizedContextsForUser(ctx.userId);
+    const allowed = contexts.some((c) => c.tenantId === tenantId);
+    if (!allowed) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Cross-tenant access denied.');
+    }
+  }
+
+  public assertSchoolAccess(ctx: RequestAuthContext, schoolId: string): { tenantId: string } {
+    const school = this.tenancy.getSchoolById(schoolId);
+    if (!school) {
+      throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'School not found.');
+    }
+    const contexts = this.memberships.getAuthorizedContextsForUser(ctx.userId);
+    const allowed = contexts.some(
+      (c) =>
+        c.tenantId === school.tenantId &&
+        (c.scope === 'TENANT' || c.schoolId === school.id)
+    );
+    if (!allowed) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Cross-school access denied.');
+    }
+    return { tenantId: school.tenantId };
+  }
+
+  public assertCampusAccess(
+    ctx: RequestAuthContext,
+    campusId: string
+  ): { tenantId: string; schoolId: string } {
+    const campus = this.tenancy.getCampusById(campusId);
+    if (!campus) {
+      throw new ApiError(404, 'CAMPUS_NOT_FOUND', 'Campus not found.');
+    }
+    const contexts = this.memberships.getAuthorizedContextsForUser(ctx.userId);
+    const allowed = contexts.some(
+      (c) =>
+        c.tenantId === campus.tenantId &&
+        ((c.scope === 'SCHOOL' && c.schoolId === campus.schoolId) ||
+          (c.scope === 'TENANT' && c.schoolId === null) ||
+          (c.scope === 'CAMPUS' && c.campusId === campus.id))
+    );
+    if (!allowed) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Cross-campus access denied.');
+    }
+    return { tenantId: campus.tenantId, schoolId: campus.schoolId };
+  }
+}

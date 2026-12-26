@@ -17,6 +17,8 @@ export interface SafeUser {
   email: string;
   fullName: string;
   status: RecordStatus;
+  emailVerified: boolean;
+  emailVerifiedAt: string | null;
   twoFactorEnabled: boolean;
   createdAt: string;
   updatedAt: string;

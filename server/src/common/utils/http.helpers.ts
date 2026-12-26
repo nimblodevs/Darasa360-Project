@@ -1,0 +1,93 @@
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { AuthorizedContext, RequestAuthContext } from '../../../../shared/types.ts';
+import { ApiError } from '../../core/errors.ts';
+import type { SlidingWindowRateLimiter } from '../../core/rateLimiter.ts';
+
+export type AuthFastifyRequest = FastifyRequest & {
+  correlationId: string;
+  authContext?: RequestAuthContext;
+};
+
+export interface SchoolAccessAsserter {
+  assertSchoolAccess(ctx: RequestAuthContext, schoolId: string): { tenantId: string };
+}
+
+export interface AuthorizedContextsReader {
+  getAuthorizedContextsForUser(userId: string): AuthorizedContext[];
+}
+
+export function getHeader(req: FastifyRequest, name: string): string | undefined {
+  const val = req.headers[name.toLowerCase()];
+  if (Array.isArray(val)) return val[0];
+  return typeof val === 'string' ? val : undefined;
+}
+
+export function getClientIp(req: FastifyRequest): string {
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+export function getAuthContext(req: AuthFastifyRequest): RequestAuthContext {
+  if (!req.authContext) {
+    throw new ApiError(401, 'UNAUTHORIZED', 'Authentication required.');
+  }
+  return req.authContext;
+}
+
+export function applyRateLimit(
+  limiter: SlidingWindowRateLimiter,
+  key: string,
+  reply: FastifyReply
+): void {
+  const decision = limiter.check(key);
+  reply.header('X-RateLimit-Limit', String(decision.limit));
+  reply.header('X-RateLimit-Remaining', String(decision.remaining));
+  if (!decision.allowed) {
+    reply.header('Retry-After', String(decision.retryAfterSeconds));
+    throw new ApiError(
+      429,
+      'RATE_LIMITED',
+      `Too many requests. Please wait ${decision.retryAfterSeconds} seconds and try again.`
+    );
+  }
+}
+
+export function parseContextHeader(req: FastifyRequest): {
+  tenantId: string | null;
+  schoolId: string | null;
+  campusId: string | null;
+} {
+  const raw = getHeader(req, 'x-darasa-context');
+  if (!raw) return { tenantId: null, schoolId: null, campusId: null };
+  const [tenantId, schoolId, campusId] = raw.split('|').map((v) => v.trim() || null);
+  return { tenantId: tenantId || null, schoolId: schoolId || null, campusId: campusId || null };
+}
+
+export function resolveSchoolScopeAndPermission(
+  ctx: RequestAuthContext,
+  schoolId: string,
+  permission: string,
+  authz: SchoolAccessAsserter,
+  memberships: AuthorizedContextsReader
+): { tenantId: string; allowedCampusIds: string[] | null } {
+  const { tenantId } = authz.assertSchoolAccess(ctx, schoolId);
+  const matchingContexts = memberships
+    .getAuthorizedContextsForUser(ctx.userId)
+    .filter(
+      (c) =>
+        c.tenantId === tenantId &&
+        (c.scope === 'TENANT' || c.schoolId === schoolId)
+    );
+  const permitted = matchingContexts.filter((c) => c.permissions.includes(permission));
+  if (permitted.length === 0) {
+    throw new ApiError(403, 'FORBIDDEN_PERMISSION', `Missing required permission: ${permission}`);
+  }
+  const hasSchoolWide = permitted.some(
+    (c) => c.scope === 'TENANT' || (c.scope === 'SCHOOL' && c.schoolId === schoolId)
+  );
+  const allowedCampusIds = hasSchoolWide
+    ? null
+    : permitted
+        .filter((c) => c.schoolId === schoolId && c.campusId)
+        .map((c) => c.campusId!);
+  return { tenantId, allowedCampusIds };
+}

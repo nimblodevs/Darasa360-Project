@@ -1,0 +1,253 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Inject,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  createStaffSchema,
+  createTeacherAssignmentSchema,
+  updateStaffSchema,
+} from '../../../../../shared/schemas.ts';
+import { ApiError } from '../../../core/errors.ts';
+import type { AuthzService } from '../../authz/public.ts';
+import type { MembershipService } from '../../memberships/public.ts';
+import type { StaffService } from '../public.ts';
+import { JwtAuthGuard } from '../../../common/guards/auth.guard.ts';
+import {
+  getAuthContext,
+  resolveSchoolScopeAndPermission,
+  type AuthFastifyRequest,
+} from '../../../common/utils/http.helpers.ts';
+import { TOKENS } from '../../../common/constants/tokens.ts';
+
+@Controller()
+@UseGuards(JwtAuthGuard)
+export class StaffController {
+  constructor(
+    @Inject(TOKENS.STAFF) private readonly staff: StaffService,
+    @Inject(TOKENS.AUTHZ) private readonly authz: AuthzService,
+    @Inject(TOKENS.MEMBERSHIPS) private readonly memberships: MembershipService
+  ) {}
+
+  @Get('schools/:schoolId/staff')
+  listStaff(
+    @Param('schoolId') schoolId: string,
+    @Query() rawQuery: Record<string, unknown>,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { tenantId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.read',
+      this.authz,
+      this.memberships
+    );
+    const search = typeof rawQuery.search === 'string' ? rawQuery.search : undefined;
+    const status =
+      rawQuery.status === 'ACTIVE' || rawQuery.status === 'ON_LEAVE' || rawQuery.status === 'INACTIVE'
+        ? rawQuery.status
+        : undefined;
+    const campusId =
+      typeof rawQuery.campusId === 'string' && rawQuery.campusId ? rawQuery.campusId : undefined;
+    const items = this.staff.listStaff({
+      tenantId,
+      schoolId,
+      allowedCampusIds,
+      search,
+      status,
+      campusId,
+    });
+    return { staff: items };
+  }
+
+  @Post('schools/:schoolId/staff')
+  @HttpCode(201)
+  createStaff(
+    @Param('schoolId') schoolId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { tenantId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    const body = createStaffSchema.parse(rawBody);
+    const member = this.staff.createStaff({
+      tenantId,
+      schoolId,
+      allowedCampusIds,
+      data: body,
+      actorUserId: ctx.userId,
+      correlationId: req.correlationId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { staff: member };
+  }
+
+  @Post('schools/:schoolId/staff/seed-sample')
+  @HttpCode(201)
+  seedSampleStaff(@Param('schoolId') schoolId: string, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const { tenantId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    return this.staff.seedSampleStaff({
+      tenantId,
+      schoolId,
+      allowedCampusIds,
+      actorUserId: ctx.userId,
+      correlationId: req.correlationId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+  }
+
+  @Patch('staff/:staffId')
+  updateStaff(
+    @Param('staffId') staffId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.staff.getStaffById(staffId);
+    if (!raw) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+    const { tenantId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this staff campus scope.');
+    }
+    const body = updateStaffSchema.parse(rawBody);
+    const member = this.staff.updateStaff({
+      tenantId,
+      schoolId: raw.schoolId,
+      staffId: raw.id,
+      allowedCampusIds,
+      patch: body,
+      actorUserId: ctx.userId,
+      correlationId: req.correlationId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { staff: member };
+  }
+
+  @Delete('staff/:staffId')
+  archiveStaff(@Param('staffId') staffId: string, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const raw = this.staff.getStaffById(staffId);
+    if (!raw) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+    const { tenantId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this staff campus scope.');
+    }
+    this.staff.archiveStaff({
+      tenantId,
+      schoolId: raw.schoolId,
+      staffId: raw.id,
+      allowedCampusIds,
+      actorUserId: ctx.userId,
+      correlationId: req.correlationId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { ok: true };
+  }
+
+  @Post('staff/:staffId/assignments')
+  @HttpCode(201)
+  assignTeacher(
+    @Param('staffId') staffId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.staff.getStaffById(staffId);
+    if (!raw) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+    const { tenantId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this staff campus scope.');
+    }
+    const body = createTeacherAssignmentSchema.parse(rawBody);
+    const member = this.staff.assignTeacher({
+      tenantId,
+      schoolId: raw.schoolId,
+      staffId: raw.id,
+      ...body,
+      allowedCampusIds,
+      actorUserId: ctx.userId,
+      correlationId: req.correlationId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { staff: member };
+  }
+
+  @Delete('staff/:staffId/assignments/:assignmentId')
+  removeAssignment(
+    @Param('staffId') staffId: string,
+    @Param('assignmentId') assignmentId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.staff.getStaffById(staffId);
+    if (!raw) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+    const { tenantId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this staff campus scope.');
+    }
+    const member = this.staff.removeAssignment({
+      tenantId,
+      schoolId: raw.schoolId,
+      staffId: raw.id,
+      assignmentId,
+      allowedCampusIds,
+      actorUserId: ctx.userId,
+      correlationId: req.correlationId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { staff: member };
+  }
+}

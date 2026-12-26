@@ -1,0 +1,541 @@
+import type {
+  CampusRecord,
+  OperatingModel,
+  OrganizationSchoolStructure,
+  RecordStatus,
+  SchoolRecord,
+  TenantRecord,
+} from '../../../../../shared/types.ts';
+import type { DarasaDatabase } from '../../../core/db.ts';
+import { generateUuid } from '../../../core/crypto.ts';
+import { ApiError } from '../../../core/errors.ts';
+import type { DomainEventBus } from '../../../core/eventBus.ts';
+import type { AuditService } from '../../audit/public.ts';
+
+function slugify(name: string): string {
+  const base = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return base || `org-${generateUuid().slice(0, 8)}`;
+}
+
+export class TenancyService {
+  constructor(
+    private readonly db: DarasaDatabase,
+    private readonly audit: AuditService,
+    private readonly events: DomainEventBus
+  ) {}
+
+  public getTenantById(tenantId: string): TenantRecord | null {
+    return (
+      this.db.tables.tenants.find((t) => t.id === tenantId && t.deletedAt === null) ?? null
+    );
+  }
+
+  public createTenant(input: {
+    name: string;
+    slug?: string;
+    schoolStructure?: OrganizationSchoolStructure;
+    logoUrl?: string | null;
+    motto?: string | null;
+    vision?: string | null;
+    mission?: string | null;
+    actorUserId: string;
+    correlationId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): TenantRecord {
+    const now = new Date().toISOString();
+    const schoolStructure: OrganizationSchoolStructure = input.schoolStructure ?? 'MULTIPLE';
+    let slug = input.slug ? input.slug.trim().toLowerCase() : slugify(input.name);
+    if (this.db.tables.tenants.some((t) => t.slug === slug && t.deletedAt === null)) {
+      slug = `${slug}-${generateUuid().slice(0, 4)}`;
+    }
+
+    const logoUrl = input.logoUrl?.trim() || null;
+    const motto = input.motto?.trim() || null;
+    const vision = input.vision?.trim() || null;
+    const mission = input.mission?.trim() || null;
+
+    const tenant = this.db.insertTenant({
+      id: generateUuid(),
+      name: input.name.trim(),
+      slug,
+      schoolStructure,
+      logoUrl,
+      motto,
+      vision,
+      mission,
+      status: 'ACTIVE',
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    });
+
+    this.audit.record({
+      tenantId: tenant.id,
+      schoolId: null,
+      campusId: null,
+      actorUserId: input.actorUserId,
+      action: 'tenant.created',
+      entityType: 'tenant',
+      entityId: tenant.id,
+      metadata: {
+        name: tenant.name,
+        slug: tenant.slug,
+        schoolStructure: tenant.schoolStructure,
+        hasLogo: Boolean(logoUrl),
+        motto: tenant.motto,
+      },
+      correlationId: input.correlationId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
+
+    this.events.emit({
+      name: 'TenantCreated',
+      occurredAt: now,
+      correlationId: input.correlationId,
+      actorUserId: input.actorUserId,
+      tenantId: tenant.id,
+      schoolId: null,
+      campusId: null,
+      payload: { name: tenant.name, slug: tenant.slug, schoolStructure: tenant.schoolStructure },
+    });
+
+    return tenant;
+  }
+
+  public updateTenant(input: {
+    tenantId: string;
+    name?: string;
+    schoolStructure?: OrganizationSchoolStructure;
+    logoUrl?: string | null;
+    motto?: string | null;
+    vision?: string | null;
+    mission?: string | null;
+    actorUserId: string;
+    correlationId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): TenantRecord {
+    const tenant = this.getTenantById(input.tenantId);
+    if (!tenant) {
+      throw new ApiError(404, 'TENANT_NOT_FOUND', 'Organization not found.');
+    }
+
+    if (input.schoolStructure === 'SINGLE') {
+      const activeSchools = this.listSchoolsByTenant(tenant.id);
+      if (activeSchools.length > 1) {
+        throw new ApiError(
+          409,
+          'TOO_MANY_SCHOOLS',
+          `Cannot switch to a single-school organization while ${activeSchools.length} schools are active.`
+        );
+      }
+    }
+
+    const patch: Partial<TenantRecord> = {};
+    if (input.name !== undefined) patch.name = input.name.trim();
+    if (input.schoolStructure !== undefined) patch.schoolStructure = input.schoolStructure;
+    if (input.logoUrl !== undefined) patch.logoUrl = input.logoUrl?.trim() || null;
+    if (input.motto !== undefined) patch.motto = input.motto?.trim() || null;
+    if (input.vision !== undefined) patch.vision = input.vision?.trim() || null;
+    if (input.mission !== undefined) patch.mission = input.mission?.trim() || null;
+
+    const updated = this.db.updateTenant(tenant.id, patch);
+    if (!updated) {
+      throw new ApiError(404, 'TENANT_NOT_FOUND', 'Organization not found.');
+    }
+
+    const auditMeta: Record<string, unknown> = {
+      ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.schoolStructure !== undefined ? { schoolStructure: patch.schoolStructure } : {}),
+      ...(patch.logoUrl !== undefined ? { hasLogo: Boolean(patch.logoUrl) } : {}),
+      ...(patch.motto !== undefined ? { motto: patch.motto } : {}),
+      ...(patch.vision !== undefined ? { hasVision: Boolean(patch.vision) } : {}),
+      ...(patch.mission !== undefined ? { hasMission: Boolean(patch.mission) } : {}),
+    };
+
+    this.audit.record({
+      tenantId: updated.id,
+      schoolId: null,
+      campusId: null,
+      actorUserId: input.actorUserId,
+      action: 'tenant.updated',
+      entityType: 'tenant',
+      entityId: updated.id,
+      metadata: auditMeta,
+      correlationId: input.correlationId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
+
+    return updated;
+  }
+
+  /**
+   * Creates a school AND automatically creates exactly one default campus
+   * in the same DB transaction (AC-10 / ADR-006).
+   */
+  public createSchool(input: {
+    tenantId: string;
+    name: string;
+    code: string;
+    operatingModel: OperatingModel;
+    defaultCampusName?: string;
+    actorUserId: string;
+    correlationId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): { school: SchoolRecord; defaultCampus: CampusRecord } {
+    const now = new Date().toISOString();
+    const code = input.code.trim().toUpperCase();
+
+    const tenant = this.getTenantById(input.tenantId);
+    if (!tenant) {
+      throw new ApiError(404, 'TENANT_NOT_FOUND', 'Organization not found.');
+    }
+    if ((tenant.schoolStructure ?? 'MULTIPLE') === 'SINGLE') {
+      const existingCount = this.db.tables.schools.filter(
+        (s) => s.tenantId === input.tenantId && s.deletedAt === null
+      ).length;
+      if (existingCount >= 1) {
+        throw new ApiError(
+          409,
+          'SINGLE_SCHOOL_ORG',
+          'This organization is configured for one school. Switch it to Multiple schools to add another school.'
+        );
+      }
+    }
+
+    const exists = this.db.tables.schools.some(
+      (s) => s.tenantId === input.tenantId && s.code === code && s.deletedAt === null
+    );
+    if (exists) {
+      throw new ApiError(409, 'SCHOOL_CODE_EXISTS', `School code "${code}" already exists in this tenant.`);
+    }
+
+    const school = this.db.insertSchool({
+      id: generateUuid(),
+      tenantId: input.tenantId,
+      name: input.name.trim(),
+      code,
+      operatingModel: input.operatingModel,
+      status: 'ACTIVE',
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    });
+
+    const defaultCampus = this.db.insertCampus({
+      id: generateUuid(),
+      tenantId: school.tenantId,
+      schoolId: school.id,
+      name:
+        input.defaultCampusName?.trim() ||
+        (input.operatingModel === 'STANDALONE' ? `${school.name} (Main)` : 'Main Campus'),
+      code: 'MAIN',
+      isDefault: true,
+      status: 'ACTIVE',
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    });
+
+    this.audit.record({
+      tenantId: school.tenantId,
+      schoolId: school.id,
+      campusId: defaultCampus.id,
+      actorUserId: input.actorUserId,
+      action: 'school.created',
+      entityType: 'school',
+      entityId: school.id,
+      metadata: {
+        name: school.name,
+        code: school.code,
+        operatingModel: school.operatingModel,
+        defaultCampusId: defaultCampus.id,
+      },
+      correlationId: input.correlationId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
+
+    this.events.emit({
+      name: 'SchoolCreated',
+      occurredAt: now,
+      correlationId: input.correlationId,
+      actorUserId: input.actorUserId,
+      tenantId: school.tenantId,
+      schoolId: school.id,
+      campusId: defaultCampus.id,
+      payload: {
+        operatingModel: school.operatingModel,
+        defaultCampusId: defaultCampus.id,
+      },
+    });
+
+    return { school, defaultCampus };
+  }
+
+  public listSchoolsByTenant(tenantId: string): SchoolRecord[] {
+    return this.db.withRls({ currentTenantId: tenantId, currentUserId: null }, () =>
+      this.db.selectSchools()
+    );
+  }
+
+  public getSchoolById(schoolId: string): SchoolRecord | null {
+    return (
+      this.db.tables.schools.find((s) => s.id === schoolId && s.deletedAt === null) ?? null
+    );
+  }
+
+  public getSchoolScoped(tenantId: string, schoolId: string): SchoolRecord | null {
+    return this.db.withRls({ currentTenantId: tenantId, currentUserId: null }, () =>
+      this.db.selectSchools().find((s) => s.id === schoolId) ?? null
+    );
+  }
+
+  public updateSchool(input: {
+    tenantId: string;
+    schoolId: string;
+    name?: string;
+    status?: RecordStatus;
+    actorUserId: string;
+    correlationId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): SchoolRecord {
+    const patch: Partial<SchoolRecord> = {};
+    if (input.name !== undefined) patch.name = input.name.trim();
+    if (input.status !== undefined) patch.status = input.status;
+
+    const updated = this.db.updateSchool(input.schoolId, input.tenantId, patch);
+    if (!updated) {
+      throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'School not found in active tenant scope.');
+    }
+
+    this.audit.record({
+      tenantId: input.tenantId,
+      schoolId: updated.id,
+      campusId: null,
+      actorUserId: input.actorUserId,
+      action: 'school.updated',
+      entityType: 'school',
+      entityId: updated.id,
+      metadata: patch,
+      correlationId: input.correlationId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
+
+    return updated;
+  }
+
+  public createCampus(input: {
+    tenantId: string;
+    schoolId: string;
+    name: string;
+    code: string;
+    actorUserId: string;
+    correlationId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): CampusRecord {
+    const school = this.getSchoolScoped(input.tenantId, input.schoolId);
+    if (!school) {
+      throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'School not found in active tenant scope.');
+    }
+    if (school.operatingModel !== 'MULTI_CAMPUS') {
+      throw new ApiError(
+        400,
+        'STANDALONE_SCHOOL',
+        'Additional campuses can only be created for MULTI_CAMPUS schools.'
+      );
+    }
+
+    const code = input.code.trim().toUpperCase();
+    const duplicate = this.db.tables.campuses.some(
+      (c) => c.schoolId === school.id && c.code === code && c.deletedAt === null
+    );
+    if (duplicate) {
+      throw new ApiError(409, 'CAMPUS_CODE_EXISTS', `Campus code "${code}" already exists in this school.`);
+    }
+
+    const now = new Date().toISOString();
+    const campus = this.db.insertCampus({
+      id: generateUuid(),
+      tenantId: school.tenantId,
+      schoolId: school.id,
+      name: input.name.trim(),
+      code,
+      isDefault: false,
+      status: 'ACTIVE',
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    });
+
+    this.audit.record({
+      tenantId: school.tenantId,
+      schoolId: school.id,
+      campusId: campus.id,
+      actorUserId: input.actorUserId,
+      action: 'campus.created',
+      entityType: 'campus',
+      entityId: campus.id,
+      metadata: { name: campus.name, code: campus.code },
+      correlationId: input.correlationId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
+
+    this.events.emit({
+      name: 'CampusCreated',
+      occurredAt: now,
+      correlationId: input.correlationId,
+      actorUserId: input.actorUserId,
+      tenantId: school.tenantId,
+      schoolId: school.id,
+      campusId: campus.id,
+      payload: { name: campus.name, code: campus.code },
+    });
+
+    return campus;
+  }
+
+  public listCampusesBySchool(
+    tenantId: string,
+    schoolId: string,
+    allowedCampusIds?: string[] | null
+  ): CampusRecord[] {
+    return this.db.withRls({ currentTenantId: tenantId, currentUserId: null }, () =>
+      this.db
+        .selectCampuses()
+        .filter((c) => {
+          if (c.schoolId !== schoolId) return false;
+          if (allowedCampusIds && !allowedCampusIds.includes(c.id)) return false;
+          return true;
+        })
+    );
+  }
+
+  public getCampusById(campusId: string): CampusRecord | null {
+    return (
+      this.db.tables.campuses.find((c) => c.id === campusId && c.deletedAt === null) ?? null
+    );
+  }
+
+  public getDefaultCampus(tenantId: string, schoolId: string): CampusRecord | null {
+    return (
+      this.listCampusesBySchool(tenantId, schoolId).find((c) => c.isDefault) ?? null
+    );
+  }
+
+  public updateCampus(input: {
+    tenantId: string;
+    schoolId: string;
+    campusId: string;
+    name?: string;
+    status?: RecordStatus;
+    actorUserId: string;
+    correlationId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): CampusRecord {
+    const patch: Partial<CampusRecord> = {};
+    if (input.name !== undefined) patch.name = input.name.trim();
+    if (input.status !== undefined) patch.status = input.status;
+
+    const updated = this.db.updateCampus(input.campusId, input.schoolId, input.tenantId, patch);
+    if (!updated) {
+      throw new ApiError(404, 'CAMPUS_NOT_FOUND', 'Campus not found in authorized scope.');
+    }
+
+    this.audit.record({
+      tenantId: input.tenantId,
+      schoolId: input.schoolId,
+      campusId: updated.id,
+      actorUserId: input.actorUserId,
+      action: 'campus.updated',
+      entityType: 'campus',
+      entityId: updated.id,
+      metadata: patch,
+      correlationId: input.correlationId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
+
+    return updated;
+  }
+
+  public deactivateCampus(input: {
+    tenantId: string;
+    schoolId: string;
+    campusId: string;
+    actorUserId: string;
+    correlationId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): CampusRecord {
+    const campus = this.getCampusById(input.campusId);
+    if (!campus || campus.tenantId !== input.tenantId || campus.schoolId !== input.schoolId) {
+      throw new ApiError(404, 'CAMPUS_NOT_FOUND', 'Campus not found in authorized scope.');
+    }
+    if (campus.isDefault) {
+      throw new ApiError(
+        409,
+        'CANNOT_DEACTIVATE_DEFAULT_CAMPUS',
+        'A school must retain its default operational campus.'
+      );
+    }
+
+    const activeAssignments = this.db.tables.campusMemberships.filter(
+      (cm) => cm.campusId === campus.id && cm.deletedAt === null
+    );
+    if (activeAssignments.length > 0) {
+      throw new ApiError(
+        409,
+        'CAMPUS_HAS_DEPENDENTS',
+        `Cannot deactivate campus while ${activeAssignments.length} active membership assignment(s) depend on it.`
+      );
+    }
+
+    const updated = this.db.updateCampus(campus.id, campus.schoolId, campus.tenantId, {
+      status: 'INACTIVE',
+    });
+    if (!updated) {
+      throw new ApiError(404, 'CAMPUS_NOT_FOUND', 'Campus not found.');
+    }
+
+    this.audit.record({
+      tenantId: updated.tenantId,
+      schoolId: updated.schoolId,
+      campusId: updated.id,
+      actorUserId: input.actorUserId,
+      action: 'campus.deactivated',
+      entityType: 'campus',
+      entityId: updated.id,
+      metadata: { name: updated.name, code: updated.code },
+      correlationId: input.correlationId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
+
+    this.events.emit({
+      name: 'CampusDeactivated',
+      occurredAt: new Date().toISOString(),
+      correlationId: input.correlationId,
+      actorUserId: input.actorUserId,
+      tenantId: updated.tenantId,
+      schoolId: updated.schoolId,
+      campusId: updated.id,
+      payload: { code: updated.code },
+    });
+
+    return updated;
+  }
+}

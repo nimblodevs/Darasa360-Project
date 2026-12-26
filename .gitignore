@@ -1,6 +1,12 @@
 node_modules/
+client/node_modules/
+server/node_modules/
+shared/node_modules/
 build/
 dist/
+client/dist/
+server/dist/
+server/data/
 coverage/
 .DS_Store
 *.log

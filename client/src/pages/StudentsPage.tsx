@@ -1,0 +1,1438 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Phone,
+  Plus,
+  Search,
+  Trash2,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import type {
+  CampusRecord,
+  Gender,
+  GuardianRelationship,
+  SchoolRecord,
+  StudentStatus,
+  StudentSummaryStats,
+  StudentWithGuardians,
+} from '../../../shared/types.ts';
+import { AppShell } from '../components/AppShell.tsx';
+import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
+import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
+import { useToast } from '../components/ToastProvider.tsx';
+import { apiFetch } from '../lib/api.ts';
+import { useAuth } from '../lib/authContext.tsx';
+import { useRouter } from '../lib/router.tsx';
+
+interface SchoolWithCount extends SchoolRecord {
+  campusCount?: number;
+}
+
+const STATUS_OPTIONS: Array<{ value: 'ALL' | StudentStatus; label: string }> = [
+  { value: 'ALL', label: 'All' },
+  { value: 'ACTIVE', label: 'Active' },
+  { value: 'GRADUATED', label: 'Graduated' },
+  { value: 'TRANSFERRED', label: 'Transferred' },
+  { value: 'WITHDRAWN', label: 'Withdrawn' },
+];
+
+const STATUS_LABEL: Record<StudentStatus, string> = {
+  ACTIVE: 'Active',
+  GRADUATED: 'Graduated',
+  TRANSFERRED: 'Transferred',
+  WITHDRAWN: 'Withdrawn',
+};
+
+const RELATIONSHIP_LABEL: Record<GuardianRelationship, string> = {
+  MOTHER: 'Mother',
+  FATHER: 'Father',
+  GUARDIAN: 'Guardian',
+  SPONSOR: 'Sponsor',
+  OTHER: 'Other',
+};
+
+const GENDER_LABEL: Record<Gender, string> = {
+  FEMALE: 'Female',
+  MALE: 'Male',
+  OTHER: 'Other',
+};
+
+function formatStudentName(s: StudentWithGuardians): string {
+  return [s.firstName, s.middleName, s.lastName].filter(Boolean).join(' ');
+}
+
+function statusTextClass(status: StudentStatus): string {
+  switch (status) {
+    case 'ACTIVE':
+      return 'text-[#228B22] dark:text-[#4ade80] font-medium';
+    case 'GRADUATED':
+      return 'text-slate-700 dark:text-slate-300 font-medium';
+    case 'TRANSFERRED':
+      return 'text-amber-700 dark:text-amber-400 font-medium';
+    case 'WITHDRAWN':
+      return 'text-slate-500 dark:text-slate-400 font-medium';
+  }
+}
+
+export function StudentsPage() {
+  const { activeContext, contexts, hasPermission } = useAuth();
+  const { navigate } = useRouter();
+  const { notify } = useToast();
+
+  const [schools, setSchools] = useState<SchoolWithCount[]>([]);
+  const [selectedSchoolId, setSelectedSchoolId] = useState<string>('');
+  const [campuses, setCampuses] = useState<CampusRecord[]>([]);
+
+  const [students, setStudents] = useState<StudentWithGuardians[]>([]);
+  const [total, setTotal] = useState(0);
+  const [stats, setStats] = useState<StudentSummaryStats>({
+    total: 0,
+    active: 0,
+    graduated: 0,
+    transferred: 0,
+    withdrawn: 0,
+    guardiansLinked: 0,
+  });
+  const [loading, setLoading] = useState(false);
+
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | StudentStatus>('ALL');
+  const [campusFilter, setCampusFilter] = useState<string>('ALL');
+
+  const [enrollOpen, setEnrollOpen] = useState(false);
+  const [enrolling, setEnrolling] = useState(false);
+  const [seeding, setSeeding] = useState(false);
+
+  const [selectedStudent, setSelectedStudent] = useState<StudentWithGuardians | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [archiveTarget, setArchiveTarget] = useState<StudentWithGuardians | null>(null);
+  const [archiving, setArchiving] = useState(false);
+
+  const [guardianFormOpen, setGuardianFormOpen] = useState(false);
+  const [linkingGuardian, setLinkingGuardian] = useState(false);
+  const [unlinkingGuardianId, setUnlinkingGuardianId] = useState<string | null>(null);
+
+  const [enrollForm, setEnrollForm] = useState({
+    admissionNumber: '',
+    firstName: '',
+    middleName: '',
+    lastName: '',
+    dateOfBirth: '2015-01-15',
+    gender: 'FEMALE' as Gender,
+    gradeLevel: 'Grade 4',
+    stream: '',
+    campusId: '',
+    nationalNemisUpi: '',
+    medicalNotes: '',
+  });
+
+  const [editForm, setEditForm] = useState({
+    firstName: '',
+    middleName: '',
+    lastName: '',
+    dateOfBirth: '',
+    gender: 'FEMALE' as Gender,
+    gradeLevel: '',
+    stream: '',
+    campusId: '',
+    status: 'ACTIVE' as StudentStatus,
+    nationalNemisUpi: '',
+    medicalNotes: '',
+  });
+
+  const [guardianForm, setGuardianForm] = useState({
+    fullName: '',
+    phone: '',
+    email: '',
+    occupation: '',
+    relationship: 'MOTHER' as GuardianRelationship,
+    isPrimary: true,
+    isEmergencyContact: true,
+  });
+
+  const activeTenantId = activeContext?.tenantId ?? null;
+
+  // Derive effective permissions for the currently selected school
+  const schoolPermissions = useMemo(() => {
+    if (!selectedSchoolId || !activeTenantId) return new Set<string>();
+    const perms = new Set<string>();
+    for (const ctx of contexts) {
+      if (
+        ctx.tenantId === activeTenantId &&
+        (ctx.scope === 'TENANT' || ctx.schoolId === selectedSchoolId)
+      ) {
+        for (const p of ctx.permissions) perms.add(p);
+      }
+    }
+    return perms;
+  }, [contexts, activeTenantId, selectedSchoolId]);
+
+  const canCreate = schoolPermissions.has('student.create') || hasPermission('student.create');
+  const canUpdate = schoolPermissions.has('student.update') || hasPermission('student.update');
+  const canDelete = schoolPermissions.has('student.delete') || hasPermission('student.delete');
+
+  const selectedSchool = useMemo(
+    () => schools.find((s) => s.id === selectedSchoolId) ?? null,
+    [schools, selectedSchoolId]
+  );
+
+  // Strict UX invariant: hide campus UI completely for STANDALONE schools
+  const isMultiCampus = selectedSchool?.operatingModel === 'MULTI_CAMPUS';
+
+  const loadSchools = useCallback(async () => {
+    if (!activeTenantId) {
+      setSchools([]);
+      setSelectedSchoolId('');
+      return;
+    }
+    try {
+      const data = await apiFetch<{ schools: SchoolWithCount[] }>(
+        `/tenants/${activeTenantId}/schools`
+      );
+      setSchools(data.schools);
+      if (data.schools.length > 0) {
+        const preferred =
+          (activeContext?.schoolId &&
+            data.schools.find((s) => s.id === activeContext.schoolId)?.id) ||
+          data.schools[0].id;
+        setSelectedSchoolId((prev) =>
+          prev && data.schools.some((s) => s.id === prev) ? prev : preferred
+        );
+      } else {
+        setSelectedSchoolId('');
+      }
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Failed to load schools.');
+    }
+  }, [activeTenantId, activeContext?.schoolId, notify]);
+
+  const loadCampuses = useCallback(async () => {
+    if (!selectedSchoolId) {
+      setCampuses([]);
+      return;
+    }
+    try {
+      const data = await apiFetch<{ campuses: CampusRecord[] }>(
+        `/schools/${selectedSchoolId}/campuses`
+      );
+      setCampuses(data.campuses);
+      setCampusFilter('ALL');
+      setEnrollForm((prev) => ({
+        ...prev,
+        campusId: data.campuses[0]?.id ?? '',
+      }));
+    } catch {
+      setCampuses([]);
+    }
+  }, [selectedSchoolId]);
+
+  const loadStudents = useCallback(async () => {
+    if (!selectedSchoolId) {
+      setStudents([]);
+      setTotal(0);
+      return;
+    }
+    setLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (search.trim()) params.set('search', search.trim());
+      if (statusFilter !== 'ALL') params.set('status', statusFilter);
+      if (isMultiCampus && campusFilter !== 'ALL') params.set('campusId', campusFilter);
+      params.set('limit', '100');
+      params.set('offset', '0');
+
+      const data = await apiFetch<{
+        items: StudentWithGuardians[];
+        total: number;
+        stats: StudentSummaryStats;
+      }>(`/schools/${selectedSchoolId}/students?${params.toString()}`);
+
+      setStudents(data.items);
+      setTotal(data.total);
+      setStats(data.stats);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Failed to load students.');
+      setStudents([]);
+      setTotal(0);
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedSchoolId, search, statusFilter, campusFilter, isMultiCampus, notify]);
+
+  useEffect(() => {
+    void loadSchools();
+  }, [loadSchools]);
+
+  useEffect(() => {
+    void loadCampuses();
+  }, [loadCampuses]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadStudents();
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [loadStudents]);
+
+  const openDetail = (student: StudentWithGuardians) => {
+    setSelectedStudent(student);
+    setGuardianFormOpen(false);
+    setEditForm({
+      firstName: student.firstName,
+      middleName: student.middleName ?? '',
+      lastName: student.lastName,
+      dateOfBirth: student.dateOfBirth,
+      gender: student.gender,
+      gradeLevel: student.gradeLevel,
+      stream: student.stream ?? '',
+      campusId: student.campusId,
+      status: student.status,
+      nationalNemisUpi: student.nationalNemisUpi ?? '',
+      medicalNotes: student.medicalNotes ?? '',
+    });
+  };
+
+  const handleEnroll = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedSchoolId) return;
+    const trimmedStream = enrollForm.stream.trim();
+    if (!trimmedStream) {
+      notify('error', 'Stream is required.');
+      return;
+    }
+    setEnrolling(true);
+    try {
+      const payload: Record<string, unknown> = {
+        admissionNumber: enrollForm.admissionNumber.trim(),
+        firstName: enrollForm.firstName.trim(),
+        middleName: enrollForm.middleName.trim() || null,
+        lastName: enrollForm.lastName.trim(),
+        dateOfBirth: enrollForm.dateOfBirth,
+        gender: enrollForm.gender,
+        gradeLevel: enrollForm.gradeLevel.trim(),
+        stream: trimmedStream,
+        nationalNemisUpi: enrollForm.nationalNemisUpi.trim() || null,
+        medicalNotes: enrollForm.medicalNotes.trim() || null,
+      };
+      if (isMultiCampus && enrollForm.campusId) {
+        payload.campusId = enrollForm.campusId;
+      }
+      await apiFetch(`/schools/${selectedSchoolId}/students`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      notify('success', `Enrolled ${enrollForm.firstName} ${enrollForm.lastName}.`);
+      setEnrollOpen(false);
+      setEnrollForm({
+        admissionNumber: '',
+        firstName: '',
+        middleName: '',
+        lastName: '',
+        dateOfBirth: '2015-01-15',
+        gender: 'FEMALE',
+        gradeLevel: 'Grade 4',
+        stream: '',
+        campusId: campuses[0]?.id ?? '',
+        nationalNemisUpi: '',
+        medicalNotes: '',
+      });
+      await loadStudents();
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to enroll student.');
+    } finally {
+      setEnrolling(false);
+    }
+  };
+
+  const handleSeedSample = async () => {
+    if (!selectedSchoolId) return;
+    setSeeding(true);
+    try {
+      const res = await apiFetch<{ createdCount: number }>(
+        `/schools/${selectedSchoolId}/students/seed-sample`,
+        { method: 'POST' }
+      );
+      if (res.createdCount > 0) {
+        notify('success', `Loaded ${res.createdCount} sample students with guardians.`);
+      } else {
+        notify('success', 'Sample students are already loaded for this school.');
+      }
+      await loadStudents();
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to load sample students.');
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedStudent) return;
+    const trimmedStream = editForm.stream.trim();
+    if (!trimmedStream) {
+      notify('error', 'Stream is required.');
+      return;
+    }
+    setEditSaving(true);
+    try {
+      const payload: Record<string, unknown> = {
+        firstName: editForm.firstName.trim(),
+        middleName: editForm.middleName.trim() || null,
+        lastName: editForm.lastName.trim(),
+        dateOfBirth: editForm.dateOfBirth,
+        gender: editForm.gender,
+        gradeLevel: editForm.gradeLevel.trim(),
+        stream: trimmedStream,
+        status: editForm.status,
+        nationalNemisUpi: editForm.nationalNemisUpi.trim() || null,
+        medicalNotes: editForm.medicalNotes.trim() || null,
+      };
+      if (isMultiCampus && editForm.campusId) {
+        payload.campusId = editForm.campusId;
+      }
+      const res = await apiFetch<{ student: StudentWithGuardians }>(
+        `/students/${selectedStudent.id}`,
+        { method: 'PATCH', body: JSON.stringify(payload) }
+      );
+      setSelectedStudent(res.student);
+      notify('success', 'Student record updated.');
+      await loadStudents();
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to update student.');
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const handleArchiveConfirm = async () => {
+    if (!archiveTarget) return;
+    setArchiving(true);
+    try {
+      await apiFetch(`/students/${archiveTarget.id}`, { method: 'DELETE' });
+      notify('success', `Archived ${formatStudentName(archiveTarget)}.`);
+      setArchiveTarget(null);
+      if (selectedStudent?.id === archiveTarget.id) {
+        setSelectedStudent(null);
+      }
+      await loadStudents();
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to archive student.');
+    } finally {
+      setArchiving(false);
+    }
+  };
+
+  const handleLinkGuardian = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedStudent) return;
+    setLinkingGuardian(true);
+    try {
+      const res = await apiFetch<{ student: StudentWithGuardians }>(
+        `/students/${selectedStudent.id}/guardians`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            fullName: guardianForm.fullName.trim(),
+            phone: guardianForm.phone.trim(),
+            email: guardianForm.email.trim() || '',
+            occupation: guardianForm.occupation.trim() || null,
+            relationship: guardianForm.relationship,
+            isPrimary: guardianForm.isPrimary,
+            isEmergencyContact: guardianForm.isEmergencyContact,
+          }),
+        }
+      );
+      setSelectedStudent(res.student);
+      setGuardianFormOpen(false);
+      setGuardianForm({
+        fullName: '',
+        phone: '',
+        email: '',
+        occupation: '',
+        relationship: 'MOTHER',
+        isPrimary: false,
+        isEmergencyContact: true,
+      });
+      notify('success', 'Guardian linked to student.');
+      await loadStudents();
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to link guardian.');
+    } finally {
+      setLinkingGuardian(false);
+    }
+  };
+
+  const handleUnlinkGuardian = async (guardianId: string) => {
+    if (!selectedStudent) return;
+    setUnlinkingGuardianId(guardianId);
+    try {
+      const res = await apiFetch<{ student: StudentWithGuardians }>(
+        `/students/${selectedStudent.id}/guardians/${guardianId}`,
+        { method: 'DELETE' }
+      );
+      setSelectedStudent(res.student);
+      notify('success', 'Guardian removed from student profile.');
+      await loadStudents();
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to remove guardian.');
+    } finally {
+      setUnlinkingGuardianId(null);
+    }
+  };
+
+  const columns: ColumnDef<StudentWithGuardians>[] = useMemo(() => {
+    const base: ColumnDef<StudentWithGuardians>[] = [
+      {
+        key: 'admissionNumber',
+        header: 'Admission No.',
+        render: (row) => (
+          <span className="font-mono text-xs font-medium text-slate-900 dark:text-slate-100 tabular-nums whitespace-nowrap">
+            {row.admissionNumber}
+          </span>
+        ),
+      },
+      {
+        key: 'name',
+        header: 'Student',
+        render: (row) => (
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+              {formatStudentName(row)}
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {GENDER_LABEL[row.gender]} · DOB <span className="font-mono tabular-nums">{row.dateOfBirth}</span>
+            </p>
+          </div>
+        ),
+      },
+      {
+        key: 'grade',
+        header: 'Grade / Stream',
+        render: (row) => (
+          <span className="text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
+            {row.gradeLevel}
+            {row.stream ? ` · ${row.stream}` : ''}
+          </span>
+        ),
+      },
+    ];
+
+    if (isMultiCampus) {
+      base.push({
+        key: 'campus',
+        header: 'Campus',
+        render: (row) => (
+          <span className="text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
+            {row.campusName ?? 'Default'}
+          </span>
+        ),
+      });
+    }
+
+    base.push(
+      {
+        key: 'status',
+        header: 'Status',
+        render: (row) => (
+          <span className={`text-xs whitespace-nowrap ${statusTextClass(row.status)}`}>
+            {STATUS_LABEL[row.status]}
+          </span>
+        ),
+      },
+      {
+        key: 'guardian',
+        header: 'Primary Guardian',
+        render: (row) => {
+          const primary = row.guardians[0];
+          if (!primary) {
+            return <span className="text-xs text-slate-400 dark:text-slate-500">None linked</span>;
+          }
+          return (
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+                {primary.fullName}
+                <span className="text-slate-400 dark:text-slate-500 font-normal">
+                  {' '}· {RELATIONSHIP_LABEL[primary.relationship]}
+                </span>
+              </p>
+              <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                {primary.phone}
+              </p>
+            </div>
+          );
+        },
+      }
+    );
+
+    return base;
+  }, [isMultiCampus]);
+
+  if (!activeContext) {
+    return (
+      <AppShell title="Students">
+        <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 text-center">
+          <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+            Select or create a school first
+          </h2>
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+            Student enrollment records are strictly scoped to a school and campus inside an active tenant organization.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('/app/schools')}
+            className="mt-5 px-4 py-2 text-sm font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors"
+          >
+            Go to Schools
+          </button>
+        </div>
+      </AppShell>
+    );
+  }
+
+  return (
+    <AppShell
+      title="Students"
+      actions={
+        selectedSchoolId && canCreate ? (
+          <button
+            type="button"
+            onClick={() => setEnrollOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Enroll student</span>
+          </button>
+        ) : null
+      }
+    >
+      {/* School selector row */}
+      <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-slate-200 dark:border-slate-800">
+        <div>
+          <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+            {selectedSchool ? selectedSchool.name : 'Student Directory'}
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            {selectedSchool
+              ? `${selectedSchool.code} · ${
+                  selectedSchool.operatingModel === 'MULTI_CAMPUS' ? 'Multi-Campus' : 'Standalone'
+                } · ${total} matching record${total === 1 ? '' : 's'}`
+              : 'Choose a school to inspect student enrollment and guardians.'}
+          </p>
+        </div>
+
+        {schools.length > 1 && (
+          <div className="flex items-center gap-2">
+            <label htmlFor="school-select" className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              School
+            </label>
+            <select
+              id="school-select"
+              value={selectedSchoolId}
+              onChange={(e) => setSelectedSchoolId(e.target.value)}
+              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+            >
+              {schools.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.code})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </div>
+
+      {/* 4-column summary strip */}
+      <div className="mt-5 grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400">Total Students</p>
+          <p className="mt-1 font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+            {stats.total}
+          </p>
+        </div>
+        <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400">Active</p>
+          <p className="mt-1 font-mono text-2xl font-semibold text-[#228B22] dark:text-[#4ade80] tabular-nums">
+            {stats.active}
+          </p>
+        </div>
+        <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400">Graduated / Transferred</p>
+          <p className="mt-1 font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+            {stats.graduated + stats.transferred}
+          </p>
+        </div>
+        <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400">Guardians Linked</p>
+          <p className="mt-1 font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+            {stats.guardiansLinked}
+          </p>
+        </div>
+      </div>
+
+      {/* Filters toolbar */}
+      <div className="mt-5 flex flex-col lg:flex-row lg:items-center gap-3">
+        <div className="relative flex-1 min-w-[220px]">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by admission no., name, grade, NEMIS, or guardian…"
+            className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5 overflow-x-auto"
+            role="group"
+            aria-label="Filter by student status"
+          >
+            {STATUS_OPTIONS.map((opt) => {
+              const active = statusFilter === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setStatusFilter(opt.value)}
+                  className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-[#228B22] text-white'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {isMultiCampus && campuses.length > 0 && (
+            <select
+              aria-label="Filter by campus"
+              value={campusFilter}
+              onChange={(e) => setCampusFilter(e.target.value)}
+              className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+            >
+              <option value="ALL">All campuses</option>
+              {campuses.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      </div>
+
+      {/* Students Table */}
+      <div className="mt-4">
+        <DataTable
+          columns={columns}
+          rows={students}
+          rowKey={(r) => r.id}
+          loading={loading}
+          onRowClick={openDetail}
+          emptyTitle={
+            search || statusFilter !== 'ALL' || campusFilter !== 'ALL'
+              ? 'No matching students'
+              : 'No students enrolled yet'
+          }
+          emptyDescription={
+            search || statusFilter !== 'ALL' || campusFilter !== 'ALL'
+              ? 'Adjust your search or status filter to view more student records.'
+              : 'Enroll your first student or load a realistic sample roster to explore guardian links and status tracking.'
+          }
+          emptyAction={
+            !search && statusFilter === 'ALL' && campusFilter === 'ALL' && canCreate ? (
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setEnrollOpen(true)}
+                  className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors"
+                >
+                  Enroll student
+                </button>
+                <button
+                  type="button"
+                  disabled={seeding}
+                  onClick={handleSeedSample}
+                  className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-60"
+                >
+                  {seeding ? 'Loading sample students…' : 'Load sample students'}
+                </button>
+              </div>
+            ) : undefined
+          }
+        />
+      </div>
+
+      {/* Enroll Student Modal */}
+      {enrollOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="enroll-modal-title"
+        >
+          <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl">
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div>
+                <h3
+                  id="enroll-modal-title"
+                  className="font-display text-base font-semibold text-slate-900 dark:text-slate-100"
+                >
+                  Enroll student
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {selectedSchool?.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEnrollOpen(false)}
+                aria-label="Close enrollment dialog"
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleEnroll} className="p-6 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Admission Number *
+                  </label>
+                  <input
+                    required
+                    value={enrollForm.admissionNumber}
+                    onChange={(e) =>
+                      setEnrollForm((p) => ({ ...p, admissionNumber: e.target.value }))
+                    }
+                    placeholder="e.g. SAV/2026/007"
+                    className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    NEMIS UPI (optional)
+                  </label>
+                  <input
+                    value={enrollForm.nationalNemisUpi}
+                    onChange={(e) =>
+                      setEnrollForm((p) => ({ ...p, nationalNemisUpi: e.target.value }))
+                    }
+                    placeholder="e.g. NEM-482910"
+                    className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    First Name *
+                  </label>
+                  <input
+                    required
+                    value={enrollForm.firstName}
+                    onChange={(e) => setEnrollForm((p) => ({ ...p, firstName: e.target.value }))}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Middle Name
+                  </label>
+                  <input
+                    value={enrollForm.middleName}
+                    onChange={(e) => setEnrollForm((p) => ({ ...p, middleName: e.target.value }))}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Last Name *
+                  </label>
+                  <input
+                    required
+                    value={enrollForm.lastName}
+                    onChange={(e) => setEnrollForm((p) => ({ ...p, lastName: e.target.value }))}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Date of Birth *
+                  </label>
+                  <input
+                    required
+                    type="date"
+                    value={enrollForm.dateOfBirth}
+                    onChange={(e) => setEnrollForm((p) => ({ ...p, dateOfBirth: e.target.value }))}
+                    className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Gender *
+                  </label>
+                  <select
+                    value={enrollForm.gender}
+                    onChange={(e) =>
+                      setEnrollForm((p) => ({ ...p, gender: e.target.value as Gender }))
+                    }
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                  >
+                    <option value="FEMALE">Female</option>
+                    <option value="MALE">Male</option>
+                    <option value="OTHER">Other</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Grade Level *
+                  </label>
+                  <input
+                    required
+                    value={enrollForm.gradeLevel}
+                    onChange={(e) => setEnrollForm((p) => ({ ...p, gradeLevel: e.target.value }))}
+                    placeholder="e.g. Grade 4, Form 2, PP2"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Stream *
+                  </label>
+                  <input
+                    required
+                    value={enrollForm.stream}
+                    onChange={(e) => setEnrollForm((p) => ({ ...p, stream: e.target.value }))}
+                    placeholder="e.g. East, Blue"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                  />
+                </div>
+              </div>
+
+              {isMultiCampus && campuses.length > 0 && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Campus *
+                  </label>
+                  <select
+                    required
+                    value={enrollForm.campusId}
+                    onChange={(e) => setEnrollForm((p) => ({ ...p, campusId: e.target.value }))}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                  >
+                    {campuses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Medical Notes (optional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={enrollForm.medicalNotes}
+                  onChange={(e) => setEnrollForm((p) => ({ ...p, medicalNotes: e.target.value }))}
+                  placeholder="Allergies, medication, or emergency notes"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2.5 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setEnrollOpen(false)}
+                  className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={enrolling}
+                  className="px-4 py-2 text-sm font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
+                >
+                  {enrolling ? 'Enrolling…' : 'Enroll student'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Student Detail & Guardians Slide-Over Drawer */}
+      {selectedStudent && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-slate-950/50 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="student-detail-title"
+        >
+          <div className="flex-1" onClick={() => setSelectedStudent(null)} aria-hidden="true" />
+          <div className="relative w-full max-w-xl h-full overflow-y-auto bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col">
+            <div className="sticky top-0 z-10 px-6 py-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <h3
+                  id="student-detail-title"
+                  className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100 truncate"
+                >
+                  {formatStudentName(selectedStudent)}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                  {selectedStudent.admissionNumber}
+                  {selectedStudent.nationalNemisUpi ? ` · ${selectedStudent.nationalNemisUpi}` : ''}
+                  {` · `}<span className={`font-sans ${statusTextClass(selectedStudent.status)}`}>{STATUS_LABEL[selectedStudent.status]}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedStudent(null)}
+                aria-label="Close student profile"
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-8 flex-1">
+              {/* Profile edit form */}
+              <form onSubmit={handleSaveEdit} className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h4 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Student Profile
+                  </h4>
+                  <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                    Admitted {selectedStudent.admissionDate}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      First Name
+                    </label>
+                    <input
+                      disabled={!canUpdate}
+                      value={editForm.firstName}
+                      onChange={(e) => setEditForm((p) => ({ ...p, firstName: e.target.value }))}
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Middle Name
+                    </label>
+                    <input
+                      disabled={!canUpdate}
+                      value={editForm.middleName}
+                      onChange={(e) => setEditForm((p) => ({ ...p, middleName: e.target.value }))}
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Last Name
+                    </label>
+                    <input
+                      disabled={!canUpdate}
+                      value={editForm.lastName}
+                      onChange={(e) => setEditForm((p) => ({ ...p, lastName: e.target.value }))}
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Grade Level
+                    </label>
+                    <input
+                      disabled={!canUpdate}
+                      value={editForm.gradeLevel}
+                      onChange={(e) => setEditForm((p) => ({ ...p, gradeLevel: e.target.value }))}
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Stream *
+                    </label>
+                    <input
+                      required
+                      disabled={!canUpdate}
+                      value={editForm.stream}
+                      onChange={(e) => setEditForm((p) => ({ ...p, stream: e.target.value }))}
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Status
+                    </label>
+                    <select
+                      disabled={!canUpdate}
+                      value={editForm.status}
+                      onChange={(e) =>
+                        setEditForm((p) => ({ ...p, status: e.target.value as StudentStatus }))
+                      }
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                    >
+                      <option value="ACTIVE">Active</option>
+                      <option value="GRADUATED">Graduated</option>
+                      <option value="TRANSFERRED">Transferred</option>
+                      <option value="WITHDRAWN">Withdrawn</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      NEMIS UPI
+                    </label>
+                    <input
+                      disabled={!canUpdate}
+                      value={editForm.nationalNemisUpi}
+                      onChange={(e) =>
+                        setEditForm((p) => ({ ...p, nationalNemisUpi: e.target.value }))
+                      }
+                      className="w-full px-3 py-1.5 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Date of Birth
+                    </label>
+                    <input
+                      disabled={!canUpdate}
+                      type="date"
+                      value={editForm.dateOfBirth}
+                      onChange={(e) => setEditForm((p) => ({ ...p, dateOfBirth: e.target.value }))}
+                      className="w-full px-3 py-1.5 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Gender
+                    </label>
+                    <select
+                      disabled={!canUpdate}
+                      value={editForm.gender}
+                      onChange={(e) =>
+                        setEditForm((p) => ({ ...p, gender: e.target.value as Gender }))
+                      }
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                    >
+                      <option value="FEMALE">Female</option>
+                      <option value="MALE">Male</option>
+                      <option value="OTHER">Other</option>
+                    </select>
+                  </div>
+                </div>
+
+                {isMultiCampus && campuses.length > 0 && (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Campus
+                    </label>
+                    <select
+                      disabled={!canUpdate}
+                      value={editForm.campusId}
+                      onChange={(e) => setEditForm((p) => ({ ...p, campusId: e.target.value }))}
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                    >
+                      {campuses.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({c.code})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    Medical Notes
+                  </label>
+                  <textarea
+                    rows={2}
+                    disabled={!canUpdate}
+                    value={editForm.medicalNotes}
+                    onChange={(e) => setEditForm((p) => ({ ...p, medicalNotes: e.target.value }))}
+                    placeholder="No medical notes recorded"
+                    className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                  />
+                </div>
+
+                {canUpdate && (
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={editSaving}
+                      className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
+                    >
+                      {editSaving ? 'Saving…' : 'Save changes'}
+                    </button>
+                  </div>
+                )}
+              </form>
+
+              {/* Guardians Section */}
+              <section className="pt-6 border-t border-slate-200 dark:border-slate-800 space-y-4">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <h4 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Guardians & Emergency Contacts
+                    </h4>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      {selectedStudent.guardians.length} linked
+                    </p>
+                  </div>
+                  {canUpdate && !guardianFormOpen && (
+                    <button
+                      type="button"
+                      onClick={() => setGuardianFormOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>Link guardian</span>
+                    </button>
+                  )}
+                </div>
+
+                {guardianFormOpen && (
+                  <form
+                    onSubmit={handleLinkGuardian}
+                    className="p-4 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 space-y-3"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                          Full Name *
+                        </label>
+                        <input
+                          required
+                          value={guardianForm.fullName}
+                          onChange={(e) =>
+                            setGuardianForm((p) => ({ ...p, fullName: e.target.value }))
+                          }
+                          className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                          Phone *
+                        </label>
+                        <input
+                          required
+                          value={guardianForm.phone}
+                          onChange={(e) =>
+                            setGuardianForm((p) => ({ ...p, phone: e.target.value }))
+                          }
+                          placeholder="+254 712 345 678"
+                          className="w-full px-3 py-1.5 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                          Relationship
+                        </label>
+                        <select
+                          value={guardianForm.relationship}
+                          onChange={(e) =>
+                            setGuardianForm((p) => ({
+                              ...p,
+                              relationship: e.target.value as GuardianRelationship,
+                            }))
+                          }
+                          className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                        >
+                          <option value="MOTHER">Mother</option>
+                          <option value="FATHER">Father</option>
+                          <option value="GUARDIAN">Guardian</option>
+                          <option value="SPONSOR">Sponsor</option>
+                          <option value="OTHER">Other</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                          Email
+                        </label>
+                        <input
+                          type="email"
+                          value={guardianForm.email}
+                          onChange={(e) =>
+                            setGuardianForm((p) => ({ ...p, email: e.target.value }))
+                          }
+                          className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                          Occupation
+                        </label>
+                        <input
+                          value={guardianForm.occupation}
+                          onChange={(e) =>
+                            setGuardianForm((p) => ({ ...p, occupation: e.target.value }))
+                          }
+                          className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-5 pt-1 text-xs text-slate-700 dark:text-slate-300">
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={guardianForm.isPrimary}
+                          onChange={(e) =>
+                            setGuardianForm((p) => ({ ...p, isPrimary: e.target.checked }))
+                          }
+                          className="accent-[#228B22]"
+                        />
+                        Primary guardian
+                      </label>
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={guardianForm.isEmergencyContact}
+                          onChange={(e) =>
+                            setGuardianForm((p) => ({
+                              ...p,
+                              isEmergencyContact: e.target.checked,
+                            }))
+                          }
+                          className="accent-[#228B22]"
+                        />
+                        Emergency contact
+                      </label>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setGuardianFormOpen(false)}
+                        className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-900"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={linkingGuardian}
+                        className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
+                      >
+                        {linkingGuardian ? 'Linking…' : 'Add guardian'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {selectedStudent.guardians.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    No guardians linked to this student yet.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg">
+                    {selectedStudent.guardians.map((g) => (
+                      <div key={g.linkId} className="p-3.5 flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                            {g.fullName}
+                            <span className="ml-1.5 text-xs font-normal text-slate-500 dark:text-slate-400">
+                              · {RELATIONSHIP_LABEL[g.relationship]}
+                              {g.isPrimary ? ' · Primary' : ''}
+                              {g.isEmergencyContact ? ' · Emergency' : ''}
+                            </span>
+                          </p>
+                          <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                              <Phone className="w-3 h-3 text-slate-400" />
+                              {g.phone}
+                            </span>
+                            {g.email && <span>· {g.email}</span>}
+                            {g.occupation && <span>· {g.occupation}</span>}
+                          </p>
+                        </div>
+                        {canUpdate && (
+                          <button
+                            type="button"
+                            disabled={unlinkingGuardianId === g.guardianId}
+                            onClick={() => handleUnlinkGuardian(g.guardianId)}
+                            aria-label={`Remove guardian ${g.fullName}`}
+                            className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 transition-colors disabled:opacity-50"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* Soft-delete / archive */}
+              {canDelete && (
+                <section className="pt-6 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+                  <div>
+                    <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      Archive student record
+                    </h4>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Soft-deletes the profile from active directories while preserving audit history.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setArchiveTarget(selectedStudent)}
+                    className="px-3 py-1.5 text-xs font-medium rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    Archive student
+                  </button>
+                </section>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(archiveTarget)}
+        title="Archive student record"
+        description={
+          archiveTarget
+            ? `Archive ${formatStudentName(archiveTarget)} (${archiveTarget.admissionNumber})? The student will be hidden from active rosters while keeping historical records and audit logs intact.`
+            : ''
+        }
+        confirmLabel="Archive student"
+        destructive
+        busy={archiving}
+        onConfirm={handleArchiveConfirm}
+        onCancel={() => setArchiveTarget(null)}
+      />
+    </AppShell>
+  );
+}
