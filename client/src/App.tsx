@@ -4,8 +4,10 @@ import { RouterProvider, useRouter } from './lib/router.tsx';
 import { ToastProvider } from './components/ToastProvider.tsx';
 import { AuthPage } from './pages/AuthPage.tsx';
 import { ConfirmEmailPage } from './pages/ConfirmEmailPage.tsx';
+import { TwoFactorPage } from './pages/TwoFactorPage.tsx';
 import { DashboardPage } from './pages/DashboardPage.tsx';
 import { SchoolsPage } from './pages/SchoolsPage.tsx';
+import { CreateSchoolPage } from './pages/CreateSchoolPage.tsx';
 import { CreateOrganizationPage } from './pages/CreateOrganizationPage.tsx';
 import { MembershipsPage } from './pages/MembershipsPage.tsx';
 import { RolesPage } from './pages/RolesPage.tsx';
@@ -19,22 +21,36 @@ import { ApiDocsPage } from './pages/ApiDocsPage.tsx';
 import { AccountPage } from './pages/AccountPage.tsx';
 
 function AppRoutes() {
-  const { user } = useAuth();
+  const { user, contexts, contextsLoaded } = useAuth();
   const { path, navigate } = useRouter();
 
-  const isAuthRoute = path === '/login' || path === '/register' || path === '/verify-email';
+  const isAuthRoute =
+    path === '/login' || path === '/register' || path === '/verify-email' || path === '/2fa';
 
   useEffect(() => {
     if (!user && !isAuthRoute) {
       navigate('/login', true);
-    } else if (user && (isAuthRoute || path === '/' || path === '/app')) {
-      navigate('/app/dashboard', true);
+      return;
     }
-  }, [user, isAuthRoute, path, navigate]);
+
+    if (user && contextsLoaded) {
+      const hasOrg = contexts.length > 0;
+      if (!hasOrg) {
+        if (path !== '/app/organizations/new' && path !== '/app/account') {
+          navigate('/app/organizations/new', true);
+        }
+      } else if (isAuthRoute || path === '/' || path === '/app') {
+        navigate('/app/dashboard', true);
+      }
+    }
+  }, [user, contexts.length, contextsLoaded, isAuthRoute, path, navigate]);
 
   if (!user) {
     if (path === '/verify-email') {
       return <ConfirmEmailPage />;
+    }
+    if (path === '/2fa') {
+      return <TwoFactorPage />;
     }
     return <AuthPage mode={path === '/register' ? 'register' : 'login'} />;
   }
@@ -43,6 +59,8 @@ function AppRoutes() {
     case '/app/schools':
     case '/app/tenancy':
       return <SchoolsPage />;
+    case '/app/schools/new':
+      return <CreateSchoolPage />;
     case '/app/organizations/new':
       return <CreateOrganizationPage />;
     case '/app/memberships':
@@ -67,7 +85,7 @@ function AppRoutes() {
       return <AccountPage />;
     case '/app/dashboard':
     default:
-      return <DashboardPage />;
+      return contextsLoaded && contexts.length === 0 ? <CreateOrganizationPage /> : <DashboardPage />;
   }
 }
 

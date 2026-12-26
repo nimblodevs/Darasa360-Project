@@ -20,6 +20,7 @@ export interface SafeUser {
   emailVerified: boolean;
   emailVerifiedAt: string | null;
   twoFactorEnabled: boolean;
+  isPlatformAdmin?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -136,6 +137,7 @@ export interface RequestAuthContext {
   email: string;
   fullName: string;
   twoFactorEnabled: boolean;
+  isPlatformAdmin?: boolean;
   tenantId: string | null;
   schoolId: string | null;
   campusId: string | null;
@@ -461,6 +463,9 @@ export const SYSTEM_ROLES: Array<{
       'school.create',
       'school.update',
       'campus.read',
+      'campus.create',
+      'campus.update',
+      'campus.deactivate',
       'membership.read',
       'membership.create',
       'membership.role.assign',

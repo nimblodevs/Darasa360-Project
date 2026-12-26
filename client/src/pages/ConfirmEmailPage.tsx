@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -19,6 +19,9 @@ const HERO_IMAGE_PATH = '/src/assets/images/darasa_campus_hero_1798277403482.jpg
 const INPUT_CLASS =
   'w-full h-11 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-[border-color,box-shadow] duration-150 focus:outline-none focus:ring-2 focus:ring-[#228B22]/25 focus:border-[#228B22]';
 
+const DIGIT_CLASS =
+  'w-full h-12 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-center font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100 transition-[border-color,box-shadow] duration-150 focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22]';
+
 export function ConfirmEmailPage() {
   const {
     pendingVerification,
@@ -32,15 +35,23 @@ export function ConfirmEmailPage() {
   const { navigate } = useRouter();
   const { notify } = useToast();
 
-  const [code, setCode] = useState('');
+  const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
   const [email, setEmail] = useState(() => pendingVerification?.email ?? '');
   const [status, setStatus] = useState<'pending' | 'verifying' | 'verified' | 'error'>('pending');
   const [confirmedEmail, setConfirmedEmail] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [resending, setResending] = useState(false);
   const [cooldown, setCooldown] = useState(0);
+  const [redirectSeconds, setRedirectSeconds] = useState<number | null>(null);
   const [heroFailed, setHeroFailed] = useState(false);
-  const autoCheckedRef = useRef(false);
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(() =>
+    pendingVerification?.expiresAt
+      ? Math.max(0, Math.ceil((pendingVerification.expiresAt - Date.now()) / 1000))
+      : null
+  );
+
+  const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const lastAutoSubmittedRef = useRef<string>('');
 
   useEffect(() => {
     if (pendingVerification?.email) {
@@ -49,67 +60,195 @@ export function ConfirmEmailPage() {
   }, [pendingVerification?.email]);
 
   useEffect(() => {
+    if (!pendingVerification?.expiresAt) {
+      setSecondsLeft(null);
+      return;
+    }
+    const tick = () => {
+      setSecondsLeft(Math.max(0, Math.ceil((pendingVerification.expiresAt! - Date.now()) / 1000)));
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [pendingVerification?.expiresAt]);
+
+  useEffect(() => {
     if (cooldown <= 0) return;
     const timer = window.setTimeout(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
     return () => window.clearTimeout(timer);
   }, [cooldown]);
 
+  useEffect(() => {
+    if (status !== 'verified' || redirectSeconds === null) return;
+    if (redirectSeconds <= 0) {
+      clearPendingVerification();
+      navigate('/login', true);
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setRedirectSeconds((s) => (s === null ? null : Math.max(0, s - 1))),
+      1000
+    );
+    return () => window.clearTimeout(timer);
+  }, [status, redirectSeconds, clearPendingVerification, navigate]);
+
+  const formattedCountdown = useMemo(() => {
+    if (secondsLeft === null) return null;
+    const mins = Math.floor(secondsLeft / 60);
+    const secs = secondsLeft % 60;
+    return `${mins}:${String(secs).padStart(2, '0')}`;
+  }, [secondsLeft]);
+
+  const isExpired = secondsLeft !== null && secondsLeft <= 0;
+  const combinedCode = digits.join('');
+
   const performVerification = useCallback(
-    async (rawToken: string) => {
-      const cleaned = rawToken.trim();
-      if (!cleaned) return;
+    async (targetEmail: string, rawOtp: string) => {
+      const cleanedEmail = targetEmail.trim().toLowerCase();
+      const cleanedOtp = rawOtp.replace(/\D/g, '');
+      if (!cleanedEmail) {
+        setError('Enter your email address to verify your code.');
+        return;
+      }
+      if (cleanedOtp.length !== 6) {
+        setError('Enter all 6 digits of your verification code.');
+        return;
+      }
       setError(null);
       setStatus('verifying');
       try {
-        const res = await verifyEmail(cleaned);
+        const res = await verifyEmail(cleanedEmail, cleanedOtp);
         setConfirmedEmail(res.email);
         setStatus('verified');
-        notify('success', 'Email confirmed. You can now sign in.');
+        setRedirectSeconds(3);
+        notify('success', 'Email verified. Redirecting to sign in…');
       } catch (err) {
         setStatus('error');
         setError(
           err instanceof Error
             ? err.message
-            : 'This confirmation code is invalid or has expired.'
+            : 'This verification code is invalid or has expired.'
         );
+        setDigits(['', '', '', '', '', '']);
+        lastAutoSubmittedRef.current = '';
+        inputRefs.current[0]?.focus();
       }
     },
     [notify, verifyEmail]
   );
 
-  // Auto-confirm when opened from an email confirmation link (?token=...)
+  // Auto-submit once all 6 digits are filled and an email is present
   useEffect(() => {
-    if (autoCheckedRef.current) return;
-    const params = new URLSearchParams(window.location.search);
-    const urlToken = params.get('token');
-    if (urlToken) {
-      autoCheckedRef.current = true;
-      void performVerification(urlToken);
+    if (
+      combinedCode.length === 6 &&
+      email.trim().length > 0 &&
+      status !== 'verifying' &&
+      status !== 'verified' &&
+      !isExpired &&
+      lastAutoSubmittedRef.current !== combinedCode
+    ) {
+      lastAutoSubmittedRef.current = combinedCode;
+      void performVerification(email, combinedCode);
     }
-  }, [performVerification]);
+  }, [combinedCode, email, status, isExpired, performVerification]);
 
-  const handleManualSubmit = async (e: React.FormEvent) => {
+  const handleDigitChange = (index: number, raw: string) => {
+    const cleaned = raw.replace(/\D/g, '');
+    if (!cleaned) {
+      setDigits((prev) => {
+        const next = [...prev];
+        next[index] = '';
+        return next;
+      });
+      return;
+    }
+
+    if (cleaned.length > 1) {
+      const chars = cleaned.slice(0, 6).split('');
+      setDigits(() => {
+        const next = ['', '', '', '', '', ''];
+        for (let i = 0; i < chars.length; i++) {
+          next[i] = chars[i];
+        }
+        return next;
+      });
+      const focusIdx = Math.min(5, chars.length);
+      inputRefs.current[focusIdx]?.focus();
+      return;
+    }
+
+    setDigits((prev) => {
+      const next = [...prev];
+      next[index] = cleaned;
+      return next;
+    });
+    if (index < 5) {
+      inputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleDigitKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Backspace' && !digits[index] && index > 0) {
+      inputRefs.current[index - 1]?.focus();
+    } else if (e.key === 'ArrowLeft' && index > 0) {
+      inputRefs.current[index - 1]?.focus();
+    } else if (e.key === 'ArrowRight' && index < 5) {
+      inputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleDigitPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
     e.preventDefault();
-    await performVerification(code);
+    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+    if (!pasted) return;
+    const next = ['', '', '', '', '', ''];
+    for (let i = 0; i < pasted.length; i++) {
+      next[i] = pasted[i];
+    }
+    setDigits(next);
+    const focusIdx = Math.min(5, pasted.length);
+    inputRefs.current[focusIdx]?.focus();
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await performVerification(email, combinedCode);
   };
 
   const handleResend = async () => {
     const targetEmail = email.trim();
     if (!targetEmail) {
-      setError('Enter your email address to request a new confirmation email.');
+      setError('Enter your email address to request a new verification code.');
       return;
     }
     setError(null);
     setResending(true);
     try {
-      await resendVerification(targetEmail);
+      const res = await resendVerification(targetEmail);
+      setDigits(['', '', '', '', '', '']);
+      lastAutoSubmittedRef.current = '';
+      setStatus('pending');
       setCooldown(30);
-      notify('success', 'If that account needs confirmation, a fresh code has been generated.');
+      inputRefs.current[0]?.focus();
+      notify(
+        'success',
+        res.emailDeliveryConfigured
+          ? 'If that account needs verification, a new 6-digit code has been sent.'
+          : 'If that account needs verification, a new 6-digit code has been generated.'
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to resend confirmation email.');
+      setError(err instanceof Error ? err.message : 'Unable to resend verification code.');
     } finally {
       setResending(false);
     }
+  };
+
+  const handleFillPreviewOtp = () => {
+    const preview = pendingVerification?.previewToken?.replace(/\D/g, '').slice(0, 6);
+    if (!preview || preview.length !== 6) return;
+    setDigits(preview.split(''));
+    lastAutoSubmittedRef.current = preview;
+    void performVerification(email, preview);
   };
 
   const handleBackToLogin = () => {
@@ -118,11 +257,19 @@ export function ConfirmEmailPage() {
   };
 
   const displayEmail = email.trim();
-  const hasPreviewToken = Boolean(pendingVerification?.previewToken);
+  const hasPreviewOtp = Boolean(
+    pendingVerification?.previewToken && /^\d{6}$/.test(pendingVerification.previewToken)
+  );
+  const emailSentViaSmtp = Boolean(pendingVerification?.emailDeliveryConfigured);
+  const canSubmit =
+    !loading &&
+    status !== 'verifying' &&
+    !isExpired &&
+    displayEmail.length > 0 &&
+    combinedCode.length === 6;
 
   return (
     <div className="relative min-h-screen flex flex-col overflow-hidden bg-gradient-to-br from-[#0f2918] via-[#0d2015] to-[#0a191a] text-slate-900 dark:text-slate-100">
-      {/* Unified full-bleed background */}
       {!heroFailed ? (
         <img
           src={HERO_IMAGE_PATH}
@@ -170,7 +317,7 @@ export function ConfirmEmailPage() {
                 <CheckCircle2 className="w-6 h-6" />
               </div>
               <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 [text-wrap:balance]">
-                Email confirmed
+                Email verified
               </h1>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
                 {confirmedEmail ? (
@@ -178,7 +325,10 @@ export function ConfirmEmailPage() {
                     <span className="font-medium text-slate-900 dark:text-slate-100">
                       {confirmedEmail}
                     </span>{' '}
-                    is now verified. Sign in to access your Darasa360 workspace.
+                    is now verified. Redirecting to sign in
+                    {redirectSeconds !== null && redirectSeconds > 0
+                      ? ` in ${redirectSeconds}s…`
+                      : '…'}
                   </>
                 ) : (
                   'Your email address is now verified. Sign in to access your Darasa360 workspace.'
@@ -204,21 +354,40 @@ export function ConfirmEmailPage() {
               </div>
 
               <h1 className="font-display text-2xl sm:text-[1.7rem] font-bold tracking-tight text-slate-900 dark:text-slate-100 [text-wrap:balance]">
-                {status === 'verifying' ? 'Confirming your email…' : 'Confirm your email'}
+                {status === 'verifying' ? 'Verifying code…' : 'Enter verification code'}
               </h1>
               <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
                 {displayEmail ? (
                   <>
-                    Please confirm{' '}
+                    {emailSentViaSmtp
+                      ? 'We sent a 6-digit code to '
+                      : 'Enter the 6-digit verification code for '}
                     <span className="font-medium text-slate-900 dark:text-slate-100">
                       {displayEmail}
-                    </span>{' '}
-                    to activate your account before signing in.
+                    </span>
+                    .
                   </>
                 ) : (
-                  'Enter the confirmation code sent to your email address to activate your account.'
+                  'Enter your email address and the 6-digit verification code sent to your inbox.'
                 )}
               </p>
+
+              {formattedCountdown !== null && (
+                <p className="mt-3 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  {isExpired ? (
+                    <span className="text-red-600 dark:text-red-400 font-medium">
+                      This code has expired. Request a new code below.
+                    </span>
+                  ) : (
+                    <>
+                      Code expires in{' '}
+                      <span className="font-mono font-medium text-slate-800 dark:text-slate-200">
+                        {formattedCountdown}
+                      </span>
+                    </>
+                  )}
+                </p>
+              )}
 
               {error && (
                 <div
@@ -230,36 +399,28 @@ export function ConfirmEmailPage() {
                 </div>
               )}
 
-              {hasPreviewToken && (
-                <div className="mt-5 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/90 dark:bg-amber-950/35 p-4">
-                  <p className="text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
-                    Outbound email delivery isn&apos;t connected in this preview environment yet. Use the button below to confirm this account now.
-                  </p>
+              {hasPreviewOtp && !emailSentViaSmtp && (
+                <div className="mt-5 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/90 dark:bg-amber-950/35 px-4 py-3.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                      Preview code (SMTP not configured)
+                    </p>
+                    <p className="mt-0.5 font-mono text-base font-bold tracking-[0.2em] tabular-nums text-amber-950 dark:text-amber-100">
+                      {pendingVerification?.previewToken}
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    disabled={loading || status === 'verifying'}
-                    onClick={() =>
-                      pendingVerification?.previewToken &&
-                      void performVerification(pendingVerification.previewToken)
-                    }
-                    className="w-full h-10 px-4 mt-3 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors duration-150 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22] whitespace-nowrap"
+                    disabled={loading || status === 'verifying' || isExpired}
+                    onClick={handleFillPreviewOtp}
+                    className="h-9 px-3.5 rounded-lg bg-amber-900 hover:bg-amber-800 dark:bg-amber-200 dark:hover:bg-amber-100 text-white dark:text-amber-950 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors disabled:opacity-60"
                   >
-                    {loading || status === 'verifying' ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Confirming…</span>
-                      </>
-                    ) : (
-                      <>
-                        <span>Confirm email now</span>
-                        <ArrowRight className="w-4 h-4" />
-                      </>
-                    )}
+                    Fill &amp; verify
                   </button>
                 </div>
               )}
 
-              <form onSubmit={handleManualSubmit} className="mt-6 space-y-4">
+              <form onSubmit={handleSubmit} className="mt-6 space-y-5">
                 {!pendingVerification?.email && (
                   <div>
                     <label
@@ -271,6 +432,7 @@ export function ConfirmEmailPage() {
                     <input
                       id="confirm-email-address"
                       type="email"
+                      required
                       autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
@@ -282,33 +444,51 @@ export function ConfirmEmailPage() {
 
                 <div>
                   <label
-                    htmlFor="confirm-token"
-                    className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                    htmlFor="email-otp-digit-0"
+                    className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2"
                   >
-                    Confirmation code
+                    6-digit code
                   </label>
-                  <input
-                    id="confirm-token"
-                    type="text"
-                    required
-                    value={code}
-                    onChange={(e) => setCode(e.target.value)}
-                    placeholder="Paste your confirmation code"
-                    className={`${INPUT_CLASS} font-mono text-xs`}
-                  />
+                  <div className="grid grid-cols-6 gap-2 sm:gap-2.5">
+                    {digits.map((digit, index) => (
+                      <input
+                        key={index}
+                        id={`email-otp-digit-${index}`}
+                        ref={(el) => {
+                          inputRefs.current[index] = el;
+                        }}
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete={index === 0 ? 'one-time-code' : 'off'}
+                        autoFocus={index === 0 && Boolean(pendingVerification?.email)}
+                        maxLength={6}
+                        value={digit}
+                        aria-label={`Digit ${index + 1}`}
+                        onChange={(e) => handleDigitChange(index, e.target.value)}
+                        onKeyDown={(e) => handleDigitKeyDown(index, e)}
+                        onPaste={handleDigitPaste}
+                        className={DIGIT_CLASS}
+                      />
+                    ))}
+                  </div>
                 </div>
 
                 <button
                   type="submit"
-                  disabled={loading || status === 'verifying' || !code.trim()}
-                  className={`w-full h-11 px-4 rounded-lg text-sm font-semibold inline-flex items-center justify-center gap-2 transition-[background-color,transform] duration-150 disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22] whitespace-nowrap ${
-                    hasPreviewToken
-                      ? 'bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white'
-                      : 'bg-[#228B22] hover:bg-[#1B6E1B] text-white'
-                  }`}
+                  disabled={!canSubmit}
+                  className="w-full h-11 px-4 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] active:scale-[0.99] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-[background-color,transform] duration-150 disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22] whitespace-nowrap"
                 >
-                  <span>Confirm email</span>
-                  <ArrowRight className="w-4 h-4" />
+                  {loading || status === 'verifying' ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Verifying…</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Verify email</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
                 </button>
               </form>
 
@@ -322,8 +502,8 @@ export function ConfirmEmailPage() {
                   {resending
                     ? 'Sending…'
                     : cooldown > 0
-                    ? `Resend available in ${cooldown}s`
-                    : 'Resend confirmation email'}
+                    ? `Resend code in ${cooldown}s`
+                    : 'Resend 6-digit code'}
                 </button>
                 <button
                   type="button"

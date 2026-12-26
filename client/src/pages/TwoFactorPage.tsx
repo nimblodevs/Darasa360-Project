@@ -1,0 +1,406 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  KeyRound,
+  Loader2,
+  Moon,
+  ShieldCheck,
+  Sun,
+} from 'lucide-react';
+import { useAuth } from '../lib/authContext.tsx';
+import { useRouter } from '../lib/router.tsx';
+import { BrandLogo } from '../components/BrandLogo.tsx';
+import { useToast } from '../components/ToastProvider.tsx';
+import { ApiClientError } from '../lib/api.ts';
+
+const HERO_IMAGE_PATH = '/src/assets/images/darasa_campus_hero_1798277403482.jpg';
+
+const DIGIT_CLASS =
+  'w-full h-12 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-center font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100 transition-[border-color,box-shadow] duration-150 focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22]';
+
+const RECOVERY_INPUT_CLASS =
+  'w-full h-11 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-sm tracking-[0.12em] text-center uppercase text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 placeholder:tracking-normal placeholder:normal-case transition-[border-color,box-shadow] duration-150 focus:outline-none focus:ring-2 focus:ring-[#228B22]/25 focus:border-[#228B22]';
+
+export function TwoFactorPage() {
+  const {
+    pendingTwoFactor,
+    verifyTwoFactorLogin,
+    clearPendingTwoFactor,
+    loading,
+    theme,
+    toggleTheme,
+  } = useAuth();
+  const { navigate } = useRouter();
+  const { notify } = useToast();
+
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
+  const [recoveryCode, setRecoveryCode] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [heroFailed, setHeroFailed] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState<number>(() =>
+    pendingTwoFactor ? Math.max(0, Math.ceil((pendingTwoFactor.expiresAt - Date.now()) / 1000)) : 0
+  );
+
+  const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
+
+  // Redirect to login if user reached /2fa directly without completing password step
+  useEffect(() => {
+    if (!pendingTwoFactor) {
+      navigate('/login', true);
+    }
+  }, [pendingTwoFactor, navigate]);
+
+  // Countdown challenge expiry
+  useEffect(() => {
+    if (!pendingTwoFactor) return;
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((pendingTwoFactor.expiresAt - Date.now()) / 1000));
+      setSecondsLeft(remaining);
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [pendingTwoFactor]);
+
+  const formattedCountdown = useMemo(() => {
+    const mins = Math.floor(secondsLeft / 60);
+    const secs = secondsLeft % 60;
+    return `${mins}:${String(secs).padStart(2, '0')}`;
+  }, [secondsLeft]);
+
+  const combinedCode = useRecovery ? recoveryCode.trim() : digits.join('');
+  const isExpired = secondsLeft <= 0 && Boolean(pendingTwoFactor);
+  const canSubmit = !loading && !isExpired && (useRecovery ? combinedCode.length >= 6 : combinedCode.length === 6);
+
+  const handleDigitChange = (index: number, raw: string) => {
+    const cleaned = raw.replace(/\D/g, '');
+    if (!cleaned) {
+      setDigits((prev) => {
+        const next = [...prev];
+        next[index] = '';
+        return next;
+      });
+      return;
+    }
+
+    // Handle multi-digit paste or autofill gracefully
+    if (cleaned.length > 1) {
+      const chars = cleaned.slice(0, 6).split('');
+      setDigits((prev) => {
+        const next = [...prev];
+        for (let i = 0; i < 6; i++) {
+          next[i] = chars[i] ?? '';
+        }
+        return next;
+      });
+      const focusIdx = Math.min(5, chars.length);
+      inputRefs.current[focusIdx]?.focus();
+      return;
+    }
+
+    setDigits((prev) => {
+      const next = [...prev];
+      next[index] = cleaned;
+      return next;
+    });
+    if (index < 5) {
+      inputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleDigitKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Backspace' && !digits[index] && index > 0) {
+      inputRefs.current[index - 1]?.focus();
+    } else if (e.key === 'ArrowLeft' && index > 0) {
+      inputRefs.current[index - 1]?.focus();
+    } else if (e.key === 'ArrowRight' && index < 5) {
+      inputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleDigitPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    e.preventDefault();
+    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+    if (!pasted) return;
+    const next = ['', '', '', '', '', ''];
+    for (let i = 0; i < pasted.length; i++) {
+      next[i] = pasted[i];
+    }
+    setDigits(next);
+    const focusIdx = Math.min(5, pasted.length);
+    inputRefs.current[focusIdx]?.focus();
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canSubmit) return;
+    setError(null);
+    try {
+      const { hasOrganization } = await verifyTwoFactorLogin(combinedCode);
+      notify(
+        'success',
+        hasOrganization
+          ? 'Signed in successfully.'
+          : 'Signed in. Create your first organization to get started.'
+      );
+      navigate(hasOrganization ? '/app/dashboard' : '/app/organizations/new', true);
+    } catch (err) {
+      if (err instanceof ApiClientError && err.code === 'INVALID_TWO_FACTOR_CHALLENGE') {
+        clearPendingTwoFactor();
+        notify('error', err.message);
+        navigate('/login', true);
+        return;
+      }
+      setError(
+        err instanceof Error ? err.message : 'Invalid verification code. Please try again.'
+      );
+      if (!useRecovery) {
+        setDigits(['', '', '', '', '', '']);
+        inputRefs.current[0]?.focus();
+      }
+    }
+  };
+
+  const handleBackToLogin = () => {
+    clearPendingTwoFactor();
+    navigate('/login', true);
+  };
+
+  if (!pendingTwoFactor) {
+    return null;
+  }
+
+  return (
+    <div className="relative min-h-screen flex flex-col overflow-hidden bg-gradient-to-br from-[#0f2918] via-[#0d2015] to-[#0a191a] text-slate-900 dark:text-slate-100">
+      {!heroFailed ? (
+        <img
+          src={HERO_IMAGE_PATH}
+          alt="Modern brick-and-glass secondary school library courtyard surrounded by greenery at golden hour"
+          referrerPolicy="no-referrer"
+          onError={() => setHeroFailed(true)}
+          className="fixed inset-0 w-full h-full object-cover object-center pointer-events-none"
+        />
+      ) : (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 1200 800"
+          className="fixed inset-0 w-full h-full opacity-20 pointer-events-none"
+          preserveAspectRatio="xMidYMid slice"
+        >
+          <path d="M120 80h220a100 100 0 0 1 100 100v220H220A100 100 0 0 1 120 300V80Z" fill="#FF6347" />
+          <path d="M760 80h240v220a100 100 0 0 1-100 100H660V180a100 100 0 0 1 100-100Z" fill="#FF8C00" />
+          <path d="M120 440h220a100 100 0 0 1 100 100v220H220A100 100 0 0 1 120 660V440Z" fill="#228B22" />
+          <path d="M660 440h240a100 100 0 0 1 100 100v220H760a100 100 0 0 1-100-100V440Z" fill="#00A8A8" />
+        </svg>
+      )}
+
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 bg-gradient-to-br from-[#07120b]/82 via-[#09180f]/64 to-[#07120b]/84 pointer-events-none"
+      />
+
+      <header className="relative z-10 flex items-center justify-between gap-8 px-6 sm:px-10 pt-6 pb-2">
+        <BrandLogo size={26} tone="light" />
+        <button
+          type="button"
+          onClick={toggleTheme}
+          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          className="h-10 w-10 rounded-lg border border-white/25 bg-black/25 backdrop-blur-sm text-white hover:bg-black/40 inline-flex items-center justify-center transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white shrink-0"
+        >
+          {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+        </button>
+      </header>
+
+      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 sm:px-6 py-8 sm:py-12">
+        <div className="w-full max-w-[440px] rounded-2xl bg-white/95 dark:bg-slate-950/92 backdrop-blur-md shadow-2xl border border-white/30 dark:border-slate-800/90 p-6 sm:p-9">
+          <div className="mb-5 h-12 w-12 rounded-xl bg-[#228B22]/12 dark:bg-[#228B22]/20 text-[#228B22] dark:text-[#4ade80] inline-flex items-center justify-center">
+            {useRecovery ? <KeyRound className="w-6 h-6" /> : <ShieldCheck className="w-6 h-6" />}
+          </div>
+
+          <h1 className="font-display text-2xl sm:text-[1.7rem] font-bold tracking-tight text-slate-900 dark:text-slate-100 [text-wrap:balance]">
+            Two-factor verification
+          </h1>
+          <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+            {useRecovery ? (
+              <>
+                Enter a saved recovery code for{' '}
+                <span className="font-medium text-slate-900 dark:text-slate-100">
+                  {pendingTwoFactor.email}
+                </span>
+                .
+              </>
+            ) : (
+              <>
+                Enter the 6-digit code from your authenticator app for{' '}
+                <span className="font-medium text-slate-900 dark:text-slate-100">
+                  {pendingTwoFactor.email}
+                </span>
+                .
+              </>
+            )}
+          </p>
+
+          <p className="mt-3 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            {isExpired ? (
+              <span className="text-red-600 dark:text-red-400 font-medium">
+                Verification window expired. Return to sign in to start again.
+              </span>
+            ) : (
+              <>
+                Code window expires in{' '}
+                <span className="font-mono font-medium text-slate-800 dark:text-slate-200">
+                  {formattedCountdown}
+                </span>
+              </>
+            )}
+          </p>
+
+          {/* Segmented mode switch */}
+          <div
+            role="tablist"
+            aria-label="Verification method"
+            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 mt-5 mb-6"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!useRecovery}
+              onClick={() => {
+                setUseRecovery(false);
+                setError(null);
+              }}
+              className={`h-9 text-xs font-medium rounded-lg transition-[background-color,color,box-shadow] duration-150 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#228B22] ${
+                !useRecovery
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
+            >
+              Authenticator app
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={useRecovery}
+              onClick={() => {
+                setUseRecovery(true);
+                setError(null);
+              }}
+              className={`h-9 text-xs font-medium rounded-lg transition-[background-color,color,box-shadow] duration-150 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#228B22] ${
+                useRecovery
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
+            >
+              Recovery code
+            </button>
+          </div>
+
+          {error && (
+            <div
+              role="alert"
+              className="mb-5 px-3.5 py-3 rounded-lg border border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/40 text-sm text-red-800 dark:text-red-200 flex items-start gap-2.5"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-5">
+            {useRecovery ? (
+              <div>
+                <label
+                  htmlFor="twofa-recovery-input"
+                  className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Recovery code
+                </label>
+                <input
+                  id="twofa-recovery-input"
+                  type="text"
+                  autoFocus
+                  autoComplete="one-time-code"
+                  value={recoveryCode}
+                  onChange={(e) => setRecoveryCode(e.target.value)}
+                  placeholder="ABCD-EFGH"
+                  className={RECOVERY_INPUT_CLASS}
+                />
+                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                  Each recovery code can only be used once.
+                </p>
+              </div>
+            ) : (
+              <div>
+                <label
+                  htmlFor="twofa-digit-0"
+                  className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2"
+                >
+                  6-digit authentication code
+                </label>
+                <div className="grid grid-cols-6 gap-2 sm:gap-2.5">
+                  {digits.map((digit, index) => (
+                    <input
+                      key={index}
+                      id={`twofa-digit-${index}`}
+                      ref={(el) => {
+                        inputRefs.current[index] = el;
+                      }}
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete={index === 0 ? 'one-time-code' : 'off'}
+                      autoFocus={index === 0}
+                      maxLength={6}
+                      value={digit}
+                      aria-label={`Digit ${index + 1}`}
+                      onChange={(e) => handleDigitChange(index, e.target.value)}
+                      onKeyDown={(e) => handleDigitKeyDown(index, e)}
+                      onPaste={handleDigitPaste}
+                      className={DIGIT_CLASS}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={!canSubmit}
+              className="w-full h-11 px-4 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] active:scale-[0.99] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-[background-color,transform] duration-150 disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22] whitespace-nowrap"
+            >
+              {loading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Verifying…</span>
+                </>
+              ) : (
+                <>
+                  <span>Verify and continue</span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
+            </button>
+          </form>
+
+          <div className="mt-5">
+            <button
+              type="button"
+              onClick={handleBackToLogin}
+              className="w-full h-10 text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 inline-flex items-center justify-center gap-1.5 transition-colors duration-150 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22]"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back to sign in</span>
+            </button>
+          </div>
+        </div>
+      </main>
+
+      <footer className="relative z-10 px-6 sm:px-10 pb-6 pt-2 text-center text-xs text-white/70">
+        <span>Darasa360</span>
+        <span aria-hidden="true" className="mx-2">·</span>
+        <span>School Management Platform</span>
+      </footer>
+    </div>
+  );
+}

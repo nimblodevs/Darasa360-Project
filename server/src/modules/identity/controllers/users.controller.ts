@@ -37,7 +37,10 @@ export class UsersController {
   @Get('users/me')
   getMe(@Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
-    const user = this.identity.getSafeUser(ctx.userId);
+    const user = {
+      ...this.identity.getSafeUser(ctx.userId),
+      isPlatformAdmin: Boolean(ctx.isPlatformAdmin),
+    };
     return { user, activeContext: ctx };
   }
 

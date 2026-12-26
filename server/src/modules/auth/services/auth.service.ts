@@ -5,19 +5,25 @@ import {
   decryptSecret,
   encryptSecret,
   generateBase32Secret,
+  generateNumericOtp,
   generateOpaqueToken,
   generateRecoveryCodes,
+  hashEmailOtp,
   hashOpaqueToken,
   hashRecoveryCode,
   signJwt,
+  signTwoFactorChallengeToken,
+  timingSafeHexEqual,
   verifyJwt,
   verifyTotpCode,
+  verifyTwoFactorChallengeToken,
 } from '../../../core/crypto.ts';
 import { ApiError } from '../../../core/errors.ts';
 import type { DomainEventBus } from '../../../core/eventBus.ts';
 import type { AuditService } from '../../audit/public.ts';
 import type { ConfigService } from '../../../config/config.service.ts';
 import type { IdentityService } from '../../identity/public.ts';
+import type { MailService } from '../../mail/public.ts';
 import type { MembershipService } from '../../memberships/public.ts';
 import type { TenancyService } from '../../tenancy/public.ts';
 
@@ -31,15 +37,27 @@ export interface TokenPair {
 export interface RegisterResult {
   user: SafeUser;
   verificationRequired: true;
-  expiresInHours: number;
+  expiresInMinutes: number;
   emailDeliveryConfigured: boolean;
   /** Included only in non-production when no outbound email transport is configured. */
   previewVerificationToken?: string;
 }
 
-const EMAIL_VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
+export interface TwoFactorChallengeResult {
+  twoFactorRequired: true;
+  challengeToken: string;
+  expiresInSeconds: number;
+  email: string;
+}
+
+const EMAIL_OTP_TTL_MINUTES = 10;
+const EMAIL_OTP_TTL_MS = EMAIL_OTP_TTL_MINUTES * 60 * 1000;
+const EMAIL_OTP_MAX_ATTEMPTS = 5;
+const TWO_FACTOR_CHALLENGE_TTL_SECONDS = 300;
 
 export class AuthService {
+  private readonly emailOtpFailures = new Map<string, number>();
+
   constructor(
     private readonly db: DarasaDatabase,
     private readonly config: ConfigService,
@@ -47,7 +65,8 @@ export class AuthService {
     private readonly tenancy: TenancyService,
     private readonly memberships: MembershipService,
     private readonly audit: AuditService,
-    private readonly events: DomainEventBus
+    private readonly events: DomainEventBus,
+    private readonly mail?: MailService
   ) {}
 
   public register(input: {
@@ -59,12 +78,19 @@ export class AuthService {
     correlationId: string;
     ip?: string | null;
     userAgent?: string | null;
+    baseUrl?: string | null;
   }): RegisterResult {
     const cfg = this.config.get();
-    return this.db.transaction(() => {
-      const verificationToken = generateOpaqueToken(32);
-      const verificationTokenHash = hashOpaqueToken(verificationToken, cfg.refreshTokenPepper);
-      const verificationExpiresAt = new Date(Date.now() + EMAIL_VERIFICATION_TTL_MS).toISOString();
+    const emailDeliveryConfigured = Boolean(this.mail?.isConfigured());
+    let emittedToken = '';
+    const result = this.db.transaction(() => {
+      const verificationOtp = generateNumericOtp(6);
+      const verificationTokenHash = hashEmailOtp(
+        input.email,
+        verificationOtp,
+        cfg.refreshTokenPepper
+      );
+      const verificationExpiresAt = new Date(Date.now() + EMAIL_OTP_TTL_MS).toISOString();
 
       const user = this.identity.createUser({
         email: input.email,
@@ -124,30 +150,59 @@ export class AuthService {
         payload: { email: user.email },
       });
 
+      emittedToken = verificationOtp;
+      this.emailOtpFailures.delete(user.id);
+
       return {
         user,
-        verificationRequired: true,
-        expiresInHours: 24,
-        emailDeliveryConfigured: false,
-        ...(cfg.nodeEnv !== 'production' ? { previewVerificationToken: verificationToken } : {}),
+        verificationRequired: true as const,
+        expiresInMinutes: EMAIL_OTP_TTL_MINUTES,
+        emailDeliveryConfigured,
+        ...(cfg.nodeEnv !== 'production' && !emailDeliveryConfigured
+          ? { previewVerificationToken: verificationOtp }
+          : {}),
       };
     });
+
+    if (this.mail?.isConfigured() && emittedToken) {
+      void this.mail.sendVerificationEmail({
+        to: result.user.email,
+        fullName: result.user.fullName,
+        otp: emittedToken,
+        expiresInMinutes: result.expiresInMinutes,
+        baseUrl: input.baseUrl,
+      });
+    }
+
+    return result;
   }
 
   public verifyEmail(input: {
+    email: string;
     token: string;
     correlationId: string;
     ip?: string | null;
     userAgent?: string | null;
+    baseUrl?: string | null;
   }): { verified: true; email: string; user: SafeUser } {
     const cfg = this.config.get();
-    const tokenHash = hashOpaqueToken(input.token.trim(), cfg.refreshTokenPepper);
-    const rawUser = this.identity.findRawByEmailVerificationHash(tokenHash);
-    if (!rawUser) {
+    const normalizedEmail = input.email.trim().toLowerCase();
+    const normalizedOtp = input.token.trim();
+
+    if (!/^\d{6}$/.test(normalizedOtp)) {
       throw new ApiError(
         400,
         'INVALID_VERIFICATION_TOKEN',
-        'This confirmation code is invalid or has already been used.'
+        'Enter the 6-digit verification code sent to your email.'
+      );
+    }
+
+    const rawUser = this.identity.findRawByEmail(normalizedEmail);
+    if (!rawUser || rawUser.emailVerified || !rawUser.emailVerificationTokenHash) {
+      throw new ApiError(
+        400,
+        'INVALID_VERIFICATION_TOKEN',
+        'This verification code is invalid or has already been used.'
       );
     }
 
@@ -155,14 +210,51 @@ export class AuthService {
       !rawUser.emailVerificationExpiresAt ||
       new Date(rawUser.emailVerificationExpiresAt).getTime() <= Date.now()
     ) {
+      this.emailOtpFailures.delete(rawUser.id);
       throw new ApiError(
         400,
         'VERIFICATION_TOKEN_EXPIRED',
-        'This confirmation code has expired. Request a new one to continue.'
+        'This verification code has expired. Request a new code to continue.'
       );
     }
 
-    return this.db.transaction(() => {
+    const expectedHash = hashEmailOtp(rawUser.email, normalizedOtp, cfg.refreshTokenPepper);
+    if (!timingSafeHexEqual(rawUser.emailVerificationTokenHash, expectedHash)) {
+      const nextFailures = (this.emailOtpFailures.get(rawUser.id) ?? 0) + 1;
+      if (nextFailures >= EMAIL_OTP_MAX_ATTEMPTS) {
+        this.emailOtpFailures.delete(rawUser.id);
+        this.identity.setEmailVerificationToken(rawUser.id, '', new Date(0).toISOString());
+        this.audit.record({
+          tenantId: null,
+          schoolId: null,
+          campusId: null,
+          actorUserId: rawUser.id,
+          action: 'auth.email_otp_locked',
+          entityType: 'user',
+          entityId: rawUser.id,
+          metadata: { email: rawUser.email, attempts: nextFailures },
+          correlationId: input.correlationId,
+          ip: input.ip,
+          userAgent: input.userAgent,
+        });
+        throw new ApiError(
+          429,
+          'VERIFICATION_ATTEMPTS_EXCEEDED',
+          'Too many incorrect codes. Request a new verification code to continue.'
+        );
+      }
+      this.emailOtpFailures.set(rawUser.id, nextFailures);
+      const remaining = EMAIL_OTP_MAX_ATTEMPTS - nextFailures;
+      throw new ApiError(
+        400,
+        'INVALID_VERIFICATION_TOKEN',
+        `Incorrect verification code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`
+      );
+    }
+
+    this.emailOtpFailures.delete(rawUser.id);
+
+    const result = this.db.transaction(() => {
       const updated = this.identity.markEmailVerified(rawUser.id);
       const primaryCtx = this.memberships.getAuthorizedContextsForUser(rawUser.id)[0] ?? null;
 
@@ -174,14 +266,24 @@ export class AuthService {
         action: 'auth.email_verified',
         entityType: 'user',
         entityId: rawUser.id,
-        metadata: { email: rawUser.email },
+        metadata: { email: rawUser.email, method: 'otp' },
         correlationId: input.correlationId,
         ip: input.ip,
         userAgent: input.userAgent,
       });
 
-      return { verified: true, email: updated.email, user: updated };
+      return { verified: true as const, email: updated.email, user: updated };
     });
+
+    if (this.mail?.isConfigured()) {
+      void this.mail.sendWelcomeEmail({
+        to: result.user.email,
+        fullName: result.user.fullName,
+        baseUrl: input.baseUrl,
+      });
+    }
+
+    return result;
   }
 
   public resendVerification(input: {
@@ -189,25 +291,33 @@ export class AuthService {
     correlationId: string;
     ip?: string | null;
     userAgent?: string | null;
-  }): { sent: true; emailDeliveryConfigured: boolean } {
+    baseUrl?: string | null;
+  }): { sent: true; emailDeliveryConfigured: boolean; expiresInMinutes: number } {
     const cfg = this.config.get();
+    const emailDeliveryConfigured = Boolean(this.mail?.isConfigured());
     const rawUser = this.identity.findRawByEmail(input.email);
 
     // Return identical response regardless of account existence to prevent enumeration.
     if (!rawUser || rawUser.emailVerified || rawUser.status !== 'ACTIVE') {
-      return { sent: true, emailDeliveryConfigured: false };
+      return { sent: true, emailDeliveryConfigured, expiresInMinutes: EMAIL_OTP_TTL_MINUTES };
     }
 
-    return this.db.transaction(() => {
-      const verificationToken = generateOpaqueToken(32);
-      const verificationTokenHash = hashOpaqueToken(verificationToken, cfg.refreshTokenPepper);
-      const verificationExpiresAt = new Date(Date.now() + EMAIL_VERIFICATION_TTL_MS).toISOString();
+    let emittedOtp = '';
+    const result = this.db.transaction(() => {
+      const verificationOtp = generateNumericOtp(6);
+      const verificationTokenHash = hashEmailOtp(
+        rawUser.email,
+        verificationOtp,
+        cfg.refreshTokenPepper
+      );
+      const verificationExpiresAt = new Date(Date.now() + EMAIL_OTP_TTL_MS).toISOString();
 
       this.identity.setEmailVerificationToken(
         rawUser.id,
         verificationTokenHash,
         verificationExpiresAt
       );
+      this.emailOtpFailures.delete(rawUser.id);
 
       this.audit.record({
         tenantId: null,
@@ -217,14 +327,32 @@ export class AuthService {
         action: 'auth.verification_resent',
         entityType: 'user',
         entityId: rawUser.id,
-        metadata: { email: rawUser.email },
+        metadata: { email: rawUser.email, method: 'otp' },
         correlationId: input.correlationId,
         ip: input.ip,
         userAgent: input.userAgent,
       });
 
-      return { sent: true, emailDeliveryConfigured: false };
+      emittedOtp = verificationOtp;
+      return {
+        sent: true as const,
+        emailDeliveryConfigured,
+        expiresInMinutes: EMAIL_OTP_TTL_MINUTES,
+      };
     });
+
+    if (this.mail?.isConfigured() && emittedOtp) {
+      void this.mail.sendVerificationEmail({
+        to: rawUser.email,
+        fullName: rawUser.fullName,
+        otp: emittedOtp,
+        expiresInMinutes: EMAIL_OTP_TTL_MINUTES,
+        isResend: true,
+        baseUrl: input.baseUrl,
+      });
+    }
+
+    return result;
   }
 
   public login(input: {
@@ -234,6 +362,7 @@ export class AuthService {
     correlationId: string;
     ip?: string | null;
     userAgent?: string | null;
+    baseUrl?: string | null;
   }): TokenPair {
     const cfg = this.config.get();
     const user = this.identity.verifyCredentials(input.email, input.password);
@@ -328,7 +457,7 @@ export class AuthService {
       }
     }
 
-    return this.db.transaction(() => {
+    const result = this.db.transaction(() => {
       const tokens = this.issueSessionTokens({
         user,
         ip: input.ip,
@@ -369,6 +498,212 @@ export class AuthService {
         user,
       };
     });
+
+    if (this.mail?.isConfigured()) {
+      void this.mail.sendSignInAlertEmail({
+        to: result.user.email,
+        fullName: result.user.fullName,
+        ip: input.ip,
+        userAgent: input.userAgent,
+        twoFactorVerified: result.user.twoFactorEnabled,
+        baseUrl: input.baseUrl,
+      });
+    }
+
+    return result;
+  }
+
+  public startTwoFactorChallenge(input: {
+    email: string;
+    password: string;
+    correlationId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): TwoFactorChallengeResult {
+    const cfg = this.config.get();
+    const user = this.identity.verifyCredentials(input.email, input.password);
+    if (!user) {
+      throw new ApiError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
+    }
+    if (!user.emailVerified) {
+      throw new ApiError(
+        403,
+        'EMAIL_NOT_VERIFIED',
+        'Please confirm your email address before signing in.'
+      );
+    }
+    if (!user.twoFactorEnabled) {
+      throw new ApiError(400, 'TWO_FACTOR_NOT_ENABLED', 'Two-factor authentication is not enabled for this account.');
+    }
+
+    const challengeToken = signTwoFactorChallengeToken(
+      { userId: user.id, email: user.email },
+      cfg.jwtAccessSecret,
+      TWO_FACTOR_CHALLENGE_TTL_SECONDS
+    );
+
+    this.audit.record({
+      tenantId: null,
+      schoolId: null,
+      campusId: null,
+      actorUserId: user.id,
+      action: 'auth.two_factor_challenge_issued',
+      entityType: 'user',
+      entityId: user.id,
+      metadata: { email: user.email },
+      correlationId: input.correlationId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
+
+    return {
+      twoFactorRequired: true,
+      challengeToken,
+      expiresInSeconds: TWO_FACTOR_CHALLENGE_TTL_SECONDS,
+      email: user.email,
+    };
+  }
+
+  public verifyTwoFactorChallengeTokenOnly(challengeToken: string): { userId: string; email: string } {
+    const cfg = this.config.get();
+    const payload = verifyTwoFactorChallengeToken(challengeToken, cfg.jwtAccessSecret);
+    if (!payload) {
+      throw new ApiError(
+        401,
+        'INVALID_TWO_FACTOR_CHALLENGE',
+        'Your verification session expired. Please sign in with your email and password again.'
+      );
+    }
+    return { userId: payload.sub, email: payload.email };
+  }
+
+  public completeTwoFactorChallenge(input: {
+    challengeToken: string;
+    code: string;
+    correlationId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+    baseUrl?: string | null;
+  }): TokenPair {
+    const cfg = this.config.get();
+    const { userId } = this.verifyTwoFactorChallengeTokenOnly(input.challengeToken);
+    const rawUser = this.identity.findRawById(userId);
+    if (!rawUser || rawUser.status !== 'ACTIVE' || !rawUser.emailVerified || !rawUser.twoFactorEnabled) {
+      throw new ApiError(
+        401,
+        'INVALID_TWO_FACTOR_CHALLENGE',
+        'Your verification session is no longer valid. Please sign in again.'
+      );
+    }
+
+    const code = input.code.trim();
+    let verified = false;
+    let usedRecoveryCode = false;
+
+    if (rawUser.twoFactorSecretEncrypted && /^\d{6}$/.test(code)) {
+      try {
+        const secret = decryptSecret(rawUser.twoFactorSecretEncrypted, cfg.twoFactorEncryptionKey);
+        verified = verifyTotpCode(secret, code);
+      } catch {
+        verified = false;
+      }
+    }
+
+    if (!verified) {
+      const recoveryHash = hashRecoveryCode(code, cfg.refreshTokenPepper);
+      if (this.identity.consumeTwoFactorRecoveryCode(rawUser.id, recoveryHash)) {
+        verified = true;
+        usedRecoveryCode = true;
+      }
+    }
+
+    if (!verified) {
+      this.audit.record({
+        tenantId: null,
+        schoolId: null,
+        campusId: null,
+        actorUserId: rawUser.id,
+        action: 'auth.two_factor_failed',
+        entityType: 'user',
+        entityId: rawUser.id,
+        metadata: {},
+        correlationId: input.correlationId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+      throw new ApiError(401, 'INVALID_TWO_FACTOR_CODE', 'Invalid 2FA verification or recovery code.');
+    }
+
+    const user = this.identity.getSafeUser(rawUser.id);
+    const result = this.db.transaction(() => {
+      if (usedRecoveryCode) {
+        this.audit.record({
+          tenantId: null,
+          schoolId: null,
+          campusId: null,
+          actorUserId: user.id,
+          action: 'auth.two_factor_recovery_used',
+          entityType: 'user',
+          entityId: user.id,
+          metadata: {},
+          correlationId: input.correlationId,
+          ip: input.ip,
+          userAgent: input.userAgent,
+        });
+      }
+
+      const tokens = this.issueSessionTokens({
+        user,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+      const primaryCtx = this.memberships.getAuthorizedContextsForUser(user.id)[0] ?? null;
+
+      this.audit.record({
+        tenantId: primaryCtx?.tenantId ?? null,
+        schoolId: primaryCtx?.schoolId ?? null,
+        campusId: primaryCtx?.campusId ?? null,
+        actorUserId: user.id,
+        action: 'auth.login',
+        entityType: 'session',
+        entityId: tokens.sessionId,
+        metadata: { email: user.email, twoFactorVerified: true, usedRecoveryCode },
+        correlationId: input.correlationId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+
+      this.events.emit({
+        name: 'UserLoggedIn',
+        occurredAt: new Date().toISOString(),
+        correlationId: input.correlationId,
+        actorUserId: user.id,
+        tenantId: primaryCtx?.tenantId ?? null,
+        schoolId: primaryCtx?.schoolId ?? null,
+        campusId: primaryCtx?.campusId ?? null,
+        payload: { sessionId: tokens.sessionId },
+      });
+
+      return {
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        expiresIn: cfg.jwtAccessTtl,
+        user,
+      };
+    });
+
+    if (this.mail?.isConfigured()) {
+      void this.mail.sendSignInAlertEmail({
+        to: result.user.email,
+        fullName: result.user.fullName,
+        ip: input.ip,
+        userAgent: input.userAgent,
+        twoFactorVerified: true,
+        baseUrl: input.baseUrl,
+      });
+    }
+
+    return result;
   }
 
   public beginTwoFactorEnroll(userId: string): {
@@ -391,6 +726,7 @@ export class AuthService {
     correlationId: string;
     ip?: string | null;
     userAgent?: string | null;
+    baseUrl?: string | null;
   }): { user: SafeUser; recoveryCodes: string[] } {
     const cfg = this.config.get();
     const rawUser = this.identity.findRawById(input.userId);
@@ -409,7 +745,7 @@ export class AuthService {
       throw new ApiError(400, 'INVALID_TWO_FACTOR_CODE', 'Verification code did not match. Check your authenticator app clock and try again.');
     }
 
-    return this.db.transaction(() => {
+    const result = this.db.transaction(() => {
       const recoveryCodes = generateRecoveryCodes(8);
       const hashes = recoveryCodes.map((c) => hashRecoveryCode(c, cfg.refreshTokenPepper));
       const updated = this.identity.enableTwoFactor(rawUser.id, hashes);
@@ -442,6 +778,17 @@ export class AuthService {
 
       return { user: updated, recoveryCodes };
     });
+
+    if (this.mail?.isConfigured()) {
+      void this.mail.sendTwoFactorChangedEmail({
+        to: result.user.email,
+        fullName: result.user.fullName,
+        enabled: true,
+        baseUrl: input.baseUrl,
+      });
+    }
+
+    return result;
   }
 
   public disableTwoFactor(input: {
@@ -450,6 +797,7 @@ export class AuthService {
     correlationId: string;
     ip?: string | null;
     userAgent?: string | null;
+    baseUrl?: string | null;
   }): SafeUser {
     const user = this.identity.getSafeUser(input.userId);
     const verified = this.identity.verifyCredentials(user.email, input.password);
@@ -457,7 +805,7 @@ export class AuthService {
       throw new ApiError(401, 'INVALID_CREDENTIALS', 'Current password is incorrect.');
     }
 
-    return this.db.transaction(() => {
+    const updated = this.db.transaction(() => {
       const updated = this.identity.disableTwoFactor(user.id);
       const primaryCtx = this.memberships.getAuthorizedContextsForUser(user.id)[0] ?? null;
 
@@ -488,6 +836,17 @@ export class AuthService {
 
       return updated;
     });
+
+    if (this.mail?.isConfigured()) {
+      void this.mail.sendTwoFactorChangedEmail({
+        to: updated.email,
+        fullName: updated.fullName,
+        enabled: false,
+        baseUrl: input.baseUrl,
+      });
+    }
+
+    return updated;
   }
 
   /**

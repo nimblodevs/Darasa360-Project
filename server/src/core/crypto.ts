@@ -28,6 +28,28 @@ export function generateOpaqueToken(bytes = 32): string {
   return crypto.randomBytes(bytes).toString('base64url');
 }
 
+export function generateNumericOtp(digits = 6): string {
+  const max = 10 ** digits;
+  return crypto.randomInt(0, max).toString().padStart(digits, '0');
+}
+
+export function hashEmailOtp(email: string, otp: string, pepper: string): string {
+  const normalizedEmail = email.trim().toLowerCase();
+  const normalizedOtp = otp.trim();
+  return crypto
+    .createHmac('sha256', pepper)
+    .update(`email-otp:${normalizedEmail}:${normalizedOtp}`)
+    .digest('hex');
+}
+
+export function timingSafeHexEqual(a: string, b: string): boolean {
+  if (a.length !== b.length || a.length === 0) return false;
+  const bufA = Buffer.from(a, 'hex');
+  const bufB = Buffer.from(b, 'hex');
+  if (bufA.length !== bufB.length || bufA.length === 0) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 export function generateUuid(): string {
   return crypto.randomUUID();
 }
@@ -106,6 +128,85 @@ export function verifyJwt(token: string, secret: string): JwtPayload | null {
       return null;
     }
     if (decoded.iss !== 'darasa360') {
+      return null;
+    }
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+export interface TwoFactorChallengePayload {
+  sub: string;
+  email: string;
+  jti: string;
+  purpose: '2fa_challenge';
+  iat: number;
+  exp: number;
+  iss: 'darasa360-2fa-challenge';
+}
+
+export function signTwoFactorChallengeToken(
+  input: { userId: string; email: string },
+  secret: string,
+  ttlSeconds = 300
+): string {
+  const now = Math.floor(Date.now() / 1000);
+  const fullPayload: TwoFactorChallengePayload = {
+    sub: input.userId,
+    email: input.email,
+    jti: crypto.randomUUID(),
+    purpose: '2fa_challenge',
+    iss: 'darasa360-2fa-challenge',
+    iat: now,
+    exp: now + ttlSeconds,
+  };
+  const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const body = base64UrlEncode(JSON.stringify(fullPayload));
+  const data = `${header}.${body}`;
+  const signature = crypto
+    .createHmac('sha256', secret)
+    .update(data)
+    .digest('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+  return `${data}.${signature}`;
+}
+
+export function verifyTwoFactorChallengeToken(
+  token: string,
+  secret: string
+): TwoFactorChallengePayload | null {
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [header, body, sig] = parts;
+  const data = `${header}.${body}`;
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(data)
+    .digest('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+
+  try {
+    const decoded = JSON.parse(base64UrlDecode(body).toString('utf8')) as TwoFactorChallengePayload;
+    const now = Math.floor(Date.now() / 1000);
+    if (
+      !decoded.sub ||
+      !decoded.email ||
+      !decoded.exp ||
+      decoded.exp <= now ||
+      decoded.purpose !== '2fa_challenge' ||
+      decoded.iss !== 'darasa360-2fa-challenge'
+    ) {
       return null;
     }
     return decoded;

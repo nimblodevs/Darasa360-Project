@@ -1,68 +1,207 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
   Briefcase,
   Building2,
-  CheckCircle2,
-  Circle,
+  Check,
+  ChevronDown,
+  ChevronUp,
   GraduationCap,
+  ScrollText,
   Shield,
   ShieldCheck,
+  UserPlus,
 } from 'lucide-react';
+import type { AuditLogRecord, CampusRecord, TenantRecord } from '../../../shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useToast } from '../components/ToastProvider.tsx';
 
+interface AcademicClassRow {
+  id: string;
+  name: string;
+  campusName?: string;
+  gradeLevelName?: string;
+  curriculumCode?: string;
+  studentCount?: number;
+}
+
+interface AcademicYearRow {
+  id: string;
+  name: string;
+  isActive?: boolean;
+  status?: string;
+}
+
+interface SchoolCurriculumRow {
+  curriculumCode: string;
+  isActive?: boolean;
+  status?: string;
+}
+
+interface AcademicsResponse {
+  schoolCurricula: SchoolCurriculumRow[];
+  academicYears: AcademicYearRow[];
+  classes: AcademicClassRow[];
+  subjects: unknown[];
+  enrollments: unknown[];
+}
+
+interface DashboardData {
+  tenant: TenantRecord | null;
+  schoolCount: number;
+  campuses: CampusRecord[];
+  academics: AcademicsResponse | null;
+  studentTotal: number | null;
+  staffTotal: number | null;
+  recentLogs: AuditLogRecord[];
+}
+
+const EMPTY_DATA: DashboardData = {
+  tenant: null,
+  schoolCount: 0,
+  campuses: [],
+  academics: null,
+  studentTotal: null,
+  staffTotal: null,
+  recentLogs: [],
+};
+
+function getGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
+function getEntityInitials(name: string): string {
+  const cleaned = name.trim();
+  if (!cleaned) return 'D3';
+  const parts = cleaned.split(/[\s&.,/()-]+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  return cleaned.slice(0, 2).toUpperCase();
+}
+
+function humanizeAction(action: string): string {
+  const raw = action.replace(/[._-]+/g, ' ').trim();
+  if (!raw) return 'Activity recorded';
+  const formatted = raw.charAt(0).toUpperCase() + raw.slice(1);
+  return formatted
+    .replace(/\bOtp\b/gi, 'OTP')
+    .replace(/\b2fa\b/gi, '2FA')
+    .replace(/\bMfa\b/gi, 'MFA')
+    .replace(/\bRbac\b/gi, 'RBAC')
+    .replace(/\bRls\b/gi, 'RLS')
+    .replace(/\bApi\b/gi, 'API');
+}
+
+function formatShortTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  const diffSec = Math.floor((Date.now() - date.getTime()) / 1000);
+  if (diffSec < 60) return 'Just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+
+function formatRoleLabel(roleKey: string): string {
+  return roleKey
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
 export function DashboardPage() {
-  const { user, activeContext, serverContext, contexts, refreshContexts } = useAuth();
+  const { user, activeContext, serverContext, contexts, refreshContexts, hasPermission } = useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
+
   const [seeding, setSeeding] = useState(false);
-  const [setupState, setSetupState] = useState<{
-    hasAcademics: boolean;
-    hasStudents: boolean;
-    hasStaff: boolean;
-  }>({ hasAcademics: false, hasStudents: false, hasStaff: false });
+  const [loading, setLoading] = useState(false);
+  const [showPermissions, setShowPermissions] = useState(false);
+  const [data, setData] = useState<DashboardData>(EMPTY_DATA);
+
+  const canReadAudit = !activeContext || hasPermission('audit.read');
+  const canReadStudents = Boolean(activeContext?.schoolId) && hasPermission('student.read');
+  const canReadAcademics = Boolean(activeContext?.schoolId) && hasPermission('academic.read');
+  const canReadStaff = Boolean(activeContext?.schoolId) && hasPermission('staff.read');
 
   useEffect(() => {
     let cancelled = false;
-    async function checkSetup() {
-      const schoolId = activeContext?.schoolId;
-      if (!schoolId) {
-        setSetupState({ hasAcademics: false, hasStudents: false, hasStaff: false });
+
+    async function loadDashboard() {
+      const tenantId = activeContext?.tenantId ?? null;
+      const schoolId = activeContext?.schoolId ?? null;
+
+      if (!tenantId && !schoolId) {
+        setData(EMPTY_DATA);
+        setLoading(false);
         return;
       }
+
+      setLoading(true);
       try {
-        const [acad, stu, stf] = await Promise.all([
-          apiFetch<{ academicYears: unknown[]; classes: unknown[] }>(`/schools/${schoolId}/academics`).catch(() => null),
-          apiFetch<{ total: number }>(`/schools/${schoolId}/students?limit=1`).catch(() => null),
-          apiFetch<{ staff: unknown[] }>(`/schools/${schoolId}/staff`).catch(() => null),
+        const [tenantRes, campusesRes, acadRes, stuRes, staffRes, auditRes] = await Promise.all([
+          tenantId
+            ? apiFetch<{ tenant: TenantRecord; schoolCount: number }>(`/tenants/${tenantId}`).catch(() => null)
+            : Promise.resolve(null),
+          schoolId
+            ? apiFetch<{ campuses: CampusRecord[] }>(`/schools/${schoolId}/campuses`).catch(() => null)
+            : Promise.resolve(null),
+          schoolId && canReadAcademics
+            ? apiFetch<AcademicsResponse>(`/schools/${schoolId}/academics`).catch(() => null)
+            : Promise.resolve(null),
+          schoolId && canReadStudents
+            ? apiFetch<{ total: number }>(`/schools/${schoolId}/students?limit=1`).catch(() => null)
+            : Promise.resolve(null),
+          schoolId && canReadStaff
+            ? apiFetch<{ staff: unknown[] }>(`/schools/${schoolId}/staff`).catch(() => null)
+            : Promise.resolve(null),
+          canReadAudit
+            ? apiFetch<{ items: AuditLogRecord[]; total: number }>('/audit-logs?limit=6&offset=0').catch(() => null)
+            : Promise.resolve(null),
         ]);
+
         if (cancelled) return;
-        setSetupState({
-          hasAcademics: Boolean(acad && (acad.academicYears.length > 0 || acad.classes.length > 0)),
-          hasStudents: Boolean(stu && stu.total > 0),
-          hasStaff: Boolean(stf && stf.staff.length > 0),
+        setData({
+          tenant: tenantRes?.tenant ?? null,
+          schoolCount: tenantRes?.schoolCount ?? 0,
+          campuses: campusesRes?.campuses ?? [],
+          academics: acadRes ?? null,
+          studentTotal: stuRes ? stuRes.total : null,
+          staffTotal: staffRes ? staffRes.staff.length : null,
+          recentLogs: auditRes?.items ?? [],
         });
-      } catch {
-        // Keep defaults quietly
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     }
-    checkSetup();
+
+    void loadDashboard();
     return () => {
       cancelled = true;
     };
-  }, [activeContext?.schoolId]);
+  }, [
+    activeContext?.tenantId,
+    activeContext?.schoolId,
+    canReadAcademics,
+    canReadStudents,
+    canReadStaff,
+    canReadAudit,
+  ]);
 
   const handleSeedSample = async () => {
     setSeeding(true);
     try {
       await apiFetch('/onboarding/seed-sample', { method: 'POST' });
       await refreshContexts();
-      notify('success', 'Sample Kenyan schools group created (1 standalone, 1 multi-campus with 3 campuses).');
+      notify(
+        'success',
+        'Sample schools group created (1 standalone, 1 multi-campus with 3 campuses).'
+      );
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to create sample workspace.');
     } finally {
@@ -71,264 +210,686 @@ export function DashboardPage() {
   };
 
   const permissions = serverContext?.permissions ?? activeContext?.permissions ?? [];
+  const firstName = useMemo(() => {
+    const raw = (user?.fullName ?? '').trim();
+    return raw ? raw.split(/\s+/)[0] : 'there';
+  }, [user?.fullName]);
+
+  const activeCurricula = useMemo(() => {
+    if (!data.academics?.schoolCurricula) return [];
+    return data.academics.schoolCurricula
+      .filter((c) => c.status !== 'INACTIVE' && c.isActive !== false)
+      .map((c) => c.curriculumCode);
+  }, [data.academics]);
+
+  const activeAcademicYear = useMemo(() => {
+    const years = data.academics?.academicYears ?? [];
+    return years.find((y) => y.isActive || y.status === 'ACTIVE') ?? years[0] ?? null;
+  }, [data.academics]);
+
+  const topClasses = useMemo(() => {
+    return [...(data.academics?.classes ?? [])]
+      .sort((a, b) => (b.studentCount ?? 0) - (a.studentCount ?? 0))
+      .slice(0, 6);
+  }, [data.academics]);
+
+  const maxClassStudents = useMemo(() => {
+    return topClasses.reduce((max, row) => Math.max(max, row.studentCount ?? 0), 1);
+  }, [topClasses]);
+
+  const uniqueTenantCount = useMemo(
+    () => new Set(contexts.map((c) => c.tenantId)).size,
+    [contexts]
+  );
+  const uniqueSchoolCount = useMemo(
+    () => new Set(contexts.map((c) => c.schoolId).filter(Boolean)).size,
+    [contexts]
+  );
+
+  const hasAcademics = Boolean(
+    data.academics &&
+      (data.academics.academicYears.length > 0 || data.academics.classes.length > 0)
+  );
+  const hasStudents = Boolean(data.studentTotal && data.studentTotal > 0);
+  const hasStaff = Boolean(data.staffTotal && data.staffTotal > 0);
 
   const checklistSteps = [
     {
-      label: 'Organization & tenant',
-      detail: 'Global identity linked to a school group or standalone institution.',
+      label: 'Organization created',
+      detail: 'Tenant record linked to your account.',
       done: Boolean(activeContext?.tenantId),
       path: '/app/schools',
     },
     {
-      label: 'Active school & campuses',
-      detail: 'Configure standalone or multi-campus branch structure.',
+      label: 'School & campuses',
+      detail: 'Standalone or multi-campus branch structure configured.',
       done: Boolean(activeContext?.schoolId),
       path: '/app/schools',
     },
     {
-      label: 'Curricula & academic year',
-      detail: 'Enable CBE and/or IGCSE, active year, terms, grades, and subjects.',
-      done: setupState.hasAcademics,
+      label: 'Academic structure',
+      detail: 'Curricula, active year, terms, classes, and subjects.',
+      done: hasAcademics,
       path: '/app/academics',
     },
     {
-      label: 'Students & staff directory',
-      detail: 'Enroll learners, add teachers, and assign classes.',
-      done: setupState.hasStudents && setupState.hasStaff,
-      path: setupState.hasStudents ? '/app/staff' : '/app/students',
+      label: 'Students & staff',
+      detail: 'Enroll learners and maintain the campus staff directory.',
+      done: hasStudents && hasStaff,
+      path: hasStudents ? '/app/staff' : '/app/students',
     },
   ];
-  const nextStepIdx = checklistSteps.findIndex((s) => !s.done);
+
   const completedSteps = checklistSteps.filter((s) => s.done).length;
+  const nextStepIdx = checklistSteps.findIndex((s) => !s.done);
+  const progressScaleClass =
+    completedSteps === 0
+      ? 'scale-x-0'
+      : completedSteps === 1
+        ? 'scale-x-[0.25]'
+        : completedSteps === 2
+          ? 'scale-x-50'
+          : completedSteps === 3
+            ? 'scale-x-75'
+            : 'scale-x-100';
+
+  const operatingModelLabel =
+    activeContext?.operatingModel === 'MULTI_CAMPUS'
+      ? 'Multi-campus'
+      : activeContext?.operatingModel === 'STANDALONE'
+        ? 'Standalone'
+        : 'Organization';
+
+  const entityName = activeContext?.schoolName ?? activeContext?.tenantName ?? 'Darasa360';
+  const roleLabel =
+    activeContext && activeContext.roleKeys.length > 0
+      ? activeContext.roleKeys.map(formatRoleLabel).join(', ')
+      : null;
+
+  const primaryAction = !activeContext ? (
+    <button
+      type="button"
+      onClick={() => navigate('/app/organizations/new')}
+      className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+    >
+      <Building2 className="w-3.5 h-3.5" />
+      <span>Create organization</span>
+    </button>
+  ) : canReadStudents ? (
+    <button
+      type="button"
+      onClick={() => navigate('/app/students')}
+      className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+    >
+      <UserPlus className="w-3.5 h-3.5" />
+      <span>Students directory</span>
+    </button>
+  ) : (
+    <button
+      type="button"
+      onClick={() => navigate('/app/schools')}
+      className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+    >
+      <Building2 className="w-3.5 h-3.5" />
+      <span>Manage schools</span>
+    </button>
+  );
+
+  const quickLinks = [
+    {
+      title: 'Academics',
+      description: 'Curricula, years, locked terms, classes, and subjects.',
+      path: '/app/academics',
+      icon: BookOpen,
+    },
+    {
+      title: 'Students',
+      description: 'Enrollments, learner records, and guardian links.',
+      path: '/app/students',
+      icon: GraduationCap,
+    },
+    {
+      title: 'Staff',
+      description: 'Campus directories and teaching assignments.',
+      path: '/app/staff',
+      icon: Briefcase,
+    },
+    {
+      title: 'Schools & campuses',
+      description: 'Manage branches, operating models, and defaults.',
+      path: '/app/schools',
+      icon: Building2,
+    },
+    {
+      title: 'Roles & permissions',
+      description: 'Configure team access and custom role boundaries.',
+      path: '/app/roles',
+      icon: Shield,
+    },
+    {
+      title: canReadAudit ? 'Audit logs' : 'Isolation tests',
+      description: canReadAudit
+        ? 'Review tenant actions, sign-ins, and record changes.'
+        : 'Verify cross-tenant and campus access boundaries.',
+      path: canReadAudit ? '/app/audit' : '/app/isolation',
+      icon: canReadAudit ? ScrollText : ShieldCheck,
+    },
+  ];
+
+  const kpiCards = activeContext?.schoolId
+    ? [
+        {
+          label: 'Students',
+          value: data.studentTotal === null ? (loading ? null : '—') : String(data.studentTotal),
+          hint:
+            data.studentTotal === null
+              ? canReadStudents
+                ? 'Loading directory'
+                : 'Access restricted'
+              : data.academics?.enrollments
+                ? `${data.academics.enrollments.length} active class placements`
+                : 'Total enrolled records',
+          path: '/app/students',
+        },
+        {
+          label: 'Staff',
+          value: data.staffTotal === null ? (loading ? null : '—') : String(data.staffTotal),
+          hint:
+            data.staffTotal === null
+              ? canReadStaff
+                ? 'Loading directory'
+                : 'Access restricted'
+              : `${data.campuses.length || 1} active ${data.campuses.length === 1 ? 'campus' : 'campuses'}`,
+          path: '/app/staff',
+        },
+        {
+          label: 'Classes',
+          value: data.academics ? String(data.academics.classes.length) : loading ? null : '—',
+          hint: data.academics
+            ? `${data.academics.subjects.length} subjects · ${activeAcademicYear?.name ?? 'No active year'}`
+            : canReadAcademics
+              ? 'No structure yet'
+              : 'Access restricted',
+          path: '/app/academics',
+        },
+        {
+          label: 'Campuses',
+          value: loading && data.campuses.length === 0 ? null : String(data.campuses.length || 1),
+          hint: `${data.schoolCount || uniqueSchoolCount || 1} ${
+            (data.schoolCount || uniqueSchoolCount || 1) === 1 ? 'school' : 'schools'
+          } in organization`,
+          path: '/app/schools',
+        },
+      ]
+    : [
+        {
+          label: 'Organizations',
+          value: String(uniqueTenantCount),
+          hint: uniqueTenantCount === 0 ? 'None created yet' : 'Active school groups',
+          path: '/app/schools',
+        },
+        {
+          label: 'Schools',
+          value: String(uniqueSchoolCount),
+          hint: uniqueSchoolCount === 0 ? 'Created inside an organization' : 'Across your workspace',
+          path: '/app/schools',
+        },
+        {
+          label: 'Access contexts',
+          value: String(contexts.length),
+          hint: 'Tenant, school, or campus roles',
+          path: '/app/memberships',
+        },
+        {
+          label: 'Permissions',
+          value: String(permissions.length),
+          hint: activeContext ? `${activeContext.scope} scope active` : 'Assigned after setup',
+          path: '/app/roles',
+        },
+      ];
 
   return (
-    <AppShell
-      title="Overview"
-      actions={
-        <button
-          type="button"
-          onClick={() => navigate('/app/isolation')}
-          className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors whitespace-nowrap shrink-0"
-        >
-          Run Isolation Tests
-        </button>
-      }
-    >
-      {/* Welcome / Active Context Hero */}
-      <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-6 sm:p-8">
-        <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-          Welcome back, {user?.fullName}
-        </p>
-        <h2 className="mt-1.5 font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
-          {activeContext
-            ? `${activeContext.schoolName ?? activeContext.tenantName}${activeContext.campusName ? ` — ${activeContext.campusName}` : ''}`
-            : 'Set up your first organization'}
-        </h2>
-        <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
-          {activeContext
-            ? `Operating within ${activeContext.tenantName} at ${activeContext.scope} scope. Every API request is evaluated against your active context, composite hierarchy constraints, and row-level isolation policies.`
-            : 'Your global Darasa360 identity is active. Create an organization and school in Schools, or generate a sample Kenyan multi-tenant school group to explore standalone and multi-campus workflows.'}
-        </p>
-
-        {!activeContext && (
-          <div className="mt-6 flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={handleSeedSample}
-              disabled={seeding}
-              className="px-4 py-2 text-sm font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
-            >
-              {seeding ? 'Creating sample schools…' : 'Create sample school group'}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/app/organizations/new')}
-              className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-            >
-              Create organization manually
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Concise Metric Row */}
-      <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-5">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Authorized Contexts</p>
-          <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-            {contexts.length}
-          </p>
-        </div>
-        <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-5">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Active Scope</p>
-          <p className="mt-1.5 font-display text-xl font-semibold text-slate-900 dark:text-slate-100">
-            {activeContext?.scope ?? 'None'}
-          </p>
-        </div>
-        <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-5">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Effective Permissions</p>
-          <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-            {permissions.length}
-          </p>
-        </div>
-        <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-5">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Operating Model</p>
-          <p className="mt-1.5 font-display text-xl font-semibold text-slate-900 dark:text-slate-100">
-            {activeContext?.operatingModel === 'MULTI_CAMPUS'
-              ? 'Multi-Campus'
-              : activeContext?.operatingModel === 'STANDALONE'
-              ? 'Standalone'
-              : 'Tenant'}
-          </p>
-        </div>
-      </div>
-
-      {/* Guided Setup Checklist */}
-      <section className="mt-6 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-5 sm:p-6">
-        <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
-          <div>
-            <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Guided Setup Checklist
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Complete these core steps to prepare your school for dual-curriculum operations.
-            </p>
-          </div>
-          <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
-            {completedSteps} / {checklistSteps.length} complete
-          </span>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {checklistSteps.map((step, idx) => {
-            const isNext = idx === nextStepIdx;
-            return (
-              <button
-                key={step.label}
-                type="button"
-                onClick={() => navigate(step.path)}
-                className={`text-left rounded-lg border p-3.5 transition-colors ${
-                  step.done
-                    ? 'border-[#228B22]/30 bg-[#228B22]/4 hover:bg-[#228B22]/8'
-                    : isNext
-                    ? 'border-[#FF6347]/45 bg-[#FF6347]/4 hover:bg-[#FF6347]/8'
-                    : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  {step.done ? (
-                    <CheckCircle2 className="w-4 h-4 text-[#228B22] dark:text-[#4ade80] shrink-0" />
-                  ) : (
-                    <Circle
-                      className={`w-4 h-4 shrink-0 ${
-                        isNext ? 'text-[#FF6347] dark:text-[#FF8A75]' : 'text-slate-300 dark:text-slate-600'
-                      }`}
+    <AppShell title="Overview" actions={primaryAction}>
+      <div className="space-y-6">
+        {/* Dominant Workspace Hero */}
+        <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-6 sm:p-7">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+            <div className="flex items-start gap-4 min-w-0">
+              {activeContext && (
+                <div className="w-12 h-12 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 flex items-center justify-center shrink-0">
+                  {data.tenant?.logoUrl ? (
+                    <img
+                      src={data.tenant.logoUrl}
+                      alt={data.tenant.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
                     />
+                  ) : (
+                    <span className="font-display text-sm font-semibold text-[#1B6E1B] dark:text-[#4ade80]">
+                      {getEntityInitials(entityName)}
+                    </span>
                   )}
-                  <span
-                    className={`text-[11px] font-medium ${
-                      step.done
-                        ? 'text-[#228B22] dark:text-[#4ade80]'
-                        : isNext
-                        ? 'text-[#FF6347] dark:text-[#FF8A75]'
-                        : 'text-slate-400 dark:text-slate-500'
-                    }`}
-                  >
-                    {step.done ? 'Done' : isNext ? 'Next step' : `Step ${idx + 1}`}
+                </div>
+              )}
+
+              <div className="min-w-0">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {getGreeting()}, {firstName}
+                  {activeContext && (
+                    <>
+                      <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-700">
+                        ·
+                      </span>
+                      <span>{activeContext.tenantName}</span>
+                    </>
+                  )}
+                </p>
+
+                <h2 className="mt-1 font-display text-2xl sm:text-[26px] font-bold tracking-tight text-slate-900 dark:text-slate-100 leading-tight break-words">
+                  {activeContext
+                    ? `${entityName}${activeContext.campusName ? ` — ${activeContext.campusName}` : ''}`
+                    : 'Set up your first organization'}
+                </h2>
+
+                {activeContext ? (
+                  <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                    <span>{operatingModelLabel}</span>
+                    <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+                    <span>
+                      {activeContext.scope.charAt(0) + activeContext.scope.slice(1).toLowerCase()} scope
+                    </span>
+                    {activeCurricula.length > 0 && (
+                      <>
+                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+                        <span>{activeCurricula.join(' & ')}</span>
+                      </>
+                    )}
+                    {roleLabel && (
+                      <>
+                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+                        <span>{roleLabel}</span>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
+                    Your account is ready. Create an organization and your first school, or load a
+                    sample workspace to explore standalone and multi-campus management.
+                  </p>
+                )}
+
+                {activeContext && data.tenant?.motto && (
+                  <p className="mt-2 text-xs italic text-slate-500 dark:text-slate-400">
+                    “{data.tenant.motto}”
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {activeContext ? (
+              <div className="lg:w-56 shrink-0 pt-4 lg:pt-0 border-t lg:border-t-0 border-slate-100 dark:border-slate-800">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                    Workspace setup
+                  </span>
+                  <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                    {completedSteps} / {checklistSteps.length}
                   </span>
                 </div>
-                <p className="mt-2 text-xs font-semibold text-slate-900 dark:text-slate-100">{step.label}</p>
-                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">{step.detail}</p>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Quick Workspace Links */}
-      <div className="mt-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {[
-          {
-            title: 'Academics & Curricula',
-            description: 'Configure CBE and IGCSE tracks side by side, manage academic years, locked terms, classes, and subjects.',
-            path: '/app/academics',
-            icon: BookOpen,
-            accent: 'text-[#FF6347] dark:text-[#FF8A75]',
-          },
-          {
-            title: 'Student Information',
-            description: 'Enroll students, manage profiles and enrollment statuses, link guardians, and preserve full audit history.',
-            path: '/app/students',
-            icon: GraduationCap,
-            accent: 'text-[#228B22] dark:text-[#4ade80]',
-          },
-          {
-            title: 'Staff & Assignments',
-            description: 'Maintain campus-scoped staff directories and assign class or subject teachers per academic year.',
-            path: '/app/staff',
-            icon: Briefcase,
-            accent: 'text-[#228B22] dark:text-[#4ade80]',
-          },
-          {
-            title: 'Schools & Operating Models',
-            description: 'Create organizations, standalone schools, and multi-campus branches with automatic default campus creation.',
-            path: '/app/schools',
-            icon: Building2,
-            accent: 'text-[#228B22] dark:text-[#4ade80]',
-          },
-          {
-            title: 'Roles & Permissions',
-            description: 'Assign roles to members, create custom roles, and toggle fine-grained permissions per role.',
-            path: '/app/roles',
-            icon: Shield,
-            accent: 'text-[#228B22] dark:text-[#4ade80]',
-          },
-          {
-            title: 'Isolation Verification Suite',
-            description: 'Execute live negative tests verifying cross-tenant denial, composite FKs, RLS policies, and module boundaries.',
-            path: '/app/isolation',
-            icon: ShieldCheck,
-            accent: 'text-[#FF6347] dark:text-[#FF8A75]',
-          },
-        ].map((card) => {
-          const Icon = card.icon;
-          return (
-            <button
-              key={card.path}
-              type="button"
-              onClick={() => navigate(card.path)}
-              className="group text-left border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-5 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
-            >
-              <div className="flex items-start justify-between gap-4">
-                <Icon className={`w-5 h-5 shrink-0 ${card.accent}`} />
-                <ArrowRight className="w-4 h-4 text-slate-400 group-hover:translate-x-0.5 transition-transform" />
+                <div
+                  role="progressbar"
+                  aria-valuenow={completedSteps}
+                  aria-valuemin={0}
+                  aria-valuemax={checklistSteps.length}
+                  aria-label="Workspace setup progress"
+                  className="mt-2 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden"
+                >
+                  <div
+                    className={`h-full w-full rounded-full bg-[#228B22] origin-left transition-transform duration-300 ease-out ${progressScaleClass}`}
+                  />
+                </div>
+                <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  {completedSteps === checklistSteps.length
+                    ? 'Core setup complete'
+                    : `Next: ${checklistSteps[nextStepIdx]?.label}`}
+                </p>
               </div>
-              <h3 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                {card.title}
-              </h3>
-              <p className="mt-1 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                {card.description}
+            ) : (
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => navigate('/app/organizations/new')}
+                  className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors whitespace-nowrap shrink-0"
+                >
+                  Create organization
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSeedSample}
+                  disabled={seeding}
+                  className="h-9 px-4 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
+                >
+                  {seeding ? 'Creating sample…' : 'Load sample group'}
+                </button>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Live 4-Column KPI Strip */}
+        <section
+          aria-label="Key metrics"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+        >
+          {kpiCards.map((kpi) => (
+            <button
+              key={kpi.label}
+              type="button"
+              onClick={() => navigate(kpi.path)}
+              className="group text-left border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-5 hover:border-slate-300 dark:hover:border-slate-700 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {kpi.label}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 group-hover:text-slate-500 dark:group-hover:text-slate-400 group-hover:translate-x-0.5 transition-all shrink-0" />
+              </div>
+              {kpi.value === null ? (
+                <div className="mt-2 h-8 w-16 rounded-md bg-slate-100 dark:bg-slate-800 animate-pulse" />
+              ) : (
+                <p className="mt-2 font-mono text-3xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
+                  {kpi.value}
+                </p>
+              )}
+              <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 truncate">
+                {kpi.hint}
               </p>
             </button>
-          );
-        })}
-      </div>
-
-      {/* Effective Permissions List */}
-      {permissions.length > 0 && (
-        <section className="mt-8 pt-6 border-t border-slate-200 dark:border-slate-800">
-          <div className="flex items-baseline justify-between gap-4">
-            <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Effective Permissions in Active Context
-            </h3>
-            <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-              {permissions.length} granted
-            </span>
-          </div>
-          <p className="mt-2 font-mono text-xs text-slate-600 dark:text-slate-400 leading-7">
-            {permissions.join('  ·  ')}
-          </p>
+          ))}
         </section>
-      )}
+
+        {/* Primary 2-Column Workspace Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Column: Setup Checklist OR Classes at a Glance */}
+          <section className="lg:col-span-7 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
+            {completedSteps < checklistSteps.length || topClasses.length === 0 ? (
+              <>
+                <div className="px-5 sm:px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">
+                  <div>
+                    <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Setup checklist
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Complete these steps to launch day-to-day school operations.
+                    </p>
+                  </div>
+                  <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                    {completedSteps} of {checklistSteps.length}
+                  </span>
+                </div>
+                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {checklistSteps.map((step, idx) => {
+                    const isNext = idx === nextStepIdx;
+                    return (
+                      <button
+                        key={step.label}
+                        type="button"
+                        onClick={() => navigate(step.path)}
+                        className="w-full px-5 sm:px-6 py-3.5 flex items-center gap-4 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors group"
+                      >
+                        <span
+                          className={`w-6 h-6 rounded-md inline-flex items-center justify-center shrink-0 font-mono text-[10px] font-semibold tabular-nums ${
+                            step.done
+                              ? 'bg-[#228B22] text-white'
+                              : isNext
+                                ? 'border-[1.5px] border-[#FF6347] text-[#D94E35] dark:text-[#FF8A75]'
+                                : 'border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500'
+                          }`}
+                        >
+                          {step.done ? <Check className="w-3.5 h-3.5 stroke-[2.5]" /> : `0${idx + 1}`}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className={`text-sm font-medium truncate ${
+                              step.done
+                                ? 'text-slate-700 dark:text-slate-300'
+                                : 'text-slate-900 dark:text-slate-100'
+                            }`}
+                          >
+                            {step.label}
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                            {step.detail}
+                          </p>
+                        </div>
+                        <span
+                          className={`text-xs font-medium whitespace-nowrap shrink-0 ${
+                            step.done
+                              ? 'text-[#1B6E1B] dark:text-[#4ade80]'
+                              : isNext
+                                ? 'text-[#D94E35] dark:text-[#FF8A75]'
+                                : 'text-slate-400 dark:text-slate-500'
+                          }`}
+                        >
+                          {step.done ? 'Complete' : isNext ? 'Next step' : 'Pending'}
+                        </span>
+                        <ArrowRight className="w-4 h-4 text-slate-300 dark:text-slate-600 group-hover:text-slate-600 dark:group-hover:text-slate-300 group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="px-5 sm:px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">
+                  <div>
+                    <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Classes overview
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      {activeAcademicYear
+                        ? `Active enrollment across ${activeAcademicYear.name}.`
+                        : 'Current learner counts by class.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/app/academics')}
+                    className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline underline-offset-4 whitespace-nowrap shrink-0"
+                  >
+                    View all
+                  </button>
+                </div>
+                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {topClasses.map((cls) => {
+                    const count = cls.studentCount ?? 0;
+                    const ratio = Math.max(0.06, Math.min(1, count / maxClassStudents));
+                    return (
+                      <button
+                        key={cls.id}
+                        type="button"
+                        onClick={() => navigate('/app/academics')}
+                        className="w-full px-5 sm:px-6 py-3 flex items-center gap-4 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                            {cls.name}
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                            {[cls.gradeLevelName, cls.curriculumCode, cls.campusName]
+                              .filter(Boolean)
+                              .join(' · ') || 'Class stream'}
+                          </p>
+                        </div>
+                        <div className="hidden sm:block w-24 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden shrink-0">
+                          <div
+                            className="h-full rounded-full bg-[#228B22]/80 origin-left transition-transform duration-300"
+                            style={{ transform: `scaleX(${ratio})` }}
+                          />
+                        </div>
+                        <span className="font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100 w-10 text-right shrink-0">
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </section>
+
+          {/* Right Column: Recent Activity Ledger */}
+          <section className="lg:col-span-5 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
+            <div className="px-5 sm:px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">
+              <div>
+                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Recent activity
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Latest actions recorded in your workspace.
+                </p>
+              </div>
+              {canReadAudit && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/app/audit')}
+                  className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline underline-offset-4 whitespace-nowrap shrink-0"
+                >
+                  View all
+                </button>
+              )}
+            </div>
+
+            {!canReadAudit ? (
+              <div className="px-6 py-8 text-center">
+                <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                  Activity log restricted
+                </p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Audit activity requires the audit read permission in your active context.
+                </p>
+              </div>
+            ) : loading && data.recentLogs.length === 0 ? (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {[0, 1, 2, 3].map((row) => (
+                  <div key={row} className="px-5 sm:px-6 py-3.5 flex items-center justify-between gap-4">
+                    <div className="space-y-1.5 flex-1">
+                      <div className="h-3.5 w-36 rounded bg-slate-100 dark:bg-slate-800 animate-pulse" />
+                      <div className="h-3 w-48 rounded bg-slate-100 dark:bg-slate-800 animate-pulse" />
+                    </div>
+                    <div className="h-3 w-12 rounded bg-slate-100 dark:bg-slate-800 animate-pulse" />
+                  </div>
+                ))}
+              </div>
+            ) : data.recentLogs.length === 0 ? (
+              <div className="px-6 py-8 text-center">
+                <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                  No recent events yet
+                </p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  School updates, enrollments, and access changes will appear here automatically.
+                </p>
+              </div>
+            ) : (
+              <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+                {data.recentLogs.map((log) => (
+                  <li
+                    key={log.id}
+                    className="px-5 sm:px-6 py-3 flex items-start justify-between gap-3 hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                        {humanizeAction(log.action)}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        {log.actorEmail || 'System'}
+                        <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-700">
+                          ·
+                        </span>
+                        <span>{log.entityType}</span>
+                      </p>
+                    </div>
+                    <span className="font-mono text-[11px] tabular-nums text-slate-400 dark:text-slate-500 whitespace-nowrap shrink-0 mt-0.5">
+                      {formatShortTime(log.createdAt)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+
+        {/* Hairline Directory Grid (Single Container, Zero Card-Soup) */}
+        <section aria-label="Workspace modules">
+          <h3 className="font-display text-xs font-semibold text-slate-500 dark:text-slate-400 mb-3">
+            Workspace modules
+          </h3>
+          <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-slate-200/80 dark:bg-slate-800 overflow-hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-px">
+            {quickLinks.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.path}
+                  type="button"
+                  onClick={() => navigate(item.path)}
+                  className="group bg-white dark:bg-slate-900 p-5 text-left hover:bg-slate-50/90 dark:hover:bg-slate-800/70 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#228B22]"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <Icon className="w-4 h-4 text-[#228B22] dark:text-[#4ade80] shrink-0" />
+                    <ArrowRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 group-hover:text-slate-600 dark:group-hover:text-slate-300 group-hover:translate-x-0.5 transition-all shrink-0" />
+                  </div>
+                  <p className="mt-3 font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {item.title}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                    {item.description}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Quiet Collapsible Access Summary */}
+        {permissions.length > 0 && (
+          <section className="pt-4 border-t border-slate-200 dark:border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Active access
+                {roleLabel && (
+                  <>
+                    <span aria-hidden="true" className="mx-2 text-slate-300 dark:text-slate-700">
+                      ·
+                    </span>
+                    <span className="text-slate-700 dark:text-slate-300 font-medium">{roleLabel}</span>
+                  </>
+                )}
+                <span aria-hidden="true" className="mx-2 text-slate-300 dark:text-slate-700">
+                  ·
+                </span>
+                <span className="font-mono tabular-nums">{permissions.length}</span> permissions granted
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowPermissions((v) => !v)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
+              >
+                <span>{showPermissions ? 'Hide permissions' : 'View permissions'}</span>
+                {showPermissions ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+            {showPermissions && (
+              <p className="mt-3 font-mono text-xs text-slate-600 dark:text-slate-400 leading-7">
+                {permissions.join('  ·  ')}
+              </p>
+            )}
+          </section>
+        )}
+      </div>
     </AppShell>
   );
 }

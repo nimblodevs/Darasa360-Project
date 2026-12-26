@@ -3,6 +3,11 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
   "scripts": {
     "dev": "npm --prefix server run dev",
     "build": "npm --prefix client run build",
@@ -11,5 +16,9 @@
     "lint": "npm --prefix shared run lint && npm --prefix server run lint && npm --prefix client run lint",
     "clean": "npm --prefix client run clean && npm --prefix server run clean",
     "install:all": "npm --prefix shared install && npm --prefix server install && npm --prefix client install"
+  },
+  "dependencies": {
+    "@types/qrcode": "^1.5.6",
+    "qrcode": "^1.5.4"
   }
 }

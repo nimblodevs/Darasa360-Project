@@ -82,7 +82,11 @@ export function runIsolationSuite(): IsolationSuiteReport {
   }) => {
     const reg = auth.register({ ...input, correlationId: cid });
     if (reg.previewVerificationToken) {
-      auth.verifyEmail({ token: reg.previewVerificationToken, correlationId: cid });
+      auth.verifyEmail({
+        email: input.email,
+        token: reg.previewVerificationToken,
+        correlationId: cid,
+      });
     }
     return auth.login({ email: input.email, password: input.password, correlationId: cid });
   };

@@ -21,10 +21,16 @@ import {
 import type { DarasaDatabase } from '../../../core/db.ts';
 import { ApiError } from '../../../core/errors.ts';
 import type { AuthzService } from '../../authz/public.ts';
+import type { IdentityService } from '../../identity/public.ts';
+import type { MailService } from '../../mail/public.ts';
 import type { MembershipService } from '../../memberships/public.ts';
 import type { TenancyService } from '../public.ts';
 import { JwtAuthGuard } from '../../../common/guards/auth.guard.ts';
-import { getAuthContext, type AuthFastifyRequest } from '../../../common/utils/http.helpers.ts';
+import {
+  getAuthContext,
+  getRequestBaseUrl,
+  type AuthFastifyRequest,
+} from '../../../common/utils/http.helpers.ts';
 import { TOKENS } from '../../../common/constants/tokens.ts';
 
 @Controller()
@@ -34,7 +40,9 @@ export class TenancyController {
     @Inject(TOKENS.DB) private readonly db: DarasaDatabase,
     @Inject(TOKENS.TENANCY) private readonly tenancy: TenancyService,
     @Inject(TOKENS.MEMBERSHIPS) private readonly memberships: MembershipService,
-    @Inject(TOKENS.AUTHZ) private readonly authz: AuthzService
+    @Inject(TOKENS.AUTHZ) private readonly authz: AuthzService,
+    @Inject(TOKENS.IDENTITY) private readonly identity: IdentityService,
+    @Inject(TOKENS.MAIL) private readonly mail: MailService
   ) {}
 
   @Post('onboarding/seed-sample')
@@ -140,7 +148,7 @@ export class TenancyController {
   createTenant(@Body() rawBody: unknown, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
     const body = createTenantSchema.parse(rawBody);
-    return this.db.transaction(() => {
+    const result = this.db.transaction(() => {
       const tenant = this.tenancy.createTenant({
         name: body.name,
         slug: body.slug,
@@ -194,12 +202,55 @@ export class TenancyController {
 
       return { tenant, schools, campuses };
     });
+
+    if (this.mail.isConfigured()) {
+      const owner = this.identity.getSafeUser(ctx.userId);
+      void this.mail.sendOrganizationReadyEmail({
+        to: owner.email,
+        fullName: owner.fullName,
+        organizationName: result.tenant.name,
+        organizationSlug: result.tenant.slug,
+        schoolStructure: result.tenant.schoolStructure ?? 'MULTIPLE',
+        schoolCount: result.schools.length,
+        baseUrl: getRequestBaseUrl(req),
+      });
+    }
+
+    return result;
+  }
+
+  @Get('platform/tenants')
+  listAllTenantsForPlatformAdmin(@Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+    const tenants = this.db.withRls({ currentTenantId: null, currentUserId: ctx.userId, systemBypass: true }, () =>
+      this.db.tables.tenants
+        .filter((t) => t.deletedAt === null)
+        .map((t) => {
+          const schoolCount = this.db.tables.schools.filter(
+            (s) => s.tenantId === t.id && s.deletedAt === null
+          ).length;
+          const campusCount = this.db.tables.campuses.filter(
+            (c) => c.tenantId === t.id && c.deletedAt === null
+          ).length;
+          return {
+            ...t,
+            schoolStructure: t.schoolStructure ?? 'MULTIPLE',
+            schoolCount,
+            campusCount,
+          };
+        })
+        .sort((a, b) => a.name.localeCompare(b.name))
+    );
+    return { tenants };
   }
 
   @Get('tenants/:id')
   getTenant(@Param('id') id: string, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
-    this.authz.assertTenantAccess(ctx, id);
+    if (!ctx.isPlatformAdmin) {
+      this.authz.assertTenantAccess(ctx, id);
+    }
     const tenant = this.tenancy.getTenantById(id);
     if (!tenant) throw new ApiError(404, 'TENANT_NOT_FOUND', 'Tenant not found.');
     const schoolCount = this.tenancy.listSchoolsByTenant(tenant.id).length;
@@ -209,18 +260,33 @@ export class TenancyController {
   @Patch('tenants/:id')
   updateTenant(@Param('id') id: string, @Body() rawBody: unknown, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
-    this.authz.assertTenantAccess(ctx, id);
-    const tenantContexts = this.memberships
-      .getAuthorizedContextsForUser(ctx.userId)
-      .filter((c) => c.tenantId === id && c.scope === 'TENANT');
-    if (tenantContexts.length === 0) {
-      throw new ApiError(
-        403,
-        'FORBIDDEN_SCOPE',
-        'Only organization administrators can update organization settings.'
-      );
+    const isPlatformAdmin = Boolean(ctx.isPlatformAdmin);
+    if (!isPlatformAdmin) {
+      this.authz.assertTenantAccess(ctx, id);
+      const tenantContexts = this.memberships
+        .getAuthorizedContextsForUser(ctx.userId)
+        .filter((c) => c.tenantId === id && c.scope === 'TENANT');
+      if (tenantContexts.length === 0) {
+        throw new ApiError(
+          403,
+          'FORBIDDEN_SCOPE',
+          'Only organization administrators can update organization settings.'
+        );
+      }
     }
     const body = updateTenantSchema.parse(rawBody);
+    const existing = this.tenancy.getTenantById(id);
+    if (!existing) {
+      throw new ApiError(404, 'TENANT_NOT_FOUND', 'Organization not found.');
+    }
+    const currentStructure = existing.schoolStructure ?? 'MULTIPLE';
+    if (body.schoolStructure === 'MULTIPLE' && currentStructure === 'SINGLE' && !isPlatformAdmin) {
+      throw new ApiError(
+        403,
+        'PLATFORM_ADMIN_REQUIRED',
+        'Only a platform administrator can allow multiple schools after an organization is created.'
+      );
+    }
     const tenant = this.db.transaction(() =>
       this.tenancy.updateTenant({
         tenantId: id,
@@ -231,6 +297,7 @@ export class TenancyController {
         vision: body.vision,
         mission: body.mission,
         actorUserId: ctx.userId,
+        actorIsPlatformAdmin: isPlatformAdmin,
         correlationId: req.correlationId,
         ip: ctx.ip,
         userAgent: ctx.userAgent,
@@ -331,6 +398,7 @@ export class TenancyController {
         tenantId,
         schoolId,
         name: body.name,
+        operatingModel: body.operatingModel,
         status: body.status,
         actorUserId: ctx.userId,
         correlationId: req.correlationId,
@@ -401,7 +469,12 @@ export class TenancyController {
   ) {
     const ctx = getAuthContext(req);
     const { tenantId, schoolId } = this.authz.assertCampusAccess(ctx, campusId);
-    this.authz.assertPermission(ctx, 'campus.update');
+    const schoolContexts = this.memberships
+      .getAuthorizedContextsForUser(ctx.userId)
+      .filter((c) => c.tenantId === tenantId && (c.scope === 'TENANT' || c.schoolId === schoolId));
+    if (!schoolContexts.some((c) => c.permissions.includes('campus.update'))) {
+      throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'Missing required permission: campus.update');
+    }
     const body = updateCampusSchema.parse(rawBody);
     const campus = this.db.transaction(() =>
       this.tenancy.updateCampus({
@@ -424,7 +497,16 @@ export class TenancyController {
   deactivateCampus(@Param('campusId') campusId: string, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
     const { tenantId, schoolId } = this.authz.assertCampusAccess(ctx, campusId);
-    this.authz.assertPermission(ctx, 'campus.deactivate');
+    const schoolContexts = this.memberships
+      .getAuthorizedContextsForUser(ctx.userId)
+      .filter((c) => c.tenantId === tenantId && (c.scope === 'TENANT' || c.schoolId === schoolId));
+    if (!schoolContexts.some((c) => c.permissions.includes('campus.deactivate'))) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN_PERMISSION',
+        'Missing required permission: campus.deactivate'
+      );
+    }
     const campus = this.db.transaction(() =>
       this.tenancy.deactivateCampus({
         tenantId,

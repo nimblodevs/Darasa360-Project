@@ -18,6 +18,7 @@ import { RbacService, RBAC_CONTRACT } from '../modules/rbac/public.ts';
 import { StaffService, STAFF_CONTRACT } from '../modules/staff/public.ts';
 import { StudentsService, STUDENTS_CONTRACT } from '../modules/students/public.ts';
 import { TenancyService, TENANCY_CONTRACT } from '../modules/tenancy/public.ts';
+import { MailService, MAIL_CONTRACT } from '../modules/mail/public.ts';
 import { DarasaDatabase } from './db.ts';
 import { SlidingWindowRateLimiter } from './rateLimiter.ts';
 
@@ -37,6 +38,7 @@ export interface DarasaRuntime {
   students: StudentsService;
   academics: AcademicsService;
   staff: StaffService;
+  mail: MailService;
   authIpLimiter: SlidingWindowRateLimiter;
   loginAccountLimiter: SlidingWindowRateLimiter;
   authContextResolver: AuthContextResolver;
@@ -54,8 +56,9 @@ export function createDarasaRuntime(): DarasaRuntime {
   const identity = new IdentityService(db);
   const tenancy = new TenancyService(db, audit, events);
   const memberships = new MembershipService(db, tenancy, rbac, identity, audit, events);
-  const authz = new AuthzService(identity, memberships, rbac, tenancy);
-  const auth = new AuthService(db, config, identity, tenancy, memberships, audit, events);
+  const authz = new AuthzService(identity, memberships, rbac, tenancy, config);
+  const mail = new MailService(config);
+  const auth = new AuthService(db, config, identity, tenancy, memberships, audit, events, mail);
   const students = new StudentsService(db, tenancy, audit, events);
   const academics = new AcademicsService(db, tenancy, audit, events);
   const staff = new StaffService(db, tenancy, audit, events);
@@ -93,6 +96,7 @@ export function createDarasaRuntime(): DarasaRuntime {
     students,
     academics,
     staff,
+    mail,
     authIpLimiter,
     loginAccountLimiter,
     authContextResolver,
@@ -117,6 +121,7 @@ export class CoreModule {
       { provide: TOKENS.STUDENTS, useValue: runtime.students },
       { provide: TOKENS.ACADEMICS, useValue: runtime.academics },
       { provide: TOKENS.STAFF, useValue: runtime.staff },
+      { provide: TOKENS.MAIL, useValue: runtime.mail },
       { provide: TOKENS.AUTH_IP_LIMITER, useValue: runtime.authIpLimiter },
       { provide: TOKENS.LOGIN_ACCOUNT_LIMITER, useValue: runtime.loginAccountLimiter },
       { provide: AUTH_CONTEXT_RESOLVER, useValue: runtime.authContextResolver },
@@ -130,6 +135,7 @@ export class CoreModule {
       { provide: STUDENTS_CONTRACT, useValue: runtime.students },
       { provide: ACADEMICS_CONTRACT, useValue: runtime.academics },
       { provide: STAFF_CONTRACT, useValue: runtime.staff },
+      { provide: MAIL_CONTRACT, useValue: runtime.mail },
     ];
 
     return {
@@ -149,6 +155,7 @@ export class CoreModule {
         TOKENS.STUDENTS,
         TOKENS.ACADEMICS,
         TOKENS.STAFF,
+        TOKENS.MAIL,
         TOKENS.AUTH_IP_LIMITER,
         TOKENS.LOGIN_ACCOUNT_LIMITER,
         AUTH_CONTEXT_RESOLVER,
@@ -162,6 +169,7 @@ export class CoreModule {
         STUDENTS_CONTRACT,
         ACADEMICS_CONTRACT,
         STAFF_CONTRACT,
+        MAIL_CONTRACT,
       ],
     };
   }

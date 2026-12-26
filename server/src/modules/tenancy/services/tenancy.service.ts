@@ -117,6 +117,7 @@ export class TenancyService {
     vision?: string | null;
     mission?: string | null;
     actorUserId: string;
+    actorIsPlatformAdmin?: boolean;
     correlationId: string;
     ip?: string | null;
     userAgent?: string | null;
@@ -124,6 +125,19 @@ export class TenancyService {
     const tenant = this.getTenantById(input.tenantId);
     if (!tenant) {
       throw new ApiError(404, 'TENANT_NOT_FOUND', 'Organization not found.');
+    }
+
+    const currentStructure: OrganizationSchoolStructure = tenant.schoolStructure ?? 'MULTIPLE';
+    if (
+      input.schoolStructure === 'MULTIPLE' &&
+      currentStructure === 'SINGLE' &&
+      input.actorIsPlatformAdmin === false
+    ) {
+      throw new ApiError(
+        403,
+        'PLATFORM_ADMIN_REQUIRED',
+        'Only a platform administrator can allow multiple schools after an organization is created.'
+      );
     }
 
     if (input.schoolStructure === 'SINGLE') {
@@ -157,6 +171,7 @@ export class TenancyService {
       ...(patch.motto !== undefined ? { motto: patch.motto } : {}),
       ...(patch.vision !== undefined ? { hasVision: Boolean(patch.vision) } : {}),
       ...(patch.mission !== undefined ? { hasMission: Boolean(patch.mission) } : {}),
+      ...(input.actorIsPlatformAdmin ? { updatedByPlatformAdmin: true } : {}),
     };
 
     this.audit.record({
@@ -303,14 +318,38 @@ export class TenancyService {
     tenantId: string;
     schoolId: string;
     name?: string;
+    operatingModel?: OperatingModel;
     status?: RecordStatus;
     actorUserId: string;
     correlationId: string;
     ip?: string | null;
     userAgent?: string | null;
   }): SchoolRecord {
+    const existing = this.getSchoolScoped(input.tenantId, input.schoolId);
+    if (!existing) {
+      throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'School not found in active tenant scope.');
+    }
+
+    if (input.operatingModel === 'STANDALONE' && existing.operatingModel === 'MULTI_CAMPUS') {
+      const activeCampusCount = this.db.tables.campuses.filter(
+        (c) =>
+          c.tenantId === input.tenantId &&
+          c.schoolId === input.schoolId &&
+          c.status === 'ACTIVE' &&
+          c.deletedAt === null
+      ).length;
+      if (activeCampusCount > 1) {
+        throw new ApiError(
+          409,
+          'MULTI_CAMPUS_IN_USE',
+          'Cannot switch to standalone mode while multiple active campuses exist.'
+        );
+      }
+    }
+
     const patch: Partial<SchoolRecord> = {};
     if (input.name !== undefined) patch.name = input.name.trim();
+    if (input.operatingModel !== undefined) patch.operatingModel = input.operatingModel;
     if (input.status !== undefined) patch.status = input.status;
 
     const updated = this.db.updateSchool(input.schoolId, input.tenantId, patch);

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   Inject,
   Post,
@@ -14,18 +15,22 @@ import {
   refreshSchema,
   registerSchema,
   resendVerificationSchema,
+  twoFactorChallengeSchema,
   twoFactorDisableSchema,
   twoFactorVerifySchema,
   verifyEmailSchema,
 } from '../../../../../shared/schemas.ts';
+import { ApiError } from '../../../core/errors.ts';
 import type { SlidingWindowRateLimiter } from '../../../core/rateLimiter.ts';
 import type { AuthService } from '../public.ts';
+import type { MailService } from '../../mail/public.ts';
 import { JwtAuthGuard } from '../../../common/guards/auth.guard.ts';
 import {
   applyRateLimit,
   getAuthContext,
   getClientIp,
   getHeader,
+  getRequestBaseUrl,
   type AuthFastifyRequest,
 } from '../../../common/utils/http.helpers.ts';
 import { TOKENS } from '../../../common/constants/tokens.ts';
@@ -34,9 +39,15 @@ import { TOKENS } from '../../../common/constants/tokens.ts';
 export class AuthController {
   constructor(
     @Inject(TOKENS.AUTH) private readonly auth: AuthService,
+    @Inject(TOKENS.MAIL) private readonly mail: MailService,
     @Inject(TOKENS.AUTH_IP_LIMITER) private readonly authIpLimiter: SlidingWindowRateLimiter,
     @Inject(TOKENS.LOGIN_ACCOUNT_LIMITER) private readonly loginAccountLimiter: SlidingWindowRateLimiter
   ) {}
+
+  @Get('email-status')
+  emailStatus() {
+    return { emailDeliveryConfigured: this.mail.isConfigured() };
+  }
 
   @Post('register')
   @HttpCode(201)
@@ -52,6 +63,7 @@ export class AuthController {
       correlationId: req.correlationId,
       ip: getClientIp(req),
       userAgent: getHeader(req, 'user-agent') ?? null,
+      baseUrl: getRequestBaseUrl(req),
     });
   }
 
@@ -62,13 +74,16 @@ export class AuthController {
     @Req() req: AuthFastifyRequest,
     @Res({ passthrough: true }) reply: FastifyReply
   ) {
-    applyRateLimit(this.authIpLimiter, `verify-email:${getClientIp(req)}`, reply);
+    applyRateLimit(this.authIpLimiter, `verify-email-ip:${getClientIp(req)}`, reply);
     const body = verifyEmailSchema.parse(rawBody);
+    applyRateLimit(this.loginAccountLimiter, `verify-email-acct:${body.email}`, reply);
     return this.auth.verifyEmail({
+      email: body.email,
       token: body.token,
       correlationId: req.correlationId,
       ip: getClientIp(req),
       userAgent: getHeader(req, 'user-agent') ?? null,
+      baseUrl: getRequestBaseUrl(req),
     });
   }
 
@@ -87,6 +102,7 @@ export class AuthController {
       correlationId: req.correlationId,
       ip: getClientIp(req),
       userAgent: getHeader(req, 'user-agent') ?? null,
+      baseUrl: getRequestBaseUrl(req),
     });
   }
 
@@ -100,11 +116,46 @@ export class AuthController {
     applyRateLimit(this.authIpLimiter, `login-ip:${getClientIp(req)}`, reply);
     const body = loginSchema.parse(rawBody);
     applyRateLimit(this.loginAccountLimiter, `login-acct:${body.email}`, reply);
-    return this.auth.login({
-      ...body,
+    try {
+      return this.auth.login({
+        ...body,
+        correlationId: req.correlationId,
+        ip: getClientIp(req),
+        userAgent: getHeader(req, 'user-agent') ?? null,
+        baseUrl: getRequestBaseUrl(req),
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'TWO_FACTOR_REQUIRED' && !body.twoFactorCode) {
+        return this.auth.startTwoFactorChallenge({
+          email: body.email,
+          password: body.password,
+          correlationId: req.correlationId,
+          ip: getClientIp(req),
+          userAgent: getHeader(req, 'user-agent') ?? null,
+        });
+      }
+      throw err;
+    }
+  }
+
+  @Post('login/2fa')
+  @HttpCode(200)
+  completeTwoFactorLogin(
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply
+  ) {
+    applyRateLimit(this.authIpLimiter, `login-2fa-ip:${getClientIp(req)}`, reply);
+    const body = twoFactorChallengeSchema.parse(rawBody);
+    const { userId } = this.auth.verifyTwoFactorChallengeTokenOnly(body.challengeToken);
+    applyRateLimit(this.loginAccountLimiter, `login-2fa-acct:${userId}`, reply);
+    return this.auth.completeTwoFactorChallenge({
+      challengeToken: body.challengeToken,
+      code: body.code,
       correlationId: req.correlationId,
       ip: getClientIp(req),
       userAgent: getHeader(req, 'user-agent') ?? null,
+      baseUrl: getRequestBaseUrl(req),
     });
   }
 
@@ -160,6 +211,7 @@ export class AuthController {
       correlationId: req.correlationId,
       ip: ctx.ip,
       userAgent: ctx.userAgent,
+      baseUrl: getRequestBaseUrl(req),
     });
   }
 
@@ -175,6 +227,7 @@ export class AuthController {
       correlationId: req.correlationId,
       ip: ctx.ip,
       userAgent: ctx.userAgent,
+      baseUrl: getRequestBaseUrl(req),
     });
     return { user };
   }

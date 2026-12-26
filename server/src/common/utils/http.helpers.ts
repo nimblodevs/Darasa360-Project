@@ -26,6 +26,34 @@ export function getClientIp(req: FastifyRequest): string {
   return req.ip || req.socket?.remoteAddress || 'unknown';
 }
 
+export function getRequestBaseUrl(req: FastifyRequest): string | null {
+  const origin = getHeader(req, 'origin');
+  if (origin) {
+    try {
+      const parsed = new URL(origin);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin;
+      }
+    } catch {
+      // fall through
+    }
+  }
+  const forwardedProto = getHeader(req, 'x-forwarded-proto')?.split(',')[0]?.trim();
+  const forwardedHost = getHeader(req, 'x-forwarded-host')?.split(',')[0]?.trim();
+  const host = forwardedHost || getHeader(req, 'host');
+  if (!host) return null;
+  const proto = forwardedProto === 'https' || forwardedProto === 'http' ? forwardedProto : 'http';
+  try {
+    const parsed = new URL(`${proto}://${host}`);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.origin;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export function getAuthContext(req: AuthFastifyRequest): RequestAuthContext {
   if (!req.authContext) {
     throw new ApiError(401, 'UNAUTHORIZED', 'Authentication required.');

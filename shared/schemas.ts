@@ -21,7 +21,8 @@ export const loginSchema = z.object({
 });
 
 export const verifyEmailSchema = z.object({
-  token: z.string().trim().min(16, 'Enter a valid confirmation code').max(256),
+  email: z.string().trim().email('Enter a valid email address').max(255).toLowerCase(),
+  token: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit verification code'),
 });
 
 export const resendVerificationSchema = z.object({
@@ -37,6 +38,11 @@ export const twoFactorVerifySchema = z.object({
 
 export const twoFactorDisableSchema = z.object({
   password: z.string().min(1, 'Current password is required').max(128),
+});
+
+export const twoFactorChallengeSchema = z.object({
+  challengeToken: z.string().min(16, '2FA challenge session is missing or invalid').max(1024),
+  code: z.string().trim().min(6, 'Enter your 6-digit code or recovery code').max(20),
 });
 
 export const refreshSchema = z.object({
@@ -126,6 +132,7 @@ export const updateTenantSchema = z.object({
 
 export const updateSchoolSchema = z.object({
   name: z.string().trim().min(2).max(140).optional(),
+  operatingModel: z.enum(['STANDALONE', 'MULTI_CAMPUS']).optional(),
   status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional(),
 });
 

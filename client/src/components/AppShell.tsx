@@ -10,11 +10,9 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  Moon,
   ScrollText,
   Shield,
   ShieldCheck,
-  Sun,
   UserCircle2,
   Users,
   X,
@@ -97,7 +95,7 @@ export function AppShell({
 
   const SidebarContent = (
     <div className="flex flex-col h-full">
-      <div className="h-14 px-5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 shrink-0">
+      <div className="h-16 px-5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 shrink-0">
         <button
           type="button"
           onClick={() => navigate('/app/dashboard')}
@@ -186,7 +184,10 @@ export function AppShell({
       <nav className="flex-1 px-3 py-3 space-y-0.5 overflow-y-auto" aria-label="Primary navigation">
         {visibleNav.map((item) => {
           const Icon = item.icon;
-          const active = path === item.path;
+          const active =
+            path === item.path ||
+            (item.path === '/app/schools' &&
+              (path.startsWith('/app/schools/') || path === '/app/organizations/new'));
           return (
             <button
               key={item.path}
@@ -221,25 +222,14 @@ export function AppShell({
             {user?.email}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-          >
-            {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-            <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Sign out</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          <span>Sign out</span>
+        </button>
       </div>
     </div>
   );
@@ -267,7 +257,7 @@ export function AppShell({
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-14 sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between gap-4">
+        <header className="h-16 sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -292,9 +282,49 @@ export function AppShell({
           {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
         </header>
 
-        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
           {children}
         </main>
+
+        <footer className="mt-auto border-t border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/50">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+            <p className="whitespace-nowrap">
+              &copy; {new Date().getFullYear()} Darasa360
+              <span aria-hidden="true" className="mx-2 text-slate-300 dark:text-slate-700">·</span>
+              School Management Platform
+            </p>
+            <nav className="flex flex-wrap items-center justify-center gap-5" aria-label="Footer navigation">
+              <button
+                type="button"
+                onClick={() => navigate('/app/schools')}
+                className="hover:text-slate-900 dark:hover:text-slate-100 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+              >
+                Schools
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/app/api-docs')}
+                className="hover:text-slate-900 dark:hover:text-slate-100 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+              >
+                API Docs
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/app/account')}
+                className="hover:text-slate-900 dark:hover:text-slate-100 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+              >
+                Account
+              </button>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="hover:text-slate-900 dark:hover:text-slate-100 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+              >
+                {theme === 'dark' ? 'Light theme' : 'Dark theme'}
+              </button>
+            </nav>
+          </div>
+        </footer>
       </div>
     </div>
   );

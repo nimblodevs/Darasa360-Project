@@ -1,9 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
-  ArrowLeft,
   ArrowRight,
   Check,
+  CheckCircle2,
   Eye,
   EyeOff,
   Loader2,
@@ -22,20 +22,33 @@ const INPUT_CLASS =
   'w-full h-11 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-[border-color,box-shadow] duration-150 focus:outline-none focus:ring-2 focus:ring-[#228B22]/25 focus:border-[#228B22]';
 
 export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
-  const { login, register, setPendingVerificationEmail, loading, theme, toggleTheme } = useAuth();
+  const {
+    login,
+    register,
+    setPendingVerificationEmail,
+    lastConfirmedEmail,
+    clearLastConfirmedEmail,
+    loading,
+    theme,
+    toggleTheme,
+  } = useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
 
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => lastConfirmedEmail ?? '');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
-  const [twoFactorRequired, setTwoFactorRequired] = useState(false);
-  const [twoFactorCode, setTwoFactorCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [heroFailed, setHeroFailed] = useState(false);
 
   const isRegister = mode === 'register';
+
+  useEffect(() => {
+    if (!isRegister && lastConfirmedEmail && !email) {
+      setEmail(lastConfirmedEmail);
+    }
+  }, [isRegister, lastConfirmedEmail, email]);
 
   const passwordRules = useMemo(
     () => [
@@ -54,8 +67,9 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
 
   const switchMode = (next: 'login' | 'register') => {
     setError(null);
-    setTwoFactorRequired(false);
-    setTwoFactorCode('');
+    if (next === 'register') {
+      clearLastConfirmedEmail();
+    }
     navigate(next === 'register' ? '/register' : '/login');
   };
 
@@ -64,29 +78,35 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
     setError(null);
     try {
       if (isRegister) {
-        await register({
+        const pending = await register({
           email: email.trim(),
           password,
           fullName: fullName.trim(),
         });
-        notify('success', 'Account created. Please confirm your email to continue.');
+        notify(
+          'success',
+          pending.emailDeliveryConfigured
+            ? 'Account created. Check your inbox to confirm your email.'
+            : 'Account created. Please confirm your email to continue.'
+        );
         navigate('/verify-email', true);
         return;
-      } else {
-        await login(
-          email.trim(),
-          password,
-          twoFactorRequired ? twoFactorCode.trim() : undefined
-        );
-        notify('success', 'Signed in successfully.');
       }
-      navigate('/app/dashboard', true);
-    } catch (err) {
-      if (err instanceof ApiClientError && err.code === 'TWO_FACTOR_REQUIRED') {
-        setTwoFactorRequired(true);
-        setError(null);
+
+      const outcome = await login(email.trim(), password);
+      if (outcome.status === 'two_factor_required') {
+        navigate('/2fa', true);
         return;
       }
+
+      notify(
+        'success',
+        outcome.hasOrganization
+          ? 'Signed in successfully.'
+          : 'Signed in. Create your organization to get started.'
+      );
+      navigate(outcome.hasOrganization ? '/app/dashboard' : '/app/organizations/new', true);
+    } catch (err) {
       if (err instanceof ApiClientError && err.code === 'EMAIL_NOT_VERIFIED') {
         setPendingVerificationEmail(email.trim());
         notify('error', 'Please confirm your email address before signing in.');
@@ -144,19 +164,12 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
       {/* Single seamless centered authentication surface */}
       <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 sm:px-6 py-8 sm:py-12">
         <div className="w-full max-w-[440px] rounded-2xl bg-white/95 dark:bg-slate-950/92 backdrop-blur-md shadow-2xl border border-white/30 dark:border-slate-800/90 p-6 sm:p-9">
-          {/* Heading */}
           <div>
             <h1 className="font-display text-2xl sm:text-[1.7rem] font-bold tracking-tight text-slate-900 dark:text-slate-100 [text-wrap:balance]">
-              {twoFactorRequired
-                ? 'Verify your identity'
-                : isRegister
-                ? 'Create your account'
-                : 'Sign in to Darasa360'}
+              {isRegister ? 'Create your account' : 'Sign in to Darasa360'}
             </h1>
             <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              {twoFactorRequired
-                ? 'Enter the 6-digit code from your authenticator app or a recovery code.'
-                : isRegister
+              {isRegister
                 ? 'One account for all of your authorized schools and campuses.'
                 : 'Access your students, academics, staff, and school workspaces.'}
             </p>
@@ -196,7 +209,16 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
             </button>
           </div>
 
-          {/* Error alert */}
+          {!isRegister && lastConfirmedEmail && (
+            <div
+              role="status"
+              className="mb-5 px-3.5 py-3 rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/35 text-sm text-emerald-900 dark:text-emerald-200 flex items-start gap-2.5"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#228B22] dark:text-[#4ade80]" />
+              <span>Email confirmed. Enter your password below to sign in.</span>
+            </div>
+          )}
+
           {error && (
             <div
               role="alert"
@@ -208,172 +230,117 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            {twoFactorRequired && !isRegister ? (
-              <>
-                <div>
-                  <label
-                    htmlFor="auth-twofa-code"
-                    className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    Verification code
-                  </label>
-                  <input
-                    id="auth-twofa-code"
-                    type="text"
-                    required
-                    autoFocus
-                    autoComplete="one-time-code"
-                    value={twoFactorCode}
-                    onChange={(e) => setTwoFactorCode(e.target.value)}
-                    placeholder="123456 or ABCD-EFGH"
-                    className={`${INPUT_CLASS} font-mono tabular-nums tracking-[0.14em] text-center`}
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full h-11 px-4 mt-2 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] active:scale-[0.99] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-[background-color,transform] duration-150 disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22] whitespace-nowrap"
+            {isRegister && (
+              <div>
+                <label
+                  htmlFor="auth-full-name"
+                  className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
                 >
-                  {loading ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Verifying…</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>Verify and sign in</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </>
-                  )}
-                </button>
+                  Full name
+                </label>
+                <input
+                  id="auth-full-name"
+                  type="text"
+                  required
+                  autoComplete="name"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Amina Mohamed"
+                  className={INPUT_CLASS}
+                />
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="auth-email"
+                className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Email address
+              </label>
+              <input
+                id="auth-email"
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@school.ac.ke"
+                className={INPUT_CLASS}
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="auth-password"
+                className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Password
+              </label>
+              <div className="relative">
+                <input
+                  id="auth-password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  autoComplete={isRegister ? 'new-password' : 'current-password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={isRegister ? 'Create a strong password' : 'Enter your password'}
+                  className={`${INPUT_CLASS} pr-11`}
+                />
                 <button
                   type="button"
-                  onClick={() => {
-                    setTwoFactorRequired(false);
-                    setTwoFactorCode('');
-                    setError(null);
-                  }}
-                  className="w-full h-10 text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 inline-flex items-center justify-center gap-1.5 transition-colors duration-150 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22]"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 h-8 w-8 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#228B22]"
                 >
-                  <ArrowLeft className="w-4 h-4" />
-                  <span>Back to email and password</span>
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
-              </>
-            ) : (
-              <>
-                {isRegister && (
-                  <div>
-                    <label
-                      htmlFor="auth-full-name"
-                      className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              </div>
+
+              {isRegister && !allPasswordRulesMet && (
+                <div className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5">
+                  {passwordRules.map((rule) => (
+                    <span
+                      key={rule.id}
+                      className={`inline-flex items-center gap-1.5 text-xs transition-colors duration-150 ${
+                        rule.met
+                          ? 'text-[#1B6E1B] dark:text-[#4ade80] font-medium'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
                     >
-                      Full name
-                    </label>
-                    <input
-                      id="auth-full-name"
-                      type="text"
-                      required
-                      autoComplete="name"
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Amina Mohamed"
-                      className={INPUT_CLASS}
-                    />
-                  </div>
+                      <Check
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          rule.met ? 'opacity-100' : 'opacity-30'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>{rule.label}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="pt-2">
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full h-11 px-4 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] active:scale-[0.99] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-[background-color,transform] duration-150 disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22] whitespace-nowrap"
+              >
+                {loading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>{isRegister ? 'Creating account…' : 'Signing in…'}</span>
+                  </>
+                ) : (
+                  <>
+                    <span>{isRegister ? 'Create account' : 'Sign in'}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </>
                 )}
-
-                <div>
-                  <label
-                    htmlFor="auth-email"
-                    className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    Email address
-                  </label>
-                  <input
-                    id="auth-email"
-                    type="email"
-                    required
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="name@school.ac.ke"
-                    className={INPUT_CLASS}
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="auth-password"
-                    className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    Password
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="auth-password"
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      autoComplete={isRegister ? 'new-password' : 'current-password'}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder={isRegister ? 'Create a strong password' : 'Enter your password'}
-                      className={`${INPUT_CLASS} pr-11`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((v) => !v)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 h-8 w-8 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#228B22]"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-
-                  {isRegister && !allPasswordRulesMet && (
-                    <div className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5">
-                      {passwordRules.map((rule) => (
-                        <span
-                          key={rule.id}
-                          className={`inline-flex items-center gap-1.5 text-xs transition-colors duration-150 ${
-                            rule.met
-                              ? 'text-[#1B6E1B] dark:text-[#4ade80] font-medium'
-                              : 'text-slate-500 dark:text-slate-400'
-                          }`}
-                        >
-                          <Check
-                            className={`w-3.5 h-3.5 shrink-0 ${
-                              rule.met ? 'opacity-100' : 'opacity-30'
-                            }`}
-                            aria-hidden="true"
-                          />
-                          <span>{rule.label}</span>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="pt-2">
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="w-full h-11 px-4 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] active:scale-[0.99] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-[background-color,transform] duration-150 disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22] whitespace-nowrap"
-                  >
-                    {loading ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>{isRegister ? 'Creating account…' : 'Signing in…'}</span>
-                      </>
-                    ) : (
-                      <>
-                        <span>{isRegister ? 'Create account' : 'Sign in'}</span>
-                        <ArrowRight className="w-4 h-4" />
-                      </>
-                    )}
-                  </button>
-                </div>
-              </>
-            )}
+              </button>
+            </div>
           </form>
 
           <p className="mt-6 text-xs text-slate-500 dark:text-slate-400 text-center leading-relaxed">

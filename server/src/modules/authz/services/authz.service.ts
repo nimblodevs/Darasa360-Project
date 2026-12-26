@@ -1,5 +1,6 @@
 import type { AuthorizedContext, RequestAuthContext } from '../../../../../shared/types.ts';
 import { ApiError } from '../../../core/errors.ts';
+import type { ConfigService } from '../../../config/config.service.ts';
 import type { IdentityService } from '../../identity/public.ts';
 import type { MembershipService } from '../../memberships/public.ts';
 import type { RbacService } from '../../rbac/public.ts';
@@ -10,8 +11,26 @@ export class AuthzService {
     private readonly identity: IdentityService,
     private readonly memberships: MembershipService,
     private readonly rbac: RbacService,
-    private readonly tenancy: TenancyService
+    private readonly tenancy: TenancyService,
+    private readonly config?: ConfigService
   ) {}
+
+  public isPlatformAdminUser(email: string, emailVerified: boolean): boolean {
+    if (!emailVerified || !this.config) return false;
+    const allowlist = this.config.get().platformAdminEmails;
+    if (!allowlist || allowlist.length === 0) return false;
+    return allowlist.includes(email.trim().toLowerCase());
+  }
+
+  public assertPlatformAdmin(ctx: RequestAuthContext): void {
+    if (!ctx.isPlatformAdmin) {
+      throw new ApiError(
+        403,
+        'PLATFORM_ADMIN_REQUIRED',
+        'Only a platform administrator can perform this action.'
+      );
+    }
+  }
 
   public resolveContext(input: {
     userId: string;
@@ -24,6 +43,7 @@ export class AuthzService {
     userAgent?: string | null;
   }): RequestAuthContext {
     const user = this.identity.getSafeUser(input.userId);
+    const isPlatformAdmin = this.isPlatformAdminUser(user.email, user.emailVerified);
     const contexts = this.memberships.getAuthorizedContextsForUser(input.userId);
 
     const authorizedSchoolIds = Array.from(
@@ -49,6 +69,7 @@ export class AuthzService {
         email: user.email,
         fullName: user.fullName,
         twoFactorEnabled: user.twoFactorEnabled,
+        isPlatformAdmin,
         tenantId: first?.tenantId ?? null,
         schoolId: first?.schoolId ?? null,
         campusId: first?.campusId ?? null,
@@ -84,6 +105,7 @@ export class AuthzService {
       email: user.email,
       fullName: user.fullName,
       twoFactorEnabled: user.twoFactorEnabled,
+      isPlatformAdmin,
       tenantId: matched.tenantId,
       schoolId: matched.schoolId,
       campusId: matched.campusId,

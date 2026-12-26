@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Check, Copy, ShieldCheck } from 'lucide-react';
+import QRCode from 'qrcode';
+import { Check, ChevronDown, ChevronUp, Copy, Loader2, ShieldCheck } from 'lucide-react';
 import type { SafeUser, UserSessionInfo } from '../../../shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { DataTable } from '../components/DataTable.tsx';
@@ -24,6 +25,9 @@ export function AccountPage() {
 
   // 2FA state
   const [enrollData, setEnrollData] = useState<EnrollResponse | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [qrError, setQrError] = useState<string | null>(null);
+  const [showManualKey, setShowManualKey] = useState(false);
   const [verifyCode, setVerifyCode] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [disablePassword, setDisablePassword] = useState('');
@@ -78,9 +82,44 @@ export function AccountPage() {
     }
   };
 
+  useEffect(() => {
+    let cancelled = false;
+    if (!enrollData?.otpauthUri) {
+      setQrDataUrl(null);
+      setQrError(null);
+      return;
+    }
+    setQrError(null);
+    QRCode.toDataURL(enrollData.otpauthUri, {
+      width: 200,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: '#0f172a',
+        light: '#ffffff',
+      },
+    })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setQrDataUrl(null);
+          setQrError('Unable to generate QR code. Use the manual setup key below.');
+          setShowManualKey(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [enrollData?.otpauthUri]);
+
   const handleStart2FA = async () => {
     setTwoFactorBusy(true);
     setRecoveryCodes(null);
+    setShowManualKey(false);
+    setQrDataUrl(null);
+    setQrError(null);
     try {
       const res = await apiFetch<EnrollResponse>('/auth/2fa/enroll', { method: 'POST' });
       setEnrollData(res);
@@ -103,6 +142,8 @@ export function AccountPage() {
       updateUserLocal(res.user);
       setRecoveryCodes(res.recoveryCodes);
       setEnrollData(null);
+      setQrDataUrl(null);
+      setShowManualKey(false);
       setVerifyCode('');
       notify('success', 'Two-factor authentication (2FA) enabled.');
     } catch (err) {
@@ -234,35 +275,86 @@ export function AccountPage() {
           )}
 
           {enrollData && (
-            <div className="mt-5 pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="mt-5 pt-5 border-t border-slate-200 dark:border-slate-800 space-y-5">
               <div>
-                <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  1. Add this setup key to your authenticator app
+                <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                  1. Scan this QR code with your authenticator app
                 </p>
-                <div className="mt-2 flex items-center gap-2">
-                  <code className="flex-1 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-slate-100 break-all">
-                    {enrollData.secret}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy('Setup key', enrollData.secret)}
-                    className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
-                    aria-label="Copy setup key"
-                  >
-                    {copiedKey === 'Setup key' ? (
-                      <Check className="w-4 h-4 text-[#228B22]" />
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Works with Google Authenticator, Authy, 1Password, Microsoft Authenticator, and similar apps.
+                </p>
+
+                <div className="mt-4 flex flex-col sm:flex-row items-center sm:items-start gap-4">
+                  <div className="w-[180px] h-[180px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white p-2 flex items-center justify-center shrink-0">
+                    {qrDataUrl ? (
+                      <img
+                        src={qrDataUrl}
+                        alt={`QR code for setting up two-factor authentication for ${user?.email ?? 'your account'}`}
+                        className="w-full h-full object-contain"
+                      />
+                    ) : qrError ? (
+                      <p className="text-[11px] text-center text-red-600 px-2">{qrError}</p>
                     ) : (
-                      <Copy className="w-4 h-4 text-slate-500" />
+                      <Loader2 className="w-6 h-6 animate-spin text-slate-400" />
                     )}
-                  </button>
+                  </div>
+
+                  <div className="min-w-0 flex-1 space-y-2.5 text-center sm:text-left">
+                    <div className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                      <p className="font-medium text-slate-800 dark:text-slate-200">
+                        {enrollData.issuer}
+                      </p>
+                      <p className="truncate">{user?.email}</p>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                      Generated locally in your browser — your secret key is never sent to any third-party service.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowManualKey((v) => !v)}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline whitespace-nowrap"
+                    >
+                      <span>Can&apos;t scan? Use setup key</span>
+                      {showManualKey ? (
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleCopy('otpauth URI', enrollData.otpauthUri)}
-                  className="mt-2 text-xs text-[#00A8A8] hover:underline"
-                >
-                  Copy otpauth:// link instead
-                </button>
+
+                {showManualKey && (
+                  <div className="mt-4 pt-3.5 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                    <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                      Manual setup key
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <code className="flex-1 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-slate-100 break-all">
+                        {enrollData.secret}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy('Setup key', enrollData.secret)}
+                        className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+                        aria-label="Copy setup key"
+                      >
+                        {copiedKey === 'Setup key' ? (
+                          <Check className="w-4 h-4 text-[#228B22]" />
+                        ) : (
+                          <Copy className="w-4 h-4 text-slate-500" />
+                        )}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy('otpauth URI', enrollData.otpauthUri)}
+                      className="text-xs text-[#00A8A8] hover:underline"
+                    >
+                      Copy otpauth:// link
+                    </button>
+                  </div>
+                )}
               </div>
 
               <form onSubmit={handleVerify2FA} className="space-y-3">
@@ -277,26 +369,31 @@ export function AccountPage() {
                     id="twofa-verify-code"
                     type="text"
                     inputMode="numeric"
+                    autoComplete="one-time-code"
                     required
                     maxLength={6}
                     value={verifyCode}
                     onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     placeholder="123456"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono tracking-widest focus:outline-none focus:ring-2 focus:ring-[#228B22]/40 focus:border-[#228B22]"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono tabular-nums tracking-widest focus:outline-none focus:ring-2 focus:ring-[#228B22]/40 focus:border-[#228B22]"
                   />
                 </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="submit"
                     disabled={twoFactorBusy || verifyCode.length !== 6}
-                    className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
+                    className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60 whitespace-nowrap"
                   >
                     {twoFactorBusy ? 'Verifying…' : 'Verify and enable 2FA'}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setEnrollData(null)}
-                    className="px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+                    onClick={() => {
+                      setEnrollData(null);
+                      setQrDataUrl(null);
+                      setShowManualKey(false);
+                    }}
+                    className="px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap"
                   >
                     Cancel
                   </button>
