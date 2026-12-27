@@ -12,6 +12,8 @@ import { ApiError } from '../../../core/errors.ts';
 import type { DomainEventBus } from '../../../core/eventBus.ts';
 import type { AuditService } from '../../audit/public.ts';
 import type { TenancyService } from '../../tenancy/public.ts';
+import { assertValidMpesaPhone } from '../../../common/utils/phone.ts';
+import { normalizePhoneCanonical } from '../../../common/utils/uniqueness.ts';
 
 export interface StaffActorMeta {
   actorUserId: string;
@@ -39,6 +41,8 @@ export interface CreateStaffInput extends StaffActorMeta {
     fullName: string;
     email: string;
     phone?: string | null;
+    emailVerifiedAt?: string | null;
+    phoneVerifiedAt?: string | null;
     department?: string | null;
     designation: string;
     employmentType: EmploymentType;
@@ -54,6 +58,7 @@ export interface UpdateStaffInput extends StaffActorMeta {
     campusId?: string;
     fullName?: string;
     phone?: string | null;
+    phoneVerifiedAt?: string | null;
     department?: string | null;
     designation?: string;
     employmentType?: EmploymentType;
@@ -248,7 +253,11 @@ export class StaffService {
         staffNumber: input.data.staffNumber,
         fullName: input.data.fullName,
         email: input.data.email,
-        phone: input.data.phone?.trim() || null,
+        phone: input.data.phone?.trim()
+          ? assertValidMpesaPhone(input.data.phone, 'Staff phone number').display
+          : null,
+        emailVerifiedAt: input.data.emailVerifiedAt ?? null,
+        phoneVerifiedAt: input.data.phone?.trim() ? (input.data.phoneVerifiedAt ?? null) : null,
         department: input.data.department?.trim() || null,
         designation: input.data.designation,
         employmentType: input.data.employmentType,
@@ -308,11 +317,32 @@ export class StaffService {
       );
     }
 
+    let phonePatch: { phone?: string | null; phoneVerifiedAt?: string | null } = {};
+    if (input.patch.phone !== undefined) {
+      const nextPhone = input.patch.phone?.trim()
+        ? assertValidMpesaPhone(input.patch.phone, 'Staff phone number').display
+        : null;
+      const phoneChanged =
+        normalizePhoneCanonical(existing.phone) !== normalizePhoneCanonical(nextPhone);
+      phonePatch = {
+        phone: nextPhone,
+        ...(!nextPhone
+          ? { phoneVerifiedAt: null }
+          : phoneChanged
+            ? { phoneVerifiedAt: input.patch.phoneVerifiedAt ?? null }
+            : input.patch.phoneVerifiedAt !== undefined
+              ? { phoneVerifiedAt: input.patch.phoneVerifiedAt }
+              : {}),
+      };
+    } else if (input.patch.phoneVerifiedAt !== undefined && existing.phone) {
+      phonePatch = { phoneVerifiedAt: input.patch.phoneVerifiedAt };
+    }
+
     const updated = this.db.transaction(() => {
       const row = this.db.updateStaffProfile(input.staffId, input.schoolId, input.tenantId, {
         ...(input.patch.campusId !== undefined ? { campusId: nextCampusId } : {}),
         ...(input.patch.fullName !== undefined ? { fullName: input.patch.fullName } : {}),
-        ...(input.patch.phone !== undefined ? { phone: input.patch.phone?.trim() || null } : {}),
+        ...phonePatch,
         ...(input.patch.department !== undefined ? { department: input.patch.department?.trim() || null } : {}),
         ...(input.patch.designation !== undefined ? { designation: input.patch.designation } : {}),
         ...(input.patch.employmentType !== undefined ? { employmentType: input.patch.employmentType } : {}),

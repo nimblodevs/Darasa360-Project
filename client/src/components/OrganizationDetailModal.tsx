@@ -3,7 +3,6 @@ import {
   Check,
   ChevronDown,
   Copy,
-  ImagePlus,
   Loader2,
   Pencil,
   X,
@@ -14,8 +13,16 @@ import type {
 } from '../../../shared/types.ts';
 import { KENYA_COUNTIES, getSubCountiesForCounty } from '../../../shared/kenyaLocations.ts';
 import { apiFetch } from '../lib/api.ts';
+import { normalizePhoneForComparison } from '../lib/schoolFormUtils.ts';
+import {
+  useContactOtpVerification,
+  useContactVerificationPolicy,
+} from '../lib/useContactVerification.ts';
 import { FormFieldLabel } from './FormFieldLabel.tsx';
+import { EntityLogoHeaderBadge, LogoUploadAvatar } from './LogoUploadAvatar.tsx';
 import { useToast } from './ToastProvider.tsx';
+import { VerifiedBadgeIcon } from './VerifiedBadgeIcon.tsx';
+import { VerifiedContactField } from './VerifiedContactField.tsx';
 
 export type OrganizationDetailRecord = TenantRecord & {
   schoolStructure: OrganizationSchoolStructure;
@@ -23,18 +30,6 @@ export type OrganizationDetailRecord = TenantRecord & {
   campusCount: number;
   canEdit?: boolean;
 };
-
-const ALLOWED_LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
-const MAX_LOGO_FILE_BYTES = 2 * 1024 * 1024;
-const MAX_LOGO_DIMENSION = 384;
-
-function getOrgInitials(name: string): string {
-  const cleaned = name.trim();
-  if (!cleaned) return 'OR';
-  const parts = cleaned.split(/[\s&.,/()-]+/).filter(Boolean);
-  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  return cleaned.slice(0, 2).toUpperCase();
-}
 
 function formatDate(iso: string | undefined): string {
   if (!iso) return '—';
@@ -44,57 +39,6 @@ function formatDate(iso: string | undefined): string {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
-  });
-}
-
-function readAndNormalizeLogo(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (!ALLOWED_LOGO_TYPES.includes(file.type)) {
-      reject(new Error('Upload a PNG, JPG, or WebP image file.'));
-      return;
-    }
-    if (file.size > MAX_LOGO_FILE_BYTES) {
-      reject(new Error('Logo file must be 2 MB or smaller.'));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Unable to read image file.'));
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) {
-        reject(new Error('Unable to read image file.'));
-        return;
-      }
-      const img = new Image();
-      img.onerror = () => reject(new Error('The selected file is not a valid image.'));
-      img.onload = () => {
-        const largest = Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height);
-        if (largest <= MAX_LOGO_DIMENSION && dataUrl.length <= 280_000) {
-          resolve(dataUrl);
-          return;
-        }
-        const scale = Math.min(1, MAX_LOGO_DIMENSION / Math.max(1, largest));
-        const targetW = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
-        const targetH = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = targetW;
-        canvas.height = targetH;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(dataUrl);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, targetW, targetH);
-        const outputType = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
-        const optimized =
-          outputType === 'image/jpeg'
-            ? canvas.toDataURL('image/jpeg', 0.88)
-            : canvas.toDataURL('image/png');
-        resolve(optimized);
-      };
-      img.src = dataUrl;
-    };
-    reader.readAsDataURL(file);
   });
 }
 
@@ -118,16 +62,13 @@ export function OrganizationDetailModal({
   suppressEscape = false,
 }: OrganizationDetailModalProps) {
   const { notify } = useToast();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const verificationPolicy = useContactVerificationPolicy();
   const copyTimerRef = useRef<number | null>(null);
 
   const [mode, setMode] = useState<'view' | 'edit'>(initialMode);
   const [name, setName] = useState('');
   const [schoolStructure, setSchoolStructure] = useState<OrganizationSchoolStructure>('MULTIPLE');
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
-  const [logoError, setLogoError] = useState<string | null>(null);
-  const [logoDragging, setLogoDragging] = useState(false);
-  const [logoProcessing, setLogoProcessing] = useState(false);
   const [motto, setMotto] = useState('');
   const [vision, setVision] = useState('');
   const [mission, setMission] = useState('');
@@ -139,13 +80,32 @@ export function OrganizationDetailModal({
   const [saving, setSaving] = useState(false);
   const [copiedField, setCopiedField] = useState<'slug' | 'phone' | 'email' | null>(null);
 
+  const orgEmailOtp = useContactOtpVerification({
+    kind: 'email',
+    value: email,
+    contextLabel: name || organization?.name,
+    availabilityField: 'orgEmail',
+    checkUnique: true,
+    excludeTenantId: organization?.id,
+    enabled: Boolean(organization) && mode === 'edit',
+    onNotify: notify,
+  });
+
+  const orgPhoneOtp = useContactOtpVerification({
+    kind: 'phone',
+    value: phoneNumber,
+    contextLabel: name || organization?.name,
+    availabilityField: 'orgPhone',
+    checkUnique: true,
+    excludeTenantId: organization?.id,
+    enabled: Boolean(organization) && mode === 'edit',
+    onNotify: notify,
+  });
+
   const hydrateForm = (target: OrganizationDetailRecord) => {
     setName(target.name ?? '');
     setSchoolStructure(target.schoolStructure ?? 'MULTIPLE');
     setLogoUrl(target.logoUrl ?? null);
-    setLogoError(null);
-    setLogoDragging(false);
-    setLogoProcessing(false);
     setMotto(target.motto ?? '');
     setVision(target.vision ?? '');
     setMission(target.mission ?? '');
@@ -154,7 +114,8 @@ export function OrganizationDetailModal({
     setPoAddress(target.poAddress ?? '');
     setPhoneNumber(target.phoneNumber ?? '');
     setEmail(target.email ?? '');
-    if (fileInputRef.current) fileInputRef.current.value = '';
+    orgEmailOtp.reset();
+    orgPhoneOtp.reset();
   };
 
   useEffect(() => {
@@ -190,7 +151,19 @@ export function OrganizationDetailModal({
 
   if (!organization) return null;
 
-  const initials = getOrgInitials(organization.name);
+  const emailUnchangedAndVerified =
+    Boolean(organization.emailVerifiedAt) &&
+    Boolean(email.trim()) &&
+    email.trim().toLowerCase() === (organization.email ?? '').trim().toLowerCase();
+  const phoneUnchangedAndVerified =
+    Boolean(organization.phoneVerifiedAt) &&
+    Boolean(phoneNumber.trim()) &&
+    normalizePhoneForComparison(phoneNumber) ===
+      normalizePhoneForComparison(organization.phoneNumber ?? '');
+
+  const isEmailVerifiedNow = emailUnchangedAndVerified || orgEmailOtp.verified;
+  const isPhoneVerifiedNow = phoneUnchangedAndVerified || orgPhoneOtp.verified;
+
   const statusLabel =
     organization.status === 'ACTIVE'
       ? 'Active'
@@ -221,24 +194,6 @@ export function OrganizationDetailModal({
     }
   };
 
-  const handleLogoFile = async (file: File | undefined) => {
-    if (!file || !canEdit) return;
-    setLogoError(null);
-    setLogoProcessing(true);
-    try {
-      const normalized = await readAndNormalizeLogo(file);
-      if (normalized.length > 1_500_000) {
-        throw new Error('Processed logo is still too large. Please try a smaller image.');
-      }
-      setLogoUrl(normalized);
-    } catch (err) {
-      setLogoError(err instanceof Error ? err.message : 'Unable to load logo image.');
-    } finally {
-      setLogoProcessing(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  };
-
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedName = name.trim();
@@ -266,6 +221,12 @@ export function OrganizationDetailModal({
         poAddress: poAddress.trim() || null,
         phoneNumber: phoneNumber.trim() || null,
         email: trimmedEmail ? trimmedEmail.toLowerCase() : null,
+        ...(orgEmailOtp.verificationToken
+          ? { emailVerificationToken: orgEmailOtp.verificationToken }
+          : {}),
+        ...(orgPhoneOtp.verificationToken
+          ? { phoneVerificationToken: orgPhoneOtp.verificationToken }
+          : {}),
       };
       if (isPlatformAdmin && schoolStructure !== organization.schoolStructure) {
         payload.schoolStructure = schoolStructure;
@@ -301,24 +262,12 @@ export function OrganizationDetailModal({
         {/* Header */}
         <div className="px-6 sm:px-7 py-5 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3.5 min-w-0">
-            <div
-              className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 overflow-hidden ${
-                organization.logoUrl
-                  ? 'bg-white/95 dark:bg-slate-900 ring-1 ring-white/25'
-                  : 'bg-white/15 border border-white/20 text-white'
-              }`}
-            >
-              {organization.logoUrl ? (
-                <img
-                  src={organization.logoUrl}
-                  alt={`${organization.name} logo`}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <span className="font-display text-sm font-bold">{initials}</span>
-              )}
-            </div>
+            <EntityLogoHeaderBadge
+              logoUrl={organization.logoUrl}
+              name={organization.name}
+              code={organization.code ?? undefined}
+              defaultInitials="OR"
+            />
             <div className="min-w-0">
               <h2
                 id="org-detail-modal-title"
@@ -514,8 +463,17 @@ export function OrganizationDetailModal({
                     <dd className="mt-1 flex items-center justify-between gap-2 text-sm text-slate-800 dark:text-slate-200">
                       {organization.phoneNumber ? (
                         <>
-                          <span className="font-mono text-xs tabular-nums truncate">
-                            {organization.phoneNumber}
+                          <span className="inline-flex items-center gap-1.5 min-w-0">
+                            <span className="font-mono text-xs tabular-nums truncate">
+                              {organization.phoneNumber}
+                            </span>
+                            {organization.phoneVerifiedAt && (
+                              <VerifiedBadgeIcon
+                                label="Verified phone number"
+                                verifiedAt={organization.phoneVerifiedAt}
+                                className="w-4 h-4"
+                              />
+                            )}
                           </span>
                           <button
                             type="button"
@@ -543,7 +501,16 @@ export function OrganizationDetailModal({
                     <dd className="mt-1 flex items-center justify-between gap-2 text-sm text-slate-800 dark:text-slate-200">
                       {organization.email ? (
                         <>
-                          <span className="truncate">{organization.email}</span>
+                          <span className="inline-flex items-center gap-1.5 min-w-0">
+                            <span className="truncate">{organization.email}</span>
+                            {organization.emailVerifiedAt && (
+                              <VerifiedBadgeIcon
+                                label="Verified email address"
+                                verifiedAt={organization.emailVerifiedAt}
+                                className="w-4 h-4"
+                              />
+                            )}
+                          </span>
                           <button
                             type="button"
                             onClick={() => void handleCopy('email', organization.email!, 'email address')}
@@ -613,88 +580,18 @@ export function OrganizationDetailModal({
             <div className="flex-1 overflow-y-auto px-6 sm:px-7 py-6 space-y-6">
               {/* Logo & Core Identity */}
               <div className="flex flex-col sm:flex-row gap-5 items-start">
-                <div className="shrink-0">
-                  <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                    Organization logo
-                  </span>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    className="sr-only"
-                    onChange={(e) => {
-                      void handleLogoFile(e.target.files?.[0]);
-                    }}
-                  />
-                  <div className="relative w-24 h-24">
-                    <button
-                      type="button"
-                      disabled={logoProcessing || saving}
-                      onClick={() => fileInputRef.current?.click()}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        setLogoDragging(true);
-                      }}
-                      onDragLeave={() => setLogoDragging(false)}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        setLogoDragging(false);
-                        void handleLogoFile(e.dataTransfer.files?.[0]);
-                      }}
-                      aria-label={logoUrl ? 'Change organization logo' : 'Upload organization logo'}
-                      className={`group relative w-full h-full rounded-xl overflow-hidden flex flex-col items-center justify-center text-center transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22] ${
-                        logoUrl
-                          ? 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 p-1.5'
-                          : logoDragging
-                            ? 'border-2 border-dashed border-[#228B22] bg-[#228B22]/8 text-[#228B22] dark:text-[#4ade80]'
-                            : 'border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 hover:border-[#228B22]/60 text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      {logoUrl ? (
-                        <>
-                          <img
-                            src={logoUrl}
-                            alt="Organization logo preview"
-                            className="w-full h-full object-contain"
-                          />
-                          <span className="absolute inset-0 bg-slate-950/55 text-white text-[11px] font-medium flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">
-                            Change
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <ImagePlus className="w-5 h-5 mb-1 text-slate-400 dark:text-slate-500" />
-                          <span className="text-[11px] font-medium px-1.5">
-                            {logoProcessing ? 'Loading…' : 'Upload logo'}
-                          </span>
-                        </>
-                      )}
-                    </button>
-                    {logoUrl && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setLogoUrl(null);
-                          setLogoError(null);
-                          if (fileInputRef.current) fileInputRef.current.value = '';
-                        }}
-                        aria-label="Remove logo"
-                        className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-600 dark:hover:text-red-400 shadow-sm flex items-center justify-center transition-colors"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                  <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    PNG, JPG, WebP · 2 MB
-                  </p>
-                  {logoError && (
-                    <p className="mt-1 text-[11px] text-red-600 dark:text-red-400 max-w-[8rem]">
-                      {logoError}
-                    </p>
-                  )}
-                </div>
+                <LogoUploadAvatar
+                  logoUrl={logoUrl}
+                  name={name || organization.name}
+                  code={organization.code ?? undefined}
+                  defaultInitials="OR"
+                  label="Organization logo"
+                  helperText="Click to upload · PNG, JPG, WebP (max 2 MB)"
+                  disabled={saving}
+                  sizeClass="w-24 h-24"
+                  textClass="text-2xl"
+                  onChange={setLogoUrl}
+                />
 
                 <div className="flex-1 min-w-0 w-full space-y-4">
                   <div>
@@ -923,40 +820,71 @@ export function OrganizationDetailModal({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label
-                      htmlFor="edit-org-phone"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Phone number
-                    </label>
-                    <input
-                      id="edit-org-phone"
-                      type="tel"
-                      maxLength={40}
-                      value={phoneNumber}
-                      onChange={(e) => setPhoneNumber(e.target.value)}
-                      placeholder="+254 712 345 678"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="edit-org-email"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Email address
-                    </label>
-                    <input
-                      id="edit-org-email"
-                      type="email"
-                      maxLength={255}
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="info@organization.ac.ke"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    />
-                  </div>
+                  <VerifiedContactField
+                    id="edit-org-phone"
+                    label="Phone number"
+                    type="tel"
+                    value={phoneNumber}
+                    placeholder="+254 712 345 678"
+                    maxLength={40}
+                    required={false}
+                    showVerify={verificationPolicy.requirePhone && Boolean(phoneNumber.trim())}
+                    canVerify={orgPhoneOtp.canVerify}
+                    verified={isPhoneVerifiedNow}
+                    checking={orgPhoneOtp.checking}
+                    availabilityError={orgPhoneOtp.availabilityError}
+                    otpSent={orgPhoneOtp.otpSent}
+                    otp={orgPhoneOtp.otp}
+                    otpSending={orgPhoneOtp.otpSending}
+                    otpVerifying={orgPhoneOtp.otpVerifying}
+                    otpError={orgPhoneOtp.otpError}
+                    otpPreview={orgPhoneOtp.otpPreview}
+                    previewHint="Phone verification code (preview):"
+                    cooldownRemaining={orgPhoneOtp.cooldownRemaining}
+                    disabled={saving}
+                    inputClassName="font-mono tabular-nums"
+                    otpAriaLabel="Organization phone verification code"
+                    verifiedLabel="Organization phone number verified"
+                    onChange={(val) => {
+                      orgPhoneOtp.handleValueChange(val);
+                      setPhoneNumber(val);
+                    }}
+                    onSendOtp={() => void orgPhoneOtp.sendOtp()}
+                    onOtpChange={orgPhoneOtp.setOtp}
+                    onConfirmOtp={() => void orgPhoneOtp.confirmOtp()}
+                  />
+                  <VerifiedContactField
+                    id="edit-org-email"
+                    label="Email address"
+                    type="email"
+                    value={email}
+                    placeholder="info@organization.ac.ke"
+                    maxLength={255}
+                    required={false}
+                    showVerify={verificationPolicy.requireEmail && Boolean(email.trim())}
+                    canVerify={orgEmailOtp.canVerify}
+                    verified={isEmailVerifiedNow}
+                    checking={orgEmailOtp.checking}
+                    availabilityError={orgEmailOtp.availabilityError}
+                    otpSent={orgEmailOtp.otpSent}
+                    otp={orgEmailOtp.otp}
+                    otpSending={orgEmailOtp.otpSending}
+                    otpVerifying={orgEmailOtp.otpVerifying}
+                    otpError={orgEmailOtp.otpError}
+                    otpPreview={orgEmailOtp.otpPreview}
+                    previewHint="Email verification code (preview):"
+                    cooldownRemaining={orgEmailOtp.cooldownRemaining}
+                    disabled={saving}
+                    otpAriaLabel="Organization email verification code"
+                    verifiedLabel="Organization email address verified"
+                    onChange={(val) => {
+                      orgEmailOtp.handleValueChange(val);
+                      setEmail(val);
+                    }}
+                    onSendOtp={() => void orgEmailOtp.sendOtp()}
+                    onOtpChange={orgEmailOtp.setOtp}
+                    onConfirmOtp={() => void orgEmailOtp.confirmOtp()}
+                  />
                 </div>
               </div>
             </div>

@@ -17,6 +17,7 @@ import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { InfoCard } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
 import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
@@ -75,6 +76,15 @@ export function StaffPage() {
     kind: 'email',
     value: createForm.email,
     contextLabel: createForm.fullName.trim() || undefined,
+    enabled: addOpen,
+    onNotify: notify,
+  });
+  const staffPhoneOtp = useContactOtpVerification({
+    kind: 'phone',
+    value: createForm.phone,
+    contextLabel: createForm.fullName.trim() || undefined,
+    checkUnique: false,
+    enabled: addOpen,
     onNotify: notify,
   });
 
@@ -98,6 +108,19 @@ export function StaffPage() {
   const isPlatformAllMode = isPlatformAdmin && !activeContext?.tenantId;
   const isAllSchools = isPlatformAllMode && (!selectedSchoolId || selectedSchoolId === 'ALL');
   const canManage = isPlatformAdmin || !activeContext || hasPermission('staff.manage');
+  const editPhoneOtp = useContactOtpVerification({
+    kind: 'phone',
+    value: editForm.phone,
+    contextLabel: editForm.fullName.trim() || selectedStaff?.fullName || undefined,
+    checkUnique: false,
+    enabled: Boolean(selectedStaff) && canManage,
+    onNotify: notify,
+  });
+  const originalStaffPhoneNorm = (selectedStaff?.phone ?? '').trim().replace(/\s+/g, '');
+  const editPhoneUnchanged =
+    Boolean(originalStaffPhoneNorm) &&
+    editForm.phone.trim().replace(/\s+/g, '') === originalStaffPhoneNorm;
+  const editPhoneAlreadyVerified = editPhoneUnchanged && Boolean(selectedStaff?.phoneVerifiedAt);
 
   useEffect(() => {
     let cancelled = false;
@@ -243,6 +266,7 @@ export function StaffPage() {
 
   const openDrawer = (member: StaffWithAssignments) => {
     setSelectedStaff(member);
+    editPhoneOtp.reset();
     setEditForm({
       fullName: member.fullName,
       phone: member.phone ?? '',
@@ -280,6 +304,7 @@ export function StaffPage() {
   const closeAddModal = () => {
     setAddOpen(false);
     staffEmailOtp.reset();
+    staffPhoneOtp.reset();
   };
 
   const handleCreateStaff = async (e: React.FormEvent) => {
@@ -287,6 +312,10 @@ export function StaffPage() {
     if (!selectedSchoolId) return;
     if (verificationPolicy.requireEmail && !staffEmailOtp.verified) {
       notify('error', 'Please verify the staff email address before creating the profile.');
+      return;
+    }
+    if (verificationPolicy.requirePhone && createForm.phone.trim() && !staffPhoneOtp.verified) {
+      notify('error', 'Please verify the staff phone number before creating the profile.');
       return;
     }
     setSubmitting(true);
@@ -298,12 +327,15 @@ export function StaffPage() {
           staffNumber: createForm.staffNumber,
           fullName: createForm.fullName,
           email: createForm.email,
-          phone: createForm.phone || null,
+          phone: createForm.phone.trim() || null,
           department: createForm.department || null,
           designation: createForm.designation,
           employmentType: createForm.employmentType,
           ...(verificationPolicy.requireEmail && staffEmailOtp.verificationToken
             ? { emailVerificationToken: staffEmailOtp.verificationToken }
+            : {}),
+          ...(staffPhoneOtp.verificationToken
+            ? { phoneVerificationToken: staffPhoneOtp.verificationToken }
             : {}),
         }),
       });
@@ -319,6 +351,7 @@ export function StaffPage() {
         employmentType: 'PERMANENT',
       });
       staffEmailOtp.reset();
+      staffPhoneOtp.reset();
       await loadData();
       notify('success', `Added staff member ${createForm.fullName}.`);
     } catch (err) {
@@ -331,20 +364,33 @@ export function StaffPage() {
   const handleUpdateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedStaff) return;
+    if (
+      verificationPolicy.requirePhone &&
+      editForm.phone.trim() &&
+      !editPhoneAlreadyVerified &&
+      !editPhoneOtp.verified
+    ) {
+      notify('error', 'Please verify the updated phone number before saving.');
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await apiFetch<{ staff: StaffWithAssignments }>(`/staff/${selectedStaff.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
           fullName: editForm.fullName,
-          phone: editForm.phone || null,
+          phone: editForm.phone.trim() || null,
           department: editForm.department || null,
           designation: editForm.designation,
           employmentType: editForm.employmentType,
           status: editForm.status,
+          ...(!editPhoneAlreadyVerified && editPhoneOtp.verificationToken
+            ? { phoneVerificationToken: editPhoneOtp.verificationToken }
+            : {}),
         }),
       });
       setSelectedStaff(res.staff);
+      editPhoneOtp.reset();
       await loadData();
       notify('success', 'Staff profile updated.');
     } catch (err) {
@@ -695,17 +741,37 @@ export function StaffPage() {
                   onOtpChange={staffEmailOtp.setOtp}
                   onConfirmOtp={staffEmailOtp.confirmOtp}
                 />
-                <div>
-                  <FormFieldLabel htmlFor="staff-create-phone" label="Phone" optional />
-                  <input
-                    id="staff-create-phone"
-                    type="text"
-                    placeholder="+254 7.."
-                    value={createForm.phone}
-                    onChange={(e) => setCreateForm((f) => ({ ...f, phone: e.target.value }))}
-                    className="w-full h-10 px-3 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25"
-                  />
-                </div>
+                <VerifiedContactField
+                  id="staff-create-phone"
+                  label="Phone"
+                  type="tel"
+                  value={createForm.phone}
+                  placeholder="+254 712 345 678"
+                  maxLength={32}
+                  required={false}
+                  showVerify={verificationPolicy.requirePhone && Boolean(createForm.phone.trim())}
+                  canVerify={staffPhoneOtp.canVerify}
+                  verified={staffPhoneOtp.verified}
+                  checking={staffPhoneOtp.checking}
+                  otpSent={staffPhoneOtp.otpSent}
+                  otp={staffPhoneOtp.otp}
+                  otpSending={staffPhoneOtp.otpSending}
+                  otpVerifying={staffPhoneOtp.otpVerifying}
+                  otpError={staffPhoneOtp.otpError}
+                  otpPreview={staffPhoneOtp.otpPreview}
+                  previewHint="Enter the 6-digit SMS code sent to this phone."
+                  cooldownRemaining={staffPhoneOtp.cooldownRemaining}
+                  inputClassName="font-mono tabular-nums"
+                  otpAriaLabel="Staff phone verification code"
+                  verifiedLabel="Verified phone number"
+                  onChange={(val) => {
+                    staffPhoneOtp.handleValueChange(val);
+                    setCreateForm((f) => ({ ...f, phone: val }));
+                  }}
+                  onSendOtp={staffPhoneOtp.sendOtp}
+                  onOtpChange={staffPhoneOtp.setOtp}
+                  onConfirmOtp={staffPhoneOtp.confirmOtp}
+                />
               </div>
               <div className="grid grid-cols-3 gap-3">
                 <div>
@@ -759,7 +825,11 @@ export function StaffPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={submitting || (verificationPolicy.requireEmail && !staffEmailOtp.verified)}
+                  disabled={
+                    submitting ||
+                    (verificationPolicy.requireEmail && !staffEmailOtp.verified) ||
+                    (verificationPolicy.requirePhone && Boolean(createForm.phone.trim()) && !staffPhoneOtp.verified)
+                  }
                   className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {submitting ? 'Saving…' : 'Create staff'}
@@ -780,14 +850,26 @@ export function StaffPage() {
                 <h2 className="font-display text-lg font-semibold text-white">
                   {selectedStaff.fullName}
                 </h2>
-                <p className="text-xs text-emerald-100/90">
-                  {selectedStaff.email}
+                <p className="text-xs text-emerald-100/90 flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1">
+                    <span>{selectedStaff.email}</span>
+                    {selectedStaff.emailVerifiedAt && (
+                      <VerifiedBadgeIcon
+                        label="Verified email address"
+                        verifiedAt={selectedStaff.emailVerifiedAt}
+                        className="w-3.5 h-3.5 text-emerald-200"
+                      />
+                    )}
+                  </span>
                   {!isStandalone && selectedStaff.campusName ? ` · ${selectedStaff.campusName}` : ''}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedStaff(null)}
+                onClick={() => {
+                  setSelectedStaff(null);
+                  editPhoneOtp.reset();
+                }}
                 aria-label="Close drawer"
                 className="w-8 h-8 -mr-1 inline-flex items-center justify-center rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition-colors focus-visible:outline-2 focus-visible:outline-white shrink-0"
               >
@@ -817,17 +899,57 @@ export function StaffPage() {
                       className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                     />
                   </div>
-                  <div>
-                    <FormFieldLabel htmlFor="staff-edit-phone" label="Phone" optional={canManage} tone="muted" />
-                    <input
+                  {canManage ? (
+                    <VerifiedContactField
                       id="staff-edit-phone"
-                      type="text"
-                      disabled={!canManage}
+                      label="Phone"
+                      type="tel"
                       value={editForm.phone}
-                      onChange={(e) => setEditForm((f) => ({ ...f, phone: e.target.value }))}
-                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      placeholder="+254 712 345 678"
+                      maxLength={32}
+                      required={false}
+                      showVerify={
+                        verificationPolicy.requirePhone &&
+                        Boolean(editForm.phone.trim()) &&
+                        !editPhoneAlreadyVerified
+                      }
+                      canVerify={editPhoneOtp.canVerify}
+                      verified={editPhoneAlreadyVerified || editPhoneOtp.verified}
+                      checking={editPhoneOtp.checking}
+                      otpSent={editPhoneOtp.otpSent}
+                      otp={editPhoneOtp.otp}
+                      otpSending={editPhoneOtp.otpSending}
+                      otpVerifying={editPhoneOtp.otpVerifying}
+                      otpError={editPhoneOtp.otpError}
+                      otpPreview={editPhoneOtp.otpPreview}
+                      previewHint="Enter the 6-digit SMS code sent to this phone."
+                      cooldownRemaining={editPhoneOtp.cooldownRemaining}
+                      inputClassName="font-mono tabular-nums"
+                      otpAriaLabel="Updated staff phone verification code"
+                      verifiedLabel="Verified phone number"
+                      onChange={(val) => {
+                        editPhoneOtp.handleValueChange(val);
+                        setEditForm((f) => ({ ...f, phone: val }));
+                      }}
+                      onSendOtp={editPhoneOtp.sendOtp}
+                      onOtpChange={editPhoneOtp.setOtp}
+                      onConfirmOtp={editPhoneOtp.confirmOtp}
                     />
-                  </div>
+                  ) : (
+                    <div>
+                      <FormFieldLabel htmlFor="staff-edit-phone" label="Phone" tone="muted" />
+                      <div className="w-full h-10 px-3 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+                        <span className="truncate">{editForm.phone || '—'}</span>
+                        {selectedStaff.phoneVerifiedAt && editForm.phone && (
+                          <VerifiedBadgeIcon
+                            label="Verified phone number"
+                            verifiedAt={selectedStaff.phoneVerifiedAt}
+                            className="w-3.5 h-3.5"
+                          />
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -902,8 +1024,14 @@ export function StaffPage() {
                     </button>
                     <button
                       type="submit"
-                      disabled={submitting}
-                      className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
+                      disabled={
+                        submitting ||
+                        (verificationPolicy.requirePhone &&
+                          Boolean(editForm.phone.trim()) &&
+                          !editPhoneAlreadyVerified &&
+                          !editPhoneOtp.verified)
+                      }
+                      className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       Save changes
                     </button>

@@ -25,6 +25,10 @@ import {
   normalizeRegCodeKey,
   normalizeSlugKey,
 } from '../../../common/utils/uniqueness.ts';
+import {
+  MPESA_PHONE_ERROR_MESSAGE,
+  assertValidMpesaPhone,
+} from '../../../common/utils/phone.ts';
 
 export interface FieldAvailabilityResult {
   available: boolean;
@@ -339,7 +343,13 @@ export class TenancyService {
 
       case 'orgPhone': {
         const key = normalizePhoneCanonical(input.value);
-        if (!key) return { available: true };
+        if (!key) {
+          return {
+            available: false,
+            code: 'INVALID_PHONE_NUMBER',
+            message: MPESA_PHONE_ERROR_MESSAGE,
+          };
+        }
         const takenByTenant = activeTenants.some(
           (t) => t.id !== input.excludeTenantId && normalizePhoneCanonical(t.phoneNumber) === key
         );
@@ -379,7 +389,13 @@ export class TenancyService {
 
       case 'schoolPhone': {
         const key = normalizePhoneCanonical(input.value);
-        if (!key) return { available: true };
+        if (!key) {
+          return {
+            available: false,
+            code: 'INVALID_PHONE_NUMBER',
+            message: MPESA_PHONE_ERROR_MESSAGE,
+          };
+        }
         const allowParentContact = input.parentTenantId
           ? this.canSchoolUseParentTenantContact({
               tenantId: input.parentTenantId,
@@ -427,7 +443,13 @@ export class TenancyService {
 
       case 'phone': {
         const key = normalizePhoneCanonical(input.value);
-        if (!key) return { available: true };
+        if (!key) {
+          return {
+            available: false,
+            code: 'INVALID_PHONE_NUMBER',
+            message: MPESA_PHONE_ERROR_MESSAGE,
+          };
+        }
         const takenByTenant = activeTenants.some(
           (t) => t.id !== input.excludeTenantId && normalizePhoneCanonical(t.phoneNumber) === key
         );
@@ -483,6 +505,8 @@ export class TenancyService {
     poAddress?: string | null;
     phoneNumber?: string | null;
     email?: string | null;
+    emailVerifiedAt?: string | null;
+    phoneVerifiedAt?: string | null;
     documents?: Array<{
       type: OrganizationDocumentType;
       name: string;
@@ -499,7 +523,10 @@ export class TenancyService {
     const schoolStructure: OrganizationSchoolStructure = input.schoolStructure ?? 'MULTIPLE';
     const trimmedName = input.name.trim();
     const code = input.code?.trim().toUpperCase() || null;
-    const phoneNumber = input.phoneNumber?.trim() || null;
+    const rawPhone = input.phoneNumber?.trim() || null;
+    const phoneNumber = rawPhone
+      ? assertValidMpesaPhone(rawPhone, 'Organization phone number').display
+      : null;
     const email = input.email?.trim().toLowerCase() || null;
 
     this.assertFieldAvailable({ field: 'orgName', value: trimmedName });
@@ -555,6 +582,8 @@ export class TenancyService {
       poAddress,
       phoneNumber,
       email,
+      emailVerifiedAt: email ? (input.emailVerifiedAt ?? null) : null,
+      phoneVerifiedAt: phoneNumber ? (input.phoneVerifiedAt ?? null) : null,
       ...(documents.length > 0 ? { documents } : {}),
       status: 'ACTIVE',
       createdAt: now,
@@ -624,6 +653,8 @@ export class TenancyService {
     poAddress?: string | null;
     phoneNumber?: string | null;
     email?: string | null;
+    emailVerifiedAt?: string | null;
+    phoneVerifiedAt?: string | null;
     actorUserId: string;
     actorIsPlatformAdmin?: boolean;
     correlationId: string;
@@ -681,18 +712,43 @@ export class TenancyService {
     if (input.subCounty !== undefined) patch.subCounty = input.subCounty?.trim() || null;
     if (input.poAddress !== undefined) patch.poAddress = input.poAddress?.trim() || null;
     if (input.phoneNumber !== undefined) {
-      const nextPhone = input.phoneNumber?.trim() || null;
+      const rawPhone = input.phoneNumber?.trim() || null;
+      const nextPhone = rawPhone
+        ? assertValidMpesaPhone(rawPhone, 'Organization phone number').display
+        : null;
       if (nextPhone) {
         this.assertFieldAvailable({ field: 'orgPhone', value: nextPhone, excludeTenantId: tenant.id });
       }
+      const phoneChanged =
+        normalizePhoneCanonical(tenant.phoneNumber) !== normalizePhoneCanonical(nextPhone);
       patch.phoneNumber = nextPhone;
+      if (!nextPhone) {
+        patch.phoneVerifiedAt = null;
+      } else if (phoneChanged) {
+        patch.phoneVerifiedAt = input.phoneVerifiedAt ?? null;
+      } else if (input.phoneVerifiedAt !== undefined) {
+        patch.phoneVerifiedAt = input.phoneVerifiedAt;
+      }
+    } else if (input.phoneVerifiedAt !== undefined && tenant.phoneNumber) {
+      patch.phoneVerifiedAt = input.phoneVerifiedAt;
     }
     if (input.email !== undefined) {
       const nextEmail = input.email?.trim().toLowerCase() || null;
       if (nextEmail) {
         this.assertFieldAvailable({ field: 'orgEmail', value: nextEmail, excludeTenantId: tenant.id });
       }
+      const emailChanged =
+        normalizeEmailKey(tenant.email) !== normalizeEmailKey(nextEmail);
       patch.email = nextEmail;
+      if (!nextEmail) {
+        patch.emailVerifiedAt = null;
+      } else if (emailChanged) {
+        patch.emailVerifiedAt = input.emailVerifiedAt ?? null;
+      } else if (input.emailVerifiedAt !== undefined) {
+        patch.emailVerifiedAt = input.emailVerifiedAt;
+      }
+    } else if (input.emailVerifiedAt !== undefined && tenant.email) {
+      patch.emailVerifiedAt = input.emailVerifiedAt;
     }
 
     const updated = this.db.updateTenant(tenant.id, patch);
@@ -743,9 +799,12 @@ export class TenancyService {
     code: string;
     operatingModel: OperatingModel;
     schoolType?: SchoolType;
+    logoUrl?: string | null;
     defaultCampusName?: string;
     email?: string | null;
     phoneNumber?: string | null;
+    emailVerifiedAt?: string | null;
+    phoneVerifiedAt?: string | null;
     poAddress?: string | null;
     website?: string | null;
     registrationNumber?: string | null;
@@ -790,7 +849,10 @@ export class TenancyService {
       }
     }
 
-    const phoneNumber = input.phoneNumber?.trim() || null;
+    const rawPhone = input.phoneNumber?.trim() || null;
+    const phoneNumber = rawPhone
+      ? assertValidMpesaPhone(rawPhone, 'School phone number').display
+      : null;
     const poAddress = input.poAddress?.trim() || null;
     const email = input.email?.trim().toLowerCase() || null;
     const website = input.website?.trim() || null;
@@ -874,9 +936,12 @@ export class TenancyService {
       code,
       operatingModel: input.operatingModel,
       schoolType: input.schoolType ?? 'PRIVATE',
+      logoUrl: input.logoUrl?.trim() || null,
       isInitial,
       email,
       phoneNumber,
+      emailVerifiedAt: email ? (input.emailVerifiedAt ?? null) : null,
+      phoneVerifiedAt: phoneNumber ? (input.phoneVerifiedAt ?? null) : null,
       poAddress,
       website,
       registrationNumber,
@@ -904,6 +969,7 @@ export class TenancyService {
         input.defaultCampusName?.trim() ||
         (input.operatingModel === 'STANDALONE' ? `${school.name} (Main)` : 'Main Campus'),
       code: 'MAIN',
+      logoUrl: input.logoUrl?.trim() || null,
       county,
       subCounty,
       location,
@@ -912,6 +978,8 @@ export class TenancyService {
       nearestLandmark,
       email,
       phoneNumber,
+      emailVerifiedAt: email ? (input.emailVerifiedAt ?? null) : null,
+      phoneVerifiedAt: phoneNumber ? (input.phoneVerifiedAt ?? null) : null,
       poAddress,
       isDefault: true,
       status: 'ACTIVE',
@@ -998,8 +1066,11 @@ export class TenancyService {
     name?: string;
     operatingModel?: OperatingModel;
     schoolType?: SchoolType;
+    logoUrl?: string | null;
     email?: string | null;
     phoneNumber?: string | null;
+    emailVerifiedAt?: string | null;
+    phoneVerifiedAt?: string | null;
     poAddress?: string | null;
     website?: string | null;
     registrationNumber?: string | null;
@@ -1053,6 +1124,7 @@ export class TenancyService {
     }
     if (input.operatingModel !== undefined) patch.operatingModel = input.operatingModel;
     if (input.schoolType !== undefined) patch.schoolType = input.schoolType;
+    if (input.logoUrl !== undefined) patch.logoUrl = input.logoUrl?.trim() || null;
     if (input.email !== undefined) {
       const nextEmail = input.email?.trim().toLowerCase() || null;
       if (nextEmail) {
@@ -1063,10 +1135,24 @@ export class TenancyService {
           parentTenantId: input.tenantId,
         });
       }
+      const emailChanged =
+        normalizeEmailKey(existing.email) !== normalizeEmailKey(nextEmail);
       patch.email = nextEmail;
+      if (!nextEmail) {
+        patch.emailVerifiedAt = null;
+      } else if (emailChanged) {
+        patch.emailVerifiedAt = input.emailVerifiedAt ?? null;
+      } else if (input.emailVerifiedAt !== undefined) {
+        patch.emailVerifiedAt = input.emailVerifiedAt;
+      }
+    } else if (input.emailVerifiedAt !== undefined && existing.email) {
+      patch.emailVerifiedAt = input.emailVerifiedAt;
     }
     if (input.phoneNumber !== undefined) {
-      const nextPhone = input.phoneNumber?.trim() || null;
+      const rawPhone = input.phoneNumber?.trim() || null;
+      const nextPhone = rawPhone
+        ? assertValidMpesaPhone(rawPhone, 'School phone number').display
+        : null;
       if (nextPhone) {
         this.assertFieldAvailable({
           field: 'schoolPhone',
@@ -1075,7 +1161,18 @@ export class TenancyService {
           parentTenantId: input.tenantId,
         });
       }
+      const phoneChanged =
+        normalizePhoneCanonical(existing.phoneNumber) !== normalizePhoneCanonical(nextPhone);
       patch.phoneNumber = nextPhone;
+      if (!nextPhone) {
+        patch.phoneVerifiedAt = null;
+      } else if (phoneChanged) {
+        patch.phoneVerifiedAt = input.phoneVerifiedAt ?? null;
+      } else if (input.phoneVerifiedAt !== undefined) {
+        patch.phoneVerifiedAt = input.phoneVerifiedAt;
+      }
+    } else if (input.phoneVerifiedAt !== undefined && existing.phoneNumber) {
+      patch.phoneVerifiedAt = input.phoneVerifiedAt;
     }
     if (input.poAddress !== undefined) patch.poAddress = input.poAddress?.trim() || null;
     if (input.website !== undefined) patch.website = input.website?.trim() || null;
@@ -1143,6 +1240,7 @@ export class TenancyService {
       throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'School not found in active tenant scope.');
     }
 
+    const { logoUrl: _schoolLogoUrl, ...schoolAuditPatch } = patch;
     this.audit.record({
       tenantId: input.tenantId,
       schoolId: updated.id,
@@ -1151,7 +1249,10 @@ export class TenancyService {
       action: 'school.updated',
       entityType: 'school',
       entityId: updated.id,
-      metadata: patch,
+      metadata: {
+        ...schoolAuditPatch,
+        ...(patch.logoUrl !== undefined ? { hasLogo: Boolean(patch.logoUrl) } : {}),
+      },
       correlationId: input.correlationId,
       ip: input.ip,
       userAgent: input.userAgent,
@@ -1165,6 +1266,7 @@ export class TenancyService {
     schoolId: string;
     name: string;
     code: string;
+    logoUrl?: string | null;
     county?: string | null;
     subCounty?: string | null;
     location?: string | null;
@@ -1173,6 +1275,8 @@ export class TenancyService {
     nearestLandmark?: string | null;
     email?: string | null;
     phoneNumber?: string | null;
+    emailVerifiedAt?: string | null;
+    phoneVerifiedAt?: string | null;
     poAddress?: string | null;
     actorUserId: string;
     correlationId: string;
@@ -1206,6 +1310,9 @@ export class TenancyService {
     const formattedCoords = hasCoords ? `${latitude!.toFixed(6)}, ${longitude!.toFixed(6)}` : null;
 
     const email = input.email?.trim().toLowerCase() || null;
+    const phoneNumber = input.phoneNumber?.trim()
+      ? assertValidMpesaPhone(input.phoneNumber, 'Branch phone number').display
+      : null;
 
     const now = new Date().toISOString();
     const campus = this.db.insertCampus({
@@ -1214,6 +1321,7 @@ export class TenancyService {
       schoolId: school.id,
       name: input.name.trim(),
       code,
+      logoUrl: input.logoUrl?.trim() || null,
       county: input.county?.trim() || null,
       subCounty: input.subCounty?.trim() || null,
       location: input.location?.trim() || formattedCoords,
@@ -1221,7 +1329,9 @@ export class TenancyService {
       longitude,
       nearestLandmark: input.nearestLandmark?.trim() || null,
       email,
-      phoneNumber: input.phoneNumber?.trim() || null,
+      phoneNumber,
+      emailVerifiedAt: email ? (input.emailVerifiedAt ?? null) : null,
+      phoneVerifiedAt: phoneNumber ? (input.phoneVerifiedAt ?? null) : null,
       poAddress: input.poAddress?.trim() || null,
       isDefault: false,
       status: 'ACTIVE',
@@ -1303,6 +1413,7 @@ export class TenancyService {
     schoolId: string;
     campusId: string;
     name?: string;
+    logoUrl?: string | null;
     county?: string | null;
     subCounty?: string | null;
     location?: string | null;
@@ -1311,6 +1422,8 @@ export class TenancyService {
     nearestLandmark?: string | null;
     email?: string | null;
     phoneNumber?: string | null;
+    emailVerifiedAt?: string | null;
+    phoneVerifiedAt?: string | null;
     poAddress?: string | null;
     status?: RecordStatus;
     actorUserId: string;
@@ -1347,6 +1460,7 @@ export class TenancyService {
 
     const patch: Partial<CampusRecord> = {};
     if (input.name !== undefined) patch.name = input.name.trim();
+    if (input.logoUrl !== undefined) patch.logoUrl = input.logoUrl?.trim() || null;
     if (input.county !== undefined) patch.county = input.county?.trim() || null;
     if (input.subCounty !== undefined) patch.subCounty = input.subCounty?.trim() || null;
     if (input.location !== undefined) patch.location = input.location?.trim() || null;
@@ -1364,8 +1478,39 @@ export class TenancyService {
       patch.location = `${patch.latitude.toFixed(6)}, ${patch.longitude.toFixed(6)}`;
     }
     if (input.nearestLandmark !== undefined) patch.nearestLandmark = input.nearestLandmark?.trim() || null;
-    if (input.email !== undefined) patch.email = input.email?.trim().toLowerCase() || null;
-    if (input.phoneNumber !== undefined) patch.phoneNumber = input.phoneNumber?.trim() || null;
+    if (input.email !== undefined) {
+      const nextEmail = input.email?.trim().toLowerCase() || null;
+      const emailChanged =
+        normalizeEmailKey(existing.email) !== normalizeEmailKey(nextEmail);
+      patch.email = nextEmail;
+      if (!nextEmail) {
+        patch.emailVerifiedAt = null;
+      } else if (emailChanged) {
+        patch.emailVerifiedAt = input.emailVerifiedAt ?? null;
+      } else if (input.emailVerifiedAt !== undefined) {
+        patch.emailVerifiedAt = input.emailVerifiedAt;
+      }
+    } else if (input.emailVerifiedAt !== undefined && existing.email) {
+      patch.emailVerifiedAt = input.emailVerifiedAt;
+    }
+    if (input.phoneNumber !== undefined) {
+      const rawPhone = input.phoneNumber?.trim() || null;
+      const nextPhone = rawPhone
+        ? assertValidMpesaPhone(rawPhone, 'Branch phone number').display
+        : null;
+      const phoneChanged =
+        normalizePhoneCanonical(existing.phoneNumber) !== normalizePhoneCanonical(nextPhone);
+      patch.phoneNumber = nextPhone;
+      if (!nextPhone) {
+        patch.phoneVerifiedAt = null;
+      } else if (phoneChanged) {
+        patch.phoneVerifiedAt = input.phoneVerifiedAt ?? null;
+      } else if (input.phoneVerifiedAt !== undefined) {
+        patch.phoneVerifiedAt = input.phoneVerifiedAt;
+      }
+    } else if (input.phoneVerifiedAt !== undefined && existing.phoneNumber) {
+      patch.phoneVerifiedAt = input.phoneVerifiedAt;
+    }
     if (input.poAddress !== undefined) patch.poAddress = input.poAddress?.trim() || null;
     if (input.status !== undefined) patch.status = input.status;
 
@@ -1374,6 +1519,7 @@ export class TenancyService {
       throw new ApiError(404, 'CAMPUS_NOT_FOUND', 'Campus not found in authorized scope.');
     }
 
+    const { logoUrl: _campusLogoUrl, ...campusAuditPatch } = patch;
     this.audit.record({
       tenantId: input.tenantId,
       schoolId: input.schoolId,
@@ -1390,7 +1536,8 @@ export class TenancyService {
       entityType: 'campus',
       entityId: updated.id,
       metadata: {
-        ...patch,
+        ...campusAuditPatch,
+        ...(patch.logoUrl !== undefined ? { hasLogo: Boolean(patch.logoUrl) } : {}),
         ...(input.status && input.status !== existing.status
           ? { previousStatus: existing.status }
           : {}),

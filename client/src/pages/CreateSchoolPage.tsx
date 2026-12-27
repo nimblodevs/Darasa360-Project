@@ -1095,10 +1095,26 @@ export function CreateSchoolPage() {
 
   const checkStep3Availability = async (): Promise<string | null> => {
     if (!selectedTenantId) return 'Select a parent organization first.';
+    const trimmedPhone = phoneNumber.trim();
+    const trimmedEmail = email.trim().toLowerCase();
     const trimmedReg = registrationNumber.trim();
     const trimmedNemis = nemisNumber.trim().toUpperCase();
     const trimmedKnec = knecCentreNumber.trim().toUpperCase();
-    const [regRes, nemisRes, knecRes] = await Promise.all([
+    const [phoneRes, emailRes, regRes, nemisRes, knecRes] = await Promise.all([
+      trimmedPhone
+        ? checkFieldAvailability({
+            field: 'schoolPhone',
+            value: trimmedPhone,
+            parentTenantId: selectedTenantId,
+          })
+        : Promise.resolve(null),
+      trimmedEmail
+        ? checkFieldAvailability({
+            field: 'schoolEmail',
+            value: trimmedEmail,
+            parentTenantId: selectedTenantId,
+          })
+        : Promise.resolve(null),
       checkFieldAvailability({
         field: 'registrationNumber',
         value: trimmedReg,
@@ -1119,6 +1135,24 @@ export function CreateSchoolPage() {
           })
         : Promise.resolve(null),
     ]);
+    if (phoneRes) {
+      setPhoneCheckedValue(trimmedPhone);
+      setPhoneAvailable(phoneRes.available);
+      setPhoneAvailabilityError(
+        phoneRes.available
+          ? null
+          : (phoneRes.message ?? 'This phone number is already registered.')
+      );
+    }
+    if (emailRes) {
+      setEmailCheckedValue(trimmedEmail);
+      setEmailAvailable(emailRes.available);
+      setEmailAvailabilityError(
+        emailRes.available
+          ? null
+          : (emailRes.message ?? 'This email address is already registered.')
+      );
+    }
     setSchoolRegAvail({
       available: regRes.available,
       message: regRes.available
@@ -1139,6 +1173,12 @@ export function CreateSchoolPage() {
           ? (knecRes.message ?? 'This KNEC centre code is already registered.')
           : null,
     });
+    if (phoneRes && !phoneRes.available) {
+      return phoneRes.message ?? 'This phone number is already registered.';
+    }
+    if (emailRes && !emailRes.available) {
+      return emailRes.message ?? 'This email address is already registered.';
+    }
     if (!regRes.available) {
       return regRes.message ?? 'This registration / MoE number is already registered.';
     }

@@ -13,6 +13,7 @@ import { ApiError } from '../../../core/errors.ts';
 import type { DomainEventBus } from '../../../core/eventBus.ts';
 import type { AuditService } from '../../audit/public.ts';
 import type { TenancyService } from '../../tenancy/public.ts';
+import { assertValidMpesaPhone } from '../../../common/utils/phone.ts';
 
 export interface ListStudentsInput {
   tenantId: string;
@@ -82,6 +83,8 @@ export interface LinkGuardianInput {
     fullName: string;
     phone: string;
     email?: string;
+    emailVerifiedAt?: string | null;
+    phoneVerifiedAt?: string | null;
     occupation?: string | null;
     relationship: GuardianRelationship;
     isPrimary: boolean;
@@ -153,6 +156,8 @@ export class StudentsService {
         fullName: g.fullName,
         phone: g.phone,
         email: g.email,
+        phoneVerifiedAt: g.phoneVerifiedAt ?? null,
+        emailVerifiedAt: g.emailVerifiedAt ?? null,
         occupation: g.occupation,
         relationship: link.relationship,
         isPrimary: link.isPrimary,
@@ -565,8 +570,10 @@ export class StudentsService {
         tenantId: input.tenantId,
         schoolId: input.schoolId,
         fullName: input.data.fullName,
-        phone: input.data.phone,
+        phone: assertValidMpesaPhone(input.data.phone, 'Guardian phone number').display,
         email: input.data.email?.trim() || null,
+        phoneVerifiedAt: input.data.phoneVerifiedAt ?? null,
+        emailVerifiedAt: input.data.email?.trim() ? (input.data.emailVerifiedAt ?? null) : null,
         occupation: input.data.occupation?.trim() || null,
         createdAt: now,
         updatedAt: now,

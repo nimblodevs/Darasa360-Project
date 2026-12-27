@@ -591,6 +591,7 @@ export function CreateOrganizationPage() {
   });
 
   const [step1Checking, setStep1Checking] = useState(false);
+  const [step2Checking, setStep2Checking] = useState(false);
   const [orgNameAvail, setOrgNameAvail] = useState<{ available: boolean; message: string | null }>({
     available: true,
     message: null,
@@ -787,139 +788,36 @@ export function CreateOrganizationPage() {
   const orgPhoneNorm = normalizePhoneForComparison(orgPhoneTrimmed);
   const orgEmailLower = orgEmailTrimmed.toLowerCase();
 
-  const draftSchoolCheckKey = useMemo(
-    () =>
-      draftSchools
-        .map((d) =>
-          [
-            d.key,
-            d.name.trim(),
-            d.code.trim().toUpperCase(),
-            d.registrationNumber.trim(),
-            d.nemisNumber.trim().toUpperCase(),
-            d.knecCentreNumber.trim().toUpperCase(),
-          ].join('|')
-        )
-        .join(';;'),
-    [draftSchools]
-  );
+  const normalizeSchoolNameKey = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase();
+  const normalizeRegKey = (v: string) => v.trim().replace(/\s+/g, ' ').toUpperCase();
 
-  useEffect(() => {
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      const checks: Array<{
-        key: string;
-        field: 'name' | 'code' | 'registrationNumber' | 'nemisNumber' | 'knecCentreNumber';
-        apiField:
-          | 'schoolName'
-          | 'schoolCode'
-          | 'registrationNumber'
-          | 'nemisNumber'
-          | 'knecCentreNumber';
-        value: string;
-      }> = [];
-
-      for (const d of draftSchools) {
-        const sName = d.name.trim();
-        if (sName.length >= 2) {
-          checks.push({ key: d.key, field: 'name', apiField: 'schoolName', value: sName });
-        }
-        const sCode = d.code.trim().toUpperCase();
-        if (sCode.length >= 2 && CODE_REGEX.test(sCode)) {
-          checks.push({ key: d.key, field: 'code', apiField: 'schoolCode', value: sCode });
-        }
-        const sReg = d.registrationNumber.trim();
-        if (sReg.length >= 2) {
-          checks.push({
-            key: d.key,
-            field: 'registrationNumber',
-            apiField: 'registrationNumber',
-            value: sReg,
-          });
-        }
-        const sNemis = d.nemisNumber.trim().toUpperCase();
-        if (sNemis.length >= 2 && REG_CODE_REGEX.test(sNemis)) {
-          checks.push({ key: d.key, field: 'nemisNumber', apiField: 'nemisNumber', value: sNemis });
-        }
-        const sKnec = d.knecCentreNumber.trim().toUpperCase();
-        if (sKnec.length >= 2 && REG_CODE_REGEX.test(sKnec)) {
-          checks.push({
-            key: d.key,
-            field: 'knecCentreNumber',
-            apiField: 'knecCentreNumber',
-            value: sKnec,
-          });
-        }
+  const duplicateSchoolFields = useMemo(() => {
+    const countDupes = (values: string[]) => {
+      const counts = new Map<string, number>();
+      for (const val of values) {
+        if (val) counts.set(val, (counts.get(val) ?? 0) + 1);
       }
-
-      if (checks.length === 0) {
-        setSchoolAvailErrors((prev) => {
-          const next: typeof prev = {};
-          for (const [k, errs] of Object.entries(prev)) {
-            const preserved = {
-              ...(errs.phoneNumber ? { phoneNumber: errs.phoneNumber } : {}),
-              ...(errs.email ? { email: errs.email } : {}),
-            };
-            if (Object.keys(preserved).length > 0) next[k] = preserved;
-          }
-          return next;
-        });
-        return;
-      }
-
-      void Promise.all(
-        checks.map(async (c) => {
-          try {
-            const res = await checkFieldAvailability({ field: c.apiField, value: c.value });
-            return { ...c, res };
-          } catch {
-            return null;
-          }
-        })
-      ).then((results) => {
-        if (cancelled) return;
-        setSchoolAvailErrors((prev) => {
-          const nextErrors: typeof prev = {};
-          for (const [k, errs] of Object.entries(prev)) {
-            const preserved = {
-              ...(errs.phoneNumber ? { phoneNumber: errs.phoneNumber } : {}),
-              ...(errs.email ? { email: errs.email } : {}),
-            };
-            if (Object.keys(preserved).length > 0) nextErrors[k] = preserved;
-          }
-          for (const item of results) {
-            if (!item || item.res.available) continue;
-            nextErrors[item.key] = {
-              ...(nextErrors[item.key] ?? {}),
-              [item.field]: item.res.message ?? 'This value is already registered.',
-            };
-          }
-          return nextErrors;
-        });
+      const dupes = new Set<string>();
+      counts.forEach((count, key) => {
+        if (count > 1) dupes.add(key);
       });
-    }, 400);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
+      return dupes;
     };
-  }, [draftSchoolCheckKey]);
 
-  const duplicateCodes = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const d of draftSchools) {
-      const code = d.code.trim().toUpperCase();
-      if (code) counts.set(code, (counts.get(code) ?? 0) + 1);
-    }
-    const dupes = new Set<string>();
-    counts.forEach((count, code) => {
-      if (count > 1) dupes.add(code);
-    });
-    return dupes;
+    return {
+      names: countDupes(draftSchools.map((d) => normalizeSchoolNameKey(d.name))),
+      codes: countDupes(draftSchools.map((d) => d.code.trim().toUpperCase())),
+      phones: countDupes(draftSchools.map((d) => normalizePhoneForComparison(d.phoneNumber))),
+      emails: countDupes(draftSchools.map((d) => d.email.trim().toLowerCase())),
+      regNumbers: countDupes(draftSchools.map((d) => normalizeRegKey(d.registrationNumber))),
+      nemis: countDupes(draftSchools.map((d) => normalizeRegKey(d.nemisNumber))),
+      knec: countDupes(draftSchools.map((d) => normalizeRegKey(d.knecCentreNumber))),
+    };
   }, [draftSchools]);
 
   const validateSchoolRow = (d: DraftSchool): SchoolFieldErrors => {
     const name = d.name.trim();
+    const nameKey = normalizeSchoolNameKey(name);
     const code = d.code.trim().toUpperCase();
     const countyVal = d.county.trim();
     const subCountyVal = d.subCounty.trim();
@@ -929,8 +827,11 @@ export function CreateOrganizationPage() {
     const email = d.email.trim();
     const website = d.website.trim();
     const regNo = d.registrationNumber.trim();
+    const regKey = normalizeRegKey(regNo);
     const nemis = d.nemisNumber.trim();
+    const nemisKey = normalizeRegKey(nemis);
     const knec = d.knecCentreNumber.trim();
+    const knecKey = normalizeRegKey(knec);
     const yearRaw = d.establishedYear.trim();
     const currentYear = new Date().getFullYear();
     const errors: SchoolFieldErrors = {};
@@ -938,6 +839,8 @@ export function CreateOrganizationPage() {
     const avail = schoolAvailErrors[d.key] ?? {};
     if (name.length < 2) {
       errors.name = 'Enter at least 2 characters.';
+    } else if (duplicateSchoolFields.names.has(nameKey)) {
+      errors.name = `Duplicate school name "${name}" in this organization.`;
     } else if (avail.name) {
       errors.name = avail.name;
     }
@@ -945,8 +848,8 @@ export function CreateOrganizationPage() {
       errors.code = 'Enter at least 2 characters.';
     } else if (!CODE_REGEX.test(code)) {
       errors.code = 'Use letters, numbers, hyphens, or underscores.';
-    } else if (duplicateCodes.has(code)) {
-      errors.code = `Duplicate code "${code}".`;
+    } else if (duplicateSchoolFields.codes.has(code)) {
+      errors.code = `Duplicate code "${code}" in this organization.`;
     } else if (avail.code) {
       errors.code = avail.code;
     }
@@ -986,6 +889,8 @@ export function CreateOrganizationPage() {
     } else if (isAdditionalSchool && orgPhoneNorm && schoolPhoneNorm === orgPhoneNorm) {
       errors.phoneNumber =
         'Only the initial school in this organization can use the organization phone number. Use a unique phone number for additional schools.';
+    } else if (duplicateSchoolFields.phones.has(schoolPhoneNorm)) {
+      errors.phoneNumber = 'Duplicate school phone number in this organization.';
     } else if (avail.phoneNumber) {
       errors.phoneNumber = avail.phoneNumber;
     } else if (requireSchoolPhoneVerification && (!d.phoneVerified || !d.phoneVerificationToken)) {
@@ -998,6 +903,8 @@ export function CreateOrganizationPage() {
     } else if (isAdditionalSchool && orgEmailLower && email.toLowerCase() === orgEmailLower) {
       errors.email =
         'Only the initial school in this organization can use the organization email address. Use a unique email for additional schools.';
+    } else if (duplicateSchoolFields.emails.has(email.toLowerCase())) {
+      errors.email = 'Duplicate school email address in this organization.';
     } else if (avail.email) {
       errors.email = avail.email;
     } else if (requireSchoolEmailVerification && (!d.emailVerified || !d.emailVerificationToken)) {
@@ -1008,16 +915,22 @@ export function CreateOrganizationPage() {
     }
     if (regNo.length < 2) {
       errors.registrationNumber = 'Registration / MoE number is required.';
+    } else if (duplicateSchoolFields.regNumbers.has(regKey)) {
+      errors.registrationNumber = `Duplicate registration number "${regNo}" in this organization.`;
     } else if (avail.registrationNumber) {
       errors.registrationNumber = avail.registrationNumber;
     }
     if (nemis && !REG_CODE_REGEX.test(nemis)) {
       errors.nemisNumber = 'Use letters, numbers, slashes, or hyphens.';
+    } else if (nemis && duplicateSchoolFields.nemis.has(nemisKey)) {
+      errors.nemisNumber = `Duplicate NEMIS number "${nemis.toUpperCase()}" in this organization.`;
     } else if (nemis && avail.nemisNumber) {
       errors.nemisNumber = avail.nemisNumber;
     }
     if (knec && !REG_CODE_REGEX.test(knec)) {
       errors.knecCentreNumber = 'Use letters, numbers, slashes, or hyphens.';
+    } else if (knec && duplicateSchoolFields.knec.has(knecKey)) {
+      errors.knecCentreNumber = `Duplicate KNEC centre number "${knec.toUpperCase()}" in this organization.`;
     } else if (knec && avail.knecCentreNumber) {
       errors.knecCentreNumber = avail.knecCentreNumber;
     }
@@ -1102,13 +1015,29 @@ export function CreateOrganizationPage() {
         return next;
       })
     );
-    if (patch.phoneNumber !== undefined || patch.email !== undefined) {
+    if (
+      patch.name !== undefined ||
+      patch.code !== undefined ||
+      patch.phoneNumber !== undefined ||
+      patch.email !== undefined ||
+      patch.registrationNumber !== undefined ||
+      patch.nemisNumber !== undefined ||
+      patch.knecCentreNumber !== undefined
+    ) {
+      const targetRow = draftSchools.find((r) => r.key === key);
+      const autoCodeUpdated =
+        patch.name !== undefined && targetRow && !targetRow.codeTouched && patch.code === undefined;
       setSchoolAvailErrors((prev) => {
         const current = prev[key];
         if (!current) return prev;
         const nextRow = { ...current };
+        if (patch.name !== undefined) delete nextRow.name;
+        if (patch.code !== undefined || autoCodeUpdated) delete nextRow.code;
         if (patch.phoneNumber !== undefined) delete nextRow.phoneNumber;
         if (patch.email !== undefined) delete nextRow.email;
+        if (patch.registrationNumber !== undefined) delete nextRow.registrationNumber;
+        if (patch.nemisNumber !== undefined) delete nextRow.nemisNumber;
+        if (patch.knecCentreNumber !== undefined) delete nextRow.knecCentreNumber;
         if (Object.keys(nextRow).length === 0) {
           const copy = { ...prev };
           delete copy[key];
@@ -1863,18 +1792,162 @@ export function CreateOrganizationPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleGoToStep3 = () => {
+  const checkStep2Availability = async (): Promise<boolean> => {
+    const checks: Array<{
+      key: string;
+      field:
+        | 'name'
+        | 'code'
+        | 'phoneNumber'
+        | 'email'
+        | 'registrationNumber'
+        | 'nemisNumber'
+        | 'knecCentreNumber';
+      apiField:
+        | 'schoolName'
+        | 'schoolCode'
+        | 'schoolPhone'
+        | 'schoolEmail'
+        | 'registrationNumber'
+        | 'nemisNumber'
+        | 'knecCentreNumber';
+      value: string;
+    }> = [];
+
+    for (const d of draftSchools) {
+      const sName = d.name.trim();
+      if (sName.length >= 2) {
+        checks.push({ key: d.key, field: 'name', apiField: 'schoolName', value: sName });
+      }
+      const sCode = d.code.trim().toUpperCase();
+      if (sCode.length >= 2 && CODE_REGEX.test(sCode)) {
+        checks.push({ key: d.key, field: 'code', apiField: 'schoolCode', value: sCode });
+      }
+      const sPhone = d.phoneNumber.trim();
+      if (isValidPhoneNumber(sPhone)) {
+        checks.push({ key: d.key, field: 'phoneNumber', apiField: 'schoolPhone', value: sPhone });
+      }
+      const sEmail = d.email.trim().toLowerCase();
+      if (sEmail && EMAIL_REGEX.test(sEmail)) {
+        checks.push({ key: d.key, field: 'email', apiField: 'schoolEmail', value: sEmail });
+      }
+      const sReg = d.registrationNumber.trim();
+      if (sReg.length >= 2) {
+        checks.push({
+          key: d.key,
+          field: 'registrationNumber',
+          apiField: 'registrationNumber',
+          value: sReg,
+        });
+      }
+      const sNemis = d.nemisNumber.trim().toUpperCase();
+      if (sNemis.length >= 2 && REG_CODE_REGEX.test(sNemis)) {
+        checks.push({
+          key: d.key,
+          field: 'nemisNumber',
+          apiField: 'nemisNumber',
+          value: sNemis,
+        });
+      }
+      const sKnec = d.knecCentreNumber.trim().toUpperCase();
+      if (sKnec.length >= 2 && REG_CODE_REGEX.test(sKnec)) {
+        checks.push({
+          key: d.key,
+          field: 'knecCentreNumber',
+          apiField: 'knecCentreNumber',
+          value: sKnec,
+        });
+      }
+    }
+
+    if (checks.length === 0) return true;
+
+    setStep2Checking(true);
+    try {
+      const results = await Promise.all(
+        checks.map(async (c) => ({
+          ...c,
+          res: await checkFieldAvailability({ field: c.apiField, value: c.value }),
+        }))
+      );
+
+      const nextErrors: typeof schoolAvailErrors = {};
+      const sectionsToOpen: Record<
+        string,
+        { location?: boolean; contact?: boolean; regulatory?: boolean }
+      > = {};
+      let firstErrorSchoolKey: string | null = null;
+      let firstErrorMessage: string | null = null;
+
+      for (const item of results) {
+        if (item.res.available) continue;
+        const msg = item.res.message ?? 'This value is already registered.';
+        nextErrors[item.key] = {
+          ...(nextErrors[item.key] ?? {}),
+          [item.field]: msg,
+        };
+        if (!firstErrorSchoolKey) {
+          firstErrorSchoolKey = item.key;
+          firstErrorMessage = msg;
+        }
+        if (item.field === 'phoneNumber' || item.field === 'email') {
+          sectionsToOpen[item.key] = { ...sectionsToOpen[item.key], contact: true };
+        }
+        if (
+          item.field === 'registrationNumber' ||
+          item.field === 'nemisNumber' ||
+          item.field === 'knecCentreNumber'
+        ) {
+          sectionsToOpen[item.key] = { ...sectionsToOpen[item.key], regulatory: true };
+        }
+      }
+
+      setSchoolAvailErrors(nextErrors);
+
+      if (firstErrorSchoolKey) {
+        setShowStep2Errors(true);
+        setExpandedSchoolKey(firstErrorSchoolKey);
+        setSchoolSections((prev) => {
+          const next = { ...prev };
+          for (const [k, patch] of Object.entries(sectionsToOpen)) {
+            next[k] = { ...next[k], ...patch };
+          }
+          return next;
+        });
+        setStep(2);
+        setStepError(firstErrorMessage ?? 'Resolve duplicate school details before continuing.');
+        return false;
+      }
+
+      return true;
+    } catch (err) {
+      setStep(2);
+      setStepError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to verify school uniqueness right now. Please try again.'
+      );
+      return false;
+    } finally {
+      setStep2Checking(false);
+    }
+  };
+
+  const handleGoToStep3 = async () => {
+    if (step2Checking || submitting) return;
     if (!step1Valid) {
       void handleGoToStep2();
       return;
     }
     if (!setupSchoolsNow) {
-      handleGoToStep4();
+      void handleGoToStep4();
       return;
     }
     if (!validateAndOpenStep2Errors()) {
       return;
     }
+    const available = await checkStep2Availability();
+    if (!available) return;
     setStepError(null);
     setExpandedDocSchoolKey((prev) =>
       draftSchools.some((d) => d.key === prev) ? prev : draftSchools[0]?.key ?? ''
@@ -1883,7 +1956,8 @@ export function CreateOrganizationPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleGoToStep4 = () => {
+  const handleGoToStep4 = async () => {
+    if (step2Checking || submitting) return;
     if (!step1Valid) {
       void handleGoToStep2();
       return;
@@ -1892,6 +1966,8 @@ export function CreateOrganizationPage() {
       if (!validateAndOpenStep2Errors()) {
         return;
       }
+      const available = await checkStep2Availability();
+      if (!available) return;
       setShowStep3Errors(true);
       const firstIncompleteDocSchool = draftSchools.find(
         (d) => getMissingRequiredDocs(d).length > 0
@@ -1923,15 +1999,11 @@ export function CreateOrganizationPage() {
       return;
     }
     if (step === 2) {
-      if (setupSchoolsNow) {
-        handleGoToStep3();
-      } else {
-        handleGoToStep4();
-      }
+      void (setupSchoolsNow ? handleGoToStep3() : handleGoToStep4());
       return;
     }
     if (step === 3) {
-      handleGoToStep4();
+      void handleGoToStep4();
       return;
     }
 
@@ -1964,6 +2036,8 @@ export function CreateOrganizationPage() {
       if (!validateAndOpenStep2Errors()) {
         return;
       }
+      const available = await checkStep2Availability();
+      if (!available) return;
 
       setShowStep3Errors(true);
       const firstIncompleteDocSchool = draftSchools.find(
@@ -2116,21 +2190,21 @@ export function CreateOrganizationPage() {
 
         <nav
           aria-label="Organization setup steps"
-          className="mt-5 flex items-center gap-6 border-b border-slate-200 dark:border-slate-800 text-xs overflow-x-auto"
+          className="mt-5 flex items-center gap-6 border-b border-slate-200 dark:border-slate-800 text-xs overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           <button
             type="button"
             aria-current={step === 1 ? 'step' : undefined}
             onClick={() => {
-              if (!submitting) {
+              if (!submitting && !step2Checking) {
                 setStepError(null);
                 setStep(1);
               }
             }}
-            className={`flex items-center gap-2 pb-3 border-b-2 -mb-px transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22] ${
+            className={`relative flex items-center gap-2 pb-3 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22] after:absolute after:bottom-0 after:inset-x-0 after:h-[2px] after:transition-colors ${
               step === 1
-                ? 'border-[#228B22] text-slate-900 dark:text-slate-100 font-semibold'
-                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                ? 'after:bg-[#228B22] text-slate-900 dark:text-slate-100 font-semibold'
+                : 'after:bg-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
             }`}
           >
             <span
@@ -2149,14 +2223,14 @@ export function CreateOrganizationPage() {
             type="button"
             aria-current={step === 2 ? 'step' : undefined}
             onClick={() => {
-              if (!submitting && !step1Checking) void handleGoToStep2();
+              if (!submitting && !step1Checking && !step2Checking) void handleGoToStep2();
             }}
-            className={`flex items-center gap-2 pb-3 border-b-2 -mb-px transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22] ${
+            className={`relative flex items-center gap-2 pb-3 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22] after:absolute after:bottom-0 after:inset-x-0 after:h-[2px] after:transition-colors ${
               step === 2
-                ? 'border-[#228B22] text-slate-900 dark:text-slate-100 font-semibold'
+                ? 'after:bg-[#228B22] text-slate-900 dark:text-slate-100 font-semibold'
                 : step1Valid
-                  ? 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                  : 'border-transparent text-slate-400 dark:text-slate-600'
+                  ? 'after:bg-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                  : 'after:bg-transparent text-slate-400 dark:text-slate-600'
             }`}
           >
             <span
@@ -2183,14 +2257,14 @@ export function CreateOrganizationPage() {
               type="button"
               aria-current={step === 3 ? 'step' : undefined}
               onClick={() => {
-                if (!submitting) handleGoToStep3();
+                if (!submitting && !step2Checking) void handleGoToStep3();
               }}
-              className={`flex items-center gap-2 pb-3 border-b-2 -mb-px transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22] ${
+              className={`relative flex items-center gap-2 pb-3 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22] after:absolute after:bottom-0 after:inset-x-0 after:h-[2px] after:transition-colors ${
                 step === 3
-                  ? 'border-[#228B22] text-slate-900 dark:text-slate-100 font-semibold'
+                  ? 'after:bg-[#228B22] text-slate-900 dark:text-slate-100 font-semibold'
                   : step1Valid && schoolsStepReady
-                    ? 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                    : 'border-transparent text-slate-400 dark:text-slate-600'
+                    ? 'after:bg-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    : 'after:bg-transparent text-slate-400 dark:text-slate-600'
               }`}
             >
               <span
@@ -2212,14 +2286,14 @@ export function CreateOrganizationPage() {
             type="button"
             aria-current={step === 4 ? 'step' : undefined}
             onClick={() => {
-              if (!submitting) handleGoToStep4();
+              if (!submitting && !step2Checking) void handleGoToStep4();
             }}
-            className={`flex items-center gap-2 pb-3 border-b-2 -mb-px transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22] ${
+            className={`relative flex items-center gap-2 pb-3 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22] after:absolute after:bottom-0 after:inset-x-0 after:h-[2px] after:transition-colors ${
               step === 4
-                ? 'border-[#228B22] text-slate-900 dark:text-slate-100 font-semibold'
+                ? 'after:bg-[#228B22] text-slate-900 dark:text-slate-100 font-semibold'
                 : step1Valid && schoolsStepReady && documentsStepReady
-                  ? 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                  : 'border-transparent text-slate-400 dark:text-slate-600'
+                  ? 'after:bg-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                  : 'after:bg-transparent text-slate-400 dark:text-slate-600'
             }`}
           >
             <span
@@ -4310,33 +4384,53 @@ export function CreateOrganizationPage() {
             ) : step === 2 ? (
               <button
                 type="button"
-                onClick={setupSchoolsNow ? handleGoToStep3 : handleGoToStep4}
-                className="h-9 px-5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22]"
+                disabled={step2Checking || submitting}
+                onClick={() => void (setupSchoolsNow ? handleGoToStep3() : handleGoToStep4())}
+                className="h-9 px-5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] disabled:opacity-60 disabled:cursor-not-allowed text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22]"
               >
-                <span>
-                  {setupSchoolsNow ? 'Continue to school documents' : 'Continue to org identity'}
-                </span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                {step2Checking ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Checking…</span>
+                  </>
+                ) : (
+                  <>
+                    <span>
+                      {setupSchoolsNow ? 'Continue to school documents' : 'Continue to org identity'}
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </>
+                )}
               </button>
             ) : step === 3 ? (
               <button
                 type="button"
-                onClick={handleGoToStep4}
-                className="h-9 px-5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22]"
+                disabled={step2Checking || submitting}
+                onClick={() => void handleGoToStep4()}
+                className="h-9 px-5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] disabled:opacity-60 disabled:cursor-not-allowed text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22]"
               >
-                <span>Continue to org identity</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                {step2Checking ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Checking…</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Continue to org identity</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </>
+                )}
               </button>
             ) : (
               <button
                 type="submit"
-                disabled={submitting}
-                className="h-9 px-5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22]"
+                disabled={submitting || step2Checking}
+                className="h-9 px-5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22]"
               >
-                {submitting ? (
+                {submitting || step2Checking ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Creating…</span>
+                    <span>{step2Checking ? 'Checking…' : 'Creating…'}</span>
                   </>
                 ) : (
                   <>
@@ -4656,12 +4750,12 @@ export function CreateOrganizationPage() {
                 : `${REQUIRED_SCHOOL_DOC_TYPES.length} required per school`,
               state: step === 3 ? ('active' as const) : step > 3 ? ('done' as const) : ('upcoming' as const),
               onClick: () => {
-                if (!submitting) {
-                  handleGoToStep3();
+                if (!submitting && !step2Checking) {
+                  void handleGoToStep3();
                   setOnboardingSidebarOpen(false);
                 }
               },
-              disabled: submitting,
+              disabled: submitting || step2Checking,
             },
           ]
         : []),
@@ -4673,12 +4767,12 @@ export function CreateOrganizationPage() {
           : `${uploadedOrgRequiredCount}/${REQUIRED_ORG_DOC_TYPES.length} required uploaded`,
         state: step === 4 ? ('active' as const) : orgDocumentsStepReady ? ('done' as const) : ('upcoming' as const),
         onClick: () => {
-          if (!submitting) {
-            handleGoToStep4();
+          if (!submitting && !step2Checking) {
+            void handleGoToStep4();
             setOnboardingSidebarOpen(false);
           }
         },
-        disabled: submitting,
+        disabled: submitting || step2Checking,
       },
     ];
 

@@ -33,6 +33,13 @@ import {
   type UserPreferences,
 } from '../../../shared/types.ts';
 import { generateUuid, hashPassword } from './crypto.ts';
+import {
+  normalizeCodeKey,
+  normalizeEmailKey,
+  normalizeNameKey,
+  normalizePhoneCanonical,
+  normalizeRegCodeKey,
+} from '../common/utils/uniqueness.ts';
 
 export interface DbUserRow {
   id: string;
@@ -179,6 +186,8 @@ export interface DbGuardianRow {
   fullName: string;
   phone: string;
   email: string | null;
+  emailVerifiedAt?: string | null;
+  phoneVerifiedAt?: string | null;
   occupation: string | null;
   createdAt: string;
   updatedAt: string;
@@ -683,17 +692,70 @@ export class DarasaDatabase {
     return this.state.tenants[idx];
   }
 
+  private assertSchoolUniqueInTenant(
+    candidate: Partial<SchoolRecord>,
+    tenantId: string,
+    excludeSchoolId?: string
+  ): void {
+    const siblings = this.state.schools.filter(
+      (s) => s.tenantId === tenantId && s.deletedAt === null && s.id !== excludeSchoolId
+    );
+    const nameKey = normalizeNameKey(candidate.name);
+    if (nameKey && siblings.some((s) => normalizeNameKey(s.name) === nameKey)) {
+      throw new DbConstraintError(
+        'uq_schools_tenant_name',
+        'A school with this name already exists in this organization.'
+      );
+    }
+    const codeKey = normalizeCodeKey(candidate.code);
+    if (codeKey && siblings.some((s) => normalizeCodeKey(s.code) === codeKey)) {
+      throw new DbConstraintError(
+        'uq_schools_tenant_code',
+        'School code already exists in this organization.'
+      );
+    }
+    const emailKey = normalizeEmailKey(candidate.email);
+    if (emailKey && siblings.some((s) => normalizeEmailKey(s.email) === emailKey)) {
+      throw new DbConstraintError(
+        'uq_schools_tenant_email',
+        'This email address is already used by another school in this organization.'
+      );
+    }
+    const phoneKey = normalizePhoneCanonical(candidate.phoneNumber);
+    if (phoneKey && siblings.some((s) => normalizePhoneCanonical(s.phoneNumber) === phoneKey)) {
+      throw new DbConstraintError(
+        'uq_schools_tenant_phone',
+        'This phone number is already used by another school in this organization.'
+      );
+    }
+    const regKey = normalizeRegCodeKey(candidate.registrationNumber);
+    if (regKey && siblings.some((s) => normalizeRegCodeKey(s.registrationNumber) === regKey)) {
+      throw new DbConstraintError(
+        'uq_schools_tenant_reg_number',
+        'This registration / MoE number is already used by another school in this organization.'
+      );
+    }
+    const nemisKey = normalizeRegCodeKey(candidate.nemisNumber);
+    if (nemisKey && siblings.some((s) => normalizeRegCodeKey(s.nemisNumber) === nemisKey)) {
+      throw new DbConstraintError(
+        'uq_schools_tenant_nemis',
+        'This NEMIS code is already used by another school in this organization.'
+      );
+    }
+    const knecKey = normalizeRegCodeKey(candidate.knecCentreNumber);
+    if (knecKey && siblings.some((s) => normalizeRegCodeKey(s.knecCentreNumber) === knecKey)) {
+      throw new DbConstraintError(
+        'uq_schools_tenant_knec',
+        'This KNEC centre code is already used by another school in this organization.'
+      );
+    }
+  }
+
   public insertSchool(row: SchoolRecord): SchoolRecord {
     if (!this.state.tenants.some((t) => t.id === row.tenantId && t.deletedAt === null)) {
       throw new DbConstraintError('fk_schools_tenant', 'Referenced tenant does not exist.');
     }
-    if (
-      this.state.schools.some(
-        (s) => s.tenantId === row.tenantId && s.code === row.code && s.deletedAt === null
-      )
-    ) {
-      throw new DbConstraintError('uq_schools_tenant_code', 'School code already exists in this tenant.');
-    }
+    this.assertSchoolUniqueInTenant(row, row.tenantId);
     this.state.schools.push(row);
     this.flushIfNeeded();
     return row;
@@ -704,6 +766,7 @@ export class DarasaDatabase {
       (s) => s.id === id && s.tenantId === tenantId && s.deletedAt === null
     );
     if (idx === -1) return null;
+    this.assertSchoolUniqueInTenant(patch, tenantId, id);
     this.state.schools[idx] = {
       ...this.state.schools[idx],
       ...patch,

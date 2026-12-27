@@ -27,24 +27,22 @@ import {
   type DocumentPreviewItem,
 } from './DocumentPreviewModal.tsx';
 import { FormFieldLabel } from './FormFieldLabel.tsx';
+import { EntityLogoHeaderBadge, LogoUploadAvatar } from './LogoUploadAvatar.tsx';
 import { useToast } from './ToastProvider.tsx';
 import { splitPoAddress } from './BranchDetailModal.tsx';
+import { VerifiedBadgeIcon } from './VerifiedBadgeIcon.tsx';
+import { VerifiedContactField } from './VerifiedContactField.tsx';
+import { normalizePhoneForComparison } from '../lib/schoolFormUtils.ts';
+import {
+  checkFieldAvailability,
+  useContactOtpVerification,
+  useContactVerificationPolicy,
+} from '../lib/useContactVerification.ts';
 
 export type SchoolDetailRecord = SchoolRecord & {
   campusCount: number;
   tenantName?: string;
 };
-
-function getSchoolInitials(name: string, code: string): string {
-  const parts = name
-    .trim()
-    .split(/[\s&.,/()-]+/)
-    .filter(Boolean);
-  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  if (parts.length === 1 && parts[0].length >= 2) return parts[0].slice(0, 2).toUpperCase();
-  const cleanCode = code.trim();
-  return cleanCode ? cleanCode.slice(0, 2).toUpperCase() : 'SC';
-}
 
 function formatDate(iso: string | undefined): string {
   if (!iso) return '—';
@@ -122,12 +120,14 @@ export function SchoolDetailModal({
   suppressEscape = false,
 }: SchoolDetailModalProps) {
   const { notify } = useToast();
+  const verificationPolicy = useContactVerificationPolicy();
   const locationInputRef = useRef<HTMLInputElement | null>(null);
   const focusLocationOnEditRef = useRef(false);
   const copyTimerRef = useRef<number | null>(null);
 
   const [mode, setMode] = useState<'view' | 'edit'>(initialMode);
   const [name, setName] = useState('');
+  const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [operatingModel, setOperatingModel] = useState<OperatingModel>('STANDALONE');
   const [schoolType, setSchoolType] = useState<SchoolType>('PRIVATE');
   const [status, setStatus] = useState<RecordStatus>('ACTIVE');
@@ -150,9 +150,42 @@ export function SchoolDetailModal({
   const [saving, setSaving] = useState(false);
   const [copiedField, setCopiedField] = useState<CopyField | null>(null);
   const [previewDoc, setPreviewDoc] = useState<DocumentPreviewItem | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<
+    Partial<
+      Record<
+        'name' | 'registrationNumber' | 'nemisNumber' | 'knecCentreNumber' | 'email' | 'phone',
+        string
+      >
+    >
+  >({});
+
+  const schoolEmailOtp = useContactOtpVerification({
+    kind: 'email',
+    value: email,
+    contextLabel: name || school?.name,
+    availabilityField: 'schoolEmail',
+    checkUnique: true,
+    excludeSchoolId: school?.id,
+    parentTenantId: school?.tenantId,
+    enabled: Boolean(school) && mode === 'edit',
+    onNotify: notify,
+  });
+
+  const schoolPhoneOtp = useContactOtpVerification({
+    kind: 'phone',
+    value: phone,
+    contextLabel: name || school?.name,
+    availabilityField: 'schoolPhone',
+    checkUnique: true,
+    excludeSchoolId: school?.id,
+    parentTenantId: school?.tenantId,
+    enabled: Boolean(school) && mode === 'edit',
+    onNotify: notify,
+  });
 
   const hydrateForm = (target: SchoolDetailRecord) => {
     setName(target.name ?? '');
+    setLogoUrl(target.logoUrl ?? null);
     setOperatingModel(target.operatingModel ?? 'STANDALONE');
     setSchoolType(target.schoolType ?? 'PRIVATE');
     setStatus(target.status ?? 'ACTIVE');
@@ -174,6 +207,9 @@ export function SchoolDetailModal({
     setPhone(target.phoneNumber ?? '');
     setWebsite(target.website ?? '');
     setPoAddress(target.poAddress ?? '');
+    setFieldErrors({});
+    schoolEmailOtp.reset();
+    schoolPhoneOtp.reset();
   };
 
   useEffect(() => {
@@ -221,7 +257,17 @@ export function SchoolDetailModal({
 
   const hasCoords = typeof school.latitude === 'number' && typeof school.longitude === 'number';
   const parsedAddress = school.poAddress ? splitPoAddress(school.poAddress) : null;
-  const initials = getSchoolInitials(school.name, school.code);
+  const emailUnchangedAndVerified =
+    Boolean(school.emailVerifiedAt) &&
+    Boolean(email.trim()) &&
+    email.trim().toLowerCase() === (school.email ?? '').trim().toLowerCase();
+  const phoneUnchangedAndVerified =
+    Boolean(school.phoneVerifiedAt) &&
+    Boolean(phone.trim()) &&
+    normalizePhoneForComparison(phone) ===
+      normalizePhoneForComparison(school.phoneNumber ?? '');
+  const isEmailVerifiedNow = emailUnchangedAndVerified || schoolEmailOtp.verified;
+  const isPhoneVerifiedNow = phoneUnchangedAndVerified || schoolPhoneOtp.verified;
   const websiteHref = safeWebsiteHref(school.website);
   const phoneHref = school.phoneNumber
     ? `tel:${school.phoneNumber.replace(/[^+\d]/g, '')}`
@@ -338,17 +384,83 @@ export function SchoolDetailModal({
       return;
     }
     setLocationError(null);
+    setFieldErrors({});
+
+    const trimmedReg = registrationNumber.trim();
+    const trimmedNemis = nemisNumber.trim().toUpperCase();
+    const trimmedKnec = knecCentreNumber.trim().toUpperCase();
+    const trimmedPhone = phone.trim();
 
     setSaving(true);
     try {
+      const checks: Array<{
+        key: 'name' | 'registrationNumber' | 'nemisNumber' | 'knecCentreNumber' | 'email' | 'phone';
+        field:
+          | 'schoolName'
+          | 'registrationNumber'
+          | 'nemisNumber'
+          | 'knecCentreNumber'
+          | 'schoolEmail'
+          | 'schoolPhone';
+        value: string;
+      }> = [{ key: 'name', field: 'schoolName', value: trimmedName }];
+      if (trimmedReg) {
+        checks.push({ key: 'registrationNumber', field: 'registrationNumber', value: trimmedReg });
+      }
+      if (trimmedNemis) {
+        checks.push({ key: 'nemisNumber', field: 'nemisNumber', value: trimmedNemis });
+      }
+      if (trimmedKnec) {
+        checks.push({ key: 'knecCentreNumber', field: 'knecCentreNumber', value: trimmedKnec });
+      }
+      if (trimmedEmail) {
+        checks.push({ key: 'email', field: 'schoolEmail', value: trimmedEmail });
+      }
+      if (trimmedPhone) {
+        checks.push({ key: 'phone', field: 'schoolPhone', value: trimmedPhone });
+      }
+
+      const availResults = await Promise.all(
+        checks.map(async (c) => {
+          const res = await checkFieldAvailability({
+            field: c.field,
+            value: c.value,
+            excludeSchoolId: school.id,
+            parentTenantId: school.tenantId,
+          });
+          return { key: c.key, res };
+        })
+      );
+      const nextFieldErrors: Partial<
+        Record<
+          'name' | 'registrationNumber' | 'nemisNumber' | 'knecCentreNumber' | 'email' | 'phone',
+          string
+        >
+      > = {};
+      let firstMessage: string | null = null;
+      for (const item of availResults) {
+        if (!item.res.available) {
+          const msg = item.res.message ?? 'This value is already registered.';
+          nextFieldErrors[item.key] = msg;
+          if (!firstMessage) firstMessage = msg;
+        }
+      }
+      if (firstMessage) {
+        setFieldErrors(nextFieldErrors);
+        notify('error', firstMessage);
+        setSaving(false);
+        return;
+      }
+
       const payload = {
         name: trimmedName,
+        logoUrl: logoUrl ?? null,
         operatingModel,
         schoolType,
         status,
-        registrationNumber: registrationNumber.trim() || null,
-        nemisNumber: nemisNumber.trim() ? nemisNumber.trim().toUpperCase() : null,
-        knecCentreNumber: knecCentreNumber.trim() ? knecCentreNumber.trim().toUpperCase() : null,
+        registrationNumber: trimmedReg || null,
+        nemisNumber: trimmedNemis || null,
+        knecCentreNumber: trimmedKnec || null,
         establishedYear: parsedYear,
         county: county.trim() || null,
         subCounty: subCounty.trim() || null,
@@ -357,9 +469,15 @@ export function SchoolDetailModal({
         longitude: Number(lngNum.toFixed(6)),
         nearestLandmark: landmark.trim() || null,
         email: trimmedEmail || null,
-        phoneNumber: phone.trim() || null,
+        phoneNumber: trimmedPhone || null,
         website: trimmedWebsite || null,
         poAddress: poAddress.trim() || null,
+        ...(schoolEmailOtp.verificationToken
+          ? { emailVerificationToken: schoolEmailOtp.verificationToken }
+          : {}),
+        ...(schoolPhoneOtp.verificationToken
+          ? { phoneVerificationToken: schoolPhoneOtp.verificationToken }
+          : {}),
       };
       const res = await apiFetch<{ school: SchoolRecord }>(`/schools/${school.id}`, {
         method: 'PATCH',
@@ -392,12 +510,12 @@ export function SchoolDetailModal({
         {/* Header */}
         <div className="px-6 sm:px-7 py-5 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3.5 min-w-0">
-            <div
-              aria-hidden="true"
-              className="w-11 h-11 rounded-xl bg-white/15 border border-white/20 text-white font-display text-sm font-bold flex items-center justify-center shrink-0"
-            >
-              {initials}
-            </div>
+            <EntityLogoHeaderBadge
+              logoUrl={school.logoUrl}
+              name={school.name}
+              code={school.code}
+              defaultInitials="SC"
+            />
             <div className="min-w-0">
               <h2
                 id="school-detail-modal-title"
@@ -632,12 +750,21 @@ export function SchoolDetailModal({
                       <dd className="mt-1 flex items-center justify-between gap-2">
                         {school.phoneNumber ? (
                           <>
-                            <a
-                              href={phoneHref ?? undefined}
-                              className="font-mono text-sm tabular-nums text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] hover:underline underline-offset-2 transition-colors truncate"
-                            >
-                              {school.phoneNumber}
-                            </a>
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <a
+                                href={phoneHref ?? undefined}
+                                className="font-mono text-sm tabular-nums text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] hover:underline underline-offset-2 transition-colors truncate"
+                              >
+                                {school.phoneNumber}
+                              </a>
+                              {school.phoneVerifiedAt && (
+                                <VerifiedBadgeIcon
+                                  label="Verified phone number"
+                                  verifiedAt={school.phoneVerifiedAt}
+                                  className="w-4 h-4"
+                                />
+                              )}
+                            </span>
                             <CopyValueButton
                               label="Phone number"
                               copied={copiedField === 'phone'}
@@ -665,12 +792,21 @@ export function SchoolDetailModal({
                       <dd className="mt-1 flex items-center justify-between gap-2">
                         {school.email ? (
                           <>
-                            <a
-                              href={`mailto:${school.email}`}
-                              className="text-sm text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] hover:underline underline-offset-2 transition-colors break-all"
-                            >
-                              {school.email}
-                            </a>
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <a
+                                href={`mailto:${school.email}`}
+                                className="text-sm text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] hover:underline underline-offset-2 transition-colors break-all"
+                              >
+                                {school.email}
+                              </a>
+                              {school.emailVerifiedAt && (
+                                <VerifiedBadgeIcon
+                                  label="Verified email address"
+                                  verifiedAt={school.emailVerifiedAt}
+                                  className="w-4 h-4"
+                                />
+                              )}
+                            </span>
                             <CopyValueButton
                               label="Email address"
                               copied={copiedField === 'email'}
@@ -889,35 +1025,60 @@ export function SchoolDetailModal({
         ) : (
           <form onSubmit={handleSave} className="flex flex-col flex-1 min-h-0">
             <div className="flex-1 overflow-y-auto px-6 sm:px-7 py-6 space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="sm:col-span-2">
-                  <FormFieldLabel
-                    htmlFor="edit-school-name"
-                    label="School name"
-                    required
-                  />
-                  <input
-                    id="edit-school-name"
-                    type="text"
-                    required
-                    aria-required="true"
-                    autoFocus
-                    maxLength={140}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="e.g. Savanna Academy"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                  />
-                </div>
-                <div>
-                  <FormFieldLabel htmlFor="edit-school-code" label="School code" />
-                  <input
-                    id="edit-school-code"
-                    type="text"
-                    readOnly
-                    value={school.code}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-mono tabular-nums uppercase text-slate-500 dark:text-slate-400 focus:outline-none cursor-default"
-                  />
+              <div className="flex flex-col sm:flex-row gap-5 items-start">
+                <LogoUploadAvatar
+                  logoUrl={logoUrl}
+                  name={name || school.name}
+                  code={school.code}
+                  defaultInitials="SC"
+                  label="School logo"
+                  helperText="Click to upload · PNG, JPG, WebP (max 2 MB)"
+                  disabled={saving}
+                  sizeClass="w-24 h-24"
+                  textClass="text-2xl"
+                  onChange={setLogoUrl}
+                />
+                <div className="flex-1 min-w-0 w-full grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="sm:col-span-2">
+                    <FormFieldLabel
+                      htmlFor="edit-school-name"
+                      label="School name"
+                      required
+                    />
+                    <input
+                      id="edit-school-name"
+                      type="text"
+                      required
+                      aria-required="true"
+                      autoFocus
+                      maxLength={140}
+                      value={name}
+                      aria-invalid={Boolean(fieldErrors.name)}
+                      onChange={(e) => {
+                        setName(e.target.value);
+                        if (fieldErrors.name) setFieldErrors((p) => ({ ...p, name: undefined }));
+                      }}
+                      placeholder="e.g. Savanna Academy"
+                      className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
+                        fieldErrors.name
+                          ? 'border-red-400 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500'
+                          : 'border-slate-300 dark:border-slate-700 focus:ring-[#228B22]/35 focus:border-[#228B22]'
+                      }`}
+                    />
+                    {fieldErrors.name && (
+                      <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.name}</p>
+                    )}
+                  </div>
+                  <div>
+                    <FormFieldLabel htmlFor="edit-school-code" label="School code" />
+                    <input
+                      id="edit-school-code"
+                      type="text"
+                      readOnly
+                      value={school.code}
+                      className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-mono tabular-nums uppercase text-slate-500 dark:text-slate-400 focus:outline-none cursor-default"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -1001,10 +1162,25 @@ export function SchoolDetailModal({
                       type="text"
                       maxLength={80}
                       value={registrationNumber}
-                      onChange={(e) => setRegistrationNumber(e.target.value)}
+                      aria-invalid={Boolean(fieldErrors.registrationNumber)}
+                      onChange={(e) => {
+                        setRegistrationNumber(e.target.value);
+                        if (fieldErrors.registrationNumber) {
+                          setFieldErrors((p) => ({ ...p, registrationNumber: undefined }));
+                        }
+                      }}
                       placeholder="e.g. MOE/SEC/12345"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm font-mono text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
+                        fieldErrors.registrationNumber
+                          ? 'border-red-400 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500'
+                          : 'border-slate-300 dark:border-slate-700 focus:ring-[#228B22]/35 focus:border-[#228B22]'
+                      }`}
                     />
+                    {fieldErrors.registrationNumber && (
+                      <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                        {fieldErrors.registrationNumber}
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label
@@ -1036,10 +1212,25 @@ export function SchoolDetailModal({
                       type="text"
                       maxLength={40}
                       value={nemisNumber}
-                      onChange={(e) => setNemisNumber(e.target.value)}
+                      aria-invalid={Boolean(fieldErrors.nemisNumber)}
+                      onChange={(e) => {
+                        setNemisNumber(e.target.value);
+                        if (fieldErrors.nemisNumber) {
+                          setFieldErrors((p) => ({ ...p, nemisNumber: undefined }));
+                        }
+                      }}
                       placeholder="e.g. K23456"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono uppercase text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:normal-case placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm font-mono uppercase text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:normal-case placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
+                        fieldErrors.nemisNumber
+                          ? 'border-red-400 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500'
+                          : 'border-slate-300 dark:border-slate-700 focus:ring-[#228B22]/35 focus:border-[#228B22]'
+                      }`}
                     />
+                    {fieldErrors.nemisNumber && (
+                      <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                        {fieldErrors.nemisNumber}
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label
@@ -1053,10 +1244,25 @@ export function SchoolDetailModal({
                       type="text"
                       maxLength={32}
                       value={knecCentreNumber}
-                      onChange={(e) => setKnecCentreNumber(e.target.value)}
+                      aria-invalid={Boolean(fieldErrors.knecCentreNumber)}
+                      onChange={(e) => {
+                        setKnecCentreNumber(e.target.value);
+                        if (fieldErrors.knecCentreNumber) {
+                          setFieldErrors((p) => ({ ...p, knecCentreNumber: undefined }));
+                        }
+                      }}
                       placeholder="e.g. 20400123"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono uppercase text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:normal-case placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm font-mono uppercase text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:normal-case placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
+                        fieldErrors.knecCentreNumber
+                          ? 'border-red-400 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500'
+                          : 'border-slate-300 dark:border-slate-700 focus:ring-[#228B22]/35 focus:border-[#228B22]'
+                      }`}
                     />
+                    {fieldErrors.knecCentreNumber && (
+                      <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                        {fieldErrors.knecCentreNumber}
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1241,40 +1447,75 @@ export function SchoolDetailModal({
                   Contact &amp; address
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label
-                      htmlFor="edit-school-email"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Email
-                    </label>
-                    <input
-                      id="edit-school-email"
-                      type="email"
-                      maxLength={255}
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="e.g. info@school.ac.ke"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="edit-school-phone"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Phone number
-                    </label>
-                    <input
-                      id="edit-school-phone"
-                      type="tel"
-                      maxLength={40}
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="e.g. +254 712 345 678"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    />
-                  </div>
+                  <VerifiedContactField
+                    id="edit-school-email"
+                    label="Email"
+                    type="email"
+                    value={email}
+                    placeholder="e.g. info@school.ac.ke"
+                    maxLength={255}
+                    required={false}
+                    showVerify={verificationPolicy.requireEmail && Boolean(email.trim())}
+                    canVerify={schoolEmailOtp.canVerify}
+                    verified={isEmailVerifiedNow}
+                    checking={schoolEmailOtp.checking}
+                    availabilityError={schoolEmailOtp.availabilityError}
+                    fieldError={fieldErrors.email}
+                    otpSent={schoolEmailOtp.otpSent}
+                    otp={schoolEmailOtp.otp}
+                    otpSending={schoolEmailOtp.otpSending}
+                    otpVerifying={schoolEmailOtp.otpVerifying}
+                    otpError={schoolEmailOtp.otpError}
+                    otpPreview={schoolEmailOtp.otpPreview}
+                    previewHint="Email verification code (preview):"
+                    cooldownRemaining={schoolEmailOtp.cooldownRemaining}
+                    disabled={saving}
+                    otpAriaLabel="School email verification code"
+                    verifiedLabel="School email address verified"
+                    onChange={(val) => {
+                      schoolEmailOtp.handleValueChange(val);
+                      setEmail(val);
+                      if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: undefined }));
+                    }}
+                    onSendOtp={() => void schoolEmailOtp.sendOtp()}
+                    onOtpChange={schoolEmailOtp.setOtp}
+                    onConfirmOtp={() => void schoolEmailOtp.confirmOtp()}
+                  />
+                  <VerifiedContactField
+                    id="edit-school-phone"
+                    label="Phone number"
+                    type="tel"
+                    value={phone}
+                    placeholder="e.g. +254 712 345 678"
+                    maxLength={40}
+                    required={false}
+                    showVerify={verificationPolicy.requirePhone && Boolean(phone.trim())}
+                    canVerify={schoolPhoneOtp.canVerify}
+                    verified={isPhoneVerifiedNow}
+                    checking={schoolPhoneOtp.checking}
+                    availabilityError={schoolPhoneOtp.availabilityError}
+                    fieldError={fieldErrors.phone}
+                    otpSent={schoolPhoneOtp.otpSent}
+                    otp={schoolPhoneOtp.otp}
+                    otpSending={schoolPhoneOtp.otpSending}
+                    otpVerifying={schoolPhoneOtp.otpVerifying}
+                    otpError={schoolPhoneOtp.otpError}
+                    otpPreview={schoolPhoneOtp.otpPreview}
+                    previewHint="Phone verification code (preview):"
+                    cooldownRemaining={schoolPhoneOtp.cooldownRemaining}
+                    disabled={saving}
+                    inputClassName="font-mono tabular-nums"
+                    otpAriaLabel="School phone verification code"
+                    verifiedLabel="School phone number verified"
+                    onChange={(val) => {
+                      schoolPhoneOtp.handleValueChange(val);
+                      setPhone(val);
+                      if (fieldErrors.phone) setFieldErrors((p) => ({ ...p, phone: undefined }));
+                    }}
+                    onSendOtp={() => void schoolPhoneOtp.sendOtp()}
+                    onOtpChange={schoolPhoneOtp.setOtp}
+                    onConfirmOtp={() => void schoolPhoneOtp.confirmOtp()}
+                  />
                   <div>
                     <label
                       htmlFor="edit-school-website"

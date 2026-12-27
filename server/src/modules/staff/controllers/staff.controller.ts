@@ -24,9 +24,11 @@ import type { AuthzService } from '../../authz/public.ts';
 import type { MembershipService } from '../../memberships/public.ts';
 import type { StaffService } from '../public.ts';
 import { JwtAuthGuard } from '../../../common/guards/auth.guard.ts';
+import { assertValidMpesaPhone } from '../../../common/utils/phone.ts';
 import {
   getContactVerificationPolicy,
   verifyEmailVerificationProof,
+  verifyPhoneVerificationProof,
 } from '../../../common/utils/contact-verification.ts';
 import {
   getAuthContext,
@@ -94,9 +96,9 @@ export class StaffController {
       this.memberships
     );
     const body = createStaffSchema.parse(rawBody);
+    const secret = this.config.get().jwtAccessSecret;
     const policy = getContactVerificationPolicy(this.db);
     if (policy.requireEmail) {
-      const secret = this.config.get().jwtAccessSecret;
       if (!verifyEmailVerificationProof(body.emailVerificationToken, ctx.userId, body.email, secret)) {
         throw new ApiError(
           400,
@@ -105,11 +107,40 @@ export class StaffController {
         );
       }
     }
+    const parsedPhone = body.phone?.trim()
+      ? assertValidMpesaPhone(body.phone, 'Staff phone number')
+      : null;
+    if (policy.requirePhone && parsedPhone) {
+      if (!verifyPhoneVerificationProof(body.phoneVerificationToken, ctx.userId, parsedPhone.e164, secret)) {
+        throw new ApiError(
+          400,
+          'STAFF_PHONE_NOT_VERIFIED',
+          `Verify the staff phone number "${parsedPhone.display}" with an OTP code before creating the staff record.`
+        );
+      }
+    }
+    const emailVerifiedAt = verifyEmailVerificationProof(
+      body.emailVerificationToken,
+      ctx.userId,
+      body.email,
+      secret
+    )
+      ? new Date().toISOString()
+      : null;
+    const phoneVerifiedAt =
+      parsedPhone &&
+      verifyPhoneVerificationProof(body.phoneVerificationToken, ctx.userId, parsedPhone.e164, secret)
+        ? new Date().toISOString()
+        : null;
     const member = this.staff.createStaff({
       tenantId,
       schoolId,
       allowedCampusIds,
-      data: body,
+      data: {
+        ...body,
+        emailVerifiedAt,
+        phoneVerifiedAt,
+      },
       actorUserId: ctx.userId,
       correlationId: req.correlationId,
       ip: ctx.ip,
@@ -160,12 +191,27 @@ export class StaffController {
       throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this staff campus scope.');
     }
     const body = updateStaffSchema.parse(rawBody);
+    const secret = this.config.get().jwtAccessSecret;
+    const rawTargetPhone =
+      body.phone !== undefined ? (body.phone ?? '').trim() : (raw.phone ?? '').trim();
+    const parsedTargetPhone = rawTargetPhone
+      ? assertValidMpesaPhone(rawTargetPhone, 'Staff phone number')
+      : null;
+    const phoneVerifiedAt =
+      body.phoneVerificationToken &&
+      parsedTargetPhone &&
+      verifyPhoneVerificationProof(body.phoneVerificationToken, ctx.userId, parsedTargetPhone.e164, secret)
+        ? new Date().toISOString()
+        : undefined;
     const member = this.staff.updateStaff({
       tenantId,
       schoolId: raw.schoolId,
       staffId: raw.id,
       allowedCampusIds,
-      patch: body,
+      patch: {
+        ...body,
+        phoneVerifiedAt,
+      },
       actorUserId: ctx.userId,
       correlationId: req.correlationId,
       ip: ctx.ip,

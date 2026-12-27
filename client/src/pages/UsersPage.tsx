@@ -1,18 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BadgeCheck,
   CheckCircle2,
   ChevronDown,
   GitBranch,
   Layers,
-  Plus,
   Shield,
   ShieldCheck,
   Trash2,
-  UserCog,
+  UserPlus,
   Users,
-  X,
 } from 'lucide-react';
 import type {
   CampusRecord,
@@ -24,23 +22,24 @@ import type {
   RoleRecord,
   SchoolRecord,
 } from '../../../shared/types.ts';
+import { AddUserModal } from '../components/AddUserModal.tsx';
 import { AppShell } from '../components/AppShell.tsx';
-import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
-import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
+import { DataTable, type ColumnDef, type ExportFormat } from '../components/DataTable.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { UserAvatar } from '../components/UserAvatar.tsx';
 import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
-import { apiFetch } from '../lib/api.ts';
+import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
+import { useRouter } from '../lib/router.tsx';
 import {
   useContactOtpVerification,
   useContactVerificationPolicy,
 } from '../lib/useContactVerification.ts';
 
 type RoleWithPerms = RoleRecord & { permissions: string[] };
-type ActiveTab = 'users' | 'memberships';
+type ActiveTab = 'users' | 'memberships' | 'matrix';
 
 interface TenantRef {
   id: string;
@@ -126,6 +125,7 @@ const FILTER_SELECT_CLASS =
 
 export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
   const { user: currentUser, activeContext, contexts } = useAuth();
+  const { navigate } = useRouter();
   const { notify } = useToast();
   const queryClient = useQueryClient();
 
@@ -137,23 +137,30 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
   const isTenantAdmin = isPlatformAdmin || activeContext?.scope === 'TENANT';
 
   const [tab, setTab] = useState<ActiveTab>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlTab = params.get('tab');
+    if (urlTab === 'matrix') return 'matrix';
     if (!isPlatformAdmin) return 'memberships';
     if (initialTab) return initialTab;
-    const params = new URLSearchParams(window.location.search);
-    return params.get('tab') === 'memberships' ? 'memberships' : 'users';
+    return urlTab === 'memberships' ? 'memberships' : 'users';
   });
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlTab = params.get('tab');
+    if (urlTab === 'matrix') {
+      setTab('matrix');
+      return;
+    }
     if (!isPlatformAdmin) {
-      setTab('memberships');
+      setTab((prev) => (prev === 'matrix' ? 'matrix' : 'memberships'));
       return;
     }
     if (initialTab) {
       setTab(initialTab);
       return;
     }
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('tab') === 'memberships') {
+    if (urlTab === 'memberships') {
       setTab('memberships');
     }
   }, [isPlatformAdmin, initialTab]);
@@ -167,27 +174,7 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
   const [securityFilter, setSecurityFilter] = useState<
     'ALL' | '2FA_ON' | '2FA_OFF' | 'UNVERIFIED'
   >('ALL');
-  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
-
-  const [newTenantId, setNewTenantId] = useState('');
-  const [newSchoolId, setNewSchoolId] = useState('');
-  const [newSchoolScope, setNewSchoolScope] = useState<'SCHOOL' | 'CAMPUS'>('SCHOOL');
-  const [newSchoolCampusId, setNewSchoolCampusId] = useState('');
-  const [newSchoolRoleKey, setNewSchoolRoleKey] = useState('teacher');
-
-  const [editingMembership, setEditingMembership] = useState<PlatformMembershipSummary | null>(null);
-  const [editSchoolId, setEditSchoolId] = useState('');
-  const [editScope, setEditScope] = useState<'SCHOOL' | 'CAMPUS'>('SCHOOL');
-  const [editStatus, setEditStatus] = useState<RecordStatus>('ACTIVE');
-  const [editCampusIds, setEditCampusIds] = useState<string[]>([]);
-  const [editRoleIds, setEditRoleIds] = useState<string[]>([]);
-
-  const [removeTarget, setRemoveTarget] = useState<
-    | { kind: 'tenant'; userId: string; id: string; label: string }
-    | { kind: 'school'; id: string; label: string }
-    | null
-  >(null);
+  const [addUserOpen, setAddUserOpen] = useState(false);
 
   const usersQuery = useQuery({
     queryKey: ['platform-users'],
@@ -200,6 +187,31 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
   const platformSchools = usersQuery.data?.schools ?? [];
   const platformCampuses = usersQuery.data?.campuses ?? [];
   const platformRoles = usersQuery.data?.roles ?? [];
+
+  const exportUsersMutation = useMutation({
+    mutationFn: async (format: ExportFormat) => {
+      const params = new URLSearchParams({
+        format,
+        status: statusFilter,
+        accessType: accessFilter,
+        security: securityFilter,
+      });
+      if (search.trim()) {
+        params.set('search', search.trim());
+      }
+      return apiFetchBlob(`/platform/users/export?${params.toString()}`);
+    },
+    onSuccess: ({ blob, filename }, format) => {
+      downloadBlob(blob, filename ?? `darasa360-users.${format}`);
+      notify(
+        'success',
+        format === 'xlsx' ? 'Users exported to Excel.' : 'Users exported to CSV.'
+      );
+    },
+    onError: (err) => {
+      notify('error', err instanceof Error ? err.message : 'Unable to export users.');
+    },
+  });
 
   // ---------------- School Memberships state ----------------
   const [schools, setSchools] = useState<SchoolRecord[]>([]);
@@ -320,11 +332,6 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
   };
 
   // ---------------- Derived state ----------------
-  const selectedUser = useMemo(
-    () => users.find((u) => u.id === selectedUserId) ?? null,
-    [users, selectedUserId]
-  );
-
   const hasActiveUserFilters =
     Boolean(search.trim()) ||
     statusFilter !== 'ALL' ||
@@ -394,193 +401,9 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
 
   const selectedSchool = schools.find((s) => s.id === selectedSchoolId) ?? null;
 
-  const newSchoolCampuses = useMemo(
-    () => platformCampuses.filter((c) => c.schoolId === newSchoolId),
-    [platformCampuses, newSchoolId]
-  );
-
-  const editSchoolObj = useMemo(
-    () => platformSchools.find((s) => s.id === editSchoolId) ?? null,
-    [platformSchools, editSchoolId]
-  );
-
-  const editSchoolCampuses = useMemo(
-    () => platformCampuses.filter((c) => c.schoolId === editSchoolId),
-    [platformCampuses, editSchoolId]
-  );
-
-  const editAvailableRoles = useMemo(
-    () =>
-      platformRoles.filter(
-        (r) => !r.tenantId || (editSchoolObj && r.tenantId === editSchoolObj.tenantId)
-      ),
-    [platformRoles, editSchoolObj]
-  );
-
-  const newSchoolObj = useMemo(
-    () => platformSchools.find((s) => s.id === newSchoolId) ?? null,
-    [platformSchools, newSchoolId]
-  );
-
-  const newAvailableRoles = useMemo(
-    () =>
-      platformRoles.filter(
-        (r) => !r.tenantId || (newSchoolObj && r.tenantId === newSchoolObj.tenantId)
-      ),
-    [platformRoles, newSchoolObj]
-  );
-
-  // ---------------- Platform User handlers ----------------
+  // ---------------- Platform User navigation ----------------
   const openManageModal = (target: PlatformUserSummary) => {
-    setSelectedUserId(target.id);
-    setEditingMembership(null);
-    const availableTenant = tenants.find(
-      (t) => !target.tenantMemberships.some((m) => m.tenantId === t.id)
-    );
-    setNewTenantId(availableTenant?.id ?? tenants[0]?.id ?? '');
-    const defaultSchool = platformSchools[0]?.id ?? '';
-    setNewSchoolId(defaultSchool);
-    setNewSchoolScope('SCHOOL');
-    setNewSchoolCampusId(platformCampuses.find((c) => c.schoolId === defaultSchool)?.id ?? '');
-    setNewSchoolRoleKey(
-      platformRoles.find((r) => r.key === 'teacher')?.key ?? platformRoles[0]?.key ?? 'teacher'
-    );
-  };
-
-  const startEditMembership = (m: PlatformMembershipSummary) => {
-    setEditingMembership(m);
-    setEditSchoolId(m.schoolId);
-    setEditScope(m.scope);
-    setEditStatus(m.status);
-    setEditCampusIds(m.campuses.map((c) => c.id));
-    setEditRoleIds(m.roles.map((r) => r.id));
-  };
-
-  const handleUpdateUserStatus = async (userId: string, status: RecordStatus) => {
-    setBusyKey(`user-status:${userId}`);
-    try {
-      await apiFetch(`/platform/users/${userId}/status`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status }),
-      });
-      await refreshAll();
-      notify('success', `User status updated to ${statusLabel(status)}.`);
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to update user status.');
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const handleAddTenantMembership = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedUser || !newTenantId) return;
-    setBusyKey('add-tenant');
-    try {
-      await apiFetch(`/platform/users/${selectedUser.id}/tenant-memberships`, {
-        method: 'POST',
-        body: JSON.stringify({ tenantId: newTenantId }),
-      });
-      await refreshAll();
-      notify('success', 'Organization membership added.');
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to add organization membership.');
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const handleTenantMembershipStatus = async (
-    userId: string,
-    membershipId: string,
-    status: RecordStatus
-  ) => {
-    setBusyKey(`tm:${membershipId}`);
-    try {
-      await apiFetch(`/platform/users/${userId}/tenant-memberships/${membershipId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status }),
-      });
-      await refreshAll();
-      notify('success', 'Organization membership updated.');
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to update membership.');
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const handleAddSchoolMembershipForUser = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedUser || !newSchoolId) return;
-    setBusyKey('add-school');
-    try {
-      await apiFetch(`/platform/users/${selectedUser.id}/school-memberships`, {
-        method: 'POST',
-        body: JSON.stringify({
-          schoolId: newSchoolId,
-          scope: newSchoolScope,
-          roleKey: newSchoolRoleKey,
-          campusIds: newSchoolScope === 'CAMPUS' && newSchoolCampusId ? [newSchoolCampusId] : undefined,
-        }),
-      });
-      await refreshAll();
-      notify('success', 'School membership and role assigned.');
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to assign school membership.');
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const handleSaveMembershipEdit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingMembership) return;
-    setBusyKey(`edit-sm:${editingMembership.id}`);
-    try {
-      await apiFetch(`/platform/memberships/${editingMembership.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          schoolId: editSchoolId,
-          scope: editScope,
-          status: editStatus,
-          campusIds: editScope === 'CAMPUS' ? editCampusIds : [],
-          roleIds: editRoleIds,
-        }),
-      });
-      await refreshAll();
-      setEditingMembership(null);
-      notify('success', 'Membership updated and audited.');
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to update membership.');
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const handleConfirmRemove = async () => {
-    if (!removeTarget) return;
-    setBusyKey('remove-confirm');
-    try {
-      if (removeTarget.kind === 'tenant') {
-        await apiFetch(
-          `/platform/users/${removeTarget.userId}/tenant-memberships/${removeTarget.id}`,
-          { method: 'DELETE' }
-        );
-      } else {
-        await apiFetch(`/platform/memberships/${removeTarget.id}`, { method: 'DELETE' });
-        if (editingMembership?.id === removeTarget.id) {
-          setEditingMembership(null);
-        }
-      }
-      await refreshAll();
-      setRemoveTarget(null);
-      notify('success', 'Membership removed.');
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to remove membership.');
-    } finally {
-      setBusyKey(null);
-    }
+    navigate(`/app/users/${target.id}`);
   };
 
   // ---------------- School Memberships handlers ----------------
@@ -630,7 +453,12 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
 
   const handleTabChange = (nextTab: ActiveTab) => {
     setTab(nextTab);
-    const nextUrl = nextTab === 'memberships' ? '/app/users?tab=memberships' : '/app/users';
+    const nextUrl =
+      nextTab === 'memberships'
+        ? '/app/users?tab=memberships'
+        : nextTab === 'matrix'
+          ? '/app/users?tab=matrix'
+          : '/app/users';
     window.history.replaceState(null, '', nextUrl);
   };
 
@@ -1038,6 +866,7 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
   ];
 
   const showUsersTab = isPlatformAdmin && tab === 'users';
+  const showMatrixTab = tab === 'matrix';
 
   return (
     <AppShell
@@ -1065,18 +894,18 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
           </div>
         </section>
 
-        {isPlatformAdmin && (
-          <div
-            role="tablist"
-            aria-label="Users and memberships view"
-            className="flex items-center gap-6 border-b border-slate-200 dark:border-slate-800"
-          >
+        <div
+          role="tablist"
+          aria-label="Users, memberships, and role matrix view"
+          className="flex items-center gap-6 border-b border-slate-200 dark:border-slate-800 overflow-x-auto"
+        >
+          {isPlatformAdmin && (
             <button
               type="button"
               role="tab"
               aria-selected={tab === 'users'}
               onClick={() => handleTabChange('users')}
-              className={`pb-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
+              className={`pb-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 tab === 'users'
                   ? 'border-[#1B6E1B] text-[#1B6E1B] dark:border-[#4ade80] dark:text-[#4ade80]'
                   : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -1087,24 +916,40 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                 {userStats.total}
               </span>
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'memberships'}
-              onClick={() => handleTabChange('memberships')}
-              className={`pb-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
-                tab === 'memberships'
-                  ? 'border-[#1B6E1B] text-[#1B6E1B] dark:border-[#4ade80] dark:text-[#4ade80]'
-                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-              }`}
-            >
-              School Memberships
-              <span className="ml-2 font-mono text-xs tabular-nums text-slate-400 dark:text-slate-500">
-                {membershipStats.total}
-              </span>
-            </button>
-          </div>
-        )}
+          )}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'memberships'}
+            onClick={() => handleTabChange('memberships')}
+            className={`pb-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+              tab === 'memberships'
+                ? 'border-[#1B6E1B] text-[#1B6E1B] dark:border-[#4ade80] dark:text-[#4ade80]'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            School Memberships
+            <span className="ml-2 font-mono text-xs tabular-nums text-slate-400 dark:text-slate-500">
+              {membershipStats.total}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'matrix'}
+            onClick={() => handleTabChange('matrix')}
+            className={`pb-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+              tab === 'matrix'
+                ? 'border-[#1B6E1B] text-[#1B6E1B] dark:border-[#4ade80] dark:text-[#4ade80]'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            System Role &amp; Permission Matrix
+            <span className="ml-2 font-mono text-xs tabular-nums text-slate-400 dark:text-slate-500">
+              {roles.length}
+            </span>
+          </button>
+        </div>
 
         {showUsersTab ? (
           <>
@@ -1157,6 +1002,23 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
               onRefresh={() => void refreshAll()}
               refreshing={usersQuery.isFetching && !usersQuery.isLoading}
               onRowClick={(u) => openManageModal(u)}
+              exportConfig={{
+                onExport: (format) => exportUsersMutation.mutateAsync(format).then(() => undefined),
+                exporting: exportUsersMutation.isPending,
+                exportingFormat: exportUsersMutation.isPending
+                  ? exportUsersMutation.variables ?? null
+                  : null,
+              }}
+              actions={
+                <button
+                  type="button"
+                  onClick={() => setAddUserOpen(true)}
+                  className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Add user</span>
+                </button>
+              }
               emptyTitle="No users found"
               emptyDescription="Adjust your search or filters to view matching accounts."
               emptyAction={
@@ -1250,6 +1112,43 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
               }
             />
           </>
+        ) : showMatrixTab ? (
+          <section className="space-y-3">
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                System Role &amp; Permission Matrix
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Default scope and granted permission keys for each system role.
+              </p>
+            </div>
+            {roles.length === 0 ? (
+              <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                No system roles available to display.
+              </div>
+            ) : (
+              <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
+                {roles.map((r) => (
+                  <div
+                    key={r.id}
+                    className="px-4 py-3 flex flex-col sm:flex-row sm:items-baseline gap-2 sm:gap-6"
+                  >
+                    <div className="sm:w-52 shrink-0">
+                      <span className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                        {r.name}
+                      </span>
+                      <span className="ml-2 text-xs font-mono text-slate-500 dark:text-slate-400">
+                        {r.scopeDefault}
+                      </span>
+                    </div>
+                    <p className="text-xs font-mono text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {r.permissions.join('  ·  ')}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         ) : (
           <>
             <InfoCardStrip
@@ -1451,554 +1350,23 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                 </div>
               </form>
             )}
-
-            <section className="pt-4 border-t border-slate-200 dark:border-slate-800">
-              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100 mb-3">
-                System Role &amp; Permission Matrix
-              </h2>
-              <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
-                {roles.map((r) => (
-                  <div
-                    key={r.id}
-                    className="px-4 py-3 flex flex-col sm:flex-row sm:items-baseline gap-2 sm:gap-6"
-                  >
-                    <div className="sm:w-52 shrink-0">
-                      <span className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                        {r.name}
-                      </span>
-                      <span className="ml-2 text-xs font-mono text-slate-500 dark:text-slate-400">
-                        {r.scopeDefault}
-                      </span>
-                    </div>
-                    <p className="text-xs font-mono text-slate-600 dark:text-slate-400 leading-relaxed">
-                      {r.permissions.join('  ·  ')}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </section>
           </>
         )}
       </div>
 
-      {/* Platform Admin: Manage User Access Modal */}
-      {isPlatformAdmin && selectedUser && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="manage-user-title"
-        >
-          <div className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-xl">
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-              <div className="min-w-0 flex items-center gap-3">
-                <div className="w-9 h-9 rounded-lg bg-[#1B6E1B]/10 text-[#1B6E1B] dark:text-[#4ade80] flex items-center justify-center shrink-0">
-                  <UserCog className="w-4.5 h-4.5" />
-                </div>
-                <div className="min-w-0">
-                  <h3
-                    id="manage-user-title"
-                    className="font-display text-base font-semibold text-slate-900 dark:text-slate-100 truncate"
-                  >
-                    {selectedUser.fullName}
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                    {selectedUser.email}
-                    {selectedUser.isPlatformAdmin ? ' · Platform Administrator' : ''}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-3 shrink-0">
-                <select
-                  aria-label="Account status"
-                  disabled={
-                    busyKey === `user-status:${selectedUser.id}` ||
-                    selectedUser.id === currentUser?.id
-                  }
-                  value={selectedUser.status}
-                  onChange={(e) =>
-                    void handleUpdateUserStatus(selectedUser.id, e.target.value as RecordStatus)
-                  }
-                  className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-800 dark:text-slate-200"
-                >
-                  <option value="ACTIVE">Active</option>
-                  <option value="SUSPENDED">Suspended</option>
-                  <option value="INACTIVE">Inactive</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedUserId(null);
-                    setEditingMembership(null);
-                  }}
-                  aria-label="Close modal"
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-6 space-y-8">
-              {/* Organization memberships */}
-              <section className="space-y-3">
-                <div>
-                  <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Organization Memberships
-                  </h4>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Organization-wide administrator access across all schools in a tenant.
-                  </p>
-                </div>
-
-                <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg">
-                  {selectedUser.tenantMemberships.length === 0 ? (
-                    <p className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
-                      No organization memberships assigned.
-                    </p>
-                  ) : (
-                    selectedUser.tenantMemberships.map((tm) => (
-                      <div
-                        key={tm.id}
-                        className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                            {tm.tenantName}
-                          </p>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-                            {tm.tenantSlug} · TENANT
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <select
-                            aria-label={`Status for ${tm.tenantName}`}
-                            value={tm.status}
-                            disabled={busyKey === `tm:${tm.id}`}
-                            onChange={(e) =>
-                              void handleTenantMembershipStatus(
-                                selectedUser.id,
-                                tm.id,
-                                e.target.value as RecordStatus
-                              )
-                            }
-                            className="h-8 px-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200"
-                          >
-                            <option value="ACTIVE">Active</option>
-                            <option value="SUSPENDED">Suspended</option>
-                            <option value="INACTIVE">Inactive</option>
-                          </select>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setRemoveTarget({
-                                kind: 'tenant',
-                                userId: selectedUser.id,
-                                id: tm.id,
-                                label: tm.tenantName,
-                              })
-                            }
-                            aria-label={`Remove ${tm.tenantName} membership`}
-                            className="p-1.5 rounded-md text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-
-                {tenants.length > 0 && (
-                  <form
-                    onSubmit={handleAddTenantMembership}
-                    className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2 pt-1"
-                  >
-                    <div className="flex-1">
-                      <FormFieldLabel htmlFor="add-org-select" label="Organization" required />
-                      <select
-                        id="add-org-select"
-                        required
-                        aria-required="true"
-                        aria-label="Select organization to add"
-                        value={newTenantId}
-                        onChange={(e) => setNewTenantId(e.target.value)}
-                        className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-200 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                      >
-                        {tenants.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={busyKey === 'add-tenant' || !newTenantId}
-                      className="h-9 px-4 rounded-lg bg-[#1B6E1B] hover:bg-[#155715] text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      Add organization
-                    </button>
-                  </form>
-                )}
-              </section>
-
-              {/* School & branch memberships */}
-              <section className="space-y-3">
-                <div>
-                  <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    School &amp; Branch Memberships
-                  </h4>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Assign or change a user&apos;s school, scope, branches, status, and RBAC roles.
-                  </p>
-                </div>
-
-                <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg">
-                  {selectedUser.schoolMemberships.length === 0 ? (
-                    <p className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
-                      No school memberships assigned.
-                    </p>
-                  ) : (
-                    selectedUser.schoolMemberships.map((sm) => (
-                      <div key={sm.id} className="px-4 py-3 space-y-3">
-                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                          <div className="min-w-0 space-y-0.5">
-                            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                              {sm.schoolName}{' '}
-                              <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
-                                ({sm.schoolCode}) · {sm.tenantName}
-                              </span>
-                            </p>
-                            <p className="text-xs text-slate-600 dark:text-slate-400">
-                              <span className={statusTextClass(sm.status)}>
-                                {statusLabel(sm.status)}
-                              </span>
-                              <span className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
-                              <span>
-                                {sm.scope === 'SCHOOL'
-                                  ? 'School-wide (all branches)'
-                                  : `Branches: ${sm.campuses.map((c) => c.name).join(', ') || 'None'}`}
-                              </span>
-                              <span className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
-                              <span>
-                                Roles: {sm.roles.map((r) => r.name).join(', ') || 'None'}
-                              </span>
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                editingMembership?.id === sm.id
-                                  ? setEditingMembership(null)
-                                  : startEditMembership(sm)
-                              }
-                              className="h-8 px-3 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
-                            >
-                              {editingMembership?.id === sm.id ? 'Cancel edit' : 'Change'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setRemoveTarget({
-                                  kind: 'school',
-                                  id: sm.id,
-                                  label: `${sm.schoolName} (${sm.tenantName})`,
-                                })
-                              }
-                              aria-label={`Remove ${sm.schoolName} membership`}
-                              className="p-1.5 rounded-md text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </div>
-
-                        {editingMembership?.id === sm.id && (
-                          <form
-                            onSubmit={handleSaveMembershipEdit}
-                            className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-4"
-                          >
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                              <div>
-                                <FormFieldLabel htmlFor={`edit-sm-school-${sm.id}`} label="School" required />
-                                <select
-                                  id={`edit-sm-school-${sm.id}`}
-                                  required
-                                  aria-required="true"
-                                  value={editSchoolId}
-                                  onChange={(e) => {
-                                    const nextId = e.target.value;
-                                    setEditSchoolId(nextId);
-                                    const firstCampus = platformCampuses.find(
-                                      (c) => c.schoolId === nextId
-                                    );
-                                    setEditCampusIds(firstCampus ? [firstCampus.id] : []);
-                                  }}
-                                  className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                                >
-                                  {platformSchools.map((s) => {
-                                    const t = tenants.find((item) => item.id === s.tenantId);
-                                    return (
-                                      <option key={s.id} value={s.id}>
-                                        {s.name} ({t?.name ?? 'Org'})
-                                      </option>
-                                    );
-                                  })}
-                                </select>
-                              </div>
-
-                              <div>
-                                <FormFieldLabel htmlFor={`edit-sm-scope-${sm.id}`} label="Scope" required />
-                                <select
-                                  id={`edit-sm-scope-${sm.id}`}
-                                  required
-                                  aria-required="true"
-                                  value={editScope}
-                                  onChange={(e) => {
-                                    const nextScope = e.target.value as 'SCHOOL' | 'CAMPUS';
-                                    setEditScope(nextScope);
-                                    if (nextScope === 'CAMPUS' && editCampusIds.length === 0) {
-                                      const def = editSchoolCampuses[0];
-                                      if (def) setEditCampusIds([def.id]);
-                                    }
-                                  }}
-                                  className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                                >
-                                  <option value="SCHOOL">School-wide</option>
-                                  <option value="CAMPUS">Branch-scoped</option>
-                                </select>
-                              </div>
-
-                              <div>
-                                <FormFieldLabel htmlFor={`edit-sm-status-${sm.id}`} label="Status" required />
-                                <select
-                                  id={`edit-sm-status-${sm.id}`}
-                                  required
-                                  aria-required="true"
-                                  value={editStatus}
-                                  onChange={(e) => setEditStatus(e.target.value as RecordStatus)}
-                                  className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                                >
-                                  <option value="ACTIVE">Active</option>
-                                  <option value="SUSPENDED">Suspended</option>
-                                  <option value="INACTIVE">Inactive</option>
-                                </select>
-                              </div>
-                            </div>
-
-                            {editScope === 'CAMPUS' && (
-                              <div className="space-y-1.5">
-                                <FormFieldLabel label="Assigned Branches" required className="mb-0" />
-                                <div className="flex flex-wrap gap-3">
-                                  {editSchoolCampuses.length === 0 ? (
-                                    <span className="text-xs text-slate-400">
-                                      No branches in this school.
-                                    </span>
-                                  ) : (
-                                    editSchoolCampuses.map((c) => {
-                                      const checked = editCampusIds.includes(c.id);
-                                      return (
-                                        <label
-                                          key={c.id}
-                                          className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer"
-                                        >
-                                          <input
-                                            type="checkbox"
-                                            checked={checked}
-                                            onChange={() =>
-                                              setEditCampusIds((prev) =>
-                                                checked
-                                                  ? prev.filter((id) => id !== c.id)
-                                                  : [...prev, c.id]
-                                              )
-                                            }
-                                            className="rounded border-slate-300 text-[#1B6E1B] focus:ring-[#228B22]"
-                                          />
-                                          <span>{c.name}</span>
-                                        </label>
-                                      );
-                                    })
-                                  )}
-                                </div>
-                              </div>
-                            )}
-
-                            <div className="space-y-1.5">
-                              <FormFieldLabel label="Assigned Roles" required className="mb-0" />
-                              <div className="flex flex-wrap gap-x-4 gap-y-2">
-                                {editAvailableRoles.map((r) => {
-                                  const checked = editRoleIds.includes(r.id);
-                                  return (
-                                    <label
-                                      key={r.id}
-                                      className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer"
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        checked={checked}
-                                        onChange={() =>
-                                          setEditRoleIds((prev) =>
-                                            checked
-                                              ? prev.filter((id) => id !== r.id)
-                                              : [...prev, r.id]
-                                          )
-                                        }
-                                        className="rounded border-slate-300 text-[#1B6E1B] focus:ring-[#228B22]"
-                                      />
-                                      <span>{r.name}</span>
-                                    </label>
-                                  );
-                                })}
-                              </div>
-                            </div>
-
-                            <div className="flex items-center justify-end gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setEditingMembership(null)}
-                                className="h-8 px-3 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                              >
-                                Cancel
-                              </button>
-                              <button
-                                type="submit"
-                                disabled={busyKey === `edit-sm:${sm.id}`}
-                                className="h-8 px-4 rounded-md bg-[#1B6E1B] hover:bg-[#155715] text-white text-xs font-medium disabled:opacity-50"
-                              >
-                                {busyKey === `edit-sm:${sm.id}` ? 'Saving...' : 'Save changes'}
-                              </button>
-                            </div>
-                          </form>
-                        )}
-                      </div>
-                    ))
-                  )}
-                </div>
-
-                {platformSchools.length > 0 && (
-                  <form
-                    onSubmit={handleAddSchoolMembershipForUser}
-                    className="pt-2 space-y-2.5"
-                  >
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-                      <div className="sm:col-span-4">
-                        <FormFieldLabel htmlFor="new-school-id" label="School" required />
-                        <select
-                          id="new-school-id"
-                          required
-                          aria-required="true"
-                          aria-label="Select school to assign"
-                          value={newSchoolId}
-                          onChange={(e) => {
-                            const nextId = e.target.value;
-                            setNewSchoolId(nextId);
-                            setNewSchoolCampusId(
-                              platformCampuses.find((c) => c.schoolId === nextId)?.id ?? ''
-                            );
-                          }}
-                          className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                        >
-                          {platformSchools.map((s) => {
-                            const t = tenants.find((item) => item.id === s.tenantId);
-                            return (
-                              <option key={s.id} value={s.id}>
-                                {s.name} ({t?.name ?? 'Org'})
-                              </option>
-                            );
-                          })}
-                        </select>
-                      </div>
-                      <div className="sm:col-span-2">
-                        <FormFieldLabel htmlFor="new-school-scope" label="Scope" required />
-                        <select
-                          id="new-school-scope"
-                          required
-                          aria-required="true"
-                          aria-label="Scope for new membership"
-                          value={newSchoolScope}
-                          onChange={(e) => setNewSchoolScope(e.target.value as 'SCHOOL' | 'CAMPUS')}
-                          className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                        >
-                          <option value="SCHOOL">School-wide</option>
-                          <option value="CAMPUS">Branch</option>
-                        </select>
-                      </div>
-                      {newSchoolScope === 'CAMPUS' ? (
-                        <div className="sm:col-span-2">
-                          <FormFieldLabel htmlFor="new-school-branch" label="Branch" required />
-                          <select
-                            id="new-school-branch"
-                            required
-                            aria-required="true"
-                            aria-label="Branch for new membership"
-                            value={newSchoolCampusId}
-                            onChange={(e) => setNewSchoolCampusId(e.target.value)}
-                            className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                          >
-                            {newSchoolCampuses.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      ) : (
-                        <div className="hidden sm:flex sm:col-span-2 h-9 items-center px-2 text-xs text-slate-400">
-                          All branches
-                        </div>
-                      )}
-                      <div className="sm:col-span-2">
-                        <FormFieldLabel htmlFor="new-school-role" label="Role" required />
-                        <select
-                          id="new-school-role"
-                          required
-                          aria-required="true"
-                          aria-label="Role for new membership"
-                          value={newSchoolRoleKey}
-                          onChange={(e) => setNewSchoolRoleKey(e.target.value)}
-                          className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                        >
-                          {newAvailableRoles.map((r) => (
-                            <option key={r.id} value={r.key}>
-                              {r.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <button
-                        type="submit"
-                        disabled={busyKey === 'add-school' || !newSchoolId}
-                        className="sm:col-span-2 h-9 px-3 rounded-lg bg-[#1B6E1B] hover:bg-[#155715] text-white text-xs font-medium inline-flex items-center justify-center gap-1 disabled:opacity-50 whitespace-nowrap"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        Assign
-                      </button>
-                    </div>
-                  </form>
-                )}
-              </section>
-            </div>
-          </div>
-        </div>
+      {isPlatformAdmin && (
+        <AddUserModal
+          open={addUserOpen}
+          tenants={tenants}
+          schools={platformSchools}
+          campuses={platformCampuses}
+          roles={platformRoles}
+          onClose={() => setAddUserOpen(false)}
+          onCreated={async () => {
+            await refreshAll();
+          }}
+        />
       )}
-
-      <ConfirmDialog
-        open={Boolean(removeTarget)}
-        title="Remove membership?"
-        description={
-          removeTarget
-            ? `This will remove ${selectedUser?.fullName ?? 'this user'}'s access to ${removeTarget.label}. This action is recorded in the audit log.`
-            : ''
-        }
-        confirmLabel="Remove membership"
-        destructive
-        busy={busyKey === 'remove-confirm'}
-        onCancel={() => setRemoveTarget(null)}
-        onConfirm={() => void handleConfirmRemove()}
-      />
     </AppShell>
   );
 }

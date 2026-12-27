@@ -6,6 +6,7 @@ import { AppShell } from '../components/AppShell.tsx';
 import { DataTable } from '../components/DataTable.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { UserAvatar } from '../components/UserAvatar.tsx';
+import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
 import { useAuth } from '../lib/authContext.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useToast } from '../components/ToastProvider.tsx';
@@ -394,13 +395,25 @@ export function AccountPage() {
           <form onSubmit={handleSaveProfile} className="mt-5 space-y-4">
             <div>
               <FormFieldLabel htmlFor="acct-email" label="Email" tone="muted" />
-              <input
-                id="acct-email"
-                type="email"
-                disabled
-                value={user?.email ?? ''}
-                className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-sm text-slate-500 dark:text-slate-400"
-              />
+              <div className="relative">
+                <input
+                  id="acct-email"
+                  type="email"
+                  disabled
+                  value={user?.email ?? ''}
+                  className={`w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-sm text-slate-500 dark:text-slate-400 ${
+                    user?.emailVerified ? 'pr-9' : ''
+                  }`}
+                />
+                {user?.emailVerified && (
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 inline-flex items-center">
+                    <VerifiedBadgeIcon
+                      label="Verified email address"
+                      verifiedAt={user.emailVerifiedAt}
+                    />
+                  </span>
+                )}
+              </div>
             </div>
             <div>
               <FormFieldLabel htmlFor="acct-name" label="Full name" required />

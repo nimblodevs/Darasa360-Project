@@ -10,8 +10,16 @@ import {
 import type { CampusRecord } from '../../../shared/types.ts';
 import { KENYA_COUNTIES, getSubCountiesForCounty } from '../../../shared/kenyaLocations.ts';
 import { apiFetch } from '../lib/api.ts';
+import { normalizePhoneForComparison } from '../lib/schoolFormUtils.ts';
+import {
+  useContactOtpVerification,
+  useContactVerificationPolicy,
+} from '../lib/useContactVerification.ts';
 import { FormFieldLabel } from './FormFieldLabel.tsx';
+import { EntityLogoHeaderBadge, LogoUploadAvatar } from './LogoUploadAvatar.tsx';
 import { useToast } from './ToastProvider.tsx';
+import { VerifiedBadgeIcon } from './VerifiedBadgeIcon.tsx';
+import { VerifiedContactField } from './VerifiedContactField.tsx';
 
 export type BranchDetailRecord = CampusRecord & {
   schoolName: string;
@@ -32,17 +40,6 @@ export function splitPoAddress(raw: string): { primary: string; secondary: strin
     };
   }
   return { primary: cleaned, secondary: null };
-}
-
-function getBranchInitials(name: string, code: string): string {
-  const parts = name
-    .trim()
-    .split(/[\s&.,/()-]+/)
-    .filter(Boolean);
-  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  if (parts.length === 1 && parts[0].length >= 2) return parts[0].slice(0, 2).toUpperCase();
-  const cleanCode = code.trim();
-  return cleanCode ? cleanCode.slice(0, 2).toUpperCase() : 'BR';
 }
 
 function formatDate(iso: string | undefined): string {
@@ -114,12 +111,14 @@ export function BranchDetailModal({
   suppressEscape = false,
 }: BranchDetailModalProps) {
   const { notify } = useToast();
+  const verificationPolicy = useContactVerificationPolicy();
   const locationInputRef = useRef<HTMLInputElement | null>(null);
   const focusLocationOnEditRef = useRef(false);
   const copyTimerRef = useRef<number | null>(null);
 
   const [mode, setMode] = useState<'view' | 'edit'>(initialMode);
   const [name, setName] = useState('');
+  const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [county, setCounty] = useState('');
   const [subCounty, setSubCounty] = useState('');
   const [location, setLocation] = useState('');
@@ -135,8 +134,27 @@ export function BranchDetailModal({
   const [saving, setSaving] = useState(false);
   const [copiedField, setCopiedField] = useState<CopyField | null>(null);
 
+  const branchEmailOtp = useContactOtpVerification({
+    kind: 'email',
+    value: email,
+    contextLabel: name || branch?.name,
+    checkUnique: false,
+    enabled: Boolean(branch) && mode === 'edit',
+    onNotify: notify,
+  });
+
+  const branchPhoneOtp = useContactOtpVerification({
+    kind: 'phone',
+    value: phone,
+    contextLabel: name || branch?.name,
+    checkUnique: false,
+    enabled: Boolean(branch) && mode === 'edit',
+    onNotify: notify,
+  });
+
   const hydrateForm = (target: BranchDetailRecord) => {
     setName(target.name ?? '');
+    setLogoUrl(target.logoUrl ?? null);
     setCounty(target.county ?? '');
     setSubCounty(target.subCounty ?? '');
     setLocation(target.location ?? '');
@@ -149,6 +167,8 @@ export function BranchDetailModal({
     setPhone(target.phoneNumber ?? '');
     setPoAddress(target.poAddress ?? '');
     setUseHqContacts(false);
+    branchEmailOtp.reset();
+    branchPhoneOtp.reset();
   };
 
   useEffect(() => {
@@ -208,7 +228,17 @@ export function BranchDetailModal({
 
   const hasCoords = typeof branch.latitude === 'number' && typeof branch.longitude === 'number';
   const parsedAddress = branch.poAddress ? splitPoAddress(branch.poAddress) : null;
-  const initials = getBranchInitials(branch.name, branch.code);
+  const emailUnchangedAndVerified =
+    Boolean(branch.emailVerifiedAt) &&
+    Boolean(email.trim()) &&
+    email.trim().toLowerCase() === (branch.email ?? '').trim().toLowerCase();
+  const phoneUnchangedAndVerified =
+    Boolean(branch.phoneVerifiedAt) &&
+    Boolean(phone.trim()) &&
+    normalizePhoneForComparison(phone) ===
+      normalizePhoneForComparison(branch.phoneNumber ?? '');
+  const isEmailVerifiedNow = emailUnchangedAndVerified || branchEmailOtp.verified;
+  const isPhoneVerifiedNow = phoneUnchangedAndVerified || branchPhoneOtp.verified;
   const statusLabel =
     branch.status === 'ACTIVE'
       ? 'Active'
@@ -279,6 +309,8 @@ export function BranchDetailModal({
   const handleToggleHqContacts = (checked: boolean) => {
     setUseHqContacts(checked);
     if (checked) {
+      branchEmailOtp.handleValueChange(resolvedHq.email);
+      branchPhoneOtp.handleValueChange(resolvedHq.phone);
       setEmail(resolvedHq.email);
       setPhone(resolvedHq.phone);
       setPoAddress(resolvedHq.poAddress);
@@ -317,6 +349,7 @@ export function BranchDetailModal({
     try {
       const payload = {
         name: trimmedName,
+        logoUrl: logoUrl ?? null,
         county: county.trim() || null,
         subCounty: subCounty.trim() || null,
         location: location.trim() || null,
@@ -326,6 +359,12 @@ export function BranchDetailModal({
         email: trimmedEmail || null,
         phoneNumber: phone.trim() || null,
         poAddress: poAddress.trim() || null,
+        ...(branchEmailOtp.verificationToken
+          ? { emailVerificationToken: branchEmailOtp.verificationToken }
+          : {}),
+        ...(branchPhoneOtp.verificationToken
+          ? { phoneVerificationToken: branchPhoneOtp.verificationToken }
+          : {}),
       };
       const res = await apiFetch<{ campus: CampusRecord }>(`/campuses/${branch.id}`, {
         method: 'PATCH',
@@ -362,12 +401,12 @@ export function BranchDetailModal({
         {/* Header */}
         <div className="px-6 sm:px-7 py-5 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3.5 min-w-0">
-            <div
-              aria-hidden="true"
-              className="w-11 h-11 rounded-xl bg-white/15 border border-white/20 text-white font-display text-sm font-bold flex items-center justify-center shrink-0"
-            >
-              {initials}
-            </div>
+            <EntityLogoHeaderBadge
+              logoUrl={branch.logoUrl}
+              name={branch.name}
+              code={branch.code}
+              defaultInitials="BR"
+            />
             <div className="min-w-0">
               <h2
                 id="branch-detail-modal-title"
@@ -567,12 +606,21 @@ export function BranchDetailModal({
                       <dd className="mt-1 flex items-center justify-between gap-2">
                         {branch.phoneNumber ? (
                           <>
-                            <a
-                              href={phoneHref ?? undefined}
-                              className="font-mono text-sm tabular-nums text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] hover:underline underline-offset-2 transition-colors truncate"
-                            >
-                              {branch.phoneNumber}
-                            </a>
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <a
+                                href={phoneHref ?? undefined}
+                                className="font-mono text-sm tabular-nums text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] hover:underline underline-offset-2 transition-colors truncate"
+                              >
+                                {branch.phoneNumber}
+                              </a>
+                              {branch.phoneVerifiedAt && (
+                                <VerifiedBadgeIcon
+                                  label="Verified phone number"
+                                  verifiedAt={branch.phoneVerifiedAt}
+                                  className="w-4 h-4"
+                                />
+                              )}
+                            </span>
                             <CopyValueButton
                               label="Phone number"
                               copied={copiedField === 'phone'}
@@ -600,12 +648,21 @@ export function BranchDetailModal({
                       <dd className="mt-1 flex items-center justify-between gap-2">
                         {branch.email ? (
                           <>
-                            <a
-                              href={`mailto:${branch.email}`}
-                              className="text-sm text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] hover:underline underline-offset-2 transition-colors break-all"
-                            >
-                              {branch.email}
-                            </a>
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <a
+                                href={`mailto:${branch.email}`}
+                                className="text-sm text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] hover:underline underline-offset-2 transition-colors break-all"
+                              >
+                                {branch.email}
+                              </a>
+                              {branch.emailVerifiedAt && (
+                                <VerifiedBadgeIcon
+                                  label="Verified email address"
+                                  verifiedAt={branch.emailVerifiedAt}
+                                  className="w-4 h-4"
+                                />
+                              )}
+                            </span>
                             <CopyValueButton
                               label="Email address"
                               copied={copiedField === 'email'}
@@ -717,35 +774,49 @@ export function BranchDetailModal({
         ) : (
           <form onSubmit={handleSave} className="flex flex-col flex-1 min-h-0">
             <div className="flex-1 overflow-y-auto px-6 sm:px-7 py-6 space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="sm:col-span-2">
-                  <FormFieldLabel
-                    htmlFor="edit-branch-name"
-                    label="Branch name"
-                    required
-                  />
-                  <input
-                    id="edit-branch-name"
-                    type="text"
-                    required
-                    aria-required="true"
-                    autoFocus
-                    maxLength={100}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="e.g. Westlands Branch"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                  />
-                </div>
-                <div>
-                  <FormFieldLabel htmlFor="edit-branch-code" label="Branch code" />
-                  <input
-                    id="edit-branch-code"
-                    type="text"
-                    readOnly
-                    value={branch.code}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-mono tabular-nums uppercase text-slate-500 dark:text-slate-400 focus:outline-none cursor-default"
-                  />
+              <div className="flex flex-col sm:flex-row gap-5 items-start">
+                <LogoUploadAvatar
+                  logoUrl={logoUrl}
+                  name={name || branch.name}
+                  code={branch.code}
+                  defaultInitials="BR"
+                  label="Branch logo"
+                  helperText="Click to upload · PNG, JPG, WebP (max 2 MB)"
+                  disabled={saving}
+                  sizeClass="w-24 h-24"
+                  textClass="text-2xl"
+                  onChange={setLogoUrl}
+                />
+                <div className="flex-1 min-w-0 w-full grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="sm:col-span-2">
+                    <FormFieldLabel
+                      htmlFor="edit-branch-name"
+                      label="Branch name"
+                      required
+                    />
+                    <input
+                      id="edit-branch-name"
+                      type="text"
+                      required
+                      aria-required="true"
+                      autoFocus
+                      maxLength={100}
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="e.g. Westlands Branch"
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                    />
+                  </div>
+                  <div>
+                    <FormFieldLabel htmlFor="edit-branch-code" label="Branch code" />
+                    <input
+                      id="edit-branch-code"
+                      type="text"
+                      readOnly
+                      value={branch.code}
+                      className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-mono tabular-nums uppercase text-slate-500 dark:text-slate-400 focus:outline-none cursor-default"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -960,48 +1031,75 @@ export function BranchDetailModal({
                   )}
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="edit-branch-email"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    Email
-                  </label>
-                  <input
-                    id="edit-branch-email"
-                    type="email"
-                    maxLength={255}
-                    value={email}
-                    onChange={(e) => {
-                      if (useHqContacts) setUseHqContacts(false);
-                      setEmail(e.target.value);
-                    }}
-                    placeholder="e.g. westlands@school.ac.ke"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                  />
-                </div>
+                <VerifiedContactField
+                  id="edit-branch-email"
+                  label="Email"
+                  type="email"
+                  value={email}
+                  placeholder="e.g. westlands@school.ac.ke"
+                  maxLength={255}
+                  required={false}
+                  showVerify={verificationPolicy.requireEmail && Boolean(email.trim())}
+                  canVerify={branchEmailOtp.canVerify}
+                  verified={isEmailVerifiedNow}
+                  checking={branchEmailOtp.checking}
+                  availabilityError={branchEmailOtp.availabilityError}
+                  otpSent={branchEmailOtp.otpSent}
+                  otp={branchEmailOtp.otp}
+                  otpSending={branchEmailOtp.otpSending}
+                  otpVerifying={branchEmailOtp.otpVerifying}
+                  otpError={branchEmailOtp.otpError}
+                  otpPreview={branchEmailOtp.otpPreview}
+                  previewHint="Email verification code (preview):"
+                  cooldownRemaining={branchEmailOtp.cooldownRemaining}
+                  disabled={saving}
+                  otpAriaLabel="Branch email verification code"
+                  verifiedLabel="Branch email address verified"
+                  onChange={(val) => {
+                    if (useHqContacts) setUseHqContacts(false);
+                    branchEmailOtp.handleValueChange(val);
+                    setEmail(val);
+                  }}
+                  onSendOtp={() => void branchEmailOtp.sendOtp()}
+                  onOtpChange={branchEmailOtp.setOtp}
+                  onConfirmOtp={() => void branchEmailOtp.confirmOtp()}
+                />
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label
-                      htmlFor="edit-branch-phone"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Phone number
-                    </label>
-                    <input
-                      id="edit-branch-phone"
-                      type="tel"
-                      maxLength={40}
-                      value={phone}
-                      onChange={(e) => {
-                        if (useHqContacts) setUseHqContacts(false);
-                        setPhone(e.target.value);
-                      }}
-                      placeholder="e.g. +254 712 345 678"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    />
-                  </div>
+                  <VerifiedContactField
+                    id="edit-branch-phone"
+                    label="Phone number"
+                    type="tel"
+                    value={phone}
+                    placeholder="e.g. +254 712 345 678"
+                    maxLength={40}
+                    required={false}
+                    showVerify={verificationPolicy.requirePhone && Boolean(phone.trim())}
+                    canVerify={branchPhoneOtp.canVerify}
+                    verified={isPhoneVerifiedNow}
+                    checking={branchPhoneOtp.checking}
+                    availabilityError={branchPhoneOtp.availabilityError}
+                    otpSent={branchPhoneOtp.otpSent}
+                    otp={branchPhoneOtp.otp}
+                    otpSending={branchPhoneOtp.otpSending}
+                    otpVerifying={branchPhoneOtp.otpVerifying}
+                    otpError={branchPhoneOtp.otpError}
+                    otpPreview={branchPhoneOtp.otpPreview}
+                    previewHint="Phone verification code (preview):"
+                    cooldownRemaining={branchPhoneOtp.cooldownRemaining}
+                    disabled={saving}
+                    inputClassName="font-mono tabular-nums"
+                    otpAriaLabel="Branch phone verification code"
+                    verifiedLabel="Branch phone number verified"
+                    onChange={(val) => {
+                      if (useHqContacts) setUseHqContacts(false);
+                      branchPhoneOtp.handleValueChange(val);
+                      setPhone(val);
+                    }}
+                    onSendOtp={() => void branchPhoneOtp.sendOtp()}
+                    onOtpChange={branchPhoneOtp.setOtp}
+                    onConfirmOtp={() => void branchPhoneOtp.confirmOtp()}
+                  />
                   <div>
                     <label
                       htmlFor="edit-branch-po-address"

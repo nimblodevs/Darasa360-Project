@@ -23,6 +23,7 @@ import { ApiDocsPage } from './pages/ApiDocsPage.tsx';
 import { AccountPage } from './pages/AccountPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { UsersPage } from './pages/UsersPage.tsx';
+import { UserDetailPage } from './pages/UserDetailPage.tsx';
 
 function AppRoutes() {
   const { user, activeContext, activeRoleKey, contexts, contextsLoaded, hasPermission } = useAuth();
@@ -35,8 +36,12 @@ function AppRoutes() {
     isPlatformAdmin
   );
 
+  const userDetailMatch = path.match(/^\/app\/users\/([^/]+)$/);
+  const userDetailId = userDetailMatch ? decodeURIComponent(userDetailMatch[1]) : null;
+
   const canAccessRoute = (routePath: string): boolean => {
     if (isPlatformAdmin) return true;
+    if (/^\/app\/users\/[^/]+$/.test(routePath)) return false;
     switch (routePath) {
       case '/app/isolation':
       case '/app/api-docs':
@@ -125,6 +130,10 @@ function AppRoutes() {
       return <BranchesPage />;
     }
     return <DashboardPage />;
+  }
+
+  if (userDetailId && isPlatformAdmin) {
+    return <UserDetailPage userId={userDetailId} />;
   }
 
   switch (path) {

@@ -21,12 +21,14 @@ import {
 import type { ConfigService } from '../../../config/config.service.ts';
 import type { DarasaDatabase } from '../../../core/db.ts';
 import { ApiError } from '../../../core/errors.ts';
+import { assertValidMpesaPhone } from '../../../common/utils/phone.ts';
 import type { AuthzService } from '../../authz/public.ts';
 import type { MembershipService } from '../../memberships/public.ts';
 import type { StudentsService } from '../public.ts';
 import { JwtAuthGuard } from '../../../common/guards/auth.guard.ts';
 import {
   getContactVerificationPolicy,
+  verifyEmailVerificationProof,
   verifyPhoneVerificationProof,
 } from '../../../common/utils/contact-verification.ts';
 import {
@@ -228,23 +230,51 @@ export class StudentsController {
       throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this student campus scope.');
     }
     const body = linkGuardianSchema.parse(rawBody);
+    const parsedGuardianPhone = assertValidMpesaPhone(body.phone, 'Guardian phone number');
+    const guardianEmail = (body.email ?? '').trim().toLowerCase();
+    const secret = this.config.get().jwtAccessSecret;
     const policy = getContactVerificationPolicy(this.db);
     if (policy.requirePhone) {
-      const secret = this.config.get().jwtAccessSecret;
-      if (!verifyPhoneVerificationProof(body.phoneVerificationToken, ctx.userId, body.phone, secret)) {
+      if (!verifyPhoneVerificationProof(body.phoneVerificationToken, ctx.userId, parsedGuardianPhone.e164, secret)) {
         throw new ApiError(
           400,
           'GUARDIAN_PHONE_NOT_VERIFIED',
-          `Verify the guardian phone number "${body.phone}" with an OTP code before saving.`
+          `Verify the guardian phone number "${parsedGuardianPhone.display}" with an OTP code before saving.`
         );
       }
     }
+    if (policy.requireEmail && guardianEmail) {
+      if (!verifyEmailVerificationProof(body.emailVerificationToken, ctx.userId, guardianEmail, secret)) {
+        throw new ApiError(
+          400,
+          'GUARDIAN_EMAIL_NOT_VERIFIED',
+          `Verify the guardian email "${guardianEmail}" with an OTP code before saving.`
+        );
+      }
+    }
+    const phoneVerifiedAt = verifyPhoneVerificationProof(
+      body.phoneVerificationToken,
+      ctx.userId,
+      parsedGuardianPhone.e164,
+      secret
+    )
+      ? new Date().toISOString()
+      : null;
+    const emailVerifiedAt =
+      guardianEmail &&
+      verifyEmailVerificationProof(body.emailVerificationToken, ctx.userId, guardianEmail, secret)
+        ? new Date().toISOString()
+        : null;
     const student = this.students.linkGuardian({
       tenantId,
       schoolId: raw.schoolId,
       studentId: raw.id,
       allowedCampusIds,
-      data: body,
+      data: {
+        ...body,
+        phoneVerifiedAt,
+        emailVerifiedAt,
+      },
       actorUserId: ctx.userId,
       correlationId: req.correlationId,
       ip: ctx.ip,

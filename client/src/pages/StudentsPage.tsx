@@ -23,6 +23,7 @@ import { DatePicker } from '../components/DatePicker.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { InfoCard } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
 import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
@@ -162,6 +163,15 @@ export function StudentsPage() {
     kind: 'phone',
     value: guardianForm.phone,
     contextLabel: guardianForm.fullName.trim() || undefined,
+    enabled: guardianFormOpen,
+    onNotify: notify,
+  });
+  const guardianEmailOtp = useContactOtpVerification({
+    kind: 'email',
+    value: guardianForm.email,
+    contextLabel: guardianForm.fullName.trim() || undefined,
+    checkUnique: false,
+    enabled: guardianFormOpen,
     onNotify: notify,
   });
 
@@ -331,6 +341,7 @@ export function StudentsPage() {
     setSelectedStudent(student);
     setGuardianFormOpen(false);
     guardianPhoneOtp.reset();
+    guardianEmailOtp.reset();
     setEditForm({
       firstName: student.firstName,
       middleName: student.middleName ?? '',
@@ -483,6 +494,10 @@ export function StudentsPage() {
       notify('error', 'Please verify the guardian phone number before adding.');
       return;
     }
+    if (verificationPolicy.requireEmail && guardianForm.email.trim() && !guardianEmailOtp.verified) {
+      notify('error', 'Please verify the guardian email address before adding.');
+      return;
+    }
     setLinkingGuardian(true);
     try {
       const res = await apiFetch<{ student: StudentWithGuardians }>(
@@ -500,6 +515,9 @@ export function StudentsPage() {
             ...(verificationPolicy.requirePhone && guardianPhoneOtp.verificationToken
               ? { phoneVerificationToken: guardianPhoneOtp.verificationToken }
               : {}),
+            ...(guardianEmailOtp.verificationToken
+              ? { emailVerificationToken: guardianEmailOtp.verificationToken }
+              : {}),
           }),
         }
       );
@@ -515,6 +533,7 @@ export function StudentsPage() {
         isEmergencyContact: true,
       });
       guardianPhoneOtp.reset();
+      guardianEmailOtp.reset();
       notify('success', 'Guardian linked to student.');
       await loadStudents();
     } catch (err) {
@@ -1365,18 +1384,36 @@ export function StudentsPage() {
                           <option value="OTHER">Other</option>
                         </select>
                       </div>
-                      <div>
-                        <FormFieldLabel htmlFor="guardian-email" label="Email" optional />
-                        <input
-                          id="guardian-email"
-                          type="email"
-                          value={guardianForm.email}
-                          onChange={(e) =>
-                            setGuardianForm((p) => ({ ...p, email: e.target.value }))
-                          }
-                          className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                        />
-                      </div>
+                      <VerifiedContactField
+                        id="guardian-email"
+                        label="Email"
+                        type="email"
+                        value={guardianForm.email}
+                        placeholder="guardian@example.com"
+                        maxLength={160}
+                        required={false}
+                        showVerify={verificationPolicy.requireEmail && Boolean(guardianForm.email.trim())}
+                        canVerify={guardianEmailOtp.canVerify}
+                        verified={guardianEmailOtp.verified}
+                        checking={guardianEmailOtp.checking}
+                        otpSent={guardianEmailOtp.otpSent}
+                        otp={guardianEmailOtp.otp}
+                        otpSending={guardianEmailOtp.otpSending}
+                        otpVerifying={guardianEmailOtp.otpVerifying}
+                        otpError={guardianEmailOtp.otpError}
+                        otpPreview={guardianEmailOtp.otpPreview}
+                        previewHint="Enter the 6-digit code sent to this email."
+                        cooldownRemaining={guardianEmailOtp.cooldownRemaining}
+                        otpAriaLabel="Guardian email verification code"
+                        verifiedLabel="Verified email address"
+                        onChange={(val) => {
+                          guardianEmailOtp.handleValueChange(val);
+                          setGuardianForm((p) => ({ ...p, email: val }));
+                        }}
+                        onSendOtp={guardianEmailOtp.sendOtp}
+                        onOtpChange={guardianEmailOtp.setOtp}
+                        onConfirmOtp={guardianEmailOtp.confirmOtp}
+                      />
                       <div>
                         <FormFieldLabel htmlFor="guardian-occupation" label="Occupation" optional />
                         <input
@@ -1424,6 +1461,7 @@ export function StudentsPage() {
                         onClick={() => {
                           setGuardianFormOpen(false);
                           guardianPhoneOtp.reset();
+                          guardianEmailOtp.reset();
                         }}
                         className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-900"
                       >
@@ -1431,7 +1469,11 @@ export function StudentsPage() {
                       </button>
                       <button
                         type="submit"
-                        disabled={linkingGuardian || (verificationPolicy.requirePhone && !guardianPhoneOtp.verified)}
+                        disabled={
+                          linkingGuardian ||
+                          (verificationPolicy.requirePhone && !guardianPhoneOtp.verified) ||
+                          (verificationPolicy.requireEmail && Boolean(guardianForm.email.trim()) && !guardianEmailOtp.verified)
+                        }
                         className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60 disabled:cursor-not-allowed"
                       >
                         {linkingGuardian ? 'Linking…' : 'Add guardian'}
@@ -1460,9 +1502,27 @@ export function StudentsPage() {
                           <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                             <span className="inline-flex items-center gap-1 font-mono tabular-nums">
                               <Phone className="w-3 h-3 text-slate-400" />
-                              {g.phone}
+                              <span>{g.phone}</span>
+                              {g.phoneVerifiedAt && (
+                                <VerifiedBadgeIcon
+                                  label="Verified phone number"
+                                  verifiedAt={g.phoneVerifiedAt}
+                                  className="w-3.5 h-3.5"
+                                />
+                              )}
                             </span>
-                            {g.email && <span>· {g.email}</span>}
+                            {g.email && (
+                              <span className="inline-flex items-center gap-1">
+                                <span>· {g.email}</span>
+                                {g.emailVerifiedAt && (
+                                  <VerifiedBadgeIcon
+                                    label="Verified email address"
+                                    verifiedAt={g.emailVerifiedAt}
+                                    className="w-3.5 h-3.5"
+                                  />
+                                )}
+                              </span>
+                            )}
                             {g.occupation && <span>· {g.occupation}</span>}
                           </p>
                         </div>

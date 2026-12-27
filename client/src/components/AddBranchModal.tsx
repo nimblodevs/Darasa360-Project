@@ -3,8 +3,15 @@ import { Crosshair, Loader2, X } from 'lucide-react';
 import type { CampusRecord, SchoolRecord } from '../../../shared/types.ts';
 import { KENYA_COUNTIES, getSubCountiesForCounty } from '../../../shared/kenyaLocations.ts';
 import { apiFetch } from '../lib/api.ts';
+import { isValidPhoneNumber } from '../lib/schoolFormUtils.ts';
+import {
+  useContactOtpVerification,
+  useContactVerificationPolicy,
+} from '../lib/useContactVerification.ts';
 import { FormFieldLabel } from './FormFieldLabel.tsx';
+import { LogoUploadAvatar } from './LogoUploadAvatar.tsx';
 import { useToast } from './ToastProvider.tsx';
+import { VerifiedContactField } from './VerifiedContactField.tsx';
 
 export type SchoolOption = SchoolRecord & { campusCount: number };
 
@@ -43,10 +50,12 @@ export function AddBranchModal({
   onCreated,
 }: AddBranchModalProps) {
   const { notify } = useToast();
+  const verificationPolicy = useContactVerificationPolicy();
 
   const [schoolId, setSchoolId] = useState('');
   const [branchName, setBranchName] = useState('');
   const [branchCode, setBranchCode] = useState('');
+  const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [codeTouched, setCodeTouched] = useState(false);
   const [latInput, setLatInput] = useState('');
   const [lngInput, setLngInput] = useState('');
@@ -62,6 +71,24 @@ export function AddBranchModal({
   const [fetchedHqCampus, setFetchedHqCampus] = useState<CampusRecord | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const branchEmailOtp = useContactOtpVerification({
+    kind: 'email',
+    value: email,
+    contextLabel: branchName || 'New branch',
+    checkUnique: false,
+    enabled: open,
+    onNotify: notify,
+  });
+
+  const branchPhoneOtp = useContactOtpVerification({
+    kind: 'phone',
+    value: phone,
+    contextLabel: branchName || 'New branch',
+    checkUnique: false,
+    enabled: open,
+    onNotify: notify,
+  });
+
   useEffect(() => {
     if (!open) return;
     const resolved =
@@ -71,6 +98,7 @@ export function AddBranchModal({
     setSchoolId(resolved?.id ?? '');
     setBranchName('');
     setBranchCode('');
+    setLogoUrl(null);
     setCodeTouched(false);
     setLatInput('');
     setLngInput('');
@@ -84,6 +112,8 @@ export function AddBranchModal({
     setPoAddress('');
     setUseHqContacts(false);
     setFetchedHqCampus(null);
+    branchEmailOtp.reset();
+    branchPhoneOtp.reset();
   }, [open, initialSchoolId, schools]);
 
   useEffect(() => {
@@ -162,6 +192,8 @@ export function AddBranchModal({
   const handleToggleHqContacts = (checked: boolean) => {
     setUseHqContacts(checked);
     if (checked) {
+      branchEmailOtp.handleValueChange(hqContacts.email);
+      branchPhoneOtp.handleValueChange(hqContacts.phone);
       setEmail(hqContacts.email);
       setPhone(hqContacts.phone);
       setPoAddress(hqContacts.poAddress);
@@ -203,13 +235,41 @@ export function AddBranchModal({
     e.preventDefault();
     const trimmedName = branchName.trim();
     const trimmedCode = branchCode.trim().toUpperCase();
+    const trimmedCounty = county.trim();
+    const trimmedSubCounty = subCounty.trim();
+    const trimmedLandmark = landmark.trim();
     const trimmedEmail = email.trim().toLowerCase();
+    const trimmedPhone = phone.trim();
     if (!trimmedName || !trimmedCode) {
       notify('error', 'Enter both a branch name and code.');
       return;
     }
-    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      notify('error', 'Enter a valid email address.');
+    if (!trimmedCounty) {
+      notify('error', 'Select a county for this branch.');
+      return;
+    }
+    if (!trimmedSubCounty) {
+      notify('error', 'Select a sub-county for this branch.');
+      return;
+    }
+    if (!trimmedLandmark) {
+      notify('error', 'Enter the nearest landmark for this branch.');
+      return;
+    }
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      notify('error', 'Enter a valid email address for this branch.');
+      return;
+    }
+    if (!trimmedPhone || !isValidPhoneNumber(trimmedPhone)) {
+      notify('error', 'Enter a valid Kenyan phone number (e.g. 0712 345 678 or +254 712 345 678).');
+      return;
+    }
+    if (verificationPolicy.requireEmail && !branchEmailOtp.verified) {
+      notify('error', 'Verify the branch email address with an OTP code before adding the branch.');
+      return;
+    }
+    if (verificationPolicy.requirePhone && !branchPhoneOtp.verified) {
+      notify('error', 'Verify the branch phone number with an OTP code before adding the branch.');
       return;
     }
     const latRaw = latInput.trim();
@@ -244,15 +304,22 @@ export function AddBranchModal({
         body: JSON.stringify({
           name: trimmedName,
           code: trimmedCode,
-          ...(county.trim() ? { county: county.trim() } : {}),
-          ...(subCounty.trim() ? { subCounty: subCounty.trim() } : {}),
+          ...(logoUrl ? { logoUrl } : {}),
+          county: trimmedCounty,
+          subCounty: trimmedSubCounty,
           latitude,
           longitude,
           location: `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`,
-          ...(landmark.trim() ? { nearestLandmark: landmark.trim() } : {}),
-          ...(trimmedEmail ? { email: trimmedEmail } : {}),
-          ...(phone.trim() ? { phoneNumber: phone.trim() } : {}),
+          nearestLandmark: trimmedLandmark,
+          email: trimmedEmail,
+          phoneNumber: trimmedPhone,
           ...(poAddress.trim() ? { poAddress: poAddress.trim() } : {}),
+          ...(branchEmailOtp.verificationToken
+            ? { emailVerificationToken: branchEmailOtp.verificationToken }
+            : {}),
+          ...(branchPhoneOtp.verificationToken
+            ? { phoneVerificationToken: branchPhoneOtp.verificationToken }
+            : {}),
         }),
       });
       onClose();
@@ -322,75 +389,89 @@ export function AddBranchModal({
               </div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
-              {schools.length > 1 && (
-                <div className="md:col-span-5">
+            <div className="flex flex-col sm:flex-row gap-4 items-start">
+              <LogoUploadAvatar
+                logoUrl={logoUrl}
+                name={branchName || targetSchool.name}
+                code={branchCode}
+                defaultInitials="BR"
+                label="Branch logo"
+                helperText="Optional · click to upload"
+                disabled={submitting}
+                sizeClass="w-20 h-20"
+                textClass="text-xl"
+                onChange={setLogoUrl}
+              />
+              <div className="flex-1 min-w-0 w-full grid grid-cols-1 md:grid-cols-12 gap-3.5">
+                {schools.length > 1 && (
+                  <div className="md:col-span-5">
+                    <FormFieldLabel
+                      htmlFor="campus-school-select"
+                      label="School"
+                      required
+                    />
+                    <select
+                      id="campus-school-select"
+                      required
+                      aria-required="true"
+                      value={targetSchool.id}
+                      onChange={(e) => setSchoolId(e.target.value)}
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                    >
+                      {schools.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({s.code})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <div className={schools.length > 1 ? 'md:col-span-4' : 'md:col-span-8'}>
                   <FormFieldLabel
-                    htmlFor="campus-school-select"
-                    label="School"
+                    htmlFor="campus-name-input"
+                    label="Branch name"
                     required
                   />
-                  <select
-                    id="campus-school-select"
+                  <input
+                    id="campus-name-input"
+                    type="text"
                     required
                     aria-required="true"
-                    value={targetSchool.id}
-                    onChange={(e) => setSchoolId(e.target.value)}
+                    autoFocus
+                    maxLength={100}
+                    value={branchName}
+                    onChange={(e) => {
+                      const nextName = e.target.value;
+                      setBranchName(nextName);
+                      if (!codeTouched) {
+                        setBranchCode(suggestCampusCode(nextName));
+                      }
+                    }}
+                    placeholder="e.g. Westlands Branch"
                     className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                  >
-                    {schools.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} ({s.code})
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
-              )}
-              <div className={schools.length > 1 ? 'md:col-span-5' : 'md:col-span-9'}>
-                <FormFieldLabel
-                  htmlFor="campus-name-input"
-                  label="Branch name"
-                  required
-                />
-                <input
-                  id="campus-name-input"
-                  type="text"
-                  required
-                  aria-required="true"
-                  autoFocus
-                  maxLength={100}
-                  value={branchName}
-                  onChange={(e) => {
-                    const nextName = e.target.value;
-                    setBranchName(nextName);
-                    if (!codeTouched) {
-                      setBranchCode(suggestCampusCode(nextName));
-                    }
-                  }}
-                  placeholder="e.g. Westlands Branch"
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                />
-              </div>
-              <div className={schools.length > 1 ? 'md:col-span-2' : 'md:col-span-3'}>
-                <FormFieldLabel
-                  htmlFor="campus-code-input"
-                  label="Branch code"
-                  required
-                />
-                <input
-                  id="campus-code-input"
-                  type="text"
-                  required
-                  aria-required="true"
-                  maxLength={24}
-                  value={branchCode}
-                  onChange={(e) => {
-                    setCodeTouched(true);
-                    setBranchCode(e.target.value.toUpperCase());
-                  }}
-                  placeholder="e.g. WST"
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono uppercase text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                />
+                <div className={schools.length > 1 ? 'md:col-span-3' : 'md:col-span-4'}>
+                  <FormFieldLabel
+                    htmlFor="campus-code-input"
+                    label="Branch code"
+                    required
+                  />
+                  <input
+                    id="campus-code-input"
+                    type="text"
+                    required
+                    aria-required="true"
+                    maxLength={24}
+                    value={branchCode}
+                    onChange={(e) => {
+                      setCodeTouched(true);
+                      setBranchCode(e.target.value.toUpperCase());
+                    }}
+                    placeholder="e.g. WST"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono uppercase text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                  />
+                </div>
               </div>
             </div>
 
@@ -398,14 +479,15 @@ export function AddBranchModal({
               <div className="space-y-3.5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
-                    <label
+                    <FormFieldLabel
                       htmlFor="campus-county-select"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      County
-                    </label>
+                      label="County"
+                      required
+                    />
                     <select
                       id="campus-county-select"
+                      required
+                      aria-required="true"
                       value={county}
                       onChange={(e) => {
                         setCounty(e.target.value);
@@ -422,14 +504,15 @@ export function AddBranchModal({
                     </select>
                   </div>
                   <div>
-                    <label
+                    <FormFieldLabel
                       htmlFor="campus-sub-county-select"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Sub-county
-                    </label>
+                      label="Sub-county"
+                      required
+                    />
                     <select
                       id="campus-sub-county-select"
+                      required
+                      aria-required="true"
                       value={subCounty}
                       disabled={!county}
                       onChange={(e) => setSubCounty(e.target.value)}
@@ -446,15 +529,16 @@ export function AddBranchModal({
                 </div>
 
                 <div>
-                  <label
+                  <FormFieldLabel
                     htmlFor="campus-landmark-input"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    Nearest Landmark
-                  </label>
+                    label="Nearest Landmark"
+                    required
+                  />
                   <input
                     id="campus-landmark-input"
                     type="text"
+                    required
+                    aria-required="true"
                     maxLength={160}
                     value={landmark}
                     onChange={(e) => setLandmark(e.target.value)}
@@ -569,55 +653,81 @@ export function AddBranchModal({
                   </label>
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="campus-email-input"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    Email
-                  </label>
-                  <input
-                    id="campus-email-input"
-                    type="email"
-                    maxLength={255}
-                    value={email}
-                    onChange={(e) => {
-                      if (useHqContacts) setUseHqContacts(false);
-                      setEmail(e.target.value);
-                    }}
-                    placeholder="e.g. westlands@school.ac.ke"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                  />
-                </div>
+                <VerifiedContactField
+                  id="campus-email-input"
+                  label="Email"
+                  type="email"
+                  value={email}
+                  placeholder="e.g. westlands@school.ac.ke"
+                  maxLength={255}
+                  required
+                  showVerify={verificationPolicy.requireEmail}
+                  canVerify={branchEmailOtp.canVerify}
+                  verified={branchEmailOtp.verified}
+                  checking={branchEmailOtp.checking}
+                  availabilityError={branchEmailOtp.availabilityError}
+                  otpSent={branchEmailOtp.otpSent}
+                  otp={branchEmailOtp.otp}
+                  otpSending={branchEmailOtp.otpSending}
+                  otpVerifying={branchEmailOtp.otpVerifying}
+                  otpError={branchEmailOtp.otpError}
+                  otpPreview={branchEmailOtp.otpPreview}
+                  previewHint="Email verification code (preview):"
+                  cooldownRemaining={branchEmailOtp.cooldownRemaining}
+                  disabled={submitting}
+                  otpAriaLabel="Branch email verification code"
+                  verifiedLabel="Branch email address verified"
+                  onChange={(val) => {
+                    if (useHqContacts) setUseHqContacts(false);
+                    branchEmailOtp.handleValueChange(val);
+                    setEmail(val);
+                  }}
+                  onSendOtp={() => void branchEmailOtp.sendOtp()}
+                  onOtpChange={branchEmailOtp.setOtp}
+                  onConfirmOtp={() => void branchEmailOtp.confirmOtp()}
+                />
+
+                <VerifiedContactField
+                  id="campus-phone-input"
+                  label="Phone Number"
+                  type="tel"
+                  value={phone}
+                  placeholder="e.g. 0712 345 678"
+                  maxLength={40}
+                  required
+                  showVerify={verificationPolicy.requirePhone}
+                  canVerify={branchPhoneOtp.canVerify}
+                  verified={branchPhoneOtp.verified}
+                  checking={branchPhoneOtp.checking}
+                  availabilityError={branchPhoneOtp.availabilityError}
+                  otpSent={branchPhoneOtp.otpSent}
+                  otp={branchPhoneOtp.otp}
+                  otpSending={branchPhoneOtp.otpSending}
+                  otpVerifying={branchPhoneOtp.otpVerifying}
+                  otpError={branchPhoneOtp.otpError}
+                  otpPreview={branchPhoneOtp.otpPreview}
+                  previewHint="Phone verification code (preview):"
+                  cooldownRemaining={branchPhoneOtp.cooldownRemaining}
+                  disabled={submitting}
+                  inputClassName="font-mono tabular-nums"
+                  otpAriaLabel="Branch phone verification code"
+                  verifiedLabel="Branch phone number verified"
+                  onChange={(val) => {
+                    if (useHqContacts) setUseHqContacts(false);
+                    branchPhoneOtp.handleValueChange(val);
+                    setPhone(val);
+                  }}
+                  onSendOtp={() => void branchPhoneOtp.sendOtp()}
+                  onOtpChange={branchPhoneOtp.setOtp}
+                  onConfirmOtp={() => void branchPhoneOtp.confirmOtp()}
+                />
 
                 <div>
-                  <label
-                    htmlFor="campus-phone-input"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    Phone Number
-                  </label>
-                  <input
-                    id="campus-phone-input"
-                    type="tel"
-                    maxLength={40}
-                    value={phone}
-                    onChange={(e) => {
-                      if (useHqContacts) setUseHqContacts(false);
-                      setPhone(e.target.value);
-                    }}
-                    placeholder="e.g. +254 712 345 678"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                  />
-                </div>
-
-                <div>
-                  <label
+                  <FormFieldLabel
                     htmlFor="campus-po-address-input"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    Address
-                  </label>
+                    label="Address"
+                    optional
+                  />
                   <input
                     id="campus-po-address-input"
                     type="text"

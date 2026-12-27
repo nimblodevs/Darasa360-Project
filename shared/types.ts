@@ -73,6 +73,8 @@ export interface TenantRecord {
   poAddress?: string | null;
   phoneNumber?: string | null;
   email?: string | null;
+  emailVerifiedAt?: string | null;
+  phoneVerifiedAt?: string | null;
   documents?: OrganizationDocumentRecord[];
   status: RecordStatus;
   createdAt: string;
@@ -107,8 +109,11 @@ export interface SchoolRecord {
   operatingModel: OperatingModel;
   schoolType?: SchoolType;
   isInitial?: boolean;
+  logoUrl?: string | null;
   email?: string | null;
   phoneNumber?: string | null;
+  emailVerifiedAt?: string | null;
+  phoneVerifiedAt?: string | null;
   poAddress?: string | null;
   website?: string | null;
   registrationNumber?: string | null;
@@ -134,6 +139,7 @@ export interface CampusRecord {
   schoolId: string;
   name: string;
   code: string;
+  logoUrl?: string | null;
   county?: string | null;
   subCounty?: string | null;
   location?: string | null;
@@ -142,6 +148,8 @@ export interface CampusRecord {
   nearestLandmark?: string | null;
   email?: string | null;
   phoneNumber?: string | null;
+  emailVerifiedAt?: string | null;
+  phoneVerifiedAt?: string | null;
   poAddress?: string | null;
   isDefault: boolean;
   status: RecordStatus;
@@ -345,6 +353,8 @@ export interface GuardianLinkRecord {
   fullName: string;
   phone: string;
   email: string | null;
+  emailVerifiedAt?: string | null;
+  phoneVerifiedAt?: string | null;
   occupation: string | null;
   relationship: GuardianRelationship;
   isPrimary: boolean;
@@ -527,6 +537,8 @@ export interface StaffProfileRecord {
   fullName: string;
   email: string;
   phone: string | null;
+  emailVerifiedAt?: string | null;
+  phoneVerifiedAt?: string | null;
   department: string | null;
   designation: string;
   employmentType: EmploymentType;

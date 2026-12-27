@@ -72,7 +72,7 @@ export function VerifiedContactField({
   onConfirmOtp,
 }: VerifiedContactFieldProps) {
   const effectiveError = availabilityError || fieldError;
-  const showVerifiedIcon = showVerify && verified && !availabilityError;
+  const showVerifiedIcon = verified && !availabilityError;
 
   return (
     <div>
@@ -96,7 +96,7 @@ export function VerifiedContactField({
                 : NORMAL_INPUT
           }`}
         />
-        {showVerify && (showVerifiedIcon ? (
+        {showVerifiedIcon ? (
           <span
             role="img"
             aria-label={verifiedLabel}
@@ -105,7 +105,7 @@ export function VerifiedContactField({
           >
             <BadgeCheck className="w-5 h-5" aria-hidden="true" />
           </span>
-        ) : (
+        ) : showVerify ? (
           <button
             type="button"
             disabled={!canVerify || otpSending || checking || Boolean(availabilityError) || disabled}
@@ -121,7 +121,7 @@ export function VerifiedContactField({
               <span>{otpSent ? 'Resend' : 'Verify'}</span>
             )}
           </button>
-        ))}
+        ) : null}
       </div>
 
       {showVerify && otpSent && !showVerifiedIcon && !availabilityError && (

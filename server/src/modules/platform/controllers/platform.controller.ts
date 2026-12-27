@@ -15,14 +15,22 @@ import {
 } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import {
+  createPlatformUserSchema,
   platformSchoolMembershipSchema,
   platformTenantMembershipSchema,
   schoolExportQuerySchema,
   updateMembershipSchema,
   updateMembershipStatusSchema,
+  updatePlatformUserSchema,
   updateRolePermissionsSchema,
   updateUserStatusSchema,
+  userExportQuerySchema,
 } from '../../../../../shared/schemas.ts';
+import {
+  getContactVerificationPolicy,
+  verifyEmailVerificationProof,
+} from '../../../common/utils/contact-verification.ts';
+import type { ConfigService } from '../../../config/config.service.ts';
 import {
   buildCsvBuffer,
   buildXlsxBuffer,
@@ -43,7 +51,7 @@ import type {
   StudentSummaryStats,
   StudentWithGuardians,
 } from '../../../../../shared/types.ts';
-import { generateUuid } from '../../../core/crypto.ts';
+import { generateUuid, hashPassword } from '../../../core/crypto.ts';
 import type { DarasaDatabase, DbSchoolMembershipRow } from '../../../core/db.ts';
 import { ApiError } from '../../../core/errors.ts';
 import type { AuditService } from '../../audit/public.ts';
@@ -64,6 +72,7 @@ import { TOKENS } from '../../../common/constants/tokens.ts';
 @UseGuards(JwtAuthGuard)
 export class PlatformController {
   constructor(
+    @Inject(TOKENS.CONFIG) private readonly config: ConfigService,
     @Inject(TOKENS.DB) private readonly db: DarasaDatabase,
     @Inject(TOKENS.AUTHZ) private readonly authz: AuthzService,
     @Inject(TOKENS.TENANCY) private readonly tenancy: TenancyService,
@@ -816,79 +825,489 @@ export class PlatformController {
     });
   }
 
+  private buildPlatformUserSummary(
+    userId: string,
+    tenantsById: Map<string, { id: string; name: string; slug: string }>
+  ): PlatformUserSummary | null {
+    const u = this.db.tables.users.find((row) => row.id === userId && row.deletedAt === null);
+    if (!u) return null;
+
+    const tenantMemberships: PlatformTenantMembershipItem[] = this.db.tables.tenantMemberships
+      .filter((tm) => tm.userId === u.id && tm.deletedAt === null)
+      .map((tm) => {
+        const t = tenantsById.get(tm.tenantId);
+        return {
+          id: tm.id,
+          tenantId: tm.tenantId,
+          tenantName: t?.name ?? 'Unknown Organization',
+          tenantSlug: t?.slug ?? '',
+          status: tm.status,
+          createdAt: tm.createdAt,
+        };
+      })
+      .sort((a, b) => a.tenantName.localeCompare(b.tenantName));
+
+    const schoolMemberships: PlatformMembershipSummary[] = this.db.tables.schoolMemberships
+      .filter((sm) => sm.userId === u.id && sm.deletedAt === null)
+      .map((sm) => this.buildPlatformMembershipSummary(sm))
+      .sort((a, b) => a.schoolName.localeCompare(b.schoolName));
+
+    return {
+      id: u.id,
+      email: u.email,
+      fullName: u.fullName,
+      avatarUrl: u.avatarUrl ?? null,
+      status: u.status,
+      isPlatformAdmin: Boolean(u.isPlatformAdmin),
+      emailVerified: Boolean(u.emailVerified),
+      emailVerifiedAt: u.emailVerifiedAt ?? null,
+      twoFactorEnabled: Boolean(u.twoFactorEnabled),
+      twoFactorMethod: u.twoFactorEnabled ? (u.twoFactorMethod ?? 'TOTP') : null,
+      tenantMemberships,
+      schoolMemberships,
+      createdAt: u.createdAt,
+      updatedAt: u.updatedAt,
+    };
+  }
+
+  private buildPlatformDirectoryRefs() {
+    const tenantsById = new Map(
+      this.db.tables.tenants.filter((t) => t.deletedAt === null).map((t) => [t.id, t])
+    );
+    const tenants = Array.from(tenantsById.values())
+      .map((t) => ({ id: t.id, name: t.name, slug: t.slug }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const schools = this.db.tables.schools
+      .filter((s) => s.deletedAt === null)
+      .map((s) => ({ id: s.id, tenantId: s.tenantId, name: s.name, code: s.code }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const campuses = this.db.tables.campuses
+      .filter((c) => c.deletedAt === null)
+      .map((c) => ({
+        id: c.id,
+        tenantId: c.tenantId,
+        schoolId: c.schoolId,
+        name: c.name,
+        code: c.code,
+        isDefault: c.isDefault,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const roles = this.buildRoleItems();
+    return { tenantsById, tenants, schools, campuses, roles };
+  }
+
   @Get('users')
   listAllUsers(@Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
     this.authz.assertPlatformAdmin(ctx);
 
     return this.withPlatformRead(ctx.userId, () => {
-      const tenantsById = new Map(
-        this.db.tables.tenants.filter((t) => t.deletedAt === null).map((t) => [t.id, t])
-      );
+      const { tenantsById, tenants, schools, campuses, roles } = this.buildPlatformDirectoryRefs();
 
       const users: PlatformUserSummary[] = this.db.tables.users
         .filter((u) => u.deletedAt === null)
-        .map((u) => {
-          const tenantMemberships: PlatformTenantMembershipItem[] = this.db.tables.tenantMemberships
-            .filter((tm) => tm.userId === u.id && tm.deletedAt === null)
-            .map((tm) => {
-              const t = tenantsById.get(tm.tenantId);
-              return {
-                id: tm.id,
-                tenantId: tm.tenantId,
-                tenantName: t?.name ?? 'Unknown Organization',
-                tenantSlug: t?.slug ?? '',
-                status: tm.status,
-                createdAt: tm.createdAt,
-              };
-            })
-            .sort((a, b) => a.tenantName.localeCompare(b.tenantName));
-
-          const schoolMemberships: PlatformMembershipSummary[] = this.db.tables.schoolMemberships
-            .filter((sm) => sm.userId === u.id && sm.deletedAt === null)
-            .map((sm) => this.buildPlatformMembershipSummary(sm))
-            .sort((a, b) => a.schoolName.localeCompare(b.schoolName));
-
-          return {
-            id: u.id,
-            email: u.email,
-            fullName: u.fullName,
-            avatarUrl: u.avatarUrl ?? null,
-            status: u.status,
-            isPlatformAdmin: Boolean(u.isPlatformAdmin),
-            emailVerified: Boolean(u.emailVerified),
-            emailVerifiedAt: u.emailVerifiedAt ?? null,
-            twoFactorEnabled: Boolean(u.twoFactorEnabled),
-            twoFactorMethod: u.twoFactorEnabled ? (u.twoFactorMethod ?? 'TOTP') : null,
-            tenantMemberships,
-            schoolMemberships,
-            createdAt: u.createdAt,
-            updatedAt: u.updatedAt,
-          };
-        })
+        .map((u) => this.buildPlatformUserSummary(u.id, tenantsById))
+        .filter((u): u is PlatformUserSummary => u !== null)
         .sort((a, b) => a.fullName.localeCompare(b.fullName));
 
-      const tenants = Array.from(tenantsById.values())
-        .map((t) => ({ id: t.id, name: t.name, slug: t.slug }))
-        .sort((a, b) => a.name.localeCompare(b.name));
-      const schools = this.db.tables.schools
-        .filter((s) => s.deletedAt === null)
-        .map((s) => ({ id: s.id, tenantId: s.tenantId, name: s.name, code: s.code }))
-        .sort((a, b) => a.name.localeCompare(b.name));
-      const campuses = this.db.tables.campuses
-        .filter((c) => c.deletedAt === null)
-        .map((c) => ({
-          id: c.id,
-          tenantId: c.tenantId,
-          schoolId: c.schoolId,
-          name: c.name,
-          code: c.code,
-          isDefault: c.isDefault,
-        }))
-        .sort((a, b) => a.name.localeCompare(b.name));
-      const roles = this.buildRoleItems();
-
       return { users, tenants, schools, campuses, roles };
+    });
+  }
+
+  @Get('users/export')
+  async exportUsers(
+    @Query() rawQuery: Record<string, unknown>,
+    @Req() req: AuthFastifyRequest,
+    @Res() reply: FastifyReply
+  ) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+    const query = userExportQuerySchema.parse(rawQuery);
+    const search = (query.search ?? '').trim().toLowerCase();
+
+    const filtered = this.withPlatformRead(ctx.userId, () => {
+      const { tenantsById } = this.buildPlatformDirectoryRefs();
+      const allUsers: PlatformUserSummary[] = this.db.tables.users
+        .filter((u) => u.deletedAt === null)
+        .map((u) => this.buildPlatformUserSummary(u.id, tenantsById))
+        .filter((u): u is PlatformUserSummary => u !== null)
+        .sort((a, b) => a.fullName.localeCompare(b.fullName));
+
+      return allUsers.filter((u) => {
+        if (query.status !== 'ALL' && u.status !== query.status) return false;
+        if (query.accessType === 'ADMIN' && !u.isPlatformAdmin) return false;
+        if (
+          query.accessType === 'ORG_ADMIN' &&
+          (u.isPlatformAdmin || u.tenantMemberships.length === 0)
+        ) {
+          return false;
+        }
+        if (
+          query.accessType === 'SCHOOL_MEMBER' &&
+          (u.isPlatformAdmin || u.tenantMemberships.length > 0 || u.schoolMemberships.length === 0)
+        ) {
+          return false;
+        }
+        if (
+          query.accessType === 'UNASSIGNED' &&
+          (u.isPlatformAdmin || u.tenantMemberships.length > 0 || u.schoolMemberships.length > 0)
+        ) {
+          return false;
+        }
+        if (query.security === '2FA_ON' && !u.twoFactorEnabled) return false;
+        if (query.security === '2FA_OFF' && u.twoFactorEnabled) return false;
+        if (query.security === 'UNVERIFIED' && u.emailVerified) return false;
+        if (!search) return true;
+        const orgs = u.tenantMemberships.map((m) => m.tenantName).join(' ').toLowerCase();
+        const schs = u.schoolMemberships
+          .map((m) => `${m.schoolName} ${m.schoolCode}`)
+          .join(' ')
+          .toLowerCase();
+        const roleNames = Array.from(
+          new Set(u.schoolMemberships.flatMap((m) => m.roles.map((r) => r.name)))
+        )
+          .join(' ')
+          .toLowerCase();
+        return (
+          u.fullName.toLowerCase().includes(search) ||
+          u.email.toLowerCase().includes(search) ||
+          orgs.includes(search) ||
+          schs.includes(search) ||
+          roleNames.includes(search)
+        );
+      });
+    });
+
+    const columns: ExportColumnDef<PlatformUserSummary>[] = [
+      { header: 'Full Name', key: 'fullName', width: 24, value: (u) => u.fullName },
+      { header: 'Email', key: 'email', width: 28, value: (u) => u.email },
+      {
+        header: 'Account Type',
+        key: 'accountType',
+        width: 20,
+        value: (u) =>
+          u.isPlatformAdmin
+            ? 'Platform Admin'
+            : u.tenantMemberships.length > 0
+              ? 'Organization Admin'
+              : u.schoolMemberships.length > 0
+                ? 'School Member'
+                : 'Unassigned',
+      },
+      {
+        header: 'Status',
+        key: 'status',
+        width: 14,
+        value: (u) =>
+          u.status === 'ACTIVE' ? 'Active' : u.status === 'SUSPENDED' ? 'Suspended' : 'Inactive',
+      },
+      {
+        header: 'Email Verified',
+        key: 'emailVerified',
+        width: 15,
+        value: (u) => (u.emailVerified ? 'Yes' : 'No'),
+      },
+      {
+        header: '2FA',
+        key: 'twoFactor',
+        width: 18,
+        value: (u) =>
+          !u.twoFactorEnabled
+            ? 'Off'
+            : u.twoFactorMethod === 'EMAIL_OTP'
+              ? 'Email OTP'
+              : 'Authenticator App',
+      },
+      {
+        header: 'Organizations',
+        key: 'organizations',
+        width: 26,
+        value: (u) => u.tenantMemberships.map((tm) => tm.tenantName).join('; ') || '—',
+      },
+      {
+        header: 'Schools',
+        key: 'schools',
+        width: 28,
+        value: (u) =>
+          u.schoolMemberships.map((sm) => `${sm.schoolName} (${sm.schoolCode})`).join('; ') || '—',
+      },
+      {
+        header: 'Roles',
+        key: 'roles',
+        width: 26,
+        value: (u) => {
+          const names = Array.from(
+            new Set(u.schoolMemberships.flatMap((sm) => sm.roles.map((r) => r.name)))
+          );
+          if (u.isPlatformAdmin) names.unshift('Platform Admin');
+          return names.join('; ') || '—';
+        },
+      },
+      {
+        header: 'Joined',
+        key: 'createdAt',
+        width: 14,
+        value: (u) => parseExportDate(u.createdAt),
+      },
+      {
+        header: 'Updated',
+        key: 'updatedAt',
+        width: 14,
+        value: (u) => parseExportDate(u.updatedAt),
+      },
+    ];
+
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const filename = sanitizeExportFilename(`darasa360-users-${dateStamp}`, query.format);
+
+    this.audit.record({
+      tenantId: null,
+      schoolId: null,
+      campusId: null,
+      actorUserId: ctx.userId,
+      action: 'platform.users.exported',
+      entityType: 'user',
+      entityId: null,
+      metadata: {
+        format: query.format,
+        count: filtered.length,
+        status: query.status,
+        accessType: query.accessType,
+        security: query.security,
+        hasSearch: Boolean(search),
+      },
+      correlationId: req.correlationId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+
+    if (query.format === 'xlsx') {
+      const filterParts = [
+        query.accessType === 'ALL' ? 'All account types' : query.accessType,
+        query.security === 'ALL' ? 'All security' : query.security,
+        query.status === 'ALL' ? 'All statuses' : query.status,
+        search ? `Search: "${query.search!.trim()}"` : null,
+      ].filter((part): part is string => Boolean(part));
+
+      const buffer = await buildXlsxBuffer('Users', columns, filtered, {
+        title: 'Darasa360',
+        subtitle: 'Users & Memberships Directory Report',
+        metadata: [
+          { label: 'Exported', value: formatExportDate(new Date()) },
+          { label: 'Records', value: String(filtered.length) },
+          { label: 'Filters', value: filterParts.join(' · ') },
+          ...(ctx.email ? [{ label: 'By', value: ctx.email }] : []),
+        ],
+      });
+      return reply
+        .header(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        .header('Content-Disposition', `attachment; filename="${filename}"`)
+        .header('X-Content-Type-Options', 'nosniff')
+        .send(buffer);
+    }
+
+    const csv = buildCsvBuffer(columns, filtered);
+    return reply
+      .header('Content-Type', 'text/csv; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="${filename}"`)
+      .header('X-Content-Type-Options', 'nosniff')
+      .send(csv);
+  }
+
+  @Post('users')
+  @HttpCode(201)
+  createPlatformUser(@Body() rawBody: unknown, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+    const body = createPlatformUserSchema.parse(rawBody);
+
+    const normalizedEmail = body.email.trim().toLowerCase();
+    const jwtSecret = this.config.get().jwtAccessSecret;
+    const requireEmail = Boolean(getContactVerificationPolicy(this.db).requireEmail);
+
+    if (
+      requireEmail &&
+      !verifyEmailVerificationProof(body.emailVerificationToken, ctx.userId, normalizedEmail, jwtSecret)
+    ) {
+      throw new ApiError(
+        400,
+        'EMAIL_VERIFICATION_REQUIRED',
+        'Please verify this email address with an OTP code before creating the user.'
+      );
+    }
+
+    const emailVerified = Boolean(
+      body.emailVerificationToken &&
+        verifyEmailVerificationProof(body.emailVerificationToken, ctx.userId, normalizedEmail, jwtSecret)
+    );
+
+    const existing = this.identity.findRawByEmail(normalizedEmail);
+    if (existing) {
+      throw new ApiError(409, 'EMAIL_EXISTS', 'An account with this email already exists.');
+    }
+
+    return this.db.transaction(() => {
+      const now = new Date().toISOString();
+      const userId = generateUuid();
+      this.db.insertUser({
+        id: userId,
+        email: normalizedEmail,
+        passwordHash: hashPassword(body.password),
+        fullName: body.fullName.trim(),
+        status: body.status,
+        isPlatformAdmin: body.isPlatformAdmin,
+        emailVerified,
+        emailVerifiedAt: emailVerified ? now : null,
+        emailVerificationTokenHash: null,
+        emailVerificationExpiresAt: null,
+        twoFactorEnabled: false,
+        twoFactorMethod: null,
+        twoFactorSecretEncrypted: null,
+        twoFactorEmailOtpHash: null,
+        twoFactorEmailOtpExpiresAt: null,
+        twoFactorRecoveryCodesHash: [],
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      });
+
+      if (body.tenantId) {
+        const tenant = this.tenancy.getTenantById(body.tenantId);
+        if (!tenant) {
+          throw new ApiError(404, 'TENANT_NOT_FOUND', 'Organization not found.');
+        }
+        this.memberships.addTenantMembership({
+          tenantId: tenant.id,
+          userId,
+          actorUserId: ctx.userId,
+          correlationId: req.correlationId,
+          ip: ctx.ip,
+          userAgent: ctx.userAgent,
+        });
+      }
+
+      if (body.schoolId && body.roleKey) {
+        const school = this.tenancy.getSchoolById(body.schoolId);
+        if (!school) {
+          throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'School not found.');
+        }
+        this.memberships.addSchoolMembership({
+          tenantId: school.tenantId,
+          schoolId: school.id,
+          userId,
+          scope: body.scope ?? 'SCHOOL',
+          campusIds: body.scope === 'CAMPUS' ? (body.campusIds ?? []) : undefined,
+          roleKey: body.roleKey,
+          actorUserId: ctx.userId,
+          correlationId: req.correlationId,
+          ip: ctx.ip,
+          userAgent: ctx.userAgent,
+        });
+      }
+
+      this.audit.record({
+        tenantId: null,
+        schoolId: null,
+        campusId: null,
+        actorUserId: ctx.userId,
+        action: 'platform.user.created',
+        entityType: 'user',
+        entityId: userId,
+        metadata: {
+          email: normalizedEmail,
+          status: body.status,
+          isPlatformAdmin: body.isPlatformAdmin,
+          emailVerified,
+          initialTenantId: body.tenantId ?? null,
+          initialSchoolId: body.schoolId ?? null,
+        },
+        correlationId: req.correlationId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      });
+
+      const tenantsById = new Map(
+        this.db.tables.tenants.filter((t) => t.deletedAt === null).map((t) => [t.id, t])
+      );
+      const user = this.buildPlatformUserSummary(userId, tenantsById);
+      return { user };
+    });
+  }
+
+  @Get('users/:userId')
+  getUserById(@Param('userId') userId: string, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+
+    return this.withPlatformRead(ctx.userId, () => {
+      const { tenantsById, tenants, schools, campuses, roles } = this.buildPlatformDirectoryRefs();
+      const user = this.buildPlatformUserSummary(userId, tenantsById);
+      if (!user) {
+        throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+      }
+      return { user, tenants, schools, campuses, roles };
+    });
+  }
+
+  @Patch('users/:userId')
+  updatePlatformUser(
+    @Param('userId') userId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+    const body = updatePlatformUserSchema.parse(rawBody);
+
+    if (userId === ctx.userId && body.status !== undefined && body.status !== 'ACTIVE') {
+      throw new ApiError(
+        400,
+        'CANNOT_DISABLE_SELF',
+        'You cannot suspend or deactivate your own administrator account.'
+      );
+    }
+
+    return this.db.transaction(() => {
+      const target = this.identity.findRawById(userId);
+      if (!target) {
+        throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+      }
+      const patch: { fullName?: string; status?: 'ACTIVE' | 'INACTIVE' | 'SUSPENDED' } = {};
+      if (body.fullName !== undefined) patch.fullName = body.fullName;
+      if (body.status !== undefined) patch.status = body.status;
+
+      const updated = this.db.updateUser(userId, patch);
+      if (!updated) {
+        throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+      }
+
+      this.audit.record({
+        tenantId: null,
+        schoolId: null,
+        campusId: null,
+        actorUserId: ctx.userId,
+        action: 'platform.user.updated',
+        entityType: 'user',
+        entityId: userId,
+        metadata: {
+          previousFullName: target.fullName,
+          fullName: updated.fullName,
+          previousStatus: target.status,
+          status: updated.status,
+        },
+        correlationId: req.correlationId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      });
+
+      const tenantsById = new Map(
+        this.db.tables.tenants.filter((t) => t.deletedAt === null).map((t) => [t.id, t])
+      );
+      const user = this.buildPlatformUserSummary(userId, tenantsById);
+      return { user };
     });
   }
 

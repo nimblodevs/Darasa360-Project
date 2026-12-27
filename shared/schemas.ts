@@ -159,6 +159,7 @@ export const createSchoolSchema = z.object({
   operatingModel: z.enum(['STANDALONE', 'MULTI_CAMPUS']),
   schoolType: z.enum(['PRIVATE', 'PUBLIC']).optional().default('PRIVATE'),
   defaultCampusName: z.string().trim().min(2).max(100).optional(),
+  logoUrl: imageDataUrlSchema,
   email: z.string().trim().email('Enter a valid school email').max(255).toLowerCase().nullable().optional().or(z.literal('')),
   phoneNumber: z
     .string()
@@ -465,12 +466,15 @@ export const updateTenantSchema = z.object({
   poAddress: z.string().trim().max(160, 'Address must be 160 characters or fewer').nullable().optional(),
   phoneNumber: z.string().trim().max(40, 'Phone number must be 40 characters or fewer').nullable().optional(),
   email: z.string().trim().email('Enter a valid organization email').max(255).toLowerCase().nullable().optional().or(z.literal('')),
+  emailVerificationToken: z.string().trim().min(1).max(1024).optional(),
+  phoneVerificationToken: z.string().trim().min(1).max(1024).optional(),
 });
 
 export const updateSchoolSchema = z.object({
   name: z.string().trim().min(2).max(140).optional(),
   operatingModel: z.enum(['STANDALONE', 'MULTI_CAMPUS']).optional(),
   schoolType: z.enum(['PRIVATE', 'PUBLIC']).optional(),
+  logoUrl: imageDataUrlSchema,
   email: z.string().trim().email('Enter a valid school email').max(255).toLowerCase().nullable().optional().or(z.literal('')),
   phoneNumber: z.string().trim().max(40).nullable().optional(),
   poAddress: z.string().trim().max(160).nullable().optional(),
@@ -513,6 +517,8 @@ export const updateSchoolSchema = z.object({
   longitude: z.number().finite().min(-180, 'Longitude must be between -180 and 180').max(180, 'Longitude must be between -180 and 180').optional(),
   nearestLandmark: z.string().trim().max(160).nullable().optional(),
   status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional(),
+  emailVerificationToken: z.string().trim().min(1).max(1024).optional(),
+  phoneVerificationToken: z.string().trim().min(1).max(1024).optional(),
 });
 
 export const createCampusSchema = z.object({
@@ -524,6 +530,7 @@ export const createCampusSchema = z.object({
     .max(24)
     .regex(/^[A-Za-z0-9_-]+$/, 'Use letters, numbers, hyphens, or underscores')
     .transform((v) => v.toUpperCase()),
+  logoUrl: imageDataUrlSchema,
   county: z
     .string()
     .trim()
@@ -566,10 +573,13 @@ export const createCampusSchema = z.object({
     .max(160, 'Address must be 160 characters or fewer')
     .nullable()
     .optional(),
+  emailVerificationToken: z.string().trim().min(1).max(1024).optional(),
+  phoneVerificationToken: z.string().trim().min(1).max(1024).optional(),
 });
 
 export const updateCampusSchema = z.object({
   name: z.string().trim().min(2).max(100).optional(),
+  logoUrl: imageDataUrlSchema,
   county: z
     .string()
     .trim()
@@ -613,6 +623,8 @@ export const updateCampusSchema = z.object({
     .nullable()
     .optional(),
   status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional(),
+  emailVerificationToken: z.string().trim().min(1).max(1024).optional(),
+  phoneVerificationToken: z.string().trim().min(1).max(1024).optional(),
 });
 
 export const branchExportQuerySchema = z.object({
@@ -656,6 +668,43 @@ export const assignRoleSchema = z.object({
 
 export const updateUserStatusSchema = z.object({
   status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']),
+});
+
+export const updatePlatformUserSchema = z
+  .object({
+    fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(120).optional(),
+    status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional(),
+  })
+  .refine((val) => val.fullName !== undefined || val.status !== undefined, {
+    message: 'Provide at least one user field to update',
+  });
+
+export const userExportQuerySchema = z.object({
+  format: z.enum(['csv', 'xlsx']).default('csv'),
+  status: z.enum(['ALL', 'ACTIVE', 'SUSPENDED', 'INACTIVE']).optional().default('ALL'),
+  accessType: z
+    .enum(['ALL', 'ADMIN', 'ORG_ADMIN', 'SCHOOL_MEMBER', 'UNASSIGNED'])
+    .optional()
+    .default('ALL'),
+  security: z
+    .enum(['ALL', '2FA_ON', '2FA_OFF', 'UNVERIFIED'])
+    .optional()
+    .default('ALL'),
+  search: z.string().trim().max(120).optional(),
+});
+
+export const createPlatformUserSchema = z.object({
+  fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(120),
+  email: z.string().trim().email('Valid email address required').max(255).toLowerCase(),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(128),
+  status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional().default('ACTIVE'),
+  isPlatformAdmin: z.boolean().optional().default(false),
+  emailVerificationToken: z.string().trim().min(1).max(1024).optional(),
+  tenantId: z.string().uuid().optional(),
+  schoolId: z.string().uuid().optional(),
+  scope: z.enum(['SCHOOL', 'CAMPUS']).optional(),
+  campusIds: z.array(z.string().uuid()).optional(),
+  roleKey: z.string().trim().min(2).max(60).optional(),
 });
 
 export const platformTenantMembershipSchema = z.object({
@@ -886,6 +935,7 @@ export const updateStaffSchema = z.object({
   designation: z.string().trim().min(2).max(80).optional(),
   employmentType: z.enum(['PERMANENT', 'CONTRACT', 'PART_TIME', 'INTERN']).optional(),
   status: z.enum(['ACTIVE', 'ON_LEAVE', 'INACTIVE']).optional(),
+  phoneVerificationToken: z.string().trim().min(1).max(1024).optional(),
 });
 
 export const createTeacherAssignmentSchema = z.object({

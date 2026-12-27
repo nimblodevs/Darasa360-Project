@@ -74,12 +74,15 @@ import {
   CONTACT_OTP_TTL_MS as SCHOOL_EMAIL_OTP_TTL_MS,
   CONTACT_RESEND_COOLDOWN_MS as SCHOOL_EMAIL_RESEND_COOLDOWN_MS,
   getContactVerificationPolicy,
-  normalizePhoneForOtp,
   signEmailVerificationProof as signSchoolEmailProof,
   signPhoneVerificationProof as signSchoolPhoneProof,
   verifyEmailVerificationProof as verifySchoolEmailProof,
   verifyPhoneVerificationProof as verifySchoolPhoneProof,
 } from '../../../common/utils/contact-verification.ts';
+import {
+  assertValidMpesaPhone,
+  parseMpesaPhone,
+} from '../../../common/utils/phone.ts';
 
 interface PendingSchoolEmailOtp {
   hash: string;
@@ -191,17 +194,20 @@ export class TenancyController {
         );
       }
     } else if (isPhoneField) {
-      const canonicalPhone = normalizePhoneCanonical(body.value);
+      const parsedPhone = parseMpesaPhone(body.value);
       const isVerifiedForUser =
-        Boolean(canonicalPhone) &&
+        Boolean(parsedPhone) &&
         this.verifiedContacts.isPhoneVerified(ctx.userId, body.value);
       response.verified = isVerifiedForUser;
-      if (isVerifiedForUser && uniqueness.available) {
+      if (parsedPhone && isVerifiedForUser && uniqueness.available) {
         response.verificationToken = signSchoolPhoneProof(
           ctx.userId,
-          body.value,
+          parsedPhone.e164,
           jwtSecret
         );
+      }
+      if (parsedPhone) {
+        return { ...response, mpesaPhone: parsedPhone.mpesa, formattedPhone: parsedPhone.display };
       }
     }
 
@@ -360,7 +366,8 @@ export class TenancyController {
     }
     const ctx = getAuthContext(req);
     const body = sendSchoolPhoneOtpSchema.parse(rawBody);
-    const normalizedPhone = normalizePhoneForOtp(body.phoneNumber);
+    const parsedPhone = assertValidMpesaPhone(body.phoneNumber);
+    const normalizedPhone = parsedPhone.e164;
     const key = `${ctx.userId}:${normalizedPhone}`;
     const now = Date.now();
 
@@ -387,7 +394,8 @@ export class TenancyController {
     const smsDeliveryConfigured = false;
     return {
       sent: true,
-      phoneNumber: body.phoneNumber.trim(),
+      phoneNumber: parsedPhone.display,
+      mpesaPhone: parsedPhone.mpesa,
       expiresInMinutes: SCHOOL_EMAIL_OTP_TTL_MINUTES,
       resendCooldownSeconds: Math.round(SCHOOL_EMAIL_RESEND_COOLDOWN_MS / 1000),
       smsDeliveryConfigured,
@@ -405,7 +413,8 @@ export class TenancyController {
   ) {
     const ctx = getAuthContext(req);
     const body = verifySchoolPhoneOtpSchema.parse(rawBody);
-    const normalizedPhone = normalizePhoneForOtp(body.phoneNumber);
+    const parsedPhone = assertValidMpesaPhone(body.phoneNumber);
+    const normalizedPhone = parsedPhone.e164;
     const key = `${ctx.userId}:${normalizedPhone}`;
     const record = this.pendingSchoolPhoneOtps.get(key);
 
@@ -453,11 +462,12 @@ export class TenancyController {
     }
 
     this.pendingSchoolPhoneOtps.delete(key);
-    this.verifiedContacts.recordPhone(ctx.userId, body.phoneNumber);
-    const verificationToken = signSchoolPhoneProof(ctx.userId, body.phoneNumber, cfg.jwtAccessSecret);
+    this.verifiedContacts.recordPhone(ctx.userId, parsedPhone.e164);
+    const verificationToken = signSchoolPhoneProof(ctx.userId, parsedPhone.e164, cfg.jwtAccessSecret);
     return {
       verified: true,
-      phoneNumber: body.phoneNumber.trim(),
+      phoneNumber: parsedPhone.display,
+      mpesaPhone: parsedPhone.mpesa,
       verifiedAt: new Date().toISOString(),
       verificationToken,
     };
@@ -566,15 +576,15 @@ export class TenancyController {
   createTenant(@Body() rawBody: unknown, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
     const body = createTenantSchema.parse(rawBody);
+    const parsedOrgPhone = assertValidMpesaPhone(body.phoneNumber, 'Organization phone number');
     const jwtSecret = this.config.get().jwtAccessSecret;
     const verificationPolicy = this.getVerificationPolicy();
     if (verificationPolicy.requirePhone) {
-      const orgPhone = (body.phoneNumber ?? '').trim();
-      if (!verifySchoolPhoneProof(body.phoneVerificationToken, ctx.userId, orgPhone, jwtSecret)) {
+      if (!verifySchoolPhoneProof(body.phoneVerificationToken, ctx.userId, parsedOrgPhone.e164, jwtSecret)) {
         throw new ApiError(
           400,
           'ORG_PHONE_NOT_VERIFIED',
-          `Verify the organization phone number "${orgPhone}" with an OTP code before creating the organization.`
+          `Verify the organization phone number "${parsedOrgPhone.display}" with an OTP code before creating the organization.`
         );
       }
     }
@@ -626,7 +636,9 @@ export class TenancyController {
         seenSchoolEmails.add(emailKey);
       }
 
-      const phoneKey = normalizePhoneCanonical(s.phoneNumber);
+      const phoneKey = s.phoneNumber?.trim()
+        ? assertValidMpesaPhone(s.phoneNumber, `School "${s.name.trim()}" phone number`).e164
+        : '';
       if (phoneKey) {
         if (index > 0 && orgPhoneKey && phoneKey === orgPhoneKey) {
           throw new ApiError(
@@ -688,6 +700,18 @@ export class TenancyController {
         }
       }
     }
+    const orgEmailVerifiedAt =
+      orgEmail && verifySchoolEmailProof(body.emailVerificationToken, ctx.userId, orgEmail, jwtSecret)
+        ? new Date().toISOString()
+        : null;
+    const orgPhoneVerifiedAt = verifySchoolPhoneProof(
+      body.phoneVerificationToken,
+      ctx.userId,
+      parsedOrgPhone.e164,
+      jwtSecret
+    )
+      ? new Date().toISOString()
+      : null;
     const result = this.db.transaction(() => {
       const tenant = this.tenancy.createTenant({
         name: body.name,
@@ -703,6 +727,8 @@ export class TenancyController {
         poAddress: body.poAddress,
         phoneNumber: body.phoneNumber,
         email: body.email,
+        emailVerifiedAt: orgEmailVerifiedAt,
+        phoneVerifiedAt: orgPhoneVerifiedAt,
         documents: body.documents,
         actorUserId: ctx.userId,
         correlationId: req.correlationId,
@@ -721,15 +747,30 @@ export class TenancyController {
       const schools = [];
       const campuses = [];
       for (const schoolInput of body.initialSchools ?? []) {
+        const schoolEmail = (schoolInput.email ?? '').trim().toLowerCase();
+        const schoolPhone = (schoolInput.phoneNumber ?? '').trim();
+        const schoolEmailVerifiedAt =
+          schoolEmail &&
+          verifySchoolEmailProof(schoolInput.emailVerificationToken, ctx.userId, schoolEmail, jwtSecret)
+            ? new Date().toISOString()
+            : null;
+        const schoolPhoneVerifiedAt =
+          schoolPhone &&
+          verifySchoolPhoneProof(schoolInput.phoneVerificationToken, ctx.userId, schoolPhone, jwtSecret)
+            ? new Date().toISOString()
+            : null;
         const out = this.tenancy.createSchool({
           tenantId: tenant.id,
           name: schoolInput.name,
           code: schoolInput.code,
           operatingModel: schoolInput.operatingModel,
           schoolType: schoolInput.schoolType,
+          logoUrl: body.logoUrl,
           defaultCampusName: schoolInput.defaultCampusName,
           email: schoolInput.email,
           phoneNumber: schoolInput.phoneNumber,
+          emailVerifiedAt: schoolEmailVerifiedAt,
+          phoneVerifiedAt: schoolPhoneVerifiedAt,
           poAddress: schoolInput.poAddress,
           website: schoolInput.website,
           registrationNumber: schoolInput.registrationNumber,
@@ -1126,6 +1167,31 @@ export class TenancyController {
         'Only a platform administrator can allow multiple schools after an organization is created.'
       );
     }
+    const jwtSecret = this.config.get().jwtAccessSecret;
+    const targetTenantEmail =
+      body.email !== undefined ? (body.email ?? '').trim().toLowerCase() : (existing.email ?? '').trim().toLowerCase();
+    const tenantEmailVerifiedAt =
+      body.emailVerificationToken &&
+      targetTenantEmail &&
+      verifySchoolEmailProof(body.emailVerificationToken, ctx.userId, targetTenantEmail, jwtSecret)
+        ? new Date().toISOString()
+        : undefined;
+    const rawTenantPhone =
+      body.phoneNumber !== undefined ? (body.phoneNumber ?? '').trim() : (existing.phoneNumber ?? '').trim();
+    const parsedTargetTenantPhone = rawTenantPhone
+      ? assertValidMpesaPhone(rawTenantPhone, 'Organization phone number')
+      : null;
+    const tenantPhoneVerifiedAt =
+      body.phoneVerificationToken &&
+      parsedTargetTenantPhone &&
+      verifySchoolPhoneProof(
+        body.phoneVerificationToken,
+        ctx.userId,
+        parsedTargetTenantPhone.e164,
+        jwtSecret
+      )
+        ? new Date().toISOString()
+        : undefined;
     const tenant = this.db.transaction(() =>
       this.tenancy.updateTenant({
         tenantId: id,
@@ -1141,6 +1207,8 @@ export class TenancyController {
         poAddress: body.poAddress,
         phoneNumber: body.phoneNumber,
         email: body.email,
+        emailVerifiedAt: tenantEmailVerifiedAt,
+        phoneVerifiedAt: tenantPhoneVerifiedAt,
         actorUserId: ctx.userId,
         actorIsPlatformAdmin: isPlatformAdmin,
         correlationId: req.correlationId,
@@ -1187,16 +1255,37 @@ export class TenancyController {
         );
       }
     }
+    const parsedSchoolPhone = body.phoneNumber?.trim()
+      ? assertValidMpesaPhone(body.phoneNumber, 'School phone number')
+      : null;
     if (verificationPolicy.requirePhone) {
-      const schoolPhone = (body.phoneNumber ?? '').trim();
-      if (!verifySchoolPhoneProof(body.phoneVerificationToken, ctx.userId, schoolPhone, jwtSecret)) {
+      if (
+        !parsedSchoolPhone ||
+        !verifySchoolPhoneProof(
+          body.phoneVerificationToken,
+          ctx.userId,
+          parsedSchoolPhone.e164,
+          jwtSecret
+        )
+      ) {
         throw new ApiError(
           400,
           'SCHOOL_PHONE_NOT_VERIFIED',
-          `Verify the phone number "${schoolPhone || body.name}" with an OTP code before creating the school.`
+          `Verify the phone number "${parsedSchoolPhone?.display || body.name}" with an OTP code before creating the school.`
         );
       }
     }
+    const schoolEmailNorm = (body.email ?? '').trim().toLowerCase();
+    const schoolEmailVerifiedAt =
+      schoolEmailNorm &&
+      verifySchoolEmailProof(body.emailVerificationToken, ctx.userId, schoolEmailNorm, jwtSecret)
+        ? new Date().toISOString()
+        : null;
+    const schoolPhoneVerifiedAt =
+      parsedSchoolPhone &&
+      verifySchoolPhoneProof(body.phoneVerificationToken, ctx.userId, parsedSchoolPhone.e164, jwtSecret)
+        ? new Date().toISOString()
+        : null;
     return this.db.transaction(() => {
       const out = this.tenancy.createSchool({
         tenantId,
@@ -1204,9 +1293,12 @@ export class TenancyController {
         code: body.code,
         operatingModel: body.operatingModel,
         schoolType: body.schoolType,
+        logoUrl: body.logoUrl,
         defaultCampusName: body.defaultCampusName,
         email: body.email,
         phoneNumber: body.phoneNumber,
+        emailVerifiedAt: schoolEmailVerifiedAt,
+        phoneVerifiedAt: schoolPhoneVerifiedAt,
         poAddress: body.poAddress,
         website: body.website,
         registrationNumber: body.registrationNumber,
@@ -1645,6 +1737,37 @@ export class TenancyController {
     const { tenantId } = this.authz.assertSchoolAccess(ctx, schoolId);
     this.authz.assertPermission(ctx, 'school.update');
     const body = updateSchoolSchema.parse(rawBody);
+    const existingSchool = this.tenancy.getSchoolScoped(tenantId, schoolId);
+    if (!existingSchool) throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'School not found.');
+    const jwtSecret = this.config.get().jwtAccessSecret;
+    const targetSchoolEmail =
+      body.email !== undefined
+        ? (body.email ?? '').trim().toLowerCase()
+        : (existingSchool.email ?? '').trim().toLowerCase();
+    const schoolEmailVerifiedAt =
+      body.emailVerificationToken &&
+      targetSchoolEmail &&
+      verifySchoolEmailProof(body.emailVerificationToken, ctx.userId, targetSchoolEmail, jwtSecret)
+        ? new Date().toISOString()
+        : undefined;
+    const rawSchoolPhone =
+      body.phoneNumber !== undefined
+        ? (body.phoneNumber ?? '').trim()
+        : (existingSchool.phoneNumber ?? '').trim();
+    const parsedTargetSchoolPhone = rawSchoolPhone
+      ? assertValidMpesaPhone(rawSchoolPhone, 'School phone number')
+      : null;
+    const schoolPhoneVerifiedAt =
+      body.phoneVerificationToken &&
+      parsedTargetSchoolPhone &&
+      verifySchoolPhoneProof(
+        body.phoneVerificationToken,
+        ctx.userId,
+        parsedTargetSchoolPhone.e164,
+        jwtSecret
+      )
+        ? new Date().toISOString()
+        : undefined;
     const school = this.db.transaction(() =>
       this.tenancy.updateSchool({
         tenantId,
@@ -1652,8 +1775,11 @@ export class TenancyController {
         name: body.name,
         operatingModel: body.operatingModel,
         schoolType: body.schoolType,
+        logoUrl: body.logoUrl,
         email: body.email,
         phoneNumber: body.phoneNumber,
+        emailVerifiedAt: schoolEmailVerifiedAt,
+        phoneVerifiedAt: schoolPhoneVerifiedAt,
         poAddress: body.poAddress,
         website: body.website,
         registrationNumber: body.registrationNumber,
@@ -1699,12 +1825,47 @@ export class TenancyController {
     }
 
     const body = createCampusSchema.parse(rawBody);
+    const jwtSecret = this.config.get().jwtAccessSecret;
+    const verificationPolicy = this.getVerificationPolicy();
+    const campusEmailNorm = (body.email ?? '').trim().toLowerCase();
+    const parsedCampusPhone = body.phoneNumber?.trim()
+      ? assertValidMpesaPhone(body.phoneNumber, 'Branch phone number')
+      : null;
+    if (verificationPolicy.requireEmail && campusEmailNorm) {
+      if (!verifySchoolEmailProof(body.emailVerificationToken, ctx.userId, campusEmailNorm, jwtSecret)) {
+        throw new ApiError(
+          400,
+          'CAMPUS_EMAIL_NOT_VERIFIED',
+          `Verify the branch email "${campusEmailNorm}" with an OTP code before creating the branch.`
+        );
+      }
+    }
+    if (verificationPolicy.requirePhone && parsedCampusPhone) {
+      if (!verifySchoolPhoneProof(body.phoneVerificationToken, ctx.userId, parsedCampusPhone.e164, jwtSecret)) {
+        throw new ApiError(
+          400,
+          'CAMPUS_PHONE_NOT_VERIFIED',
+          `Verify the branch phone number "${parsedCampusPhone.display}" with an OTP code before creating the branch.`
+        );
+      }
+    }
+    const campusEmailVerifiedAt =
+      campusEmailNorm &&
+      verifySchoolEmailProof(body.emailVerificationToken, ctx.userId, campusEmailNorm, jwtSecret)
+        ? new Date().toISOString()
+        : null;
+    const campusPhoneVerifiedAt =
+      parsedCampusPhone &&
+      verifySchoolPhoneProof(body.phoneVerificationToken, ctx.userId, parsedCampusPhone.e164, jwtSecret)
+        ? new Date().toISOString()
+        : null;
     const campus = this.db.transaction(() =>
       this.tenancy.createCampus({
         tenantId,
         schoolId,
         name: body.name,
         code: body.code,
+        logoUrl: body.logoUrl,
         county: body.county,
         subCounty: body.subCounty,
         location: body.location,
@@ -1713,6 +1874,8 @@ export class TenancyController {
         nearestLandmark: body.nearestLandmark,
         email: body.email,
         phoneNumber: body.phoneNumber,
+        emailVerifiedAt: campusEmailVerifiedAt,
+        phoneVerifiedAt: campusPhoneVerifiedAt,
         poAddress: body.poAddress,
         actorUserId: ctx.userId,
         correlationId: req.correlationId,
@@ -1772,12 +1935,46 @@ export class TenancyController {
       }
     }
     const body = updateCampusSchema.parse(rawBody);
+    const existingCampus = this.tenancy.getCampusById(campusId);
+    if (!existingCampus || existingCampus.tenantId !== tenantId || existingCampus.schoolId !== schoolId) {
+      throw new ApiError(404, 'CAMPUS_NOT_FOUND', 'Campus not found in authorized scope.');
+    }
+    const jwtSecret = this.config.get().jwtAccessSecret;
+    const targetCampusEmail =
+      body.email !== undefined
+        ? (body.email ?? '').trim().toLowerCase()
+        : (existingCampus.email ?? '').trim().toLowerCase();
+    const campusEmailVerifiedAt =
+      body.emailVerificationToken &&
+      targetCampusEmail &&
+      verifySchoolEmailProof(body.emailVerificationToken, ctx.userId, targetCampusEmail, jwtSecret)
+        ? new Date().toISOString()
+        : undefined;
+    const rawCampusPhone =
+      body.phoneNumber !== undefined
+        ? (body.phoneNumber ?? '').trim()
+        : (existingCampus.phoneNumber ?? '').trim();
+    const parsedTargetCampusPhone = rawCampusPhone
+      ? assertValidMpesaPhone(rawCampusPhone, 'Branch phone number')
+      : null;
+    const campusPhoneVerifiedAt =
+      body.phoneVerificationToken &&
+      parsedTargetCampusPhone &&
+      verifySchoolPhoneProof(
+        body.phoneVerificationToken,
+        ctx.userId,
+        parsedTargetCampusPhone.e164,
+        jwtSecret
+      )
+        ? new Date().toISOString()
+        : undefined;
     const campus = this.db.transaction(() =>
       this.tenancy.updateCampus({
         tenantId,
         schoolId,
         campusId,
         name: body.name,
+        logoUrl: body.logoUrl,
         county: body.county,
         subCounty: body.subCounty,
         location: body.location,
@@ -1786,6 +1983,8 @@ export class TenancyController {
         nearestLandmark: body.nearestLandmark,
         email: body.email,
         phoneNumber: body.phoneNumber,
+        emailVerifiedAt: campusEmailVerifiedAt,
+        phoneVerifiedAt: campusPhoneVerifiedAt,
         poAddress: body.poAddress,
         status: body.status,
         actorUserId: ctx.userId,
