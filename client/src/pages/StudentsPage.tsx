@@ -23,9 +23,14 @@ import { DatePicker } from '../components/DatePicker.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { InfoCard } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
+import {
+  useContactOtpVerification,
+  useContactVerificationPolicy,
+} from '../lib/useContactVerification.ts';
 
 interface SchoolWithCount extends SchoolRecord {
   campusCount?: number;
@@ -151,6 +156,13 @@ export function StudentsPage() {
     relationship: 'MOTHER' as GuardianRelationship,
     isPrimary: true,
     isEmergencyContact: true,
+  });
+  const verificationPolicy = useContactVerificationPolicy();
+  const guardianPhoneOtp = useContactOtpVerification({
+    kind: 'phone',
+    value: guardianForm.phone,
+    contextLabel: guardianForm.fullName.trim() || undefined,
+    onNotify: notify,
   });
 
   const activeTenantId = activeContext?.tenantId ?? null;
@@ -318,6 +330,7 @@ export function StudentsPage() {
   const openDetail = (student: StudentWithGuardians) => {
     setSelectedStudent(student);
     setGuardianFormOpen(false);
+    guardianPhoneOtp.reset();
     setEditForm({
       firstName: student.firstName,
       middleName: student.middleName ?? '',
@@ -466,6 +479,10 @@ export function StudentsPage() {
   const handleLinkGuardian = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedStudent) return;
+    if (verificationPolicy.requirePhone && !guardianPhoneOtp.verified) {
+      notify('error', 'Please verify the guardian phone number before adding.');
+      return;
+    }
     setLinkingGuardian(true);
     try {
       const res = await apiFetch<{ student: StudentWithGuardians }>(
@@ -480,6 +497,9 @@ export function StudentsPage() {
             relationship: guardianForm.relationship,
             isPrimary: guardianForm.isPrimary,
             isEmergencyContact: guardianForm.isEmergencyContact,
+            ...(verificationPolicy.requirePhone && guardianPhoneOtp.verificationToken
+              ? { phoneVerificationToken: guardianPhoneOtp.verificationToken }
+              : {}),
           }),
         }
       );
@@ -494,6 +514,7 @@ export function StudentsPage() {
         isPrimary: false,
         isEmergencyContact: true,
       });
+      guardianPhoneOtp.reset();
       notify('success', 'Guardian linked to student.');
       await loadStudents();
     } catch (err) {
@@ -1274,7 +1295,7 @@ export function StudentsPage() {
                     onSubmit={handleLinkGuardian}
                     className="p-4 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 space-y-3"
                   >
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-3">
                       <div>
                         <FormFieldLabel htmlFor="guardian-full-name" label="Full Name" required />
                         <input
@@ -1285,23 +1306,40 @@ export function StudentsPage() {
                           onChange={(e) =>
                             setGuardianForm((p) => ({ ...p, fullName: e.target.value }))
                           }
-                          className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                          className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25"
                         />
                       </div>
-                      <div>
-                        <FormFieldLabel htmlFor="guardian-phone" label="Phone" required />
-                        <input
-                          id="guardian-phone"
-                          required
-                          aria-required="true"
-                          value={guardianForm.phone}
-                          onChange={(e) =>
-                            setGuardianForm((p) => ({ ...p, phone: e.target.value }))
-                          }
-                          placeholder="+254 712 345 678"
-                          className="w-full px-3 py-1.5 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                        />
-                      </div>
+                      <VerifiedContactField
+                        id="guardian-phone"
+                        label="Phone"
+                        type="tel"
+                        value={guardianForm.phone}
+                        placeholder="+254 712 345 678"
+                        maxLength={32}
+                        required
+                        showVerify={verificationPolicy.requirePhone}
+                        canVerify={guardianPhoneOtp.canVerify}
+                        verified={guardianPhoneOtp.verified}
+                        checking={guardianPhoneOtp.checking}
+                        otpSent={guardianPhoneOtp.otpSent}
+                        otp={guardianPhoneOtp.otp}
+                        otpSending={guardianPhoneOtp.otpSending}
+                        otpVerifying={guardianPhoneOtp.otpVerifying}
+                        otpError={guardianPhoneOtp.otpError}
+                        otpPreview={guardianPhoneOtp.otpPreview}
+                        previewHint="SMS verification code (preview):"
+                        cooldownRemaining={guardianPhoneOtp.cooldownRemaining}
+                        inputClassName="font-mono"
+                        otpAriaLabel="Guardian phone verification code"
+                        verifiedLabel="Guardian phone number verified"
+                        onChange={(val) => {
+                          guardianPhoneOtp.handleValueChange(val);
+                          setGuardianForm((p) => ({ ...p, phone: val }));
+                        }}
+                        onSendOtp={guardianPhoneOtp.sendOtp}
+                        onOtpChange={guardianPhoneOtp.setOtp}
+                        onConfirmOtp={guardianPhoneOtp.confirmOtp}
+                      />
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1383,15 +1421,18 @@ export function StudentsPage() {
                     <div className="flex items-center justify-end gap-2 pt-2">
                       <button
                         type="button"
-                        onClick={() => setGuardianFormOpen(false)}
+                        onClick={() => {
+                          setGuardianFormOpen(false);
+                          guardianPhoneOtp.reset();
+                        }}
                         className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-900"
                       >
                         Cancel
                       </button>
                       <button
                         type="submit"
-                        disabled={linkingGuardian}
-                        className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
+                        disabled={linkingGuardian || (verificationPolicy.requirePhone && !guardianPhoneOtp.verified)}
+                        className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60 disabled:cursor-not-allowed"
                       >
                         {linkingGuardian ? 'Linking…' : 'Add guardian'}
                       </button>

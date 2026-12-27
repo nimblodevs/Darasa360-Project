@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   Building2,
   Check,
   Crosshair,
@@ -9,6 +10,7 @@ import {
   GitBranch,
   Loader2,
   MapPin,
+  Pencil,
   Plus,
   School,
   ShieldCheck,
@@ -49,6 +51,7 @@ import {
   type DraftSchoolDocument,
 } from '../lib/schoolFormUtils.ts';
 import { useToast } from '../components/ToastProvider.tsx';
+import { checkFieldAvailability } from '../lib/useContactVerification.ts';
 
 interface DraftBranch {
   key: string;
@@ -62,9 +65,50 @@ interface DraftBranch {
 }
 
 type SchoolWithCount = SchoolRecord & { campusCount: number };
+type WizardStep = 1 | 2 | 3 | 4 | 5;
+
+const WIZARD_STEPS: ReadonlyArray<{
+  id: WizardStep;
+  label: string;
+  shortLabel: string;
+  description: string;
+}> = [
+  {
+    id: 1,
+    label: 'School profile',
+    shortLabel: 'Profile',
+    description: 'Set the parent organization, school name, code, operating model, and type.',
+  },
+  {
+    id: 2,
+    label: 'Location',
+    shortLabel: 'Location',
+    description: 'Specify the county, sub-county, area, nearest landmark, and GPS coordinates.',
+  },
+  {
+    id: 3,
+    label: 'Contact & records',
+    shortLabel: 'Contact',
+    description: 'Add contact details, verify required channels, and record official MoE numbers.',
+  },
+  {
+    id: 4,
+    label: 'Documents',
+    shortLabel: 'Documents',
+    description: 'Upload required registration and compliance documents (PDF, PNG, JPG, or WebP).',
+  },
+  {
+    id: 5,
+    label: 'Campuses & review',
+    shortLabel: 'Review',
+    description: 'Configure your default campus, optional branches, and review before creating.',
+  },
+];
 
 const INPUT_BASE =
   'w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition-colors';
+const READONLY_INPUT_BASE =
+  'w-full h-10 px-3 rounded-lg border bg-slate-50 dark:bg-slate-900/70 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans font-mono tabular-nums cursor-default select-text focus:outline-none focus:ring-2 transition-colors';
 const INPUT_NORMAL =
   'border-slate-300 dark:border-slate-700 focus:border-[#228B22] focus:ring-[#228B22]/25';
 const INPUT_ERROR =
@@ -183,6 +227,11 @@ export function CreateSchoolPage() {
   const [phoneOtpError, setPhoneOtpError] = useState<string | null>(null);
   const [phoneOtpResendAt, setPhoneOtpResendAt] = useState<number | null>(null);
   const [phoneOtpPreview, setPhoneOtpPreview] = useState<string | null>(null);
+  const [phoneChecking, setPhoneChecking] = useState(false);
+  const [phoneAvailable, setPhoneAvailable] = useState(true);
+  const [phoneAvailabilityError, setPhoneAvailabilityError] = useState<string | null>(null);
+  const [phoneCheckedValue, setPhoneCheckedValue] = useState<string | null>(null);
+  const phoneCheckSeqRef = useRef(0);
 
   const [email, setEmail] = useState('');
   const [emailVerified, setEmailVerified] = useState(false);
@@ -194,6 +243,11 @@ export function CreateSchoolPage() {
   const [emailOtpError, setEmailOtpError] = useState<string | null>(null);
   const [emailOtpResendAt, setEmailOtpResendAt] = useState<number | null>(null);
   const [emailOtpPreview, setEmailOtpPreview] = useState<string | null>(null);
+  const [emailChecking, setEmailChecking] = useState(false);
+  const [emailAvailable, setEmailAvailable] = useState(true);
+  const [emailAvailabilityError, setEmailAvailabilityError] = useState<string | null>(null);
+  const [emailCheckedValue, setEmailCheckedValue] = useState<string | null>(null);
+  const emailCheckSeqRef = useRef(0);
 
   const [otpNow, setOtpNow] = useState(() => Date.now());
   const [requireSchoolEmailVerification, setRequireSchoolEmailVerification] = useState(true);
@@ -242,9 +296,42 @@ export function CreateSchoolPage() {
   const [defaultCampusName, setDefaultCampusName] = useState('');
   const [branches, setBranches] = useState<DraftBranch[]>([]);
 
-  const [showErrors, setShowErrors] = useState(false);
+  const [currentStep, setCurrentStep] = useState<WizardStep>(1);
+  const [highestUnlockedStep, setHighestUnlockedStep] = useState<WizardStep>(1);
+  const [stepAttempted, setStepAttempted] = useState<Partial<Record<WizardStep, boolean>>>({});
+  const formCardRef = useRef<HTMLFormElement | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const showErrors = Boolean(stepAttempted[currentStep]);
+
+  const [stepChecking, setStepChecking] = useState(false);
+  const [schoolNameAvail, setSchoolNameAvail] = useState<{
+    available: boolean;
+    message: string | null;
+  }>({ available: true, message: null });
+  const [schoolCodeAvail, setSchoolCodeAvail] = useState<{
+    available: boolean;
+    message: string | null;
+  }>({ available: true, message: null });
+  const [schoolRegAvail, setSchoolRegAvail] = useState<{
+    available: boolean;
+    message: string | null;
+  }>({ available: true, message: null });
+  const [schoolNemisAvail, setSchoolNemisAvail] = useState<{
+    available: boolean;
+    message: string | null;
+  }>({ available: true, message: null });
+  const [schoolKnecAvail, setSchoolKnecAvail] = useState<{
+    available: boolean;
+    message: string | null;
+  }>({ available: true, message: null });
+
+  const effectivePhoneVerified = phoneVerified && Boolean(phoneVerificationToken);
+  const effectivePhoneToken = effectivePhoneVerified ? phoneVerificationToken : null;
+
+  const effectiveEmailVerified = emailVerified && Boolean(emailVerificationToken);
+  const effectiveEmailToken = effectiveEmailVerified ? emailVerificationToken : null;
 
   const hasActiveCooldown =
     (typeof emailOtpResendAt === 'number' && emailOtpResendAt > otpNow) ||
@@ -288,11 +375,6 @@ export function CreateSchoolPage() {
   const singleSchoolLimitReached =
     activeStructure === 'SINGLE' && existingSchools.length >= 1;
 
-  const existingCodes = useMemo(
-    () => new Set(existingSchools.map((s) => s.code.trim().toUpperCase())),
-    [existingSchools]
-  );
-
   const subCountyOptions = useMemo(
     () => (county ? getSubCountiesForCounty(county) : []),
     [county]
@@ -326,13 +408,15 @@ export function CreateSchoolPage() {
 
     if (trimmedName.length < 2) {
       errs.name = 'Enter at least 2 characters.';
+    } else if (!schoolNameAvail.available) {
+      errs.name = schoolNameAvail.message ?? 'This school name is already registered.';
     }
     if (normalizedCode.length < 2) {
       errs.code = 'Enter at least 2 characters.';
     } else if (!CODE_REGEX.test(normalizedCode)) {
       errs.code = 'Use letters, numbers, hyphens, or underscores.';
-    } else if (existingCodes.has(normalizedCode)) {
-      errs.code = `Code "${normalizedCode}" is already used in this organization.`;
+    } else if (!schoolCodeAvail.available) {
+      errs.code = schoolCodeAvail.message ?? 'This school code is already in use.';
     }
     if (county.trim().length < 2) {
       errs.county = 'Select a county.';
@@ -362,7 +446,9 @@ export function CreateSchoolPage() {
     }
     if (!isValidPhoneNumber(phoneNumber)) {
       errs.phoneNumber = 'Enter a valid phone number (at least 7 digits).';
-    } else if (requireSchoolPhoneVerification && (!phoneVerified || !phoneVerificationToken)) {
+    } else if (!phoneAvailable) {
+      errs.phoneNumber = phoneAvailabilityError ?? 'This phone number is already registered.';
+    } else if (requireSchoolPhoneVerification && (!effectivePhoneVerified || !effectivePhoneToken)) {
       errs.phoneNumber = 'Verify this phone number using the OTP code.';
     }
     const trimmedEmail = email.trim();
@@ -370,7 +456,9 @@ export function CreateSchoolPage() {
       errs.email = 'School email is required.';
     } else if (!EMAIL_REGEX.test(trimmedEmail)) {
       errs.email = 'Enter a valid email address.';
-    } else if (requireSchoolEmailVerification && (!emailVerified || !emailVerificationToken)) {
+    } else if (!emailAvailable) {
+      errs.email = emailAvailabilityError ?? 'This email address is already registered.';
+    } else if (requireSchoolEmailVerification && (!effectiveEmailVerified || !effectiveEmailToken)) {
       errs.email = 'Verify this school email using the OTP code.';
     }
     if (website.trim() && !/^https?:\/\/.+/i.test(website.trim())) {
@@ -378,12 +466,20 @@ export function CreateSchoolPage() {
     }
     if (registrationNumber.trim().length < 2) {
       errs.registrationNumber = 'Registration / MoE number is required.';
+    } else if (!schoolRegAvail.available) {
+      errs.registrationNumber =
+        schoolRegAvail.message ?? 'This registration / MoE number is already registered.';
     }
     if (nemisNumber.trim() && !REG_CODE_REGEX.test(nemisNumber.trim())) {
       errs.nemisNumber = 'Use letters, numbers, slashes, or hyphens.';
+    } else if (nemisNumber.trim() && !schoolNemisAvail.available) {
+      errs.nemisNumber = schoolNemisAvail.message ?? 'This NEMIS code is already registered.';
     }
     if (knecCentreNumber.trim() && !REG_CODE_REGEX.test(knecCentreNumber.trim())) {
       errs.knecCentreNumber = 'Use letters, numbers, slashes, or hyphens.';
+    } else if (knecCentreNumber.trim() && !schoolKnecAvail.available) {
+      errs.knecCentreNumber =
+        schoolKnecAvail.message ?? 'This KNEC centre code is already registered.';
     }
     if (establishedYear.trim()) {
       const parsed = Number(establishedYear.trim());
@@ -398,7 +494,20 @@ export function CreateSchoolPage() {
   }, [
     trimmedName,
     normalizedCode,
-    existingCodes,
+    schoolNameAvail.available,
+    schoolNameAvail.message,
+    schoolCodeAvail.available,
+    schoolCodeAvail.message,
+    phoneAvailable,
+    phoneAvailabilityError,
+    emailAvailable,
+    emailAvailabilityError,
+    schoolRegAvail.available,
+    schoolRegAvail.message,
+    schoolNemisAvail.available,
+    schoolNemisAvail.message,
+    schoolKnecAvail.available,
+    schoolKnecAvail.message,
     county,
     subCounty,
     location,
@@ -406,12 +515,12 @@ export function CreateSchoolPage() {
     latitude,
     longitude,
     phoneNumber,
-    phoneVerified,
-    phoneVerificationToken,
+    effectivePhoneVerified,
+    effectivePhoneToken,
     requireSchoolPhoneVerification,
     email,
-    emailVerified,
-    emailVerificationToken,
+    effectiveEmailVerified,
+    effectiveEmailToken,
     requireSchoolEmailVerification,
     website,
     registrationNumber,
@@ -473,8 +582,13 @@ export function CreateSchoolPage() {
 
   const handlePhoneChange = (nextVal: string) => {
     if (normalizePhoneForComparison(nextVal) !== normalizePhoneForComparison(phoneNumber)) {
+      phoneCheckSeqRef.current += 1;
       setPhoneVerified(false);
       setPhoneVerificationToken(null);
+      setPhoneChecking(false);
+      setPhoneAvailable(true);
+      setPhoneAvailabilityError(null);
+      setPhoneCheckedValue(null);
       setPhoneOtpSent(false);
       setPhoneOtp('');
       setPhoneOtpError(null);
@@ -487,8 +601,13 @@ export function CreateSchoolPage() {
 
   const handleEmailChange = (nextVal: string) => {
     if (nextVal.trim().toLowerCase() !== email.trim().toLowerCase()) {
+      emailCheckSeqRef.current += 1;
       setEmailVerified(false);
       setEmailVerificationToken(null);
+      setEmailChecking(false);
+      setEmailAvailable(true);
+      setEmailAvailabilityError(null);
+      setEmailCheckedValue(null);
       setEmailOtpSent(false);
       setEmailOtp('');
       setEmailOtpError(null);
@@ -500,10 +619,51 @@ export function CreateSchoolPage() {
   };
 
   const handleSendPhoneOtp = async () => {
-    if (phoneOtpSending) return;
-    if (!isValidPhoneNumber(phoneNumber)) {
+    if (phoneOtpSending || phoneChecking) return;
+    const trimmedPhone = phoneNumber.trim();
+    if (!isValidPhoneNumber(trimmedPhone)) {
       setPhoneOtpError('Enter a valid phone number first.');
       return;
+    }
+    if (!phoneOtpSent || phoneCheckedValue !== trimmedPhone) {
+      const seq = ++phoneCheckSeqRef.current;
+      setPhoneChecking(true);
+      setPhoneOtpError(null);
+      setPhoneAvailabilityError(null);
+      try {
+        const checkRes = await checkFieldAvailability({
+          field: 'schoolPhone',
+          value: trimmedPhone,
+          ...(selectedTenantId ? { parentTenantId: selectedTenantId } : {}),
+        });
+        if (phoneCheckSeqRef.current !== seq) return;
+        setPhoneChecking(false);
+        setPhoneCheckedValue(trimmedPhone);
+        if (!checkRes.available) {
+          setPhoneAvailable(false);
+          setPhoneAvailabilityError(checkRes.message ?? 'This phone number is already registered.');
+          return;
+        }
+        setPhoneAvailable(true);
+        setPhoneAvailabilityError(null);
+        if (checkRes.verified && checkRes.verificationToken) {
+          setPhoneVerified(true);
+          setPhoneVerificationToken(checkRes.verificationToken);
+          setPhoneOtpSent(false);
+          setPhoneOtp('');
+          setPhoneOtpResendAt(null);
+          setPhoneOtpPreview(null);
+          notify('success', 'This phone number is already verified.');
+          return;
+        }
+      } catch (err) {
+        if (phoneCheckSeqRef.current !== seq) return;
+        setPhoneChecking(false);
+        setPhoneOtpError(
+          err instanceof Error ? err.message : 'Unable to check phone availability. Please try again.'
+        );
+        return;
+      }
     }
     setPhoneOtpSending(true);
     setPhoneOtpError(null);
@@ -517,7 +677,7 @@ export function CreateSchoolPage() {
       }>('/schools/phone-verification/send', {
         method: 'POST',
         body: JSON.stringify({
-          phoneNumber: phoneNumber.trim(),
+          phoneNumber: trimmedPhone,
           ...(trimmedName ? { schoolName: trimmedName } : {}),
         }),
       });
@@ -579,11 +739,51 @@ export function CreateSchoolPage() {
   };
 
   const handleSendEmailOtp = async () => {
-    if (emailOtpSending) return;
+    if (emailOtpSending || emailChecking) return;
     const normalizedEmail = email.trim().toLowerCase();
     if (!normalizedEmail || !EMAIL_REGEX.test(normalizedEmail)) {
       setEmailOtpError('Enter a valid school email address first.');
       return;
+    }
+    if (!emailOtpSent || emailCheckedValue !== normalizedEmail) {
+      const seq = ++emailCheckSeqRef.current;
+      setEmailChecking(true);
+      setEmailOtpError(null);
+      setEmailAvailabilityError(null);
+      try {
+        const checkRes = await checkFieldAvailability({
+          field: 'schoolEmail',
+          value: normalizedEmail,
+          ...(selectedTenantId ? { parentTenantId: selectedTenantId } : {}),
+        });
+        if (emailCheckSeqRef.current !== seq) return;
+        setEmailChecking(false);
+        setEmailCheckedValue(normalizedEmail);
+        if (!checkRes.available) {
+          setEmailAvailable(false);
+          setEmailAvailabilityError(checkRes.message ?? 'This email address is already registered.');
+          return;
+        }
+        setEmailAvailable(true);
+        setEmailAvailabilityError(null);
+        if (checkRes.verified && checkRes.verificationToken) {
+          setEmailVerified(true);
+          setEmailVerificationToken(checkRes.verificationToken);
+          setEmailOtpSent(false);
+          setEmailOtp('');
+          setEmailOtpResendAt(null);
+          setEmailOtpPreview(null);
+          notify('success', 'This email address is already verified.');
+          return;
+        }
+      } catch (err) {
+        if (emailCheckSeqRef.current !== seq) return;
+        setEmailChecking(false);
+        setEmailOtpError(
+          err instanceof Error ? err.message : 'Unable to check email availability. Please try again.'
+        );
+        return;
+      }
     }
     setEmailOtpSending(true);
     setEmailOtpError(null);
@@ -800,34 +1000,314 @@ export function CreateSchoolPage() {
     }
   };
 
+  const scrollToWizardTop = () => {
+    window.requestAnimationFrame(() => {
+      formCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
+  const getStepValidationError = (step: WizardStep): string | null => {
+    if (step === 1) {
+      if (!selectedTenantId) return 'Select a parent organization first.';
+      if (schoolErrors.name || schoolErrors.code) {
+        return 'Complete the school name and a unique school code to continue.';
+      }
+      return null;
+    }
+    if (step === 2) {
+      if (
+        schoolErrors.county ||
+        schoolErrors.subCounty ||
+        schoolErrors.location ||
+        schoolErrors.nearestLandmark ||
+        schoolErrors.latitude ||
+        schoolErrors.longitude
+      ) {
+        return 'Complete all required location fields and GPS coordinates to continue.';
+      }
+      return null;
+    }
+    if (step === 3) {
+      if (
+        schoolErrors.phoneNumber ||
+        schoolErrors.email ||
+        schoolErrors.website ||
+        schoolErrors.registrationNumber ||
+        schoolErrors.nemisNumber ||
+        schoolErrors.knecCentreNumber ||
+        schoolErrors.establishedYear
+      ) {
+        return 'Fix the highlighted contact, verification, or registration fields to continue.';
+      }
+      return null;
+    }
+    if (step === 4) {
+      if (missingRequiredDocs.length > 0) {
+        return `Upload all ${REQUIRED_SCHOOL_DOC_TYPES.length} required school documents (${missingRequiredDocs.length} remaining).`;
+      }
+      return null;
+    }
+    if (schoolErrors.defaultCampus) {
+      return 'Enter at least 2 characters for the default campus name or leave it blank.';
+    }
+    const activeBranches = operatingModel === 'MULTI_CAMPUS' ? branches : [];
+    const branchHasError = activeBranches.some((b) => Object.keys(getBranchErrors(b)).length > 0);
+    if (branchHasError) {
+      return 'Fix the highlighted branch details or remove incomplete rows.';
+    }
+    return null;
+  };
+
+  const checkStep1Availability = async (): Promise<string | null> => {
+    if (!selectedTenantId) return 'Select a parent organization first.';
+    const [nameRes, codeRes] = await Promise.all([
+      checkFieldAvailability({
+        field: 'schoolName',
+        value: trimmedName,
+        parentTenantId: selectedTenantId,
+      }),
+      checkFieldAvailability({
+        field: 'schoolCode',
+        value: normalizedCode,
+        parentTenantId: selectedTenantId,
+      }),
+    ]);
+    setSchoolNameAvail({
+      available: nameRes.available,
+      message: nameRes.available
+        ? null
+        : (nameRes.message ?? 'This school name is already registered.'),
+    });
+    setSchoolCodeAvail({
+      available: codeRes.available,
+      message: codeRes.available
+        ? null
+        : (codeRes.message ?? 'This school code is already in use.'),
+    });
+    if (!nameRes.available) {
+      return nameRes.message ?? 'This school name is already registered.';
+    }
+    if (!codeRes.available) {
+      return codeRes.message ?? 'This school code is already in use.';
+    }
+    return null;
+  };
+
+  const checkStep3Availability = async (): Promise<string | null> => {
+    if (!selectedTenantId) return 'Select a parent organization first.';
+    const trimmedReg = registrationNumber.trim();
+    const trimmedNemis = nemisNumber.trim().toUpperCase();
+    const trimmedKnec = knecCentreNumber.trim().toUpperCase();
+    const [regRes, nemisRes, knecRes] = await Promise.all([
+      checkFieldAvailability({
+        field: 'registrationNumber',
+        value: trimmedReg,
+        parentTenantId: selectedTenantId,
+      }),
+      trimmedNemis
+        ? checkFieldAvailability({
+            field: 'nemisNumber',
+            value: trimmedNemis,
+            parentTenantId: selectedTenantId,
+          })
+        : Promise.resolve(null),
+      trimmedKnec
+        ? checkFieldAvailability({
+            field: 'knecCentreNumber',
+            value: trimmedKnec,
+            parentTenantId: selectedTenantId,
+          })
+        : Promise.resolve(null),
+    ]);
+    setSchoolRegAvail({
+      available: regRes.available,
+      message: regRes.available
+        ? null
+        : (regRes.message ?? 'This registration / MoE number is already registered.'),
+    });
+    setSchoolNemisAvail({
+      available: nemisRes ? nemisRes.available : true,
+      message:
+        nemisRes && !nemisRes.available
+          ? (nemisRes.message ?? 'This NEMIS code is already registered.')
+          : null,
+    });
+    setSchoolKnecAvail({
+      available: knecRes ? knecRes.available : true,
+      message:
+        knecRes && !knecRes.available
+          ? (knecRes.message ?? 'This KNEC centre code is already registered.')
+          : null,
+    });
+    if (!regRes.available) {
+      return regRes.message ?? 'This registration / MoE number is already registered.';
+    }
+    if (nemisRes && !nemisRes.available) {
+      return nemisRes.message ?? 'This NEMIS code is already registered.';
+    }
+    if (knecRes && !knecRes.available) {
+      return knecRes.message ?? 'This KNEC centre code is already registered.';
+    }
+    return null;
+  };
+
+  const goToStep = async (target: WizardStep) => {
+    if (target === currentStep || stepChecking || submitting) return;
+    if (target < currentStep || target <= highestUnlockedStep) {
+      setFormError(null);
+      setCurrentStep(target);
+      scrollToWizardTop();
+      return;
+    }
+    // Validate sequential steps up to target
+    for (let s = currentStep; s < target; s += 1) {
+      const stepId = s as WizardStep;
+      const err = getStepValidationError(stepId);
+      if (err) {
+        setStepAttempted((prev) => ({ ...prev, [stepId]: true }));
+        setCurrentStep(stepId);
+        setFormError(err);
+        scrollToWizardTop();
+        return;
+      }
+      if (stepId === 1 || stepId === 3) {
+        setStepChecking(true);
+        setFormError(null);
+        try {
+          const availErr =
+            stepId === 1
+              ? await checkStep1Availability()
+              : await checkStep3Availability();
+          if (availErr) {
+            setStepAttempted((prev) => ({ ...prev, [stepId]: true }));
+            setCurrentStep(stepId);
+            setFormError(availErr);
+            scrollToWizardTop();
+            return;
+          }
+        } catch (checkErr) {
+          setStepAttempted((prev) => ({ ...prev, [stepId]: true }));
+          setCurrentStep(stepId);
+          setFormError(
+            checkErr instanceof Error
+              ? checkErr.message
+              : 'Unable to check availability. Please try again.'
+          );
+          scrollToWizardTop();
+          return;
+        } finally {
+          setStepChecking(false);
+        }
+      }
+    }
+    setFormError(null);
+    setHighestUnlockedStep((prev) => (target > prev ? target : prev));
+    setCurrentStep(target);
+    scrollToWizardTop();
+  };
+
+  const handleNextStep = async () => {
+    if (stepChecking || submitting) return;
+    const err = getStepValidationError(currentStep);
+    if (err) {
+      setStepAttempted((prev) => ({ ...prev, [currentStep]: true }));
+      setFormError(err);
+      return;
+    }
+    if (currentStep === 1 || currentStep === 3) {
+      setStepChecking(true);
+      setFormError(null);
+      try {
+        const availErr =
+          currentStep === 1
+            ? await checkStep1Availability()
+            : await checkStep3Availability();
+        if (availErr) {
+          setStepAttempted((prev) => ({ ...prev, [currentStep]: true }));
+          setFormError(availErr);
+          return;
+        }
+      } catch (checkErr) {
+        setStepAttempted((prev) => ({ ...prev, [currentStep]: true }));
+        setFormError(
+          checkErr instanceof Error
+            ? checkErr.message
+            : 'Unable to check availability. Please try again.'
+        );
+        return;
+      } finally {
+        setStepChecking(false);
+      }
+    }
+    setFormError(null);
+    if (currentStep < 5) {
+      const next = (currentStep + 1) as WizardStep;
+      setHighestUnlockedStep((prev) => (next > prev ? next : prev));
+      setCurrentStep(next);
+      scrollToWizardTop();
+    }
+  };
+
+  const handlePrevStep = () => {
+    if (currentStep <= 1 || stepChecking || submitting) return;
+    setFormError(null);
+    setCurrentStep((prev) => (prev - 1) as WizardStep);
+    scrollToWizardTop();
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setShowErrors(true);
+    if (stepChecking || submitting) return;
+    if (currentStep < 5) {
+      await handleNextStep();
+      return;
+    }
+
+    setStepAttempted({ 1: true, 2: true, 3: true, 4: true, 5: true });
     setFormError(null);
 
-    if (!selectedTenantId) {
-      setFormError('Select an organization first.');
-      return;
+    for (const step of [1, 2, 3, 4, 5] as WizardStep[]) {
+      const err = getStepValidationError(step);
+      if (err) {
+        setCurrentStep(step);
+        setFormError(err);
+        scrollToWizardTop();
+        return;
+      }
     }
 
-    if (Object.keys(schoolErrors).length > 0) {
-      setFormError('Fix the highlighted fields before creating the school.');
-      return;
-    }
-
-    if (missingRequiredDocs.length > 0) {
-      setFormError('Upload all required school documents before creating the school.');
+    setSubmitting(true);
+    try {
+      const [step1Err, step3Err] = await Promise.all([
+        checkStep1Availability(),
+        checkStep3Availability(),
+      ]);
+      if (step1Err) {
+        setCurrentStep(1);
+        setFormError(step1Err);
+        scrollToWizardTop();
+        setSubmitting(false);
+        return;
+      }
+      if (step3Err) {
+        setCurrentStep(3);
+        setFormError(step3Err);
+        scrollToWizardTop();
+        setSubmitting(false);
+        return;
+      }
+    } catch (checkErr) {
+      setFormError(
+        checkErr instanceof Error
+          ? checkErr.message
+          : 'Unable to check availability. Please try again.'
+      );
+      setSubmitting(false);
       return;
     }
 
     const activeBranches = operatingModel === 'MULTI_CAMPUS' ? branches : [];
-    const branchHasError = activeBranches.some((b) => Object.keys(getBranchErrors(b)).length > 0);
-    if (branchHasError) {
-      setFormError('Fix the highlighted branch details or remove incomplete rows.');
-      return;
-    }
 
-    setSubmitting(true);
     let createdSchoolId: string | null = null;
     try {
       const docsPayload = Object.values(documents).filter(
@@ -858,11 +1338,11 @@ export function CreateSchoolPage() {
             ...(knecCentreNumber.trim() ? { knecCentreNumber: knecCentreNumber.trim().toUpperCase() } : {}),
             ...(establishedYear.trim() ? { establishedYear: Number(establishedYear.trim()) } : {}),
             documents: docsPayload,
-            ...(requireSchoolEmailVerification && emailVerificationToken
-              ? { emailVerificationToken }
+            ...(requireSchoolEmailVerification && effectiveEmailToken
+              ? { emailVerificationToken: effectiveEmailToken }
               : {}),
-            ...(requireSchoolPhoneVerification && phoneVerificationToken
-              ? { phoneVerificationToken }
+            ...(requireSchoolPhoneVerification && effectivePhoneToken
+              ? { phoneVerificationToken: effectivePhoneToken }
               : {}),
           }),
         }
@@ -956,6 +1436,22 @@ export function CreateSchoolPage() {
     !schoolErrors.knecCentreNumber &&
     !schoolErrors.establishedYear;
   const docsReady = missingRequiredDocs.length === 0;
+  const uploadedRequiredCount = REQUIRED_SCHOOL_DOC_TYPES.length - missingRequiredDocs.length;
+  const activeBranchesCount = operatingModel === 'MULTI_CAMPUS' ? branches.length : 0;
+  const branchesReady =
+    !schoolErrors.defaultCampus &&
+    (operatingModel !== 'MULTI_CAMPUS' ||
+      branches.every((b) => Object.keys(getBranchErrors(b)).length === 0));
+
+  const stepComplete: Record<WizardStep, boolean> = {
+    1: Boolean(selectedTenantId) && identityReady,
+    2: locationReady,
+    3: contactReady && regulatoryReady,
+    4: docsReady,
+    5: Boolean(selectedTenantId) && identityReady && locationReady && contactReady && regulatoryReady && docsReady && branchesReady,
+  };
+  const completedStepsCount = ([1, 2, 3, 4, 5] as WizardStep[]).filter((s) => stepComplete[s]).length;
+  const activeStepMeta = WIZARD_STEPS[currentStep - 1];
 
   return (
     <AppShell
@@ -1034,12 +1530,110 @@ export function CreateSchoolPage() {
         </section>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left: Form */}
+          {/* Left: Multi-step Wizard */}
           <form
+            ref={formCardRef}
             onSubmit={handleSubmit}
             noValidate
-            className="lg:col-span-8 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden"
+            className="lg:col-span-8 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden scroll-mt-20"
           >
+            {/* Stepper Header */}
+            <div className="px-5 sm:px-6 pt-5 pb-4 border-b border-slate-100 dark:border-slate-800">
+              {/* Desktop horizontal stepper */}
+              <nav aria-label="Create school steps" className="hidden sm:block">
+                <ol className="flex items-start justify-between gap-2">
+                  {WIZARD_STEPS.map((step, idx) => {
+                    const isActive = step.id === currentStep;
+                    const isDone = stepComplete[step.id] && step.id !== currentStep;
+                    const isLast = idx === WIZARD_STEPS.length - 1;
+                    return (
+                      <li key={step.id} className="relative flex-1 min-w-0">
+                        {!isLast && (
+                          <span
+                            aria-hidden="true"
+                            className={`absolute left-[calc(50%+16px)] right-[calc(-50%+16px)] top-3.5 h-px transition-colors ${
+                              stepComplete[step.id]
+                                ? 'bg-[#228B22]/60'
+                                : 'bg-slate-200 dark:bg-slate-800'
+                            }`}
+                          />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => goToStep(step.id)}
+                          aria-current={isActive ? 'step' : undefined}
+                          className="group relative z-10 w-full flex flex-col items-center text-center focus-visible:outline-2 focus-visible:outline-[#228B22] rounded-lg py-0.5 transition-colors cursor-pointer"
+                        >
+                          <span
+                            className={`w-7 h-7 rounded-full inline-flex items-center justify-center text-xs font-mono font-semibold tabular-nums transition-colors ${
+                              isActive
+                                ? 'bg-[#228B22] text-white ring-4 ring-[#228B22]/15'
+                                : isDone
+                                  ? 'bg-[#228B22] text-white'
+                                  : stepAttempted[step.id] && !stepComplete[step.id]
+                                    ? 'border border-red-400 text-red-600 dark:text-red-400 bg-white dark:bg-slate-900'
+                                    : 'border border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 group-hover:border-[#228B22]/50'
+                            }`}
+                          >
+                            {isDone ? <Check className="w-3.5 h-3.5" /> : step.id}
+                          </span>
+                          <span
+                            className={`mt-2 text-[11px] leading-tight whitespace-nowrap ${
+                              isActive
+                                ? 'font-semibold text-[#1B6E1B] dark:text-[#4ade80]'
+                                : isDone
+                                  ? 'font-medium text-slate-800 dark:text-slate-200'
+                                  : 'font-medium text-slate-500 dark:text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-300'
+                            }`}
+                          >
+                            {step.shortLabel}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </nav>
+
+              {/* Mobile compact progress indicator */}
+              <div className="sm:hidden space-y-2.5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    <span className="font-mono tabular-nums text-[#1B6E1B] dark:text-[#4ade80]">
+                      Step {currentStep} of {WIZARD_STEPS.length}
+                    </span>
+                    <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
+                    <span>{activeStepMeta.label}</span>
+                  </p>
+                  <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    {Math.round((currentStep / WIZARD_STEPS.length) * 100)}%
+                  </span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-[#228B22] transition-all duration-300"
+                    style={{ width: `${(currentStep / WIZARD_STEPS.length) * 100}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Active Step Title Band */}
+            <div className="px-6 pt-6 pb-2">
+              <p className="text-[11px] font-mono font-medium tabular-nums text-slate-500 dark:text-slate-400">
+                STEP 0{currentStep} / 0{WIZARD_STEPS.length}
+              </p>
+              <h2 className="mt-1 font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+                {activeStepMeta.label}
+              </h2>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {activeStepMeta.description}
+              </p>
+            </div>
+
+            {/* STEP 1: School Profile */}
+            {currentStep === 1 && (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {/* Parent Organization Context */}
             <div className="px-6 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3.5 min-w-0">
@@ -1071,7 +1665,34 @@ export function CreateSchoolPage() {
                 <select
                   aria-label="Select organization"
                   value={selectedTenantId}
-                  onChange={(e) => setSelectedTenantId(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedTenantId(e.target.value);
+                    phoneCheckSeqRef.current += 1;
+                    emailCheckSeqRef.current += 1;
+                    setPhoneAvailable(true);
+                    setPhoneAvailabilityError(null);
+                    setPhoneCheckedValue(null);
+                    setPhoneChecking(false);
+                    setPhoneVerified(false);
+                    setPhoneVerificationToken(null);
+                    setPhoneOtpSent(false);
+                    setPhoneOtp('');
+                    setPhoneOtpError(null);
+                    setEmailAvailable(true);
+                    setEmailAvailabilityError(null);
+                    setEmailCheckedValue(null);
+                    setEmailChecking(false);
+                    setEmailVerified(false);
+                    setEmailVerificationToken(null);
+                    setEmailOtpSent(false);
+                    setEmailOtp('');
+                    setEmailOtpError(null);
+                    setSchoolNameAvail({ available: true, message: null });
+                    setSchoolCodeAvail({ available: true, message: null });
+                    setSchoolRegAvail({ available: true, message: null });
+                    setSchoolNemisAvail({ available: true, message: null });
+                    setSchoolKnecAvail({ available: true, message: null });
+                  }}
                   className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
                 >
                   {tenantContexts.map((c) => (
@@ -1086,9 +1707,9 @@ export function CreateSchoolPage() {
             {/* Section 1: School Identity */}
             <div className="p-6 space-y-4">
               <div>
-                <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  School details
-                </h2>
+                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  School identity
+                </h3>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                   Give the school a recognizable name and a unique short code within {orgName}.
                 </p>
@@ -1102,23 +1723,29 @@ export function CreateSchoolPage() {
                     type="text"
                     required
                     aria-required="true"
-                    aria-invalid={Boolean(showErrors && schoolErrors.name)}
+                    aria-invalid={Boolean(!schoolNameAvail.available || (showErrors && schoolErrors.name))}
                     autoFocus
                     value={name}
                     onChange={(e) => {
                       const next = e.target.value;
                       setName(next);
-                      if (!codeTouched) setCode(suggestSchoolCode(next));
+                      setSchoolNameAvail({ available: true, message: null });
+                      if (!codeTouched) {
+                        setCode(suggestSchoolCode(next));
+                        setSchoolCodeAvail({ available: true, message: null });
+                      }
                       if (formError) setFormError(null);
                     }}
                     placeholder="e.g. Kilimani Academy"
                     className={`${INPUT_BASE} ${
-                      showErrors && schoolErrors.name ? INPUT_ERROR : INPUT_NORMAL
+                      !schoolNameAvail.available || (showErrors && schoolErrors.name)
+                        ? INPUT_ERROR
+                        : INPUT_NORMAL
                     }`}
                   />
-                  {showErrors && schoolErrors.name && (
+                  {(!schoolNameAvail.available || (showErrors && schoolErrors.name)) && (
                     <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                      {schoolErrors.name}
+                      {!schoolNameAvail.available ? schoolNameAvail.message : schoolErrors.name}
                     </p>
                   )}
                 </div>
@@ -1130,21 +1757,24 @@ export function CreateSchoolPage() {
                     type="text"
                     required
                     aria-required="true"
-                    aria-invalid={Boolean(showErrors && schoolErrors.code)}
+                    aria-invalid={Boolean(!schoolCodeAvail.available || (showErrors && schoolErrors.code))}
                     value={code}
                     onChange={(e) => {
                       setCodeTouched(true);
                       setCode(e.target.value.toUpperCase());
+                      setSchoolCodeAvail({ available: true, message: null });
                       if (formError) setFormError(null);
                     }}
                     placeholder="KA-01"
                     className={`${INPUT_BASE} font-mono uppercase ${
-                      showErrors && schoolErrors.code ? INPUT_ERROR : INPUT_NORMAL
+                      !schoolCodeAvail.available || (showErrors && schoolErrors.code)
+                        ? INPUT_ERROR
+                        : INPUT_NORMAL
                     }`}
                   />
-                  {showErrors && schoolErrors.code && (
+                  {(!schoolCodeAvail.available || (showErrors && schoolErrors.code)) && (
                     <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                      {schoolErrors.code}
+                      {!schoolCodeAvail.available ? schoolCodeAvail.message : schoolErrors.code}
                     </p>
                   )}
                 </div>
@@ -1269,14 +1899,17 @@ export function CreateSchoolPage() {
                 </div>
               </div>
             </div>
+            </div>
+            )}
 
-            {/* Section 3: Location & Jurisdiction */}
-            <div className="p-6 space-y-4">
+            {/* STEP 2: Location & Jurisdiction */}
+            {currentStep === 2 && (
+            <div className="p-6 space-y-5">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
                     Location &amp; jurisdiction
-                  </h2>
+                  </h3>
                   <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                     County, sub-county, area, nearest landmark, and GPS coordinates.
                   </p>
@@ -1420,18 +2053,14 @@ export function CreateSchoolPage() {
                   <input
                     id="new-school-lat"
                     type="text"
-                    inputMode="decimal"
+                    readOnly
                     required
                     aria-required="true"
+                    aria-readonly="true"
                     aria-invalid={Boolean(showErrors && schoolErrors.latitude)}
                     value={latitude}
-                    onChange={(e) => {
-                      setLatitude(e.target.value);
-                      setLocationError(null);
-                      if (formError) setFormError(null);
-                    }}
-                    placeholder="e.g. -1.286389"
-                    className={`${INPUT_BASE} font-mono tabular-nums placeholder:font-sans ${
+                    placeholder="Use GPS button"
+                    className={`${READONLY_INPUT_BASE} ${
                       showErrors && schoolErrors.latitude ? INPUT_ERROR : INPUT_NORMAL
                     }`}
                   />
@@ -1447,18 +2076,14 @@ export function CreateSchoolPage() {
                   <input
                     id="new-school-lng"
                     type="text"
-                    inputMode="decimal"
+                    readOnly
                     required
                     aria-required="true"
+                    aria-readonly="true"
                     aria-invalid={Boolean(showErrors && schoolErrors.longitude)}
                     value={longitude}
-                    onChange={(e) => {
-                      setLongitude(e.target.value);
-                      setLocationError(null);
-                      if (formError) setFormError(null);
-                    }}
-                    placeholder="e.g. 36.817223"
-                    className={`${INPUT_BASE} font-mono tabular-nums placeholder:font-sans ${
+                    placeholder="Use GPS button"
+                    className={`${READONLY_INPUT_BASE} ${
                       showErrors && schoolErrors.longitude ? INPUT_ERROR : INPUT_NORMAL
                     }`}
                   />
@@ -1474,13 +2099,17 @@ export function CreateSchoolPage() {
                 <p className="text-xs text-red-600 dark:text-red-400">{locationError}</p>
               )}
             </div>
+            )}
 
+            {/* STEP 3: Contact & Records */}
+            {currentStep === 3 && (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {/* Section 4: Contact & Address */}
             <div className="p-6 space-y-4">
               <div>
-                <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
                   Contact &amp; address
-                </h2>
+                </h3>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                   {requireSchoolPhoneVerification && requireSchoolEmailVerification
                     ? 'Verify both the school phone number and email address with an OTP code.'
@@ -1502,7 +2131,9 @@ export function CreateSchoolPage() {
                   maxLength={40}
                   showVerify={requireSchoolPhoneVerification}
                   canVerify={isValidPhoneNumber(phoneNumber)}
-                  verified={phoneVerified}
+                  verified={effectivePhoneVerified}
+                  checking={phoneChecking}
+                  availabilityError={!phoneAvailable ? phoneAvailabilityError : null}
                   otpSent={phoneOtpSent}
                   otp={phoneOtp}
                   otpSending={phoneOtpSending}
@@ -1538,7 +2169,9 @@ export function CreateSchoolPage() {
                   maxLength={255}
                   showVerify={requireSchoolEmailVerification}
                   canVerify={EMAIL_REGEX.test(email.trim())}
-                  verified={emailVerified}
+                  verified={effectiveEmailVerified}
+                  checking={emailChecking}
+                  availabilityError={!emailAvailable ? emailAvailabilityError : null}
                   otpSent={emailOtpSent}
                   otp={emailOtp}
                   otpSending={emailOtpSending}
@@ -1630,21 +2263,24 @@ export function CreateSchoolPage() {
                     type="text"
                     required
                     aria-required="true"
-                    aria-invalid={Boolean(showErrors && schoolErrors.registrationNumber)}
+                    aria-invalid={Boolean(!schoolRegAvail.available || (showErrors && schoolErrors.registrationNumber))}
                     maxLength={80}
                     value={registrationNumber}
                     onChange={(e) => {
                       setRegistrationNumber(e.target.value);
+                      setSchoolRegAvail({ available: true, message: null });
                       if (formError) setFormError(null);
                     }}
                     placeholder="e.g. MOE/P/12345/2024"
                     className={`${INPUT_BASE} font-mono text-xs ${
-                      showErrors && schoolErrors.registrationNumber ? INPUT_ERROR : INPUT_NORMAL
+                      !schoolRegAvail.available || (showErrors && schoolErrors.registrationNumber)
+                        ? INPUT_ERROR
+                        : INPUT_NORMAL
                     }`}
                   />
-                  {showErrors && schoolErrors.registrationNumber && (
+                  {(!schoolRegAvail.available || (showErrors && schoolErrors.registrationNumber)) && (
                     <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                      {schoolErrors.registrationNumber}
+                      {!schoolRegAvail.available ? schoolRegAvail.message : schoolErrors.registrationNumber}
                     </p>
                   )}
                 </div>
@@ -1655,17 +2291,23 @@ export function CreateSchoolPage() {
                     id="new-school-nemis"
                     type="text"
                     maxLength={40}
-                    aria-invalid={Boolean(showErrors && schoolErrors.nemisNumber)}
+                    aria-invalid={Boolean(!schoolNemisAvail.available || (showErrors && schoolErrors.nemisNumber))}
                     value={nemisNumber}
-                    onChange={(e) => setNemisNumber(e.target.value.toUpperCase())}
+                    onChange={(e) => {
+                      setNemisNumber(e.target.value.toUpperCase());
+                      setSchoolNemisAvail({ available: true, message: null });
+                      if (formError) setFormError(null);
+                    }}
                     placeholder="e.g. 47K12345"
                     className={`${INPUT_BASE} font-mono uppercase text-xs ${
-                      showErrors && schoolErrors.nemisNumber ? INPUT_ERROR : INPUT_NORMAL
+                      !schoolNemisAvail.available || (showErrors && schoolErrors.nemisNumber)
+                        ? INPUT_ERROR
+                        : INPUT_NORMAL
                     }`}
                   />
-                  {showErrors && schoolErrors.nemisNumber && (
+                  {(!schoolNemisAvail.available || (showErrors && schoolErrors.nemisNumber)) && (
                     <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                      {schoolErrors.nemisNumber}
+                      {!schoolNemisAvail.available ? schoolNemisAvail.message : schoolErrors.nemisNumber}
                     </p>
                   )}
                 </div>
@@ -1676,17 +2318,23 @@ export function CreateSchoolPage() {
                     id="new-school-knec"
                     type="text"
                     maxLength={32}
-                    aria-invalid={Boolean(showErrors && schoolErrors.knecCentreNumber)}
+                    aria-invalid={Boolean(!schoolKnecAvail.available || (showErrors && schoolErrors.knecCentreNumber))}
                     value={knecCentreNumber}
-                    onChange={(e) => setKnecCentreNumber(e.target.value.toUpperCase())}
+                    onChange={(e) => {
+                      setKnecCentreNumber(e.target.value.toUpperCase());
+                      setSchoolKnecAvail({ available: true, message: null });
+                      if (formError) setFormError(null);
+                    }}
                     placeholder="e.g. 20401234"
                     className={`${INPUT_BASE} font-mono uppercase text-xs ${
-                      showErrors && schoolErrors.knecCentreNumber ? INPUT_ERROR : INPUT_NORMAL
+                      !schoolKnecAvail.available || (showErrors && schoolErrors.knecCentreNumber)
+                        ? INPUT_ERROR
+                        : INPUT_NORMAL
                     }`}
                   />
-                  {showErrors && schoolErrors.knecCentreNumber && (
+                  {(!schoolKnecAvail.available || (showErrors && schoolErrors.knecCentreNumber)) && (
                     <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                      {schoolErrors.knecCentreNumber}
+                      {!schoolKnecAvail.available ? schoolKnecAvail.message : schoolErrors.knecCentreNumber}
                     </p>
                   )}
                 </div>
@@ -1720,16 +2368,24 @@ export function CreateSchoolPage() {
                 </div>
               </div>
             </div>
+            </div>
+            )}
 
-            {/* Section 6: Required & Optional School Documents */}
+            {/* STEP 4: Required & Optional School Documents */}
+            {currentStep === 4 && (
             <div className="p-6 space-y-4">
-              <div>
-                <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Required documents
-                </h2>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Upload PDF, PNG, JPG, or WebP files (max 2 MB each).
-                </p>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Compliance documents
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    Upload PDF, PNG, JPG, or WebP files (max 2 MB each).
+                  </p>
+                </div>
+                <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                  {uploadedRequiredCount} / {REQUIRED_SCHOOL_DOC_TYPES.length} required uploaded
+                </span>
               </div>
 
               <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
@@ -1851,14 +2507,18 @@ export function CreateSchoolPage() {
                 })}
               </div>
             </div>
+            )}
 
-            {/* Section 7: Default Campus & Optional Additional Branches */}
+            {/* STEP 5: Campuses & Review */}
+            {currentStep === 5 && (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {/* Default Campus & Optional Additional Branches */}
             <div className="p-6 space-y-5">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div>
-                  <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
                     {operatingModel === 'MULTI_CAMPUS' ? 'Campuses & branches' : 'Default campus'}
-                  </h2>
+                  </h3>
                   <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                     {operatingModel === 'MULTI_CAMPUS'
                       ? 'A protected default campus (MAIN) is created automatically. Optionally add extra branches now.'
@@ -2033,19 +2693,14 @@ export function CreateSchoolPage() {
                             <input
                               id={`branch-lat-${branch.key}`}
                               type="text"
-                              inputMode="decimal"
+                              readOnly
                               required
                               aria-required="true"
+                              aria-readonly="true"
                               aria-invalid={Boolean(errs.latitude)}
                               value={branch.latitude}
-                              onChange={(e) =>
-                                handleUpdateBranch(branch.key, {
-                                  latitude: e.target.value,
-                                  locationError: null,
-                                })
-                              }
-                              placeholder="e.g. -1.2647"
-                              className={`${INPUT_BASE} font-mono tabular-nums placeholder:font-sans ${
+                              placeholder="Use GPS button"
+                              className={`${READONLY_INPUT_BASE} ${
                                 errs.latitude ? INPUT_ERROR : INPUT_NORMAL
                               }`}
                             />
@@ -2066,19 +2721,14 @@ export function CreateSchoolPage() {
                             <input
                               id={`branch-lng-${branch.key}`}
                               type="text"
-                              inputMode="decimal"
+                              readOnly
                               required
                               aria-required="true"
+                              aria-readonly="true"
                               aria-invalid={Boolean(errs.longitude)}
                               value={branch.longitude}
-                              onChange={(e) =>
-                                handleUpdateBranch(branch.key, {
-                                  longitude: e.target.value,
-                                  locationError: null,
-                                })
-                              }
-                              placeholder="e.g. 36.8049"
-                              className={`${INPUT_BASE} font-mono tabular-nums placeholder:font-sans ${
+                              placeholder="Use GPS button"
+                              className={`${READONLY_INPUT_BASE} ${
                                 errs.longitude ? INPUT_ERROR : INPUT_NORMAL
                               }`}
                             />
@@ -2102,42 +2752,157 @@ export function CreateSchoolPage() {
               )}
             </div>
 
+            {/* Review Summary */}
+            <div className="p-6 space-y-4">
+              <div>
+                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Review summary
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Confirm everything below before creating the school. Select Edit to update any section.
+                </p>
+              </div>
+
+              <div className="border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
+                {[
+                  {
+                    step: 1 as WizardStep,
+                    title: 'School profile',
+                    lines: [
+                      `${trimmedName || '—'} · ${normalizedCode || '—'}`,
+                      `${orgName} · ${schoolType === 'PUBLIC' ? 'Public' : 'Private'} · ${operatingModel === 'MULTI_CAMPUS' ? 'Multi-campus' : 'Standalone'}`,
+                    ],
+                  },
+                  {
+                    step: 2 as WizardStep,
+                    title: 'Location',
+                    lines: [
+                      [county, subCounty, location].filter(Boolean).join(', ') || '—',
+                      `Landmark: ${nearestLandmark.trim() || '—'} · GPS: ${latitude.trim() || '—'}, ${longitude.trim() || '—'}`,
+                    ],
+                  },
+                  {
+                    step: 3 as WizardStep,
+                    title: 'Contact & records',
+                    lines: [
+                      `${phoneNumber.trim() || '—'}${requireSchoolPhoneVerification ? (phoneVerified ? ' (verified)' : ' (unverified)') : ''} · ${email.trim() || '—'}${requireSchoolEmailVerification ? (emailVerified ? ' (verified)' : ' (unverified)') : ''}`,
+                      `MoE: ${registrationNumber.trim() || '—'}${nemisNumber.trim() ? ` · NEMIS: ${nemisNumber.trim().toUpperCase()}` : ''}${knecCentreNumber.trim() ? ` · KNEC: ${knecCentreNumber.trim().toUpperCase()}` : ''}${establishedYear.trim() ? ` · Est. ${establishedYear.trim()}` : ''}`,
+                    ],
+                  },
+                  {
+                    step: 4 as WizardStep,
+                    title: 'Documents',
+                    lines: [
+                      `${uploadedRequiredCount} of ${REQUIRED_SCHOOL_DOC_TYPES.length} required documents uploaded${Object.keys(documents).length > uploadedRequiredCount ? ` · ${Object.keys(documents).length - uploadedRequiredCount} optional` : ''}`,
+                    ],
+                  },
+                ].map((summary) => (
+                  <div
+                    key={summary.step}
+                    className="px-4 py-3.5 flex items-start justify-between gap-4 bg-white dark:bg-slate-900"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        {summary.title}
+                      </p>
+                      {summary.lines.map((line, i) => (
+                        <p
+                          key={i}
+                          className="text-xs text-slate-600 dark:text-slate-400 break-words tabular-nums"
+                        >
+                          {line}
+                        </p>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => goToStep(summary.step)}
+                      className="h-7 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      <span>Edit</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+            </div>
+            )}
+
             {/* Footer Actions */}
-            <div className="px-6 py-4 bg-slate-50/60 dark:bg-slate-950/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="px-6 py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="min-w-0">
                 {formError ? (
                   <p className="text-xs font-medium text-red-600 dark:text-red-400">{formError}</p>
-                ) : (
+                ) : currentStep === 5 ? (
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     <span className="font-mono tabular-nums">{previewBranchCount}</span>{' '}
                     {previewBranchCount === 1 ? 'campus' : 'campuses'} will be provisioned on save.
+                  </p>
+                ) : (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                    Step {currentStep} of {WIZARD_STEPS.length} · Next: {WIZARD_STEPS[currentStep].label}
                   </p>
                 )}
               </div>
 
               <div className="flex items-center justify-end gap-2.5 shrink-0">
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => navigate('/app/schools')}
-                  className="h-9 px-4 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors disabled:opacity-60 whitespace-nowrap inline-flex items-center gap-1.5"
-                >
-                  {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>
-                    {submitting
-                      ? 'Creating school…'
-                      : operatingModel === 'MULTI_CAMPUS' && branches.length > 0
-                        ? `Create school & ${branches.length} ${branches.length === 1 ? 'branch' : 'branches'}`
-                        : 'Create school'}
-                  </span>
-                </button>
+                {currentStep === 1 ? (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => navigate('/app/schools')}
+                    className="h-9 px-4 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                  >
+                    Cancel
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={handlePrevStep}
+                    className="h-9 px-4 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 transition-colors whitespace-nowrap inline-flex items-center gap-1.5"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Back</span>
+                  </button>
+                )}
+
+                {currentStep < 5 ? (
+                  <button
+                    type="button"
+                    disabled={stepChecking || submitting}
+                    onClick={() => void handleNextStep()}
+                    className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] disabled:opacity-60 disabled:cursor-not-allowed text-white transition-colors whitespace-nowrap inline-flex items-center gap-1.5"
+                  >
+                    {stepChecking ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Checking…</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Continue</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors disabled:opacity-60 whitespace-nowrap inline-flex items-center gap-1.5"
+                  >
+                    {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>
+                      {submitting
+                        ? 'Creating school…'
+                        : operatingModel === 'MULTI_CAMPUS' && activeBranchesCount > 0
+                          ? `Create school & ${activeBranchesCount} ${activeBranchesCount === 1 ? 'branch' : 'branches'}`
+                          : 'Create school'}
+                    </span>
+                  </button>
+                )}
               </div>
             </div>
           </form>
@@ -2254,49 +3019,60 @@ export function CreateSchoolPage() {
                 </ol>
               </div>
 
-              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2 text-xs">
-                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-2">
-                  Setup readiness
-                </p>
-                {[
-                  { label: 'School name & code', done: identityReady },
-                  { label: 'Location & coordinates', done: locationReady },
-                  {
-                    label:
-                      requireSchoolPhoneVerification && requireSchoolEmailVerification
-                        ? 'Verified phone & email'
-                        : requireSchoolEmailVerification
-                          ? 'Phone & verified email'
-                          : requireSchoolPhoneVerification
-                            ? 'Verified phone & email'
-                            : 'Phone & email',
-                    done: contactReady,
-                  },
-                  { label: 'Registration / MoE number', done: regulatoryReady },
-                  { label: 'Required school documents', done: docsReady },
-                ].map((item) => (
-                  <div key={item.label} className="flex items-center gap-2">
-                    <span
-                      className={`w-4 h-4 rounded-full inline-flex items-center justify-center shrink-0 transition-colors ${
-                        item.done
-                          ? 'bg-[#228B22] text-white'
-                          : 'border border-slate-300 dark:border-slate-600'
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Setup progress
+                  </p>
+                  <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    {completedStepsCount} / 5 complete
+                  </span>
+                </div>
+                {WIZARD_STEPS.map((step) => {
+                  const done = stepComplete[step.id];
+                  const active = step.id === currentStep;
+                  return (
+                    <button
+                      key={step.id}
+                      type="button"
+                      onClick={() => goToStep(step.id)}
+                      className={`w-full flex items-center gap-2.5 px-2 py-1.5 -mx-2 rounded-lg text-left transition-colors ${
+                        active
+                          ? 'bg-[#228B22]/[0.06]'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
                       }`}
-                      aria-hidden="true"
                     >
-                      {item.done && <Check className="w-2.5 h-2.5" />}
-                    </span>
-                    <span
-                      className={
-                        item.done
-                          ? 'text-slate-900 dark:text-slate-100'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }
-                    >
-                      {item.label}
-                    </span>
-                  </div>
-                ))}
+                      <span
+                        className={`w-4 h-4 rounded-full inline-flex items-center justify-center shrink-0 transition-colors ${
+                          done
+                            ? 'bg-[#228B22] text-white'
+                            : active
+                              ? 'border-2 border-[#228B22]'
+                              : 'border border-slate-300 dark:border-slate-600'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {done && <Check className="w-2.5 h-2.5" />}
+                      </span>
+                      <span
+                        className={`flex-1 truncate ${
+                          active
+                            ? 'font-semibold text-[#1B6E1B] dark:text-[#4ade80]'
+                            : done
+                              ? 'text-slate-900 dark:text-slate-100'
+                              : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {step.label}
+                      </span>
+                      {step.id === 4 && (
+                        <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
+                          {uploadedRequiredCount}/{REQUIRED_SCHOOL_DOC_TYPES.length}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5 text-xs text-slate-600 dark:text-slate-400">

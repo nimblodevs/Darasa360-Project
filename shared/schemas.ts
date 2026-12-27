@@ -95,6 +95,31 @@ export const updateProfileSchema = z
     message: 'Provide at least one profile field to update',
   });
 
+export const organizationDocumentSchema = z.object({
+  type: z.enum([
+    'CERTIFICATE_OF_INCORPORATION',
+    'TAX_COMPLIANCE',
+    'DIRECTOR_ID_COPY',
+    'CR12_OR_LIST',
+    'OTHER',
+  ]),
+  name: z.string().trim().min(1, 'Document filename is required').max(160),
+  mimeType: z.enum(['application/pdf', 'image/png', 'image/jpeg', 'image/webp']),
+  sizeBytes: z
+    .number()
+    .int()
+    .positive('Document file is empty')
+    .max(2 * 1024 * 1024, 'Document must be 2 MB or smaller'),
+  dataUrl: z
+    .string()
+    .trim()
+    .max(2_900_000, 'Document exceeds maximum allowed size (2 MB)')
+    .regex(
+      /^data:(application\/pdf|image\/(png|jpeg|jpg|webp));base64,[A-Za-z0-9+/=]+$/,
+      'Document must be a PDF, PNG, JPG, or WebP file'
+    ),
+});
+
 export const schoolDocumentSchema = z.object({
   type: z.enum([
     'REGISTRATION_CERTIFICATE',
@@ -283,10 +308,35 @@ export const createTenantSchema = z
     subCounty: z.string().trim().min(2, 'Sub-county is required').max(80, 'Sub-county must be 80 characters or fewer'),
     poAddress: z.string().trim().max(160, 'Address must be 160 characters or fewer').nullable().optional(),
     phoneNumber: z.string().trim().min(7, 'Phone number is required').max(40, 'Phone number must be 40 characters or fewer'),
-    email: z.string().trim().email('Enter a valid organization email').max(255).toLowerCase().nullable().optional().or(z.literal('')),
+    email: z.string().trim().min(1, 'Organization email is required').email('Enter a valid organization email').max(255).toLowerCase(),
+    emailVerificationToken: z.string().trim().min(1).max(1024).optional(),
+    phoneVerificationToken: z.string().trim().min(1).max(1024).optional(),
+    documents: z.array(organizationDocumentSchema).max(6).optional(),
     initialSchools: z.array(createSchoolSchema).max(20).optional(),
   })
   .superRefine((val, ctx) => {
+    const orgDocs = val.documents ?? [];
+    if (!orgDocs.some((d) => d.type === 'CERTIFICATE_OF_INCORPORATION')) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['documents'],
+        message: 'Certificate of Incorporation / Entity Registration is required.',
+      });
+    }
+    if (!orgDocs.some((d) => d.type === 'TAX_COMPLIANCE')) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['documents'],
+        message: 'KRA PIN / Tax Compliance Certificate is required.',
+      });
+    }
+    if (!orgDocs.some((d) => d.type === 'DIRECTOR_ID_COPY')) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['documents'],
+        message: 'Director / Authorized Representative ID copy is required.',
+      });
+    }
     const schools = val.initialSchools ?? [];
     if (val.schoolStructure === 'SINGLE' && schools.length > 1) {
       ctx.addIssue({
@@ -594,6 +644,7 @@ export const createMembershipSchema = z.object({
   scope: z.enum(['SCHOOL', 'CAMPUS']),
   campusIds: z.array(z.string().uuid()).optional(),
   roleKey: z.string().trim().min(2).max(60),
+  emailVerificationToken: z.string().trim().min(1).max(1024).optional(),
 });
 
 export const assignRoleSchema = z.object({
@@ -689,6 +740,8 @@ export const linkGuardianSchema = z.object({
   relationship: z.enum(['MOTHER', 'FATHER', 'GUARDIAN', 'SPONSOR', 'OTHER']),
   isPrimary: z.boolean().default(false),
   isEmergencyContact: z.boolean().default(true),
+  phoneVerificationToken: z.string().trim().min(1).max(1024).optional(),
+  emailVerificationToken: z.string().trim().min(1).max(1024).optional(),
 });
 
 export const studentQuerySchema = z.object({
@@ -821,6 +874,8 @@ export const createStaffSchema = z.object({
   department: z.string().trim().max(80).optional().nullable(),
   designation: z.string().trim().min(2, 'Designation is required').max(80),
   employmentType: z.enum(['PERMANENT', 'CONTRACT', 'PART_TIME', 'INTERN']).default('PERMANENT'),
+  emailVerificationToken: z.string().trim().min(1).max(1024).optional(),
+  phoneVerificationToken: z.string().trim().min(1).max(1024).optional(),
 });
 
 export const updateStaffSchema = z.object({
@@ -938,3 +993,32 @@ export const updateComplianceSettingsSchema = z.object({
   requireChangeReason: z.boolean(),
   alertOnSensitiveAction: z.boolean(),
 });
+
+export const availabilityCheckFieldSchema = z.enum([
+  'orgName',
+  'orgCode',
+  'orgSlug',
+  'orgEmail',
+  'orgPhone',
+  'schoolName',
+  'schoolCode',
+  'schoolEmail',
+  'schoolPhone',
+  'registrationNumber',
+  'nemisNumber',
+  'knecCentreNumber',
+  'email',
+  'phone',
+]);
+
+export const availabilityCheckSchema = z.object({
+  field: availabilityCheckFieldSchema,
+  value: z.string().trim().min(1, 'Value is required').max(255),
+  excludeTenantId: z.string().uuid().optional(),
+  excludeSchoolId: z.string().uuid().optional(),
+  parentTenantId: z.string().uuid().optional(),
+  checkUnique: z.boolean().optional().default(true),
+});
+
+export type AvailabilityCheckField = z.infer<typeof availabilityCheckFieldSchema>;
+

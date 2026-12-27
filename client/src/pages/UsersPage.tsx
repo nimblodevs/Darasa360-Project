@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Building2,
+  BadgeCheck,
   CheckCircle2,
+  ChevronDown,
   GitBranch,
   Layers,
   Plus,
   Shield,
+  ShieldCheck,
   Trash2,
   UserCog,
   Users,
@@ -28,8 +30,14 @@ import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import { UserAvatar } from '../components/UserAvatar.tsx';
+import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
+import {
+  useContactOtpVerification,
+  useContactVerificationPolicy,
+} from '../lib/useContactVerification.ts';
 
 type RoleWithPerms = RoleRecord & { permissions: string[] };
 type ActiveTab = 'users' | 'memberships';
@@ -84,6 +92,38 @@ function formatDateShort(iso: string): string {
   return `${day}/${month}/${d.getFullYear()}`;
 }
 
+function getAccountType(u: PlatformUserSummary): string {
+  if (u.isPlatformAdmin) return 'Platform admin';
+  if (u.tenantMemberships.length > 0) return 'Organization admin';
+  if (u.schoolMemberships.length > 0) return 'School member';
+  return 'Unassigned';
+}
+
+function getAccountTypeRank(u: PlatformUserSummary): number {
+  if (u.isPlatformAdmin) return 1;
+  if (u.tenantMemberships.length > 0) return 2;
+  if (u.schoolMemberships.length > 0) return 3;
+  return 4;
+}
+
+function getDistinctRoleNames(u: PlatformUserSummary): string[] {
+  const set = new Set<string>();
+  for (const sm of u.schoolMemberships) {
+    for (const r of sm.roles) {
+      if (r.name) set.add(r.name);
+    }
+  }
+  return Array.from(set).sort((a, b) => a.localeCompare(b));
+}
+
+function getTwoFactorLabel(u: PlatformUserSummary): string {
+  if (!u.twoFactorEnabled) return 'Off';
+  return u.twoFactorMethod === 'EMAIL_OTP' ? 'Email OTP' : 'Authenticator';
+}
+
+const FILTER_SELECT_CLASS =
+  'h-9 pl-3 pr-7 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 appearance-none cursor-pointer hover:border-slate-300 dark:hover:border-slate-600 focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22] transition-colors whitespace-nowrap';
+
 export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
   const { user: currentUser, activeContext, contexts } = useAuth();
   const { notify } = useToast();
@@ -121,6 +161,12 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
   // ---------------- Platform Users state ----------------
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | RecordStatus>('ALL');
+  const [accessFilter, setAccessFilter] = useState<
+    'ALL' | 'ADMIN' | 'ORG_ADMIN' | 'SCHOOL_MEMBER' | 'UNASSIGNED'
+  >('ALL');
+  const [securityFilter, setSecurityFilter] = useState<
+    'ALL' | '2FA_ON' | '2FA_OFF' | 'UNVERIFIED'
+  >('ALL');
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
@@ -169,6 +215,14 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
   const [memberRoleKey, setMemberRoleKey] = useState('teacher');
   const [memberCampusId, setMemberCampusId] = useState('');
   const [submittingMember, setSubmittingMember] = useState(false);
+
+  const verificationPolicy = useContactVerificationPolicy();
+  const memberEmailOtp = useContactOtpVerification({
+    kind: 'email',
+    value: memberEmail,
+    contextLabel: memberFullName.trim() || undefined,
+    onNotify: notify,
+  });
 
   const loadMembershipsBase = useCallback(async () => {
     try {
@@ -271,29 +325,64 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
     [users, selectedUserId]
   );
 
+  const hasActiveUserFilters =
+    Boolean(search.trim()) ||
+    statusFilter !== 'ALL' ||
+    accessFilter !== 'ALL' ||
+    securityFilter !== 'ALL';
+
+  const resetUserFilters = () => {
+    setSearch('');
+    setStatusFilter('ALL');
+    setAccessFilter('ALL');
+    setSecurityFilter('ALL');
+  };
+
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
     return users.filter((u) => {
       if (statusFilter !== 'ALL' && u.status !== statusFilter) return false;
+      if (accessFilter === 'ADMIN' && !u.isPlatformAdmin) return false;
+      if (accessFilter === 'ORG_ADMIN' && (u.isPlatformAdmin || u.tenantMemberships.length === 0)) {
+        return false;
+      }
+      if (
+        accessFilter === 'SCHOOL_MEMBER' &&
+        (u.isPlatformAdmin || u.tenantMemberships.length > 0 || u.schoolMemberships.length === 0)
+      ) {
+        return false;
+      }
+      if (
+        accessFilter === 'UNASSIGNED' &&
+        (u.isPlatformAdmin || u.tenantMemberships.length > 0 || u.schoolMemberships.length > 0)
+      ) {
+        return false;
+      }
+      if (securityFilter === '2FA_ON' && !u.twoFactorEnabled) return false;
+      if (securityFilter === '2FA_OFF' && u.twoFactorEnabled) return false;
+      if (securityFilter === 'UNVERIFIED' && u.emailVerified) return false;
       if (!q) return true;
       const orgs = u.tenantMemberships.map((m) => m.tenantName).join(' ').toLowerCase();
-      const schs = u.schoolMemberships.map((m) => m.schoolName).join(' ').toLowerCase();
+      const schs = u.schoolMemberships
+        .map((m) => `${m.schoolName} ${m.schoolCode}`)
+        .join(' ')
+        .toLowerCase();
+      const roleNames = getDistinctRoleNames(u).join(' ').toLowerCase();
       return (
         u.fullName.toLowerCase().includes(q) ||
         u.email.toLowerCase().includes(q) ||
         orgs.includes(q) ||
-        schs.includes(q)
+        schs.includes(q) ||
+        roleNames.includes(q)
       );
     });
-  }, [users, search, statusFilter]);
+  }, [users, search, statusFilter, accessFilter, securityFilter]);
 
   const userStats = useMemo(() => {
     const active = users.filter((u) => u.status === 'ACTIVE').length;
     const admins = users.filter((u) => u.isPlatformAdmin).length;
-    const withMemberships = users.filter(
-      (u) => u.tenantMemberships.length > 0 || u.schoolMemberships.length > 0
-    ).length;
-    return { total: users.length, active, admins, withMemberships };
+    const twoFactorCount = users.filter((u) => u.twoFactorEnabled).length;
+    return { total: users.length, active, admins, twoFactorCount };
   }, [users]);
 
   const membershipStats = useMemo(() => {
@@ -498,6 +587,10 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
   const handleAddMembershipByEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSchoolId || selectedSchoolId === 'ALL') return;
+    if (verificationPolicy.requireEmail && !memberEmailOtp.verified) {
+      notify('error', 'Please verify the member email address before adding.');
+      return;
+    }
     setSubmittingMember(true);
     try {
       await apiFetch(`/schools/${selectedSchoolId}/memberships`, {
@@ -508,10 +601,14 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
           scope: memberScope,
           roleKey: memberRoleKey,
           campusIds: memberScope === 'CAMPUS' && memberCampusId ? [memberCampusId] : undefined,
+          ...(verificationPolicy.requireEmail && memberEmailOtp.verificationToken
+            ? { emailVerificationToken: memberEmailOtp.verificationToken }
+            : {}),
         }),
       });
       setMemberEmail('');
       setMemberFullName('');
+      memberEmailOtp.reset();
       await refreshAll();
       notify('success', 'Membership and role assignment recorded.');
     } catch (err) {
@@ -538,69 +635,88 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
   };
 
   // ---------------- Columns ----------------
+  const usersById = useMemo(() => {
+    const map = new Map<string, PlatformUserSummary>();
+    for (const u of users) map.set(u.id, u);
+    return map;
+  }, [users]);
+
   const userColumns: ColumnDef<PlatformUserSummary>[] = [
     {
       key: 'user',
       header: 'User',
+      sticky: true,
+      sortable: true,
+      sortValue: (u) => u.fullName,
+      className: 'min-w-[240px] max-w-[280px]',
       render: (u) => (
-        <div className="min-w-0">
-          <p className="font-medium text-slate-900 dark:text-slate-100 truncate">
-            {u.fullName}
-            {u.isPlatformAdmin && (
-              <span className="ml-2 text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80]">
-                Platform Admin
-              </span>
-            )}
-          </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{u.email}</p>
+        <div className="flex items-center gap-3 min-w-0">
+          <UserAvatar
+            avatarUrl={u.avatarUrl}
+            fullName={u.fullName}
+            email={u.email}
+            sizeClass="w-8 h-8"
+            textClass="text-[11px]"
+          />
+          <div className="min-w-0">
+            <p className="text-[13px] font-medium text-slate-900 dark:text-slate-100 truncate leading-tight">
+              {u.fullName}
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5">
+              {u.email}
+            </p>
+          </div>
         </div>
       ),
     },
     {
-      key: 'organizations',
-      header: 'Organizations',
-      render: (u) =>
-        u.tenantMemberships.length === 0 ? (
-          <span className="text-xs text-slate-400">None</span>
-        ) : (
-          <span className="text-xs text-slate-700 dark:text-slate-300">
-            {u.tenantMemberships.map((m) => m.tenantName).join(', ')}
+      key: 'accountType',
+      header: 'Account type',
+      sortable: true,
+      sortValue: (u) => getAccountTypeRank(u),
+      className: 'min-w-[140px] whitespace-nowrap',
+      render: (u) => {
+        const label = getAccountType(u);
+        return (
+          <span
+            className={`text-xs ${
+              u.isPlatformAdmin
+                ? 'font-medium text-[#1B6E1B] dark:text-[#4ade80]'
+                : u.tenantMemberships.length > 0 || u.schoolMemberships.length > 0
+                  ? 'text-slate-700 dark:text-slate-300'
+                  : 'text-slate-400 dark:text-slate-500'
+            }`}
+          >
+            {label}
           </span>
-        ),
+        );
+      },
     },
     {
-      key: 'schools',
-      header: 'School Memberships',
+      key: 'organizations',
+      header: 'Organizations',
+      sortable: true,
+      sortValue: (u) => u.tenantMemberships.length,
+      className: 'min-w-[170px] max-w-[220px]',
       render: (u) => {
-        if (u.schoolMemberships.length === 0) {
-          return <span className="text-xs text-slate-400">None</span>;
+        if (u.tenantMemberships.length === 0) {
+          return <span className="text-xs text-slate-400 dark:text-slate-500">—</span>;
         }
+        const shown = u.tenantMemberships.slice(0, 2);
+        const remaining = u.tenantMemberships.length - shown.length;
         return (
-          <div className="space-y-0.5 text-xs">
-            {u.schoolMemberships.slice(0, 2).map((sm) => (
-              <p key={sm.id} className="text-slate-700 dark:text-slate-300 truncate max-w-[260px]">
-                <span className="font-medium text-slate-900 dark:text-slate-100">
-                  {sm.schoolName}
-                </span>
-                <span className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
-                <span>
-                  {sm.scope === 'SCHOOL'
-                    ? 'All branches'
-                    : sm.campuses.map((c) => c.name).join(', ') || 'Branch'}
-                </span>
-                {sm.roles.length > 0 && (
-                  <>
-                    <span className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
-                    <span className="text-slate-500 dark:text-slate-400">
-                      {sm.roles.map((r) => r.name).join(', ')}
-                    </span>
-                  </>
-                )}
+          <div className="min-w-0 space-y-0.5">
+            {shown.map((tm) => (
+              <p
+                key={tm.id}
+                className="text-xs text-slate-700 dark:text-slate-300 truncate leading-snug"
+              >
+                {tm.tenantName}
               </p>
             ))}
-            {u.schoolMemberships.length > 2 && (
-              <p className="text-[11px] text-slate-500 tabular-nums">
-                +{u.schoolMemberships.length - 2} more
+            {remaining > 0 && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                +{remaining} more
               </p>
             )}
           </div>
@@ -608,8 +724,108 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
       },
     },
     {
+      key: 'schools',
+      header: 'Schools & branches',
+      sortable: true,
+      sortValue: (u) => u.schoolMemberships.length,
+      className: 'min-w-[230px] max-w-[290px]',
+      render: (u) => {
+        if (u.schoolMemberships.length === 0) {
+          return <span className="text-xs text-slate-400 dark:text-slate-500">—</span>;
+        }
+        const shown = u.schoolMemberships.slice(0, 2);
+        const remaining = u.schoolMemberships.length - shown.length;
+        return (
+          <div className="min-w-0 space-y-0.5 text-xs">
+            {shown.map((sm) => (
+              <p key={sm.id} className="truncate leading-snug text-slate-700 dark:text-slate-300">
+                <span className="font-medium text-slate-900 dark:text-slate-100">
+                  {sm.schoolName}
+                </span>
+                <span className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
+                <span className="text-slate-500 dark:text-slate-400">
+                  {sm.scope === 'SCHOOL'
+                    ? 'All branches'
+                    : sm.campuses.map((c) => c.name).join(', ') || 'Branch'}
+                </span>
+              </p>
+            ))}
+            {remaining > 0 && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                +{remaining} more
+              </p>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      key: 'roles',
+      header: 'Roles',
+      sortable: true,
+      sortValue: (u) => getDistinctRoleNames(u).length,
+      className: 'min-w-[160px] max-w-[230px]',
+      render: (u) => {
+        const roleNames = getDistinctRoleNames(u);
+        if (roleNames.length === 0) {
+          return <span className="text-xs text-slate-400 dark:text-slate-500">—</span>;
+        }
+        const shown = roleNames.slice(0, 2).join(' · ');
+        const remaining = roleNames.length - 2;
+        return (
+          <div className="min-w-0">
+            <p className="text-xs text-slate-700 dark:text-slate-300 truncate leading-snug" title={roleNames.join(', ')}>
+              {shown}
+            </p>
+            {remaining > 0 && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                +{remaining} more
+              </p>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      key: 'emailVerified',
+      header: 'Email',
+      sortable: true,
+      sortValue: (u) => (u.emailVerified ? 1 : 0),
+      className: 'min-w-[100px] whitespace-nowrap',
+      render: (u) =>
+        u.emailVerified ? (
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80]">
+            <BadgeCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Verified</span>
+          </span>
+        ) : (
+          <span className="text-xs text-amber-700 dark:text-amber-400 font-medium">
+            Unverified
+          </span>
+        ),
+    },
+    {
+      key: 'twoFactor',
+      header: '2FA',
+      sortable: true,
+      sortValue: (u) => (u.twoFactorEnabled ? 1 : 0),
+      className: 'min-w-[120px] whitespace-nowrap',
+      render: (u) =>
+        u.twoFactorEnabled ? (
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80]">
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>{getTwoFactorLabel(u)}</span>
+          </span>
+        ) : (
+          <span className="text-xs text-slate-400 dark:text-slate-500">Off</span>
+        ),
+    },
+    {
       key: 'status',
       header: 'Status',
+      sortable: true,
+      sortValue: (u) => u.status,
+      className: 'min-w-[92px] whitespace-nowrap',
       render: (u) => (
         <span className={`text-xs ${statusTextClass(u.status)}`}>{statusLabel(u.status)}</span>
       ),
@@ -617,13 +833,24 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
     {
       key: 'createdAt',
       header: 'Joined',
-      className: 'whitespace-nowrap tabular-nums text-xs text-slate-500 dark:text-slate-400',
+      sortable: true,
+      sortValue: (u) => new Date(u.createdAt).getTime() || 0,
+      className: 'whitespace-nowrap tabular-nums text-xs text-slate-500 dark:text-slate-400 min-w-[96px]',
       render: (u) => formatDateShort(u.createdAt),
     },
     {
+      key: 'updatedAt',
+      header: 'Updated',
+      sortable: true,
+      sortValue: (u) => new Date(u.updatedAt).getTime() || 0,
+      className: 'whitespace-nowrap tabular-nums text-xs text-slate-500 dark:text-slate-400 min-w-[96px]',
+      render: (u) => formatDateShort(u.updatedAt),
+    },
+    {
       key: 'actions',
-      header: '',
-      className: 'text-right whitespace-nowrap',
+      header: 'Action',
+      align: 'right',
+      className: 'text-right whitespace-nowrap min-w-[100px]',
       render: (u) => (
         <button
           type="button"
@@ -631,39 +858,72 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
             e.stopPropagation();
             openManageModal(u);
           }}
-          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
         >
-          Manage access
+          Manage
         </button>
       ),
     },
   ];
 
+  const showSchoolColInMemberships =
+    isPlatformAllMode && (!selectedSchoolId || selectedSchoolId === 'ALL');
+
   const membershipColumns: ColumnDef<MembershipSummary>[] = [
     {
       key: 'user',
-      header: 'User',
-      render: (m) => (
-        <div>
-          <p className="font-medium text-slate-900 dark:text-slate-100">{m.userFullName}</p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">{m.userEmail}</p>
-        </div>
-      ),
+      header: 'Member',
+      sticky: true,
+      sortable: true,
+      sortValue: (m) => m.userFullName,
+      className: 'min-w-[230px] max-w-[280px]',
+      render: (m) => {
+        const matchedUser = usersById.get(m.userId);
+        return (
+          <div className="flex items-center gap-3 min-w-0">
+            <UserAvatar
+              avatarUrl={matchedUser?.avatarUrl}
+              fullName={m.userFullName}
+              email={m.userEmail}
+              sizeClass="w-8 h-8"
+              textClass="text-[11px]"
+            />
+            <div className="min-w-0">
+              <p className="text-[13px] font-medium text-slate-900 dark:text-slate-100 truncate leading-tight">
+                {m.userFullName}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5">
+                {m.userEmail}
+              </p>
+            </div>
+          </div>
+        );
+      },
     },
-    ...(isPlatformAllMode && (!selectedSchoolId || selectedSchoolId === 'ALL')
+    ...(showSchoolColInMemberships
       ? [
           {
             key: 'school',
             header: 'School',
+            sortable: true,
+            sortValue: (m: MembershipSummary) => (m as PlatformMembershipSummary).schoolName || '',
+            className: 'min-w-[200px] max-w-[250px]',
             render: (m: MembershipSummary) => {
               const pm = m as PlatformMembershipSummary;
               return (
-                <div>
-                  <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate leading-tight">
                     {pm.schoolName || '—'}
+                    {pm.schoolCode && (
+                      <span className="ml-1.5 font-mono text-[11px] font-normal text-slate-400 dark:text-slate-500">
+                        {pm.schoolCode}
+                      </span>
+                    )}
                   </p>
                   {pm.tenantName && (
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">{pm.tenantName}</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5">
+                      {pm.tenantName}
+                    </p>
                   )}
                 </div>
               );
@@ -674,17 +934,28 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
     {
       key: 'scope',
       header: 'Scope',
+      sortable: true,
+      sortValue: (m) => m.scope,
+      className: 'min-w-[116px] whitespace-nowrap',
       render: (m) => (
-        <span className="font-mono text-xs text-slate-600 dark:text-slate-400">{m.scope}</span>
+        <span className="text-xs text-slate-700 dark:text-slate-300">
+          {m.scope === 'SCHOOL' ? 'School-wide' : 'Branch-scoped'}
+        </span>
       ),
     },
     {
       key: 'campuses',
-      header: 'Assigned Branches',
+      header: 'Assigned branches',
+      sortable: true,
+      sortValue: (m) =>
+        m.scope === 'SCHOOL'
+          ? 'All branches'
+          : m.campuses.map((c) => c.name).join(', ') || 'Default',
+      className: 'min-w-[160px] max-w-[220px]',
       render: (m) => (
-        <span className="text-xs text-slate-600 dark:text-slate-400">
+        <span className="text-xs text-slate-600 dark:text-slate-400 truncate block">
           {m.scope === 'SCHOOL'
-            ? 'All campuses'
+            ? 'All branches'
             : m.campuses.map((c) => c.name).join(', ') || 'Default'}
         </span>
       ),
@@ -692,19 +963,28 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
     {
       key: 'roles',
       header: 'Roles',
+      sortable: true,
+      sortValue: (m) => m.roles.length,
+      className: 'min-w-[180px]',
       render: (m) => (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
           {m.roles.length === 0 ? (
-            <span className="text-xs text-slate-400">None</span>
+            <span className="text-xs text-slate-400 dark:text-slate-500">—</span>
           ) : (
-            m.roles.map((r) => (
-              <span key={r.id} className="inline-flex items-center gap-1.5 text-xs">
+            m.roles.map((r, idx) => (
+              <span key={r.id} className="inline-flex items-center gap-1 text-xs">
+                {idx > 0 && (
+                  <span className="text-slate-300 dark:text-slate-600 mr-1" aria-hidden="true">
+                    ·
+                  </span>
+                )}
                 <span className="text-slate-800 dark:text-slate-200">{r.name}</span>
                 <button
                   type="button"
                   onClick={() => handleRemoveRole(m.id, r.id)}
-                  className="text-slate-400 hover:text-red-600 dark:hover:text-red-400"
+                  className="text-slate-400 hover:text-red-600 dark:hover:text-red-400 leading-none px-0.5 rounded focus-visible:outline-2 focus-visible:outline-[#228B22]"
                   aria-label={`Remove ${r.name} role`}
+                  title={`Remove ${r.name}`}
                 >
                   ×
                 </button>
@@ -714,6 +994,47 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
         </div>
       ),
     },
+    {
+      key: 'status',
+      header: 'Status',
+      sortable: true,
+      sortValue: (m) => m.status,
+      className: 'min-w-[92px] whitespace-nowrap',
+      render: (m) => (
+        <span className={`text-xs ${statusTextClass(m.status)}`}>{statusLabel(m.status)}</span>
+      ),
+    },
+    {
+      key: 'createdAt',
+      header: 'Added',
+      sortable: true,
+      sortValue: (m) => new Date(m.createdAt).getTime() || 0,
+      className: 'whitespace-nowrap tabular-nums text-xs text-slate-500 dark:text-slate-400 min-w-[96px]',
+      render: (m) => formatDateShort(m.createdAt),
+    },
+    ...(isPlatformAdmin
+      ? [
+          {
+            key: 'actions',
+            header: 'Action',
+            align: 'right' as const,
+            className: 'text-right whitespace-nowrap min-w-[100px]',
+            render: (m: MembershipSummary) => {
+              const target = usersById.get(m.userId);
+              if (!target) return <span className="text-xs text-slate-400">—</span>;
+              return (
+                <button
+                  type="button"
+                  onClick={() => openManageModal(target)}
+                  className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                >
+                  Manage
+                </button>
+              );
+            },
+          },
+        ]
+      : []),
   ];
 
   const showUsersTab = isPlatformAdmin && tab === 'users';
@@ -809,40 +1130,123 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                   tone: 'positive',
                 },
                 {
-                  label: 'With memberships',
-                  value: userStats.withMemberships,
-                  icon: Building2,
-                  tone: 'warning',
+                  label: '2FA enabled',
+                  value: userStats.twoFactorCount,
+                  icon: ShieldCheck,
+                  tone: 'positive',
                 },
               ]}
             />
 
             <DataTable
+              title="All user accounts"
+              description="Click any row to manage organization access, school memberships, roles, and account status."
+              showCount
+              countLabel="users"
+              totalUnfilteredCount={users.length}
               loading={usersQuery.isLoading}
               rows={filteredUsers}
               rowKey={(u) => u.id}
               columns={userColumns}
+              defaultSortKey="user"
+              defaultSortDirection="asc"
               searchable
               searchValue={search}
               onSearchChange={setSearch}
-              searchPlaceholder="Search by name, email, organization, or school..."
+              searchPlaceholder="Search name, email, org, school, or role..."
               onRefresh={() => void refreshAll()}
               refreshing={usersQuery.isFetching && !usersQuery.isLoading}
               onRowClick={(u) => openManageModal(u)}
               emptyTitle="No users found"
-              emptyDescription="Adjust your search or status filter to view matching accounts."
+              emptyDescription="Adjust your search or filters to view matching accounts."
+              emptyAction={
+                hasActiveUserFilters ? (
+                  <button
+                    type="button"
+                    onClick={resetUserFilters}
+                    className="h-9 px-3.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    Clear filters
+                  </button>
+                ) : undefined
+              }
               toolbar={
-                <select
-                  aria-label="Filter users by status"
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value as 'ALL' | RecordStatus)}
-                  className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                >
-                  <option value="ALL">All statuses</option>
-                  <option value="ACTIVE">Active</option>
-                  <option value="SUSPENDED">Suspended</option>
-                  <option value="INACTIVE">Inactive</option>
-                </select>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative inline-flex items-center">
+                    <select
+                      aria-label="Filter users by account type"
+                      value={accessFilter}
+                      onChange={(e) =>
+                        setAccessFilter(
+                          e.target.value as
+                            | 'ALL'
+                            | 'ADMIN'
+                            | 'ORG_ADMIN'
+                            | 'SCHOOL_MEMBER'
+                            | 'UNASSIGNED'
+                        )
+                      }
+                      className={FILTER_SELECT_CLASS}
+                    >
+                      <option value="ALL">All account types</option>
+                      <option value="ADMIN">Platform admins</option>
+                      <option value="ORG_ADMIN">Organization admins</option>
+                      <option value="SCHOOL_MEMBER">School members</option>
+                      <option value="UNASSIGNED">Unassigned</option>
+                    </select>
+                    <ChevronDown
+                      className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <div className="relative inline-flex items-center">
+                    <select
+                      aria-label="Filter users by security status"
+                      value={securityFilter}
+                      onChange={(e) =>
+                        setSecurityFilter(
+                          e.target.value as 'ALL' | '2FA_ON' | '2FA_OFF' | 'UNVERIFIED'
+                        )
+                      }
+                      className={FILTER_SELECT_CLASS}
+                    >
+                      <option value="ALL">All security</option>
+                      <option value="2FA_ON">2FA enabled</option>
+                      <option value="2FA_OFF">2FA off</option>
+                      <option value="UNVERIFIED">Unverified email</option>
+                    </select>
+                    <ChevronDown
+                      className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <div className="relative inline-flex items-center">
+                    <select
+                      aria-label="Filter users by status"
+                      value={statusFilter}
+                      onChange={(e) => setStatusFilter(e.target.value as 'ALL' | RecordStatus)}
+                      className={FILTER_SELECT_CLASS}
+                    >
+                      <option value="ALL">All statuses</option>
+                      <option value="ACTIVE">Active</option>
+                      <option value="SUSPENDED">Suspended</option>
+                      <option value="INACTIVE">Inactive</option>
+                    </select>
+                    <ChevronDown
+                      className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  {hasActiveUserFilters && (
+                    <button
+                      type="button"
+                      onClick={resetUserFilters}
+                      className="h-9 px-2.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
               }
             />
           </>
@@ -879,31 +1283,45 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
             />
 
             <DataTable
+              title="School memberships"
+              description="School-wide and branch-scoped role assignments within the selected scope."
+              showCount
+              countLabel="memberships"
               loading={membershipsLoading}
               rows={memberships}
               rowKey={(m) => m.id}
               columns={membershipColumns}
+              defaultSortKey="user"
+              defaultSortDirection="asc"
               searchable
-              searchPlaceholder="Search members by name, email, or role..."
+              searchPlaceholder="Search members by name, email, school, or role..."
               onRefresh={() => void refreshAll()}
               refreshing={membershipsLoading}
               emptyTitle="No memberships yet"
               emptyDescription="Select a school and add a user membership below."
               toolbar={
                 schools.length > 0 ? (
-                  <select
-                    aria-label="Select school"
-                    value={selectedSchoolId}
-                    onChange={(e) => setSelectedSchoolId(e.target.value)}
-                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                  >
-                    {isPlatformAllMode && <option value="ALL">All schools (all organizations)</option>}
-                    {schools.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} ({s.code})
-                      </option>
-                    ))}
-                  </select>
+                  <div className="relative inline-flex items-center">
+                    <select
+                      aria-label="Select school"
+                      value={selectedSchoolId}
+                      onChange={(e) => setSelectedSchoolId(e.target.value)}
+                      className={FILTER_SELECT_CLASS}
+                    >
+                      {isPlatformAllMode && (
+                        <option value="ALL">All schools (all organizations)</option>
+                      )}
+                      {schools.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({s.code})
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2"
+                      aria-hidden="true"
+                    />
+                  </div>
                 ) : undefined
               }
             />
@@ -911,28 +1329,52 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
             {selectedSchoolId && selectedSchoolId !== 'ALL' && (
               <form
                 onSubmit={handleAddMembershipByEmail}
-                className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-5"
+                className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-5 space-y-4"
               >
-                <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
                     Add membership to {selectedSchool?.name ?? 'school'}
                   </h3>
+                  {verificationPolicy.requireEmail && (
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      Email verification required
+                    </span>
+                  )}
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
-                  <div>
-                    <FormFieldLabel htmlFor="member-email" label="Email" required />
-                    <input
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                  <div className="lg:col-span-5">
+                    <VerifiedContactField
                       id="member-email"
+                      label="Email"
                       type="email"
-                      required
-                      aria-required="true"
                       value={memberEmail}
-                      onChange={(e) => setMemberEmail(e.target.value)}
                       placeholder="user@school.ac.ke"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-[#228B22]/40 focus:border-[#228B22]"
+                      maxLength={255}
+                      required
+                      showVerify={verificationPolicy.requireEmail}
+                      canVerify={memberEmailOtp.canVerify}
+                      verified={memberEmailOtp.verified}
+                      checking={memberEmailOtp.checking}
+                      otpSent={memberEmailOtp.otpSent}
+                      otp={memberEmailOtp.otp}
+                      otpSending={memberEmailOtp.otpSending}
+                      otpVerifying={memberEmailOtp.otpVerifying}
+                      otpError={memberEmailOtp.otpError}
+                      otpPreview={memberEmailOtp.otpPreview}
+                      previewHint="Email verification code (preview):"
+                      cooldownRemaining={memberEmailOtp.cooldownRemaining}
+                      otpAriaLabel="Member email verification code"
+                      verifiedLabel="Member email address verified"
+                      onChange={(val) => {
+                        memberEmailOtp.handleValueChange(val);
+                        setMemberEmail(val);
+                      }}
+                      onSendOtp={memberEmailOtp.sendOtp}
+                      onOtpChange={memberEmailOtp.setOtp}
+                      onConfirmOtp={memberEmailOtp.confirmOtp}
                     />
                   </div>
-                  <div>
+                  <div className="lg:col-span-3">
                     <FormFieldLabel htmlFor="member-full-name" label="Full name" optional />
                     <input
                       id="member-full-name"
@@ -940,10 +1382,10 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                       value={memberFullName}
                       onChange={(e) => setMemberFullName(e.target.value)}
                       placeholder="e.g. Jane Doe"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-[#228B22]/40 focus:border-[#228B22]"
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:outline-none focus:ring-2 focus:ring-[#228B22]/25 focus:border-[#228B22]"
                     />
                   </div>
-                  <div>
+                  <div className="lg:col-span-2">
                     <FormFieldLabel htmlFor="member-scope" label="Scope" required />
                     <select
                       id="member-scope"
@@ -951,13 +1393,13 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                       aria-required="true"
                       value={memberScope}
                       onChange={(e) => setMemberScope(e.target.value as 'SCHOOL' | 'CAMPUS')}
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus-visible:outline-2 focus-visible:outline-[#228B22]"
                     >
                       <option value="SCHOOL">School-wide</option>
                       <option value="CAMPUS">Campus-scoped</option>
                     </select>
                   </div>
-                  <div>
+                  <div className="lg:col-span-2">
                     <FormFieldLabel htmlFor="member-role" label="Initial role" required />
                     <select
                       id="member-role"
@@ -965,7 +1407,7 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                       aria-required="true"
                       value={memberRoleKey}
                       onChange={(e) => setMemberRoleKey(e.target.value)}
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus-visible:outline-2 focus-visible:outline-[#228B22]"
                     >
                       {roles
                         .filter((r) => r.key !== 'platform_admin' && (isTenantAdmin || r.key !== 'tenant_admin'))
@@ -976,8 +1418,10 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                         ))}
                     </select>
                   </div>
+                </div>
+                <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
                   {memberScope === 'CAMPUS' && selectedSchool?.operatingModel === 'MULTI_CAMPUS' ? (
-                    <div>
+                    <div className="w-full sm:w-72">
                       <FormFieldLabel htmlFor="member-campus" label="Assigned campus" required />
                       <select
                         id="member-campus"
@@ -985,7 +1429,7 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                         aria-required="true"
                         value={memberCampusId}
                         onChange={(e) => setMemberCampusId(e.target.value)}
-                        className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus-visible:outline-2 focus-visible:outline-[#228B22]"
                       >
                         {campuses.map((c) => (
                           <option key={c.id} value={c.id}>
@@ -995,26 +1439,16 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                       </select>
                     </div>
                   ) : (
-                    <button
-                      type="submit"
-                      disabled={submittingMember}
-                      className="h-10 px-4 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white text-xs font-semibold whitespace-nowrap disabled:opacity-60"
-                    >
-                      {submittingMember ? 'Saving…' : 'Add member'}
-                    </button>
+                    <div />
                   )}
+                  <button
+                    type="submit"
+                    disabled={submittingMember || (verificationPolicy.requireEmail && !memberEmailOtp.verified)}
+                    className="h-10 px-4 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+                  >
+                    {submittingMember ? 'Saving…' : 'Add member'}
+                  </button>
                 </div>
-                {memberScope === 'CAMPUS' && selectedSchool?.operatingModel === 'MULTI_CAMPUS' && (
-                  <div className="mt-3 flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={submittingMember}
-                      className="h-9 px-4 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white text-xs font-semibold whitespace-nowrap disabled:opacity-60"
-                    >
-                      {submittingMember ? 'Saving…' : 'Add member'}
-                    </button>
-                  </div>
-                )}
               </form>
             )}
 

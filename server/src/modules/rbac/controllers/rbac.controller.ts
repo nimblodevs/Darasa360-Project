@@ -20,6 +20,7 @@ import {
   updateRolePermissionsSchema,
   updateRoleSchema,
 } from '../../../../../shared/schemas.ts';
+import type { ConfigService } from '../../../config/config.service.ts';
 import { generateUuid } from '../../../core/crypto.ts';
 import type { DarasaDatabase } from '../../../core/db.ts';
 import { ApiError } from '../../../core/errors.ts';
@@ -35,6 +36,10 @@ import {
   type RbacService,
 } from '../public.ts';
 import { JwtAuthGuard } from '../../../common/guards/auth.guard.ts';
+import {
+  getContactVerificationPolicy,
+  verifyEmailVerificationProof,
+} from '../../../common/utils/contact-verification.ts';
 import { getAuthContext, type AuthFastifyRequest } from '../../../common/utils/http.helpers.ts';
 import { TOKENS } from '../../../common/constants/tokens.ts';
 
@@ -43,6 +48,7 @@ import { TOKENS } from '../../../common/constants/tokens.ts';
 export class RbacController {
   constructor(
     @Inject(TOKENS.DB) private readonly db: DarasaDatabase,
+    @Inject(TOKENS.CONFIG) private readonly config: ConfigService,
     @Inject(TOKENS.EVENTS) private readonly events: DomainEventBus,
     @Inject(TOKENS.AUDIT) private readonly audit: AuditService,
     @Inject(TOKENS.RBAC) private readonly rbac: RbacService,
@@ -279,6 +285,17 @@ export class RbacController {
         'FORBIDDEN_SCOPE',
         'Only organization administrators can assign the Organization Administrator role.'
       );
+    }
+    const policy = getContactVerificationPolicy(this.db);
+    if (policy.requireEmail) {
+      const secret = this.config.get().jwtAccessSecret;
+      if (!verifyEmailVerificationProof(body.emailVerificationToken, ctx.userId, body.email, secret)) {
+        throw new ApiError(
+          400,
+          'MEMBERSHIP_EMAIL_NOT_VERIFIED',
+          `Verify the email "${body.email}" with an OTP code before adding this membership.`
+        );
+      }
     }
 
     const summary = this.db.transaction(() => {

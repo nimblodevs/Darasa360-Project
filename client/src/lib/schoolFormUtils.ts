@@ -81,6 +81,15 @@ export function normalizePhoneForComparison(raw: string): string {
   const trimmed = raw.trim();
   const hasPlus = trimmed.startsWith('+');
   const digits = trimmed.replace(/\D/g, '');
+  if (digits.length === 10 && (digits.startsWith('07') || digits.startsWith('01'))) {
+    return `+254${digits.slice(1)}`;
+  }
+  if (digits.length === 9 && (digits.startsWith('7') || digits.startsWith('1'))) {
+    return `+254${digits}`;
+  }
+  if (digits.length === 12 && digits.startsWith('254')) {
+    return `+${digits}`;
+  }
   return hasPlus ? `+${digits}` : digits;
 }
 

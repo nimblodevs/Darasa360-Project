@@ -20,6 +20,8 @@ export interface VerifiedContactFieldProps {
   otpPreview: string | null;
   previewHint: string;
   cooldownRemaining: number;
+  checking?: boolean;
+  availabilityError?: string | null;
   fieldError?: string;
   disabled?: boolean;
   inputClassName?: string;
@@ -57,6 +59,8 @@ export function VerifiedContactField({
   otpPreview,
   previewHint,
   cooldownRemaining,
+  checking = false,
+  availabilityError = null,
   fieldError,
   disabled = false,
   inputClassName = '',
@@ -67,6 +71,9 @@ export function VerifiedContactField({
   onOtpChange,
   onConfirmOtp,
 }: VerifiedContactFieldProps) {
+  const effectiveError = availabilityError || fieldError;
+  const showVerifiedIcon = showVerify && verified && !availabilityError;
+
   return (
     <div>
       <FormFieldLabel htmlFor={id} label={label} required={required} />
@@ -77,19 +84,19 @@ export function VerifiedContactField({
           required={required}
           aria-required={required}
           maxLength={maxLength}
-          aria-invalid={Boolean(fieldError)}
+          aria-invalid={Boolean(effectiveError)}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
           className={`flex-1 min-w-0 ${BASE_INPUT} ${inputClassName} ${
-            showVerify && verified
+            showVerifiedIcon
               ? 'border-[#228B22]/60 focus:border-[#228B22] focus:ring-[#228B22]/25'
-              : fieldError
+              : effectiveError
                 ? ERROR_INPUT
                 : NORMAL_INPUT
           }`}
         />
-        {showVerify && (verified ? (
+        {showVerify && (showVerifiedIcon ? (
           <span
             role="img"
             aria-label={verifiedLabel}
@@ -101,14 +108,14 @@ export function VerifiedContactField({
         ) : (
           <button
             type="button"
-            disabled={!canVerify || otpSending || disabled}
+            disabled={!canVerify || otpSending || checking || Boolean(availabilityError) || disabled}
             onClick={onSendOtp}
             className="h-10 px-3.5 rounded-lg border border-[#228B22]/45 text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/[0.06] disabled:opacity-50 disabled:cursor-not-allowed transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
           >
-            {otpSending ? (
+            {otpSending || checking ? (
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Sending…</span>
+                <span>{checking ? 'Checking…' : 'Sending…'}</span>
               </>
             ) : (
               <span>{otpSent ? 'Resend' : 'Verify'}</span>
@@ -117,7 +124,7 @@ export function VerifiedContactField({
         ))}
       </div>
 
-      {showVerify && otpSent && !verified && (
+      {showVerify && otpSent && !showVerifiedIcon && !availabilityError && (
         <div className="mt-2.5 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-[11px] text-slate-600 dark:text-slate-400">
@@ -178,9 +185,11 @@ export function VerifiedContactField({
         </div>
       )}
 
-      {fieldError && (
-        <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldError}</p>
-      )}
+      {effectiveError ? (
+        <p className="mt-1 text-xs text-red-600 dark:text-red-400">{effectiveError}</p>
+      ) : !otpSent && otpError ? (
+        <p className="mt-1 text-xs text-red-600 dark:text-red-400">{otpError}</p>
+      ) : null}
     </div>
   );
 }

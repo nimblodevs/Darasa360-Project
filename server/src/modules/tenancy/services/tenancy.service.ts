@@ -1,6 +1,8 @@
 import type {
   CampusRecord,
   OperatingModel,
+  OrganizationDocumentRecord,
+  OrganizationDocumentType,
   OrganizationSchoolStructure,
   RecordStatus,
   SchoolDocumentRecord,
@@ -14,6 +16,21 @@ import { generateUuid } from '../../../core/crypto.ts';
 import { ApiError } from '../../../core/errors.ts';
 import type { DomainEventBus } from '../../../core/eventBus.ts';
 import type { AuditService } from '../../audit/public.ts';
+import type { AvailabilityCheckField } from '../../../../../shared/schemas.ts';
+import {
+  normalizeCodeKey,
+  normalizeEmailKey,
+  normalizeNameKey,
+  normalizePhoneCanonical,
+  normalizeRegCodeKey,
+  normalizeSlugKey,
+} from '../../../common/utils/uniqueness.ts';
+
+export interface FieldAvailabilityResult {
+  available: boolean;
+  code?: string;
+  message?: string;
+}
 
 function slugify(name: string): string {
   const base = name
@@ -43,6 +60,415 @@ export class TenancyService {
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  public getInitialSchoolForTenant(tenantId: string): SchoolRecord | null {
+    const active = this.db.tables.schools.filter(
+      (s) => s.tenantId === tenantId && s.deletedAt === null
+    );
+    if (active.length === 0) return null;
+    const explicit = active.find((s) => s.isInitial === true);
+    if (explicit) return explicit;
+    return (
+      [...active].sort((a, b) => {
+        const timeDiff = a.createdAt.localeCompare(b.createdAt);
+        return timeDiff !== 0 ? timeDiff : a.id.localeCompare(b.id);
+      })[0] ?? null
+    );
+  }
+
+  public canSchoolUseParentTenantContact(input: {
+    tenantId: string;
+    schoolId?: string;
+  }): boolean {
+    const initialSchool = this.getInitialSchoolForTenant(input.tenantId);
+    if (!initialSchool) return true;
+    if (input.schoolId) return initialSchool.id === input.schoolId;
+    return false;
+  }
+
+  public checkFieldAvailability(input: {
+    field: AvailabilityCheckField;
+    value: string;
+    excludeTenantId?: string;
+    excludeSchoolId?: string;
+    parentTenantId?: string;
+  }): FieldAvailabilityResult {
+    const activeTenants = this.db.tables.tenants.filter((t) => t.deletedAt === null);
+    const activeSchools = this.db.tables.schools.filter((s) => s.deletedAt === null);
+
+    switch (input.field) {
+      case 'orgName': {
+        const key = normalizeNameKey(input.value);
+        if (!key) return { available: true };
+        const taken = activeTenants.some(
+          (t) => t.id !== input.excludeTenantId && normalizeNameKey(t.name) === key
+        );
+        return taken
+          ? {
+              available: false,
+              code: 'TENANT_NAME_EXISTS',
+              message: 'This organization name is already registered. Choose a different name.',
+            }
+          : { available: true };
+      }
+
+      case 'orgCode': {
+        const key = normalizeCodeKey(input.value);
+        if (!key) return { available: true };
+        const taken = activeTenants.some(
+          (t) => t.id !== input.excludeTenantId && normalizeCodeKey(t.code) === key
+        );
+        return taken
+          ? {
+              available: false,
+              code: 'TENANT_CODE_EXISTS',
+              message: 'This organization code is already in use. Choose a different code.',
+            }
+          : { available: true };
+      }
+
+      case 'orgSlug': {
+        const key = normalizeSlugKey(input.value);
+        if (!key) return { available: true };
+        const taken = activeTenants.some(
+          (t) => t.id !== input.excludeTenantId && normalizeSlugKey(t.slug) === key
+        );
+        return taken
+          ? {
+              available: false,
+              code: 'TENANT_SLUG_EXISTS',
+              message: 'This workspace URL is already taken. Choose a different URL.',
+            }
+          : { available: true };
+      }
+
+      case 'schoolName': {
+        const key = normalizeNameKey(input.value);
+        if (!key) return { available: true };
+        const match = activeSchools.find(
+          (s) => s.id !== input.excludeSchoolId && normalizeNameKey(s.name) === key
+        );
+        if (!match) return { available: true };
+        const sameOrg = Boolean(input.parentTenantId && match.tenantId === input.parentTenantId);
+        return {
+          available: false,
+          code: 'SCHOOL_NAME_EXISTS',
+          message: sameOrg
+            ? 'A school with this name already exists in this organization. Choose a different name.'
+            : 'This school name is already registered. Choose a different name.',
+        };
+      }
+
+      case 'schoolCode': {
+        const key = normalizeCodeKey(input.value);
+        if (!key) return { available: true };
+        const match = activeSchools.find(
+          (s) => s.id !== input.excludeSchoolId && normalizeCodeKey(s.code) === key
+        );
+        if (!match) return { available: true };
+        const sameOrg = Boolean(input.parentTenantId && match.tenantId === input.parentTenantId);
+        return {
+          available: false,
+          code: 'SCHOOL_CODE_EXISTS',
+          message: sameOrg
+            ? 'This school code is already used by another school in this organization. Choose a different code.'
+            : 'This school code is already in use. Choose a different code.',
+        };
+      }
+
+      case 'registrationNumber': {
+        const key = normalizeRegCodeKey(input.value);
+        if (!key) return { available: true };
+        const match = activeSchools.find(
+          (s) =>
+            s.id !== input.excludeSchoolId &&
+            normalizeRegCodeKey(s.registrationNumber) === key
+        );
+        if (!match) return { available: true };
+        const sameOrg = Boolean(input.parentTenantId && match.tenantId === input.parentTenantId);
+        return {
+          available: false,
+          code: 'SCHOOL_REG_NUMBER_EXISTS',
+          message: sameOrg
+            ? 'This registration / MoE number is already used by another school in this organization.'
+            : 'This registration / MoE number is already registered to another school.',
+        };
+      }
+
+      case 'nemisNumber': {
+        const key = normalizeRegCodeKey(input.value);
+        if (!key) return { available: true };
+        const match = activeSchools.find(
+          (s) =>
+            s.id !== input.excludeSchoolId && normalizeRegCodeKey(s.nemisNumber) === key
+        );
+        if (!match) return { available: true };
+        const sameOrg = Boolean(input.parentTenantId && match.tenantId === input.parentTenantId);
+        return {
+          available: false,
+          code: 'SCHOOL_NEMIS_EXISTS',
+          message: sameOrg
+            ? 'This NEMIS code is already used by another school in this organization.'
+            : 'This NEMIS code is already registered to another school.',
+        };
+      }
+
+      case 'knecCentreNumber': {
+        const key = normalizeRegCodeKey(input.value);
+        if (!key) return { available: true };
+        const match = activeSchools.find(
+          (s) =>
+            s.id !== input.excludeSchoolId &&
+            normalizeRegCodeKey(s.knecCentreNumber) === key
+        );
+        if (!match) return { available: true };
+        const sameOrg = Boolean(input.parentTenantId && match.tenantId === input.parentTenantId);
+        return {
+          available: false,
+          code: 'SCHOOL_KNEC_EXISTS',
+          message: sameOrg
+            ? 'This KNEC centre code is already used by another school in this organization.'
+            : 'This KNEC centre code is already registered to another school.',
+        };
+      }
+
+      case 'orgEmail': {
+        const key = normalizeEmailKey(input.value);
+        if (!key) return { available: true };
+        const takenByTenant = activeTenants.some(
+          (t) => t.id !== input.excludeTenantId && normalizeEmailKey(t.email) === key
+        );
+        if (takenByTenant) {
+          return {
+            available: false,
+            code: 'EMAIL_ALREADY_REGISTERED',
+            message: 'This email address is already registered. Use a different email.',
+          };
+        }
+        const initialSchoolForOrg = input.excludeTenantId
+          ? this.getInitialSchoolForTenant(input.excludeTenantId)
+          : null;
+        const collidingSchool = activeSchools.find(
+          (s) =>
+            s.id !== input.excludeSchoolId &&
+            s.id !== initialSchoolForOrg?.id &&
+            normalizeEmailKey(s.email) === key
+        );
+        if (collidingSchool) {
+          if (input.excludeTenantId && collidingSchool.tenantId === input.excludeTenantId) {
+            return {
+              available: false,
+              code: 'ORG_EMAIL_RESERVED_FOR_INITIAL_SCHOOL',
+              message:
+                'This email address is already used by an additional school. An organization can only share its email with its initial school.',
+            };
+          }
+          return {
+            available: false,
+            code: 'EMAIL_ALREADY_REGISTERED',
+            message: 'This email address is already registered. Use a different email.',
+          };
+        }
+        return { available: true };
+      }
+
+      case 'schoolEmail': {
+        const key = normalizeEmailKey(input.value);
+        if (!key) return { available: true };
+        const allowParentContact = input.parentTenantId
+          ? this.canSchoolUseParentTenantContact({
+              tenantId: input.parentTenantId,
+              schoolId: input.excludeSchoolId,
+            })
+          : false;
+        const collidingTenant = activeTenants.find(
+          (t) => t.id !== input.excludeTenantId && normalizeEmailKey(t.email) === key
+        );
+        if (collidingTenant) {
+          const isParentTenant = Boolean(
+            input.parentTenantId && collidingTenant.id === input.parentTenantId
+          );
+          if (!isParentTenant) {
+            return {
+              available: false,
+              code: 'EMAIL_ALREADY_REGISTERED',
+              message: 'This email address is already registered. Use a different email.',
+            };
+          }
+          if (!allowParentContact) {
+            return {
+              available: false,
+              code: 'ORG_EMAIL_RESERVED_FOR_INITIAL_SCHOOL',
+              message:
+                'Only the initial school in this organization can use the organization email address. Use a unique email for additional schools.',
+            };
+          }
+        }
+        const collidingSchool = activeSchools.find(
+          (s) => s.id !== input.excludeSchoolId && normalizeEmailKey(s.email) === key
+        );
+        if (!collidingSchool) return { available: true };
+        const sameOrg = Boolean(
+          input.parentTenantId && collidingSchool.tenantId === input.parentTenantId
+        );
+        return {
+          available: false,
+          code: 'EMAIL_ALREADY_REGISTERED',
+          message: sameOrg
+            ? 'This email address is already used by another school in this organization. Use a different email.'
+            : 'This email address is already registered. Use a different email.',
+        };
+      }
+
+      case 'email': {
+        const key = normalizeEmailKey(input.value);
+        if (!key) return { available: true };
+        const takenByTenant = activeTenants.some(
+          (t) => t.id !== input.excludeTenantId && normalizeEmailKey(t.email) === key
+        );
+        const takenBySchool = activeSchools.some(
+          (s) => s.id !== input.excludeSchoolId && normalizeEmailKey(s.email) === key
+        );
+        return takenByTenant || takenBySchool
+          ? {
+              available: false,
+              code: 'EMAIL_ALREADY_REGISTERED',
+              message: 'This email address is already registered. Use a different email.',
+            }
+          : { available: true };
+      }
+
+      case 'orgPhone': {
+        const key = normalizePhoneCanonical(input.value);
+        if (!key) return { available: true };
+        const takenByTenant = activeTenants.some(
+          (t) => t.id !== input.excludeTenantId && normalizePhoneCanonical(t.phoneNumber) === key
+        );
+        if (takenByTenant) {
+          return {
+            available: false,
+            code: 'PHONE_ALREADY_REGISTERED',
+            message: 'This phone number is already registered. Use a different phone number.',
+          };
+        }
+        const initialSchoolForOrg = input.excludeTenantId
+          ? this.getInitialSchoolForTenant(input.excludeTenantId)
+          : null;
+        const collidingSchool = activeSchools.find(
+          (s) =>
+            s.id !== input.excludeSchoolId &&
+            s.id !== initialSchoolForOrg?.id &&
+            normalizePhoneCanonical(s.phoneNumber) === key
+        );
+        if (collidingSchool) {
+          if (input.excludeTenantId && collidingSchool.tenantId === input.excludeTenantId) {
+            return {
+              available: false,
+              code: 'ORG_PHONE_RESERVED_FOR_INITIAL_SCHOOL',
+              message:
+                'This phone number is already used by an additional school. An organization can only share its phone number with its initial school.',
+            };
+          }
+          return {
+            available: false,
+            code: 'PHONE_ALREADY_REGISTERED',
+            message: 'This phone number is already registered. Use a different phone number.',
+          };
+        }
+        return { available: true };
+      }
+
+      case 'schoolPhone': {
+        const key = normalizePhoneCanonical(input.value);
+        if (!key) return { available: true };
+        const allowParentContact = input.parentTenantId
+          ? this.canSchoolUseParentTenantContact({
+              tenantId: input.parentTenantId,
+              schoolId: input.excludeSchoolId,
+            })
+          : false;
+        const collidingTenant = activeTenants.find(
+          (t) => t.id !== input.excludeTenantId && normalizePhoneCanonical(t.phoneNumber) === key
+        );
+        if (collidingTenant) {
+          const isParentTenant = Boolean(
+            input.parentTenantId && collidingTenant.id === input.parentTenantId
+          );
+          if (!isParentTenant) {
+            return {
+              available: false,
+              code: 'PHONE_ALREADY_REGISTERED',
+              message: 'This phone number is already registered. Use a different phone number.',
+            };
+          }
+          if (!allowParentContact) {
+            return {
+              available: false,
+              code: 'ORG_PHONE_RESERVED_FOR_INITIAL_SCHOOL',
+              message:
+                'Only the initial school in this organization can use the organization phone number. Use a unique phone number for additional schools.',
+            };
+          }
+        }
+        const collidingSchool = activeSchools.find(
+          (s) => s.id !== input.excludeSchoolId && normalizePhoneCanonical(s.phoneNumber) === key
+        );
+        if (!collidingSchool) return { available: true };
+        const sameOrg = Boolean(
+          input.parentTenantId && collidingSchool.tenantId === input.parentTenantId
+        );
+        return {
+          available: false,
+          code: 'PHONE_ALREADY_REGISTERED',
+          message: sameOrg
+            ? 'This phone number is already used by another school in this organization. Use a different phone number.'
+            : 'This phone number is already registered. Use a different phone number.',
+        };
+      }
+
+      case 'phone': {
+        const key = normalizePhoneCanonical(input.value);
+        if (!key) return { available: true };
+        const takenByTenant = activeTenants.some(
+          (t) => t.id !== input.excludeTenantId && normalizePhoneCanonical(t.phoneNumber) === key
+        );
+        const takenBySchool = activeSchools.some(
+          (s) => s.id !== input.excludeSchoolId && normalizePhoneCanonical(s.phoneNumber) === key
+        );
+        return takenByTenant || takenBySchool
+          ? {
+              available: false,
+              code: 'PHONE_ALREADY_REGISTERED',
+              message: 'This phone number is already registered. Use a different phone number.',
+            }
+          : { available: true };
+      }
+    }
+  }
+
+  private assertFieldAvailable(input: {
+    field: AvailabilityCheckField;
+    value: string | null | undefined;
+    excludeTenantId?: string;
+    excludeSchoolId?: string;
+    parentTenantId?: string;
+  }): void {
+    if (!input.value || !input.value.trim()) return;
+    const result = this.checkFieldAvailability({
+      field: input.field,
+      value: input.value,
+      excludeTenantId: input.excludeTenantId,
+      excludeSchoolId: input.excludeSchoolId,
+      parentTenantId: input.parentTenantId,
+    });
+    if (!result.available) {
+      throw new ApiError(
+        409,
+        result.code ?? 'FIELD_ALREADY_EXISTS',
+        result.message ?? 'This value is already registered.'
+      );
+    }
+  }
+
   public createTenant(input: {
     name: string;
     code?: string | null;
@@ -57,6 +483,13 @@ export class TenancyService {
     poAddress?: string | null;
     phoneNumber?: string | null;
     email?: string | null;
+    documents?: Array<{
+      type: OrganizationDocumentType;
+      name: string;
+      mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+      sizeBytes: number;
+      dataUrl: string;
+    }>;
     actorUserId: string;
     correlationId: string;
     ip?: string | null;
@@ -64,12 +497,32 @@ export class TenancyService {
   }): TenantRecord {
     const now = new Date().toISOString();
     const schoolStructure: OrganizationSchoolStructure = input.schoolStructure ?? 'MULTIPLE';
-    let slug = input.slug ? input.slug.trim().toLowerCase() : slugify(input.name);
-    if (this.db.tables.tenants.some((t) => t.slug === slug && t.deletedAt === null)) {
-      slug = `${slug}-${generateUuid().slice(0, 4)}`;
+    const trimmedName = input.name.trim();
+    const code = input.code?.trim().toUpperCase() || null;
+    const phoneNumber = input.phoneNumber?.trim() || null;
+    const email = input.email?.trim().toLowerCase() || null;
+
+    this.assertFieldAvailable({ field: 'orgName', value: trimmedName });
+    if (code) {
+      this.assertFieldAvailable({ field: 'orgCode', value: code });
+    }
+    let slug: string;
+    if (input.slug && input.slug.trim()) {
+      slug = input.slug.trim().toLowerCase();
+      this.assertFieldAvailable({ field: 'orgSlug', value: slug });
+    } else {
+      slug = slugify(trimmedName);
+      if (this.db.tables.tenants.some((t) => t.slug === slug && t.deletedAt === null)) {
+        slug = `${slug}-${generateUuid().slice(0, 4)}`;
+      }
+    }
+    if (phoneNumber) {
+      this.assertFieldAvailable({ field: 'orgPhone', value: phoneNumber });
+    }
+    if (email) {
+      this.assertFieldAvailable({ field: 'orgEmail', value: email });
     }
 
-    const code = input.code?.trim().toUpperCase() || null;
     const logoUrl = input.logoUrl?.trim() || null;
     const motto = input.motto?.trim() || null;
     const vision = input.vision?.trim() || null;
@@ -77,8 +530,15 @@ export class TenancyService {
     const county = input.county?.trim() || null;
     const subCounty = input.subCounty?.trim() || null;
     const poAddress = input.poAddress?.trim() || null;
-    const phoneNumber = input.phoneNumber?.trim() || null;
-    const email = input.email?.trim().toLowerCase() || null;
+    const documents: OrganizationDocumentRecord[] = (input.documents ?? []).map((doc) => ({
+      id: generateUuid(),
+      type: doc.type,
+      name: doc.name.trim(),
+      mimeType: doc.mimeType,
+      sizeBytes: doc.sizeBytes,
+      dataUrl: doc.dataUrl,
+      uploadedAt: now,
+    }));
 
     const tenant = this.db.insertTenant({
       id: generateUuid(),
@@ -95,6 +555,7 @@ export class TenancyService {
       poAddress,
       phoneNumber,
       email,
+      ...(documents.length > 0 ? { documents } : {}),
       status: 'ACTIVE',
       createdAt: now,
       updatedAt: now,
@@ -118,6 +579,12 @@ export class TenancyService {
         motto: tenant.motto,
         ...(county ? { county } : {}),
         ...(subCounty ? { subCounty } : {}),
+        ...(documents.length > 0
+          ? {
+              documentCount: documents.length,
+              documentTypes: documents.map((d) => d.type),
+            }
+          : {}),
       },
       correlationId: input.correlationId,
       ip: input.ip,
@@ -193,8 +660,18 @@ export class TenancyService {
     }
 
     const patch: Partial<TenantRecord> = {};
-    if (input.name !== undefined) patch.name = input.name.trim();
-    if (input.code !== undefined) patch.code = input.code?.trim().toUpperCase() || null;
+    if (input.name !== undefined) {
+      const nextName = input.name.trim();
+      this.assertFieldAvailable({ field: 'orgName', value: nextName, excludeTenantId: tenant.id });
+      patch.name = nextName;
+    }
+    if (input.code !== undefined) {
+      const nextCode = input.code?.trim().toUpperCase() || null;
+      if (nextCode) {
+        this.assertFieldAvailable({ field: 'orgCode', value: nextCode, excludeTenantId: tenant.id });
+      }
+      patch.code = nextCode;
+    }
     if (input.schoolStructure !== undefined) patch.schoolStructure = input.schoolStructure;
     if (input.logoUrl !== undefined) patch.logoUrl = input.logoUrl?.trim() || null;
     if (input.motto !== undefined) patch.motto = input.motto?.trim() || null;
@@ -203,8 +680,20 @@ export class TenancyService {
     if (input.county !== undefined) patch.county = input.county?.trim() || null;
     if (input.subCounty !== undefined) patch.subCounty = input.subCounty?.trim() || null;
     if (input.poAddress !== undefined) patch.poAddress = input.poAddress?.trim() || null;
-    if (input.phoneNumber !== undefined) patch.phoneNumber = input.phoneNumber?.trim() || null;
-    if (input.email !== undefined) patch.email = input.email?.trim().toLowerCase() || null;
+    if (input.phoneNumber !== undefined) {
+      const nextPhone = input.phoneNumber?.trim() || null;
+      if (nextPhone) {
+        this.assertFieldAvailable({ field: 'orgPhone', value: nextPhone, excludeTenantId: tenant.id });
+      }
+      patch.phoneNumber = nextPhone;
+    }
+    if (input.email !== undefined) {
+      const nextEmail = input.email?.trim().toLowerCase() || null;
+      if (nextEmail) {
+        this.assertFieldAvailable({ field: 'orgEmail', value: nextEmail, excludeTenantId: tenant.id });
+      }
+      patch.email = nextEmail;
+    }
 
     const updated = this.db.updateTenant(tenant.id, patch);
     if (!updated) {
@@ -301,11 +790,58 @@ export class TenancyService {
       }
     }
 
-    const exists = this.db.tables.schools.some(
-      (s) => s.tenantId === input.tenantId && s.code === code && s.deletedAt === null
-    );
-    if (exists) {
-      throw new ApiError(409, 'SCHOOL_CODE_EXISTS', `School code "${code}" already exists in this tenant.`);
+    const phoneNumber = input.phoneNumber?.trim() || null;
+    const poAddress = input.poAddress?.trim() || null;
+    const email = input.email?.trim().toLowerCase() || null;
+    const website = input.website?.trim() || null;
+    const registrationNumber = input.registrationNumber?.trim() || null;
+    const nemisNumber = input.nemisNumber?.trim().toUpperCase() || null;
+    const knecCentreNumber = input.knecCentreNumber?.trim().toUpperCase() || null;
+
+    this.assertFieldAvailable({
+      field: 'schoolName',
+      value: input.name,
+      parentTenantId: input.tenantId,
+    });
+    this.assertFieldAvailable({
+      field: 'schoolCode',
+      value: code,
+      parentTenantId: input.tenantId,
+    });
+    if (email) {
+      this.assertFieldAvailable({
+        field: 'schoolEmail',
+        value: email,
+        parentTenantId: input.tenantId,
+      });
+    }
+    if (phoneNumber) {
+      this.assertFieldAvailable({
+        field: 'schoolPhone',
+        value: phoneNumber,
+        parentTenantId: input.tenantId,
+      });
+    }
+    if (registrationNumber) {
+      this.assertFieldAvailable({
+        field: 'registrationNumber',
+        value: registrationNumber,
+        parentTenantId: input.tenantId,
+      });
+    }
+    if (nemisNumber) {
+      this.assertFieldAvailable({
+        field: 'nemisNumber',
+        value: nemisNumber,
+        parentTenantId: input.tenantId,
+      });
+    }
+    if (knecCentreNumber) {
+      this.assertFieldAvailable({
+        field: 'knecCentreNumber',
+        value: knecCentreNumber,
+        parentTenantId: input.tenantId,
+      });
     }
 
     const hasCoords =
@@ -315,13 +851,6 @@ export class TenancyService {
     const formattedCoords = hasCoords ? `${latitude!.toFixed(6)}, ${longitude!.toFixed(6)}` : null;
     const location = input.location?.trim() || formattedCoords;
     const nearestLandmark = input.nearestLandmark?.trim() || null;
-    const phoneNumber = input.phoneNumber?.trim() || null;
-    const poAddress = input.poAddress?.trim() || null;
-    const email = input.email?.trim().toLowerCase() || null;
-    const website = input.website?.trim() || null;
-    const registrationNumber = input.registrationNumber?.trim() || null;
-    const nemisNumber = input.nemisNumber?.trim().toUpperCase() || null;
-    const knecCentreNumber = input.knecCentreNumber?.trim().toUpperCase() || null;
     const county = input.county?.trim() || null;
     const subCounty = input.subCounty?.trim() || null;
     const establishedYear =
@@ -336,6 +865,8 @@ export class TenancyService {
       uploadedAt: now,
     }));
 
+    const isInitial = this.getInitialSchoolForTenant(input.tenantId) === null;
+
     const school = this.db.insertSchool({
       id: generateUuid(),
       tenantId: input.tenantId,
@@ -343,6 +874,7 @@ export class TenancyService {
       code,
       operatingModel: input.operatingModel,
       schoolType: input.schoolType ?? 'PRIVATE',
+      isInitial,
       email,
       phoneNumber,
       poAddress,
@@ -401,6 +933,7 @@ export class TenancyService {
         code: school.code,
         operatingModel: school.operatingModel,
         schoolType: school.schoolType ?? 'PRIVATE',
+        isInitial: Boolean(school.isInitial),
         defaultCampusId: defaultCampus.id,
         location: school.location,
         county: school.county,
@@ -508,16 +1041,80 @@ export class TenancyService {
     }
 
     const patch: Partial<SchoolRecord> = {};
-    if (input.name !== undefined) patch.name = input.name.trim();
+    if (input.name !== undefined) {
+      const nextName = input.name.trim();
+      this.assertFieldAvailable({
+        field: 'schoolName',
+        value: nextName,
+        excludeSchoolId: existing.id,
+        parentTenantId: input.tenantId,
+      });
+      patch.name = nextName;
+    }
     if (input.operatingModel !== undefined) patch.operatingModel = input.operatingModel;
     if (input.schoolType !== undefined) patch.schoolType = input.schoolType;
-    if (input.email !== undefined) patch.email = input.email?.trim().toLowerCase() || null;
-    if (input.phoneNumber !== undefined) patch.phoneNumber = input.phoneNumber?.trim() || null;
+    if (input.email !== undefined) {
+      const nextEmail = input.email?.trim().toLowerCase() || null;
+      if (nextEmail) {
+        this.assertFieldAvailable({
+          field: 'schoolEmail',
+          value: nextEmail,
+          excludeSchoolId: existing.id,
+          parentTenantId: input.tenantId,
+        });
+      }
+      patch.email = nextEmail;
+    }
+    if (input.phoneNumber !== undefined) {
+      const nextPhone = input.phoneNumber?.trim() || null;
+      if (nextPhone) {
+        this.assertFieldAvailable({
+          field: 'schoolPhone',
+          value: nextPhone,
+          excludeSchoolId: existing.id,
+          parentTenantId: input.tenantId,
+        });
+      }
+      patch.phoneNumber = nextPhone;
+    }
     if (input.poAddress !== undefined) patch.poAddress = input.poAddress?.trim() || null;
     if (input.website !== undefined) patch.website = input.website?.trim() || null;
-    if (input.registrationNumber !== undefined) patch.registrationNumber = input.registrationNumber?.trim() || null;
-    if (input.nemisNumber !== undefined) patch.nemisNumber = input.nemisNumber?.trim().toUpperCase() || null;
-    if (input.knecCentreNumber !== undefined) patch.knecCentreNumber = input.knecCentreNumber?.trim().toUpperCase() || null;
+    if (input.registrationNumber !== undefined) {
+      const nextReg = input.registrationNumber?.trim() || null;
+      if (nextReg) {
+        this.assertFieldAvailable({
+          field: 'registrationNumber',
+          value: nextReg,
+          excludeSchoolId: existing.id,
+          parentTenantId: input.tenantId,
+        });
+      }
+      patch.registrationNumber = nextReg;
+    }
+    if (input.nemisNumber !== undefined) {
+      const nextNemis = input.nemisNumber?.trim().toUpperCase() || null;
+      if (nextNemis) {
+        this.assertFieldAvailable({
+          field: 'nemisNumber',
+          value: nextNemis,
+          excludeSchoolId: existing.id,
+          parentTenantId: input.tenantId,
+        });
+      }
+      patch.nemisNumber = nextNemis;
+    }
+    if (input.knecCentreNumber !== undefined) {
+      const nextKnec = input.knecCentreNumber?.trim().toUpperCase() || null;
+      if (nextKnec) {
+        this.assertFieldAvailable({
+          field: 'knecCentreNumber',
+          value: nextKnec,
+          excludeSchoolId: existing.id,
+          parentTenantId: input.tenantId,
+        });
+      }
+      patch.knecCentreNumber = nextKnec;
+    }
     if (input.county !== undefined) patch.county = input.county?.trim() || null;
     if (input.subCounty !== undefined) patch.subCounty = input.subCounty?.trim() || null;
     if (input.establishedYear !== undefined) {

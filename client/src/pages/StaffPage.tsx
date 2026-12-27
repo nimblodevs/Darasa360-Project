@@ -17,8 +17,13 @@ import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { InfoCard } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
+import {
+  useContactOtpVerification,
+  useContactVerificationPolicy,
+} from '../lib/useContactVerification.ts';
 
 function staffStatusClass(status: StaffStatus): string {
   if (status === 'ACTIVE') return 'text-[#228B22] dark:text-[#4ade80] font-medium';
@@ -64,6 +69,13 @@ export function StaffPage() {
     department: '',
     designation: '',
     employmentType: 'PERMANENT' as EmploymentType,
+  });
+  const verificationPolicy = useContactVerificationPolicy();
+  const staffEmailOtp = useContactOtpVerification({
+    kind: 'email',
+    value: createForm.email,
+    contextLabel: createForm.fullName.trim() || undefined,
+    onNotify: notify,
   });
 
   const [editForm, setEditForm] = useState({
@@ -265,9 +277,18 @@ export function StaffPage() {
     }
   };
 
+  const closeAddModal = () => {
+    setAddOpen(false);
+    staffEmailOtp.reset();
+  };
+
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSchoolId) return;
+    if (verificationPolicy.requireEmail && !staffEmailOtp.verified) {
+      notify('error', 'Please verify the staff email address before creating the profile.');
+      return;
+    }
     setSubmitting(true);
     try {
       await apiFetch(`/schools/${selectedSchoolId}/staff`, {
@@ -281,6 +302,9 @@ export function StaffPage() {
           department: createForm.department || null,
           designation: createForm.designation,
           employmentType: createForm.employmentType,
+          ...(verificationPolicy.requireEmail && staffEmailOtp.verificationToken
+            ? { emailVerificationToken: staffEmailOtp.verificationToken }
+            : {}),
         }),
       });
       setAddOpen(false);
@@ -294,6 +318,7 @@ export function StaffPage() {
         designation: '',
         employmentType: 'PERMANENT',
       });
+      staffEmailOtp.reset();
       await loadData();
       notify('success', `Added staff member ${createForm.fullName}.`);
     } catch (err) {
@@ -585,7 +610,7 @@ export function StaffPage() {
               <h3 className="font-display text-base font-semibold text-white">Add Staff Member</h3>
               <button
                 type="button"
-                onClick={() => setAddOpen(false)}
+                onClick={closeAddModal}
                 aria-label="Close modal"
                 className="w-8 h-8 -mr-1 inline-flex items-center justify-center rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition-colors focus-visible:outline-2 focus-visible:outline-white shrink-0"
               >
@@ -639,19 +664,37 @@ export function StaffPage() {
                   className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <FormFieldLabel htmlFor="staff-create-email" label="Email" required />
-                  <input
-                    id="staff-create-email"
-                    type="email"
-                    required
-                    aria-required="true"
-                    value={createForm.email}
-                    onChange={(e) => setCreateForm((f) => ({ ...f, email: e.target.value }))}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                  />
-                </div>
+              <div className="space-y-4">
+                <VerifiedContactField
+                  id="staff-create-email"
+                  label="Email"
+                  type="email"
+                  value={createForm.email}
+                  placeholder="teacher@school.ac.ke"
+                  maxLength={255}
+                  required
+                  showVerify={verificationPolicy.requireEmail}
+                  canVerify={staffEmailOtp.canVerify}
+                  verified={staffEmailOtp.verified}
+                  checking={staffEmailOtp.checking}
+                  otpSent={staffEmailOtp.otpSent}
+                  otp={staffEmailOtp.otp}
+                  otpSending={staffEmailOtp.otpSending}
+                  otpVerifying={staffEmailOtp.otpVerifying}
+                  otpError={staffEmailOtp.otpError}
+                  otpPreview={staffEmailOtp.otpPreview}
+                  previewHint="Email verification code (preview):"
+                  cooldownRemaining={staffEmailOtp.cooldownRemaining}
+                  otpAriaLabel="Staff email verification code"
+                  verifiedLabel="Staff email address verified"
+                  onChange={(val) => {
+                    staffEmailOtp.handleValueChange(val);
+                    setCreateForm((f) => ({ ...f, email: val }));
+                  }}
+                  onSendOtp={staffEmailOtp.sendOtp}
+                  onOtpChange={staffEmailOtp.setOtp}
+                  onConfirmOtp={staffEmailOtp.confirmOtp}
+                />
                 <div>
                   <FormFieldLabel htmlFor="staff-create-phone" label="Phone" optional />
                   <input
@@ -660,7 +703,7 @@ export function StaffPage() {
                     placeholder="+254 7.."
                     value={createForm.phone}
                     onChange={(e) => setCreateForm((f) => ({ ...f, phone: e.target.value }))}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                    className="w-full h-10 px-3 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25"
                   />
                 </div>
               </div>
@@ -709,15 +752,15 @@ export function StaffPage() {
               <div className="pt-2 flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setAddOpen(false)}
+                  onClick={closeAddModal}
                   className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={submitting}
-                  className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
+                  disabled={submitting || (verificationPolicy.requireEmail && !staffEmailOtp.verified)}
+                  className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {submitting ? 'Saving…' : 'Create staff'}
                 </button>

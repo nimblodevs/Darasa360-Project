@@ -471,7 +471,7 @@ export function DataTable<T>({
         }
         tabIndex={clickable ? 0 : undefined}
         role={clickable ? 'button' : undefined}
-        className={`${rowHeight} transition-colors duration-150 ${
+        className={`group ${rowHeight} transition-colors duration-150 ${
           clickable
             ? 'cursor-pointer hover:bg-[#228B22]/[0.035] dark:hover:bg-[#4ade80]/[0.05] focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#228B22]'
             : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
@@ -484,7 +484,11 @@ export function DataTable<T>({
               col.align === 'right' ? 'tabular-nums' : ''
             } ${
               col.sticky
-                ? 'sticky left-0 z-10 bg-white dark:bg-slate-900'
+                ? `sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-100 dark:border-slate-800/80 ${
+                    clickable
+                      ? 'group-hover:bg-[#f7fbf7] dark:group-hover:bg-[#131e19]'
+                      : 'group-hover:bg-slate-50 dark:group-hover:bg-slate-800/70'
+                  } transition-colors duration-150`
                 : ''
             } ${col.className ?? ''}`}
           >
@@ -597,7 +601,7 @@ export function DataTable<T>({
                     aria-sort={ariaSort}
                     className={`${headerPad} text-[11px] font-semibold tracking-[0.02em] text-slate-500 dark:text-slate-400 whitespace-nowrap ${alignClass(col.align)} ${
                       col.sticky
-                        ? 'sticky left-0 z-20 bg-slate-50 dark:bg-slate-950'
+                        ? 'sticky left-0 z-20 bg-slate-50 dark:bg-slate-950 border-r border-slate-200/80 dark:border-slate-800'
                         : ''
                     } ${col.headerClassName ?? col.className ?? ''}`}
                   >

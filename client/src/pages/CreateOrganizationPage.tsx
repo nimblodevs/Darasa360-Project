@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import type {
   OperatingModel,
+  OrganizationDocumentType,
   OrganizationSchoolStructure,
   SchoolDocumentType,
   SchoolRecord,
@@ -48,6 +49,10 @@ import {
   isValidPhoneNumber,
   normalizePhoneForComparison,
 } from '../lib/schoolFormUtils.ts';
+import {
+  checkFieldAvailability,
+  useContactOtpVerification,
+} from '../lib/useContactVerification.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { apiFetch } from '../lib/api.ts';
@@ -131,6 +136,73 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+interface DraftOrganizationDocument {
+  type: OrganizationDocumentType;
+  name: string;
+  mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+  sizeBytes: number;
+  dataUrl: string;
+}
+
+interface OrgDocSlotConfig {
+  type: OrganizationDocumentType;
+  label: string;
+  description: string;
+  required: boolean;
+}
+
+const ORGANIZATION_DOCUMENT_SLOTS: OrgDocSlotConfig[] = [
+  {
+    type: 'CERTIFICATE_OF_INCORPORATION',
+    label: 'Certificate of Incorporation / Entity Registration',
+    description:
+      'Certificate of Incorporation, Business Name registration, Society, Trust, or NGO registration certificate.',
+    required: true,
+  },
+  {
+    type: 'TAX_COMPLIANCE',
+    label: 'KRA PIN / Tax Compliance Certificate',
+    description:
+      'Current organization KRA PIN certificate or valid Tax Compliance Certificate.',
+    required: true,
+  },
+  {
+    type: 'DIRECTOR_ID_COPY',
+    label: 'Director / Authorized Representative ID copy',
+    description:
+      'Clear copy of the national ID or passport for the director, proprietor, or authorized signatory.',
+    required: true,
+  },
+  {
+    type: 'CR12_OR_LIST',
+    label: 'CR12 / List of Directors or Trustees',
+    description:
+      'Recent CR12 extract, official trustee list, or board resolution confirming authorized signatories.',
+    required: false,
+  },
+  {
+    type: 'OTHER',
+    label: 'Other supporting document',
+    description:
+      'Any additional official identity or authorization letter for the organization.',
+    required: false,
+  },
+];
+
+const REQUIRED_ORG_DOC_TYPES: OrganizationDocumentType[] = ORGANIZATION_DOCUMENT_SLOTS.filter(
+  (s) => s.required
+).map((s) => s.type);
+
+function readOrgDocumentFile(
+  file: File,
+  type: OrganizationDocumentType
+): Promise<DraftOrganizationDocument> {
+  return readSchoolDocumentFile(file, type as unknown as SchoolDocumentType).then((doc) => ({
+    ...doc,
+    type,
+  }));
+}
+
 function readSchoolDocumentFile(
   file: File,
   type: SchoolDocumentType
@@ -187,6 +259,7 @@ interface DraftSchool {
   nearestLandmark: string;
   poAddress: string;
   phoneNumber: string;
+  phoneChecking?: boolean;
   phoneVerified: boolean;
   phoneVerificationToken: string | null;
   phoneOtpSent: boolean;
@@ -197,6 +270,7 @@ interface DraftSchool {
   phoneOtpResendAt: number | null;
   phoneOtpPreview: string | null;
   email: string;
+  emailChecking?: boolean;
   emailVerified: boolean;
   emailVerificationToken: string | null;
   emailOtpSent: boolean;
@@ -257,6 +331,7 @@ function makeDraftSchool(): DraftSchool {
     nearestLandmark: '',
     poAddress: '',
     phoneNumber: '',
+    phoneChecking: false,
     phoneVerified: false,
     phoneVerificationToken: null,
     phoneOtpSent: false,
@@ -267,6 +342,7 @@ function makeDraftSchool(): DraftSchool {
     phoneOtpResendAt: null,
     phoneOtpPreview: null,
     email: '',
+    emailChecking: false,
     emailVerified: false,
     emailVerificationToken: null,
     emailOtpSent: false,
@@ -351,6 +427,8 @@ const MAX_LOGO_DIMENSION = 384;
 
 const INPUT_BASE =
   'w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-colors focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22]';
+const READONLY_INPUT_BASE =
+  'w-full h-10 px-3 rounded-lg border bg-slate-50 dark:bg-slate-900/70 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 placeholder:font-sans font-mono tabular-nums cursor-default select-text transition-colors focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22]';
 const INPUT_NORMAL = 'border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-600';
 const INPUT_ERROR = 'border-red-400 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500';
 const SELECT_BASE =
@@ -467,7 +545,8 @@ export function CreateOrganizationPage() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const docInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const orgDocInputRefs = useRef<Partial<Record<OrganizationDocumentType, HTMLInputElement | null>>>({});
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
 
   // Step 1 state
   const [orgName, setOrgName] = useState('');
@@ -493,6 +572,37 @@ export function CreateOrganizationPage() {
   const [otpNow, setOtpNow] = useState(() => Date.now());
   const [requireSchoolEmailVerification, setRequireSchoolEmailVerification] = useState(true);
   const [requireSchoolPhoneVerification, setRequireSchoolPhoneVerification] = useState(true);
+
+  const orgPhoneOtp = useContactOtpVerification({
+    kind: 'phone',
+    value: phoneNumber,
+    contextLabel: orgName.trim() || undefined,
+    availabilityField: 'orgPhone',
+    checkUnique: true,
+    onNotify: notify,
+  });
+  const orgEmailOtp = useContactOtpVerification({
+    kind: 'email',
+    value: orgEmail,
+    contextLabel: orgName.trim() || undefined,
+    availabilityField: 'orgEmail',
+    checkUnique: true,
+    onNotify: notify,
+  });
+
+  const [step1Checking, setStep1Checking] = useState(false);
+  const [orgNameAvail, setOrgNameAvail] = useState<{ available: boolean; message: string | null }>({
+    available: true,
+    message: null,
+  });
+  const [orgCodeAvail, setOrgCodeAvail] = useState<{ available: boolean; message: string | null }>({
+    available: true,
+    message: null,
+  });
+  const [orgSlugAvail, setOrgSlugAvail] = useState<{ available: boolean; message: string | null }>({
+    available: true,
+    message: null,
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -538,11 +648,22 @@ export function CreateOrganizationPage() {
   const [docDraggingKey, setDocDraggingKey] = useState<string | null>(null);
   const [docProcessingKey, setDocProcessingKey] = useState<string | null>(null);
 
+  // Step 4 state (Organization identity documents)
+  const [orgDocuments, setOrgDocuments] = useState<
+    Partial<Record<OrganizationDocumentType, DraftOrganizationDocument>>
+  >({});
+  const [orgDocErrors, setOrgDocErrors] = useState<
+    Partial<Record<OrganizationDocumentType, string>>
+  >({});
+  const [orgDocDraggingType, setOrgDocDraggingType] = useState<OrganizationDocumentType | null>(null);
+  const [orgDocProcessingType, setOrgDocProcessingType] = useState<OrganizationDocumentType | null>(null);
+
   // Submission & chrome
   const [submitting, setSubmitting] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
   const [showStep2Errors, setShowStep2Errors] = useState(false);
   const [showStep3Errors, setShowStep3Errors] = useState(false);
+  const [showStep4Errors, setShowStep4Errors] = useState(false);
   const [onboardingSidebarOpen, setOnboardingSidebarOpen] = useState(false);
 
   const activeExpandedKey = useMemo(() => {
@@ -573,6 +694,10 @@ export function CreateOrganizationPage() {
     setOrgCodeTouched(false);
     setSlug('');
     setSlugTouched(false);
+    setStep1Checking(false);
+    setOrgNameAvail({ available: true, message: null });
+    setOrgCodeAvail({ available: true, message: null });
+    setOrgSlugAvail({ available: true, message: null });
     setLogoUrl(null);
     setLogoError(null);
     setMotto('');
@@ -582,7 +707,9 @@ export function CreateOrganizationPage() {
     setSubCounty('');
     setPoAddress('');
     setPhoneNumber('');
+    orgPhoneOtp.reset();
     setOrgEmail('');
+    orgEmailOtp.reset();
     setStructure('SINGLE');
     setProfileOpen(false);
     setStep1Touched({});
@@ -592,28 +719,43 @@ export function CreateOrganizationPage() {
     setExpandedDocSchoolKey(freshSchool.key);
     setSchoolSections({});
     setDocErrors({});
+    setOrgDocuments({});
+    setOrgDocErrors({});
     setStep(1);
     setStepError(null);
     setShowStep2Errors(false);
     setShowStep3Errors(false);
+    setShowStep4Errors(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
     notify('success', 'Form cleared.');
   };
 
   const orgNameTrimmed = orgName.trim();
-  const orgNameValid = orgNameTrimmed.length >= 2;
+  const orgNameValid = orgNameTrimmed.length >= 2 && orgNameAvail.available;
   const orgCodeTrimmed = orgCode.trim().toUpperCase();
   const orgCodeValid =
-    orgCodeTrimmed.length >= 2 && orgCodeTrimmed.length <= 24 && CODE_REGEX.test(orgCodeTrimmed);
+    orgCodeTrimmed.length >= 2 &&
+    orgCodeTrimmed.length <= 24 &&
+    CODE_REGEX.test(orgCodeTrimmed) &&
+    orgCodeAvail.available;
   const effectiveSlug = slug.trim();
   const slugValid =
-    effectiveSlug.length === 0 || (effectiveSlug.length >= 2 && SLUG_REGEX.test(effectiveSlug));
+    effectiveSlug.length === 0 ||
+    (effectiveSlug.length >= 2 && SLUG_REGEX.test(effectiveSlug) && orgSlugAvail.available);
   const orgCountyValid = county.trim().length >= 2;
   const orgSubCountyValid = subCounty.trim().length >= 2;
   const orgPhoneTrimmed = phoneNumber.trim();
-  const orgPhoneValid = orgPhoneTrimmed.length >= 7;
+  const orgPhoneFormatValid = isValidPhoneNumber(orgPhoneTrimmed);
+  const orgPhoneValid =
+    orgPhoneFormatValid &&
+    orgPhoneOtp.available &&
+    (!requireSchoolPhoneVerification || orgPhoneOtp.verified);
   const orgEmailTrimmed = orgEmail.trim();
-  const orgEmailValid = orgEmailTrimmed.length === 0 || EMAIL_REGEX.test(orgEmailTrimmed);
+  const orgEmailFormatValid = EMAIL_REGEX.test(orgEmailTrimmed);
+  const orgEmailValid =
+    orgEmailFormatValid &&
+    orgEmailOtp.available &&
+    (!requireSchoolEmailVerification || orgEmailOtp.verified);
   const orgSubCounties = useMemo(() => getSubCountiesForCounty(county), [county]);
   const step1Valid =
     orgNameValid &&
@@ -623,6 +765,145 @@ export function CreateOrganizationPage() {
     orgSubCountyValid &&
     orgPhoneValid &&
     orgEmailValid;
+
+  const [schoolAvailErrors, setSchoolAvailErrors] = useState<
+    Record<
+      string,
+      Partial<
+        Record<
+          | 'name'
+          | 'code'
+          | 'phoneNumber'
+          | 'email'
+          | 'registrationNumber'
+          | 'nemisNumber'
+          | 'knecCentreNumber',
+          string
+        >
+      >
+    >
+  >({});
+
+  const orgPhoneNorm = normalizePhoneForComparison(orgPhoneTrimmed);
+  const orgEmailLower = orgEmailTrimmed.toLowerCase();
+
+  const draftSchoolCheckKey = useMemo(
+    () =>
+      draftSchools
+        .map((d) =>
+          [
+            d.key,
+            d.name.trim(),
+            d.code.trim().toUpperCase(),
+            d.registrationNumber.trim(),
+            d.nemisNumber.trim().toUpperCase(),
+            d.knecCentreNumber.trim().toUpperCase(),
+          ].join('|')
+        )
+        .join(';;'),
+    [draftSchools]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      const checks: Array<{
+        key: string;
+        field: 'name' | 'code' | 'registrationNumber' | 'nemisNumber' | 'knecCentreNumber';
+        apiField:
+          | 'schoolName'
+          | 'schoolCode'
+          | 'registrationNumber'
+          | 'nemisNumber'
+          | 'knecCentreNumber';
+        value: string;
+      }> = [];
+
+      for (const d of draftSchools) {
+        const sName = d.name.trim();
+        if (sName.length >= 2) {
+          checks.push({ key: d.key, field: 'name', apiField: 'schoolName', value: sName });
+        }
+        const sCode = d.code.trim().toUpperCase();
+        if (sCode.length >= 2 && CODE_REGEX.test(sCode)) {
+          checks.push({ key: d.key, field: 'code', apiField: 'schoolCode', value: sCode });
+        }
+        const sReg = d.registrationNumber.trim();
+        if (sReg.length >= 2) {
+          checks.push({
+            key: d.key,
+            field: 'registrationNumber',
+            apiField: 'registrationNumber',
+            value: sReg,
+          });
+        }
+        const sNemis = d.nemisNumber.trim().toUpperCase();
+        if (sNemis.length >= 2 && REG_CODE_REGEX.test(sNemis)) {
+          checks.push({ key: d.key, field: 'nemisNumber', apiField: 'nemisNumber', value: sNemis });
+        }
+        const sKnec = d.knecCentreNumber.trim().toUpperCase();
+        if (sKnec.length >= 2 && REG_CODE_REGEX.test(sKnec)) {
+          checks.push({
+            key: d.key,
+            field: 'knecCentreNumber',
+            apiField: 'knecCentreNumber',
+            value: sKnec,
+          });
+        }
+      }
+
+      if (checks.length === 0) {
+        setSchoolAvailErrors((prev) => {
+          const next: typeof prev = {};
+          for (const [k, errs] of Object.entries(prev)) {
+            const preserved = {
+              ...(errs.phoneNumber ? { phoneNumber: errs.phoneNumber } : {}),
+              ...(errs.email ? { email: errs.email } : {}),
+            };
+            if (Object.keys(preserved).length > 0) next[k] = preserved;
+          }
+          return next;
+        });
+        return;
+      }
+
+      void Promise.all(
+        checks.map(async (c) => {
+          try {
+            const res = await checkFieldAvailability({ field: c.apiField, value: c.value });
+            return { ...c, res };
+          } catch {
+            return null;
+          }
+        })
+      ).then((results) => {
+        if (cancelled) return;
+        setSchoolAvailErrors((prev) => {
+          const nextErrors: typeof prev = {};
+          for (const [k, errs] of Object.entries(prev)) {
+            const preserved = {
+              ...(errs.phoneNumber ? { phoneNumber: errs.phoneNumber } : {}),
+              ...(errs.email ? { email: errs.email } : {}),
+            };
+            if (Object.keys(preserved).length > 0) nextErrors[k] = preserved;
+          }
+          for (const item of results) {
+            if (!item || item.res.available) continue;
+            nextErrors[item.key] = {
+              ...(nextErrors[item.key] ?? {}),
+              [item.field]: item.res.message ?? 'This value is already registered.',
+            };
+          }
+          return nextErrors;
+        });
+      });
+    }, 400);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [draftSchoolCheckKey]);
 
   const duplicateCodes = useMemo(() => {
     const counts = new Map<string, number>();
@@ -654,8 +935,11 @@ export function CreateOrganizationPage() {
     const currentYear = new Date().getFullYear();
     const errors: SchoolFieldErrors = {};
 
+    const avail = schoolAvailErrors[d.key] ?? {};
     if (name.length < 2) {
       errors.name = 'Enter at least 2 characters.';
+    } else if (avail.name) {
+      errors.name = avail.name;
     }
     if (code.length < 2) {
       errors.code = 'Enter at least 2 characters.';
@@ -663,6 +947,8 @@ export function CreateOrganizationPage() {
       errors.code = 'Use letters, numbers, hyphens, or underscores.';
     } else if (duplicateCodes.has(code)) {
       errors.code = `Duplicate code "${code}".`;
+    } else if (avail.code) {
+      errors.code = avail.code;
     }
     if (d.defaultCampusName.trim().length === 1) {
       errors.campus = 'Use at least 2 characters or leave blank.';
@@ -693,8 +979,15 @@ export function CreateOrganizationPage() {
     } else if (!Number.isFinite(lngNum) || lngNum < -180 || lngNum > 180) {
       errors.longitude = 'Enter a valid longitude (-180 to 180).';
     }
+    const isAdditionalSchool = draftSchools[0]?.key !== d.key;
+    const schoolPhoneNorm = normalizePhoneForComparison(phoneVal);
     if (!isValidPhoneNumber(phoneVal)) {
       errors.phoneNumber = 'Enter a valid phone number (at least 7 digits).';
+    } else if (isAdditionalSchool && orgPhoneNorm && schoolPhoneNorm === orgPhoneNorm) {
+      errors.phoneNumber =
+        'Only the initial school in this organization can use the organization phone number. Use a unique phone number for additional schools.';
+    } else if (avail.phoneNumber) {
+      errors.phoneNumber = avail.phoneNumber;
     } else if (requireSchoolPhoneVerification && (!d.phoneVerified || !d.phoneVerificationToken)) {
       errors.phoneNumber = 'Verify this phone number using the OTP code.';
     }
@@ -702,6 +995,11 @@ export function CreateOrganizationPage() {
       errors.email = 'School email is required.';
     } else if (!EMAIL_REGEX.test(email)) {
       errors.email = 'Enter a valid email address.';
+    } else if (isAdditionalSchool && orgEmailLower && email.toLowerCase() === orgEmailLower) {
+      errors.email =
+        'Only the initial school in this organization can use the organization email address. Use a unique email for additional schools.';
+    } else if (avail.email) {
+      errors.email = avail.email;
     } else if (requireSchoolEmailVerification && (!d.emailVerified || !d.emailVerificationToken)) {
       errors.email = 'Verify this school email using the OTP sent to it.';
     }
@@ -710,12 +1008,18 @@ export function CreateOrganizationPage() {
     }
     if (regNo.length < 2) {
       errors.registrationNumber = 'Registration / MoE number is required.';
+    } else if (avail.registrationNumber) {
+      errors.registrationNumber = avail.registrationNumber;
     }
     if (nemis && !REG_CODE_REGEX.test(nemis)) {
       errors.nemisNumber = 'Use letters, numbers, slashes, or hyphens.';
+    } else if (nemis && avail.nemisNumber) {
+      errors.nemisNumber = avail.nemisNumber;
     }
     if (knec && !REG_CODE_REGEX.test(knec)) {
       errors.knecCentreNumber = 'Use letters, numbers, slashes, or hyphens.';
+    } else if (knec && avail.knecCentreNumber) {
+      errors.knecCentreNumber = avail.knecCentreNumber;
     }
     if (yearRaw) {
       const parsed = Number(yearRaw);
@@ -773,6 +1077,7 @@ export function CreateOrganizationPage() {
           normalizePhoneForComparison(patch.phoneNumber) !==
             normalizePhoneForComparison(row.phoneNumber)
         ) {
+          next.phoneChecking = false;
           next.phoneVerified = false;
           next.phoneVerificationToken = null;
           next.phoneOtpSent = false;
@@ -785,6 +1090,7 @@ export function CreateOrganizationPage() {
           patch.email !== undefined &&
           patch.email.trim().toLowerCase() !== row.email.trim().toLowerCase()
         ) {
+          next.emailChecking = false;
           next.emailVerified = false;
           next.emailVerificationToken = null;
           next.emailOtpSent = false;
@@ -796,6 +1102,21 @@ export function CreateOrganizationPage() {
         return next;
       })
     );
+    if (patch.phoneNumber !== undefined || patch.email !== undefined) {
+      setSchoolAvailErrors((prev) => {
+        const current = prev[key];
+        if (!current) return prev;
+        const nextRow = { ...current };
+        if (patch.phoneNumber !== undefined) delete nextRow.phoneNumber;
+        if (patch.email !== undefined) delete nextRow.email;
+        if (Object.keys(nextRow).length === 0) {
+          const copy = { ...prev };
+          delete copy[key];
+          return copy;
+        }
+        return { ...prev, [key]: nextRow };
+      });
+    }
     if (stepError) setStepError(null);
   };
 
@@ -814,12 +1135,89 @@ export function CreateOrganizationPage() {
   }, [hasActiveOtpCooldown]);
 
   const handleSendSchoolEmailOtp = async (key: string) => {
-    const target = draftSchools.find((d) => d.key === key);
-    if (!target || target.emailOtpSending) return;
+    const targetIdx = draftSchools.findIndex((d) => d.key === key);
+    const target = targetIdx >= 0 ? draftSchools[targetIdx] : undefined;
+    if (!target || target.emailOtpSending || target.emailChecking) return;
     const normalizedEmail = target.email.trim().toLowerCase();
     if (!normalizedEmail || !EMAIL_REGEX.test(normalizedEmail)) {
       handleUpdateDraft(key, { emailOtpError: 'Enter a valid school email address first.' });
       return;
+    }
+
+    if (!target.emailOtpSent) {
+      if (targetIdx > 0 && orgEmailLower && normalizedEmail === orgEmailLower) {
+        setSchoolAvailErrors((prev) => ({
+          ...prev,
+          [key]: {
+            ...(prev[key] ?? {}),
+            email:
+              'Only the initial school in this organization can use the organization email address. Use a unique email for additional schools.',
+          },
+        }));
+        return;
+      }
+      const dupOther = draftSchools.some(
+        (d) => d.key !== key && d.email.trim().toLowerCase() === normalizedEmail
+      );
+      if (dupOther) {
+        setSchoolAvailErrors((prev) => ({
+          ...prev,
+          [key]: {
+            ...(prev[key] ?? {}),
+            email: 'This email address is already used by another school in this form.',
+          },
+        }));
+        return;
+      }
+
+      handleUpdateDraft(key, { emailChecking: true, emailOtpError: null });
+      setSchoolAvailErrors((prev) => {
+        if (!prev[key]?.email) return prev;
+        const nextRow = { ...prev[key] };
+        delete nextRow.email;
+        return { ...prev, [key]: nextRow };
+      });
+      try {
+        const checkRes = await checkFieldAvailability({
+          field: 'schoolEmail',
+          value: normalizedEmail,
+        });
+        if (!checkRes.available) {
+          handleUpdateDraft(key, { emailChecking: false });
+          setSchoolAvailErrors((prev) => ({
+            ...prev,
+            [key]: {
+              ...(prev[key] ?? {}),
+              email: checkRes.message ?? 'This email address is already registered.',
+            },
+          }));
+          return;
+        }
+        if (checkRes.verified && checkRes.verificationToken) {
+          handleUpdateDraft(key, {
+            emailChecking: false,
+            emailVerified: true,
+            emailVerificationToken: checkRes.verificationToken,
+            emailOtpSent: false,
+            emailOtp: '',
+            emailOtpError: null,
+            emailOtpResendAt: null,
+            emailOtpPreview: null,
+          });
+          notify('success', 'This email address is already verified.');
+          return;
+        }
+        handleUpdateDraft(key, { emailChecking: false });
+      } catch (err) {
+        handleUpdateDraft(key, {
+          emailChecking: false,
+          emailOtpError:
+            err instanceof Error
+              ? err.message
+              : 'Unable to check email availability. Please try again.',
+        });
+        return;
+      }
     }
 
     handleUpdateDraft(key, { emailOtpSending: true, emailOtpError: null });
@@ -908,12 +1306,90 @@ export function CreateOrganizationPage() {
   };
 
   const handleSendSchoolPhoneOtp = async (key: string) => {
-    const target = draftSchools.find((d) => d.key === key);
-    if (!target || target.phoneOtpSending) return;
+    const targetIdx = draftSchools.findIndex((d) => d.key === key);
+    const target = targetIdx >= 0 ? draftSchools[targetIdx] : undefined;
+    if (!target || target.phoneOtpSending || target.phoneChecking) return;
     const rawPhone = target.phoneNumber.trim();
     if (!isValidPhoneNumber(rawPhone)) {
       handleUpdateDraft(key, { phoneOtpError: 'Enter a valid phone number first.' });
       return;
+    }
+
+    if (!target.phoneOtpSent) {
+      const phoneNorm = normalizePhoneForComparison(rawPhone);
+      if (targetIdx > 0 && orgPhoneNorm && phoneNorm === orgPhoneNorm) {
+        setSchoolAvailErrors((prev) => ({
+          ...prev,
+          [key]: {
+            ...(prev[key] ?? {}),
+            phoneNumber:
+              'Only the initial school in this organization can use the organization phone number. Use a unique phone number for additional schools.',
+          },
+        }));
+        return;
+      }
+      const dupOther = draftSchools.some(
+        (d) => d.key !== key && normalizePhoneForComparison(d.phoneNumber) === phoneNorm
+      );
+      if (dupOther) {
+        setSchoolAvailErrors((prev) => ({
+          ...prev,
+          [key]: {
+            ...(prev[key] ?? {}),
+            phoneNumber: 'This phone number is already used by another school in this form.',
+          },
+        }));
+        return;
+      }
+
+      handleUpdateDraft(key, { phoneChecking: true, phoneOtpError: null });
+      setSchoolAvailErrors((prev) => {
+        if (!prev[key]?.phoneNumber) return prev;
+        const nextRow = { ...prev[key] };
+        delete nextRow.phoneNumber;
+        return { ...prev, [key]: nextRow };
+      });
+      try {
+        const checkRes = await checkFieldAvailability({
+          field: 'schoolPhone',
+          value: rawPhone,
+        });
+        if (!checkRes.available) {
+          handleUpdateDraft(key, { phoneChecking: false });
+          setSchoolAvailErrors((prev) => ({
+            ...prev,
+            [key]: {
+              ...(prev[key] ?? {}),
+              phoneNumber: checkRes.message ?? 'This phone number is already registered.',
+            },
+          }));
+          return;
+        }
+        if (checkRes.verified && checkRes.verificationToken) {
+          handleUpdateDraft(key, {
+            phoneChecking: false,
+            phoneVerified: true,
+            phoneVerificationToken: checkRes.verificationToken,
+            phoneOtpSent: false,
+            phoneOtp: '',
+            phoneOtpError: null,
+            phoneOtpResendAt: null,
+            phoneOtpPreview: null,
+          });
+          notify('success', 'This phone number is already verified.');
+          return;
+        }
+        handleUpdateDraft(key, { phoneChecking: false });
+      } catch (err) {
+        handleUpdateDraft(key, {
+          phoneChecking: false,
+          phoneOtpError:
+            err instanceof Error
+              ? err.message
+              : 'Unable to check phone availability. Please try again.',
+        });
+        return;
+      }
     }
 
     handleUpdateDraft(key, { phoneOtpSending: true, phoneOtpError: null });
@@ -1029,22 +1505,58 @@ export function CreateOrganizationPage() {
   };
 
   const handleCopyOrgDetails = (key: string) => {
+    const isInitialSchool = draftSchools[0]?.key === key;
     handleUpdateDraft(key, {
       ...(county ? { county } : {}),
       ...(subCounty ? { subCounty } : {}),
       ...(poAddress.trim() ? { poAddress: poAddress.trim() } : {}),
-      ...(phoneNumber.trim() ? { phoneNumber: phoneNumber.trim() } : {}),
-      ...(orgEmailTrimmed ? { email: orgEmailTrimmed } : {}),
+      ...(isInitialSchool && phoneNumber.trim()
+        ? {
+            phoneNumber: phoneNumber.trim(),
+            ...(orgPhoneOtp.verified && orgPhoneOtp.verificationToken
+              ? {
+                  phoneVerified: true,
+                  phoneVerificationToken: orgPhoneOtp.verificationToken,
+                  phoneOtpSent: false,
+                  phoneOtp: '',
+                  phoneOtpError: null,
+                }
+              : {}),
+          }
+        : {}),
+      ...(isInitialSchool && orgEmailTrimmed
+        ? {
+            email: orgEmailTrimmed,
+            ...(orgEmailOtp.verified && orgEmailOtp.verificationToken
+              ? {
+                  emailVerified: true,
+                  emailVerificationToken: orgEmailOtp.verificationToken,
+                  emailOtpSent: false,
+                  emailOtp: '',
+                  emailOtpError: null,
+                }
+              : {}),
+          }
+        : {}),
     });
     setSchoolSections((prev) => ({
       ...prev,
       [key]: {
         ...prev[key],
         location: Boolean(county || subCounty) || prev[key]?.location,
-        contact: Boolean(poAddress.trim() || phoneNumber.trim() || orgEmailTrimmed) || prev[key]?.contact,
+        contact:
+          Boolean(
+            poAddress.trim() ||
+              (isInitialSchool && (phoneNumber.trim() || orgEmailTrimmed))
+          ) || prev[key]?.contact,
       },
     }));
-    notify('success', 'Copied organization location and contact details.');
+    notify(
+      'success',
+      isInitialSchool
+        ? 'Copied organization location and contact details.'
+        : 'Copied organization location and address. Additional schools need a unique phone and email.'
+    );
   };
 
   const handleCaptureLocation = (key: string) => {
@@ -1149,6 +1661,43 @@ export function CreateOrganizationPage() {
     });
   };
 
+  const handleOrgDocFile = async (docType: OrganizationDocumentType, file: File | undefined) => {
+    if (!file) return;
+    setOrgDocErrors((prev) => {
+      const next = { ...prev };
+      delete next[docType];
+      return next;
+    });
+    setOrgDocProcessingType(docType);
+    try {
+      const doc = await readOrgDocumentFile(file, docType);
+      setOrgDocuments((prev) => ({ ...prev, [docType]: doc }));
+      if (stepError) setStepError(null);
+    } catch (err) {
+      setOrgDocErrors((prev) => ({
+        ...prev,
+        [docType]: err instanceof Error ? err.message : 'Unable to upload document.',
+      }));
+    } finally {
+      setOrgDocProcessingType(null);
+      const el = orgDocInputRefs.current[docType];
+      if (el) el.value = '';
+    }
+  };
+
+  const handleRemoveOrgDoc = (docType: OrganizationDocumentType) => {
+    setOrgDocuments((prev) => {
+      const next = { ...prev };
+      delete next[docType];
+      return next;
+    });
+    setOrgDocErrors((prev) => {
+      const next = { ...prev };
+      delete next[docType];
+      return next;
+    });
+  };
+
   const validateAndOpenStep2Errors = (): boolean => {
     setShowStep2Errors(true);
     let firstErrorSchoolKey: string | null = null;
@@ -1196,7 +1745,8 @@ export function CreateOrganizationPage() {
     return true;
   };
 
-  const handleGoToStep2 = () => {
+  const handleGoToStep2 = async () => {
+    if (step1Checking) return;
     setStep1Touched({
       name: true,
       code: true,
@@ -1206,15 +1756,19 @@ export function CreateOrganizationPage() {
       phone: true,
       email: true,
     });
-    if (!orgNameValid) {
+    if (orgNameTrimmed.length < 2) {
       setStepError('Enter an organization name (at least 2 characters).');
       return;
     }
-    if (!orgCodeValid) {
+    if (
+      orgCodeTrimmed.length < 2 ||
+      orgCodeTrimmed.length > 24 ||
+      !CODE_REGEX.test(orgCodeTrimmed)
+    ) {
       setStepError('Enter an organization code (2–24 letters, numbers, hyphens, or underscores).');
       return;
     }
-    if (!slugValid) {
+    if (effectiveSlug.length > 0 && (effectiveSlug.length < 2 || !SLUG_REGEX.test(effectiveSlug))) {
       setStepError('Slug must be at least 2 characters and use lowercase letters, numbers, and hyphens.');
       return;
     }
@@ -1226,14 +1780,84 @@ export function CreateOrganizationPage() {
       setStepError('Select the organization sub-county.');
       return;
     }
-    if (!orgPhoneValid) {
-      setStepError('Enter a valid organization phone number (at least 7 characters).');
+    if (!orgPhoneFormatValid) {
+      setStepError('Enter a valid organization phone number (at least 7 digits).');
       return;
     }
-    if (!orgEmailValid) {
+    if (!orgPhoneOtp.available) {
+      setStepError(orgPhoneOtp.availabilityError ?? 'This phone number is already registered.');
+      return;
+    }
+    if (requireSchoolPhoneVerification && !orgPhoneOtp.verified) {
+      setStepError('Verify the organization phone number using the OTP code before continuing.');
+      return;
+    }
+    if (!orgEmailFormatValid) {
       setStepError('Enter a valid organization email address.');
       return;
     }
+    if (!orgEmailOtp.available) {
+      setStepError(orgEmailOtp.availabilityError ?? 'This email address is already registered.');
+      return;
+    }
+    if (requireSchoolEmailVerification && !orgEmailOtp.verified) {
+      setStepError('Verify the organization email address using the OTP code before continuing.');
+      return;
+    }
+
+    setStep1Checking(true);
+    setStepError(null);
+    try {
+      const [nameRes, codeRes, slugRes] = await Promise.all([
+        checkFieldAvailability({ field: 'orgName', value: orgNameTrimmed }),
+        checkFieldAvailability({ field: 'orgCode', value: orgCodeTrimmed }),
+        effectiveSlug
+          ? checkFieldAvailability({ field: 'orgSlug', value: effectiveSlug })
+          : Promise.resolve(null),
+      ]);
+      setOrgNameAvail({
+        available: nameRes.available,
+        message: nameRes.available
+          ? null
+          : (nameRes.message ?? 'This organization name is already registered.'),
+      });
+      setOrgCodeAvail({
+        available: codeRes.available,
+        message: codeRes.available
+          ? null
+          : (codeRes.message ?? 'This organization code is already in use.'),
+      });
+      setOrgSlugAvail({
+        available: slugRes ? slugRes.available : true,
+        message:
+          slugRes && !slugRes.available
+            ? (slugRes.message ?? 'This workspace URL is already taken.')
+            : null,
+      });
+
+      if (!nameRes.available) {
+        setStepError(nameRes.message ?? 'This organization name is already registered.');
+        return;
+      }
+      if (!codeRes.available) {
+        setStepError(codeRes.message ?? 'This organization code is already in use.');
+        return;
+      }
+      if (slugRes && !slugRes.available) {
+        setStepError(slugRes.message ?? 'This workspace URL is already taken.');
+        return;
+      }
+    } catch (err) {
+      setStepError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to check organization availability. Please try again.'
+      );
+      return;
+    } finally {
+      setStep1Checking(false);
+    }
+
     setStepError(null);
     setStep(2);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1241,11 +1865,11 @@ export function CreateOrganizationPage() {
 
   const handleGoToStep3 = () => {
     if (!step1Valid) {
-      handleGoToStep2();
+      void handleGoToStep2();
       return;
     }
     if (!setupSchoolsNow) {
-      setStepError('Add an initial school to upload its required documents, or create the organization now.');
+      handleGoToStep4();
       return;
     }
     if (!validateAndOpenStep2Errors()) {
@@ -1259,14 +1883,55 @@ export function CreateOrganizationPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleGoToStep4 = () => {
+    if (!step1Valid) {
+      void handleGoToStep2();
+      return;
+    }
+    if (setupSchoolsNow) {
+      if (!validateAndOpenStep2Errors()) {
+        return;
+      }
+      setShowStep3Errors(true);
+      const firstIncompleteDocSchool = draftSchools.find(
+        (d) => getMissingRequiredDocs(d).length > 0
+      );
+      if (firstIncompleteDocSchool) {
+        setExpandedDocSchoolKey(firstIncompleteDocSchool.key);
+        setStep(3);
+        setStepError(
+          'Upload all required documents for each initial school before continuing.'
+        );
+        return;
+      }
+    }
+    setStepError(null);
+    setStep(4);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const missingRequiredOrgDocs = useMemo(
+    () => REQUIRED_ORG_DOC_TYPES.filter((t) => !orgDocuments[t]),
+    [orgDocuments]
+  );
+  const uploadedOrgRequiredCount = REQUIRED_ORG_DOC_TYPES.length - missingRequiredOrgDocs.length;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (step === 1) {
-      handleGoToStep2();
+      void handleGoToStep2();
       return;
     }
-    if (step === 2 && setupSchoolsNow) {
-      handleGoToStep3();
+    if (step === 2) {
+      if (setupSchoolsNow) {
+        handleGoToStep3();
+      } else {
+        handleGoToStep4();
+      }
+      return;
+    }
+    if (step === 3) {
+      handleGoToStep4();
       return;
     }
 
@@ -1345,6 +2010,19 @@ export function CreateOrganizationPage() {
       }));
     }
 
+    setShowStep4Errors(true);
+    if (missingRequiredOrgDocs.length > 0) {
+      setStep(4);
+      setStepError(
+        'Upload all required organization identity documents before creating the organization.'
+      );
+      return;
+    }
+
+    const orgDocsPayload = Object.values(orgDocuments).filter(
+      (doc): doc is DraftOrganizationDocument => Boolean(doc)
+    );
+
     setStepError(null);
     setSubmitting(true);
     try {
@@ -1364,6 +2042,13 @@ export function CreateOrganizationPage() {
           ...(poAddress.trim() ? { poAddress: poAddress.trim() } : {}),
           phoneNumber: orgPhoneTrimmed,
           ...(orgEmailTrimmed ? { email: orgEmailTrimmed.toLowerCase() } : {}),
+          ...(requireSchoolPhoneVerification && orgPhoneOtp.verificationToken
+            ? { phoneVerificationToken: orgPhoneOtp.verificationToken }
+            : {}),
+          ...(orgEmailTrimmed && requireSchoolEmailVerification && orgEmailOtp.verificationToken
+            ? { emailVerificationToken: orgEmailOtp.verificationToken }
+            : {}),
+          documents: orgDocsPayload,
           initialSchools: schoolsPayload,
         }),
       });
@@ -1388,6 +2073,7 @@ export function CreateOrganizationPage() {
   const documentsStepReady =
     !setupSchoolsNow ||
     draftSchools.every((d) => getMissingRequiredDocs(d).length === 0);
+  const orgDocumentsStepReady = missingRequiredOrgDocs.length === 0;
 
   const profileSummary = useMemo(() => {
     const parts = [
@@ -1398,13 +2084,13 @@ export function CreateOrganizationPage() {
     return parts.length > 0 ? parts.join(' · ') : null;
   }, [motto, vision, mission]);
 
-  const showNameError = Boolean(step1Touched.name && !orgNameValid);
-  const showCodeError = Boolean(step1Touched.code && !orgCodeValid);
+  const showNameError = Boolean(!orgNameAvail.available || (step1Touched.name && !orgNameValid));
+  const showCodeError = Boolean(!orgCodeAvail.available || (step1Touched.code && !orgCodeValid));
   const showSlugError = !slugValid;
   const showCountyError = Boolean(step1Touched.county && !orgCountyValid);
   const showSubCountyError = Boolean(step1Touched.subCounty && !orgSubCountyValid);
-  const showPhoneError = Boolean(step1Touched.phone && !orgPhoneValid);
-  const showEmailError = !orgEmailValid;
+  const showPhoneError = Boolean(!orgPhoneOtp.available || (step1Touched.phone && !orgPhoneValid));
+  const showEmailError = Boolean(!orgEmailOtp.available || (step1Touched.email && !orgEmailValid));
 
   const pageContent = (
     <div className="max-w-[1280px] mx-auto">
@@ -1463,7 +2149,7 @@ export function CreateOrganizationPage() {
             type="button"
             aria-current={step === 2 ? 'step' : undefined}
             onClick={() => {
-              if (!submitting) handleGoToStep2();
+              if (!submitting && !step1Checking) void handleGoToStep2();
             }}
             className={`flex items-center gap-2 pb-3 border-b-2 -mb-px transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22] ${
               step === 2
@@ -1475,14 +2161,14 @@ export function CreateOrganizationPage() {
           >
             <span
               className={`w-5 h-5 rounded-full inline-flex items-center justify-center font-mono text-[11px] tabular-nums transition-colors ${
-                step === 3
+                step > 2
                   ? 'bg-[#228B22] text-white'
                   : step === 2
                     ? 'bg-[#228B22]/12 text-[#1B6E1B] dark:text-[#4ade80] font-semibold'
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
               }`}
             >
-              {step === 3 ? <Check className="w-3 h-3 stroke-[2.5]" /> : '2'}
+              {step > 2 ? <Check className="w-3 h-3 stroke-[2.5]" /> : '2'}
             </span>
             <span>{structure === 'SINGLE' ? 'Initial school' : 'Initial schools'}</span>
             {setupSchoolsNow && structure === 'MULTIPLE' && draftSchools.length > 0 && (
@@ -1509,16 +2195,52 @@ export function CreateOrganizationPage() {
             >
               <span
                 className={`w-5 h-5 rounded-full inline-flex items-center justify-center font-mono text-[11px] tabular-nums transition-colors ${
-                  step === 3
-                    ? 'bg-[#228B22]/12 text-[#1B6E1B] dark:text-[#4ade80] font-semibold'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                  step > 3
+                    ? 'bg-[#228B22] text-white'
+                    : step === 3
+                      ? 'bg-[#228B22]/12 text-[#1B6E1B] dark:text-[#4ade80] font-semibold'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
                 }`}
               >
-                3
+                {step > 3 ? <Check className="w-3 h-3 stroke-[2.5]" /> : '3'}
               </span>
               <span>School documents</span>
             </button>
           )}
+
+          <button
+            type="button"
+            aria-current={step === 4 ? 'step' : undefined}
+            onClick={() => {
+              if (!submitting) handleGoToStep4();
+            }}
+            className={`flex items-center gap-2 pb-3 border-b-2 -mb-px transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22] ${
+              step === 4
+                ? 'border-[#228B22] text-slate-900 dark:text-slate-100 font-semibold'
+                : step1Valid && schoolsStepReady && documentsStepReady
+                  ? 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                  : 'border-transparent text-slate-400 dark:text-slate-600'
+            }`}
+          >
+            <span
+              className={`w-5 h-5 rounded-full inline-flex items-center justify-center font-mono text-[11px] tabular-nums transition-colors ${
+                step === 4
+                  ? 'bg-[#228B22]/12 text-[#1B6E1B] dark:text-[#4ade80] font-semibold'
+                  : orgDocumentsStepReady
+                    ? 'bg-[#228B22] text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {step !== 4 && orgDocumentsStepReady ? (
+                <Check className="w-3 h-3 stroke-[2.5]" />
+              ) : setupSchoolsNow ? (
+                '4'
+              ) : (
+                '3'
+              )}
+            </span>
+            <span>Organization identity</span>
+          </button>
         </nav>
       </header>
 
@@ -1652,11 +2374,20 @@ export function CreateOrganizationPage() {
                           onChange={(e) => {
                             const next = e.target.value;
                             setOrgName(next);
+                            if (!orgNameAvail.available) {
+                              setOrgNameAvail({ available: true, message: null });
+                            }
                             if (!slugTouched) {
                               setSlug(slugifyOrgName(next));
+                              if (!orgSlugAvail.available) {
+                                setOrgSlugAvail({ available: true, message: null });
+                              }
                             }
                             if (!orgCodeTouched) {
                               setOrgCode(suggestOrgCode(next));
+                              if (!orgCodeAvail.available) {
+                                setOrgCodeAvail({ available: true, message: null });
+                              }
                             }
                             if (stepError) setStepError(null);
                           }}
@@ -1665,7 +2396,9 @@ export function CreateOrganizationPage() {
                         />
                         {showNameError && (
                           <p id="create-org-name-error" className="mt-1 text-xs text-red-600 dark:text-red-400">
-                            Enter at least 2 characters.
+                            {!orgNameAvail.available
+                              ? orgNameAvail.message
+                              : 'Enter at least 2 characters.'}
                           </p>
                         )}
                       </div>
@@ -1695,6 +2428,9 @@ export function CreateOrganizationPage() {
                                 .replace(/[^A-Z0-9_-]/g, '')
                                 .slice(0, 24)
                             );
+                            if (!orgCodeAvail.available) {
+                              setOrgCodeAvail({ available: true, message: null });
+                            }
                             if (stepError) setStepError(null);
                           }}
                           placeholder="e.g. HET"
@@ -1702,7 +2438,9 @@ export function CreateOrganizationPage() {
                         />
                         {showCodeError ? (
                           <p id="create-org-code-error" className="mt-1 text-xs text-red-600 dark:text-red-400">
-                            2–24 chars (A–Z, 0–9, - or _).
+                            {!orgCodeAvail.available
+                              ? orgCodeAvail.message
+                              : '2–24 chars (A–Z, 0–9, - or _).'}
                           </p>
                         ) : (
                           <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
@@ -1738,6 +2476,9 @@ export function CreateOrganizationPage() {
                                 .replace(/[^a-z0-9-]/g, '-')
                                 .replace(/-+/g, '-')
                             );
+                            if (!orgSlugAvail.available) {
+                              setOrgSlugAvail({ available: true, message: null });
+                            }
                             if (stepError) setStepError(null);
                           }}
                           placeholder="highlands-education-trust"
@@ -1751,7 +2492,9 @@ export function CreateOrganizationPage() {
                       </div>
                       {showSlugError ? (
                         <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                          Use at least 2 lowercase letters, numbers, or single hyphens.
+                          {!orgSlugAvail.available
+                            ? orgSlugAvail.message
+                            : 'Use at least 2 lowercase letters, numbers, or single hyphens.'}
                         </p>
                       ) : (
                         <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
@@ -1948,53 +2691,94 @@ export function CreateOrganizationPage() {
                     />
                   </div>
 
-                  <div>
-                    <FieldLabel htmlFor="create-org-phone" label="Phone number" required />
-                    <input
-                      id="create-org-phone"
-                      type="tel"
-                      required
-                      aria-required="true"
-                      aria-invalid={showPhoneError}
-                      maxLength={40}
-                      value={phoneNumber}
-                      onBlur={() => setStep1Touched((prev) => ({ ...prev, phone: true }))}
-                      onChange={(e) => {
-                        setPhoneNumber(e.target.value);
-                        if (stepError) setStepError(null);
-                      }}
-                      placeholder="+254 712 345 678"
-                      className={`${INPUT_BASE} ${showPhoneError ? INPUT_ERROR : INPUT_NORMAL} font-mono text-xs tabular-nums`}
-                    />
-                    {showPhoneError && (
-                      <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                        Enter a valid phone number (at least 7 characters).
-                      </p>
-                    )}
-                  </div>
+                  <VerifiedContactField
+                    id="create-org-phone"
+                    label="Phone number"
+                    type="tel"
+                    required
+                    value={phoneNumber}
+                    placeholder="+254 712 345 678"
+                    maxLength={40}
+                    showVerify={requireSchoolPhoneVerification}
+                    canVerify={orgPhoneOtp.canVerify}
+                    verified={orgPhoneOtp.verified}
+                    checking={orgPhoneOtp.checking}
+                    availabilityError={orgPhoneOtp.availabilityError}
+                    otpSent={orgPhoneOtp.otpSent}
+                    otp={orgPhoneOtp.otp}
+                    otpSending={orgPhoneOtp.otpSending}
+                    otpVerifying={orgPhoneOtp.otpVerifying}
+                    otpError={orgPhoneOtp.otpError}
+                    otpPreview={orgPhoneOtp.otpPreview}
+                    previewHint="SMS not configured in dev — use code"
+                    cooldownRemaining={orgPhoneOtp.cooldownRemaining}
+                    fieldError={
+                      showPhoneError
+                        ? !orgPhoneFormatValid
+                          ? 'Enter a valid phone number (at least 7 digits).'
+                          : !orgPhoneOtp.available
+                            ? (orgPhoneOtp.availabilityError ?? 'This phone number is already registered.')
+                            : 'Verify this phone number using the OTP code.'
+                        : undefined
+                    }
+                    disabled={submitting}
+                    inputClassName="font-mono text-xs tabular-nums"
+                    otpAriaLabel="Organization phone verification code"
+                    verifiedLabel="Organization phone verified"
+                    onChange={(nextVal) => {
+                      orgPhoneOtp.handleValueChange(nextVal);
+                      setPhoneNumber(nextVal);
+                      if (stepError) setStepError(null);
+                    }}
+                    onSendOtp={() => void orgPhoneOtp.sendOtp()}
+                    onOtpChange={orgPhoneOtp.setOtp}
+                    onConfirmOtp={() => void orgPhoneOtp.confirmOtp()}
+                  />
 
-                  <div>
-                    <FieldLabel htmlFor="create-org-email" label="Email address" optional />
-                    <input
-                      id="create-org-email"
-                      type="email"
-                      maxLength={255}
-                      aria-invalid={showEmailError}
-                      value={orgEmail}
-                      onBlur={() => setStep1Touched((prev) => ({ ...prev, email: true }))}
-                      onChange={(e) => {
-                        setOrgEmail(e.target.value);
-                        if (stepError) setStepError(null);
-                      }}
-                      placeholder="info@organization.ac.ke"
-                      className={`${INPUT_BASE} ${showEmailError ? INPUT_ERROR : INPUT_NORMAL}`}
-                    />
-                    {showEmailError && (
-                      <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                        Enter a valid email address.
-                      </p>
-                    )}
-                  </div>
+                  <VerifiedContactField
+                    id="create-org-email"
+                    label="Email address"
+                    type="email"
+                    required
+                    value={orgEmail}
+                    placeholder="info@organization.ac.ke"
+                    maxLength={255}
+                    showVerify={requireSchoolEmailVerification}
+                    canVerify={orgEmailOtp.canVerify}
+                    verified={orgEmailOtp.verified}
+                    checking={orgEmailOtp.checking}
+                    availabilityError={orgEmailOtp.availabilityError}
+                    otpSent={orgEmailOtp.otpSent}
+                    otp={orgEmailOtp.otp}
+                    otpSending={orgEmailOtp.otpSending}
+                    otpVerifying={orgEmailOtp.otpVerifying}
+                    otpError={orgEmailOtp.otpError}
+                    otpPreview={orgEmailOtp.otpPreview}
+                    previewHint="SMTP not configured in dev — use code"
+                    cooldownRemaining={orgEmailOtp.cooldownRemaining}
+                    fieldError={
+                      showEmailError
+                        ? !orgEmailTrimmed
+                          ? 'Organization email address is required.'
+                          : !orgEmailFormatValid
+                            ? 'Enter a valid email address.'
+                            : !orgEmailOtp.available
+                              ? (orgEmailOtp.availabilityError ?? 'This email address is already registered.')
+                              : 'Verify this email address using the OTP code.'
+                        : undefined
+                    }
+                    disabled={submitting}
+                    otpAriaLabel="Organization email verification code"
+                    verifiedLabel="Organization email verified"
+                    onChange={(nextVal) => {
+                      orgEmailOtp.handleValueChange(nextVal);
+                      setOrgEmail(nextVal);
+                      if (stepError) setStepError(null);
+                    }}
+                    onSendOtp={() => void orgEmailOtp.sendOtp()}
+                    onOtpChange={orgEmailOtp.setOtp}
+                    onConfirmOtp={() => void orgEmailOtp.confirmOtp()}
+                  />
                 </div>
 
                 {/* Collapsible Motto, Vision & Mission */}
@@ -2117,7 +2901,9 @@ export function CreateOrganizationPage() {
               {setupSchoolsNow ? (
                 <>
                   {draftSchools.map((draft, idx) => {
-                    const errs = showStep2Errors ? validateSchoolRow(draft) : {};
+                    const errs: SchoolFieldErrors = showStep2Errors
+                      ? validateSchoolRow(draft)
+                      : { ...(schoolAvailErrors[draft.key] ?? {}) };
                     const errorCount = Object.keys(errs).length;
                     const subCounties = getSubCountiesForCounty(draft.county);
                     const idPrefix = `school-${draft.key}`;
@@ -2409,7 +3195,9 @@ export function CreateOrganizationPage() {
                             {hasOrgLocationOrContact && (
                               <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                                 <span className="text-xs text-slate-500 dark:text-slate-400">
-                                  Same county, address, or contact details as your organization?
+                                  {idx === 0
+                                    ? 'Same county, address, or contact details as your organization?'
+                                    : 'Same county or address as your organization? Additional schools require a unique phone and email.'}
                                 </span>
                                 <button
                                   type="button"
@@ -2609,19 +3397,14 @@ export function CreateOrganizationPage() {
                                   <input
                                     id={`${idPrefix}-lat`}
                                     type="text"
-                                    inputMode="decimal"
+                                    readOnly
                                     required
                                     aria-required="true"
+                                    aria-readonly="true"
                                     aria-invalid={Boolean(errs.latitude)}
                                     value={draft.latitude}
-                                    onChange={(e) =>
-                                      handleUpdateDraft(draft.key, {
-                                        latitude: e.target.value,
-                                        locationError: null,
-                                      })
-                                    }
-                                    placeholder="e.g. -1.286389"
-                                    className={`${INPUT_BASE} font-mono tabular-nums placeholder:font-sans ${
+                                    placeholder="Use GPS button"
+                                    className={`${READONLY_INPUT_BASE} ${
                                       errs.latitude ? INPUT_ERROR : INPUT_NORMAL
                                     }`}
                                   />
@@ -2636,19 +3419,14 @@ export function CreateOrganizationPage() {
                                   <input
                                     id={`${idPrefix}-lng`}
                                     type="text"
-                                    inputMode="decimal"
+                                    readOnly
                                     required
                                     aria-required="true"
+                                    aria-readonly="true"
                                     aria-invalid={Boolean(errs.longitude)}
                                     value={draft.longitude}
-                                    onChange={(e) =>
-                                      handleUpdateDraft(draft.key, {
-                                        longitude: e.target.value,
-                                        locationError: null,
-                                      })
-                                    }
-                                    placeholder="e.g. 36.817223"
-                                    className={`${INPUT_BASE} font-mono tabular-nums placeholder:font-sans ${
+                                    placeholder="Use GPS button"
+                                    className={`${READONLY_INPUT_BASE} ${
                                       errs.longitude ? INPUT_ERROR : INPUT_NORMAL
                                     }`}
                                   />
@@ -2686,6 +3464,8 @@ export function CreateOrganizationPage() {
                                   showVerify={requireSchoolPhoneVerification}
                                   canVerify={isValidPhoneNumber(draft.phoneNumber)}
                                   verified={draft.phoneVerified}
+                                  checking={Boolean(draft.phoneChecking)}
+                                  availabilityError={schoolAvailErrors[draft.key]?.phoneNumber ?? null}
                                   otpSent={draft.phoneOtpSent}
                                   otp={draft.phoneOtp}
                                   otpSending={draft.phoneOtpSending}
@@ -2726,6 +3506,8 @@ export function CreateOrganizationPage() {
                                   showVerify={requireSchoolEmailVerification}
                                   canVerify={EMAIL_REGEX.test(draft.email.trim())}
                                   verified={draft.emailVerified}
+                                  checking={Boolean(draft.emailChecking)}
+                                  availabilityError={schoolAvailErrors[draft.key]?.email ?? null}
                                   otpSent={draft.emailOtpSent}
                                   otp={draft.emailOtp}
                                   otpSending={draft.emailOtpSending}
@@ -2962,7 +3744,7 @@ export function CreateOrganizationPage() {
                 </section>
               )}
             </div>
-          ) : (
+          ) : step === 3 ? (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {/* Step 3 Header */}
               <section className="p-6 sm:p-7">
@@ -3247,6 +4029,211 @@ export function CreateOrganizationPage() {
                 );
               })}
             </div>
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {/* Step 4 Header */}
+              <section className="p-6 sm:p-7 flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Organization identity documents
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    Upload official registration and identity documents for{' '}
+                    <span className="font-medium text-slate-700 dark:text-slate-300">
+                      {orgNameTrimmed || 'your organization'}
+                    </span>
+                    . Accepted formats: PDF, PNG, JPG, or WebP (max 2 MB per file).
+                  </p>
+                </div>
+                <span
+                  className={`text-xs font-mono tabular-nums whitespace-nowrap shrink-0 ${
+                    showStep4Errors && missingRequiredOrgDocs.length > 0
+                      ? 'text-red-600 dark:text-red-400 font-semibold'
+                      : missingRequiredOrgDocs.length === 0
+                        ? 'text-[#1B6E1B] dark:text-[#4ade80] font-semibold'
+                        : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {uploadedOrgRequiredCount} / {REQUIRED_ORG_DOC_TYPES.length} required uploaded
+                </span>
+              </section>
+
+              <section className="p-6 sm:p-7 space-y-3">
+                {ORGANIZATION_DOCUMENT_SLOTS.map((slot) => {
+                  const uploaded = orgDocuments[slot.type];
+                  const slotError = orgDocErrors[slot.type];
+                  const isMissing = showStep4Errors && slot.required && !uploaded;
+                  const isDragging = orgDocDraggingType === slot.type;
+                  const isProcessing = orgDocProcessingType === slot.type;
+                  const inputId = `org-doc-${slot.type}`;
+
+                  return (
+                    <div
+                      key={slot.type}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setOrgDocDraggingType(slot.type);
+                      }}
+                      onDragLeave={() =>
+                        setOrgDocDraggingType((cur) => (cur === slot.type ? null : cur))
+                      }
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setOrgDocDraggingType(null);
+                        void handleOrgDocFile(slot.type, e.dataTransfer.files?.[0]);
+                      }}
+                      className={`rounded-xl border p-4 transition-colors ${
+                        isDragging
+                          ? 'border-[#228B22] bg-[#228B22]/[0.05]'
+                          : isMissing || slotError
+                            ? 'border-red-300 dark:border-red-800/80 bg-red-50/40 dark:bg-red-950/15'
+                            : uploaded
+                              ? 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'
+                              : 'border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-950/40'
+                      }`}
+                    >
+                      <input
+                        id={inputId}
+                        ref={(el) => {
+                          orgDocInputRefs.current[slot.type] = el;
+                        }}
+                        type="file"
+                        accept="application/pdf,image/png,image/jpeg,image/webp"
+                        className="sr-only"
+                        onChange={(e) => {
+                          void handleOrgDocFile(slot.type, e.target.files?.[0]);
+                        }}
+                      />
+
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
+                          <span
+                            className={`w-9 h-9 rounded-lg inline-flex items-center justify-center shrink-0 mt-0.5 ${
+                              uploaded
+                                ? 'bg-[#228B22]/12 text-[#1B6E1B] dark:text-[#4ade80]'
+                                : isMissing || slotError
+                                  ? 'bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400'
+                                  : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500'
+                            }`}
+                            aria-hidden="true"
+                          >
+                            {uploaded ? (
+                              <Check className="w-4 h-4 stroke-[2.5]" />
+                            ) : (
+                              <FileText className="w-4 h-4" />
+                            )}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 flex-wrap">
+                              <span>{slot.label}</span>
+                              {slot.required ? (
+                                <span className="text-red-600 dark:text-red-400" aria-hidden="true">
+                                  *
+                                </span>
+                              ) : (
+                                <span className="text-[11px] font-normal text-slate-400 dark:text-slate-500">
+                                  optional
+                                </span>
+                              )}
+                            </p>
+                            {uploaded ? (
+                              <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400 flex items-center gap-1.5 min-w-0 flex-wrap">
+                                <span className="font-medium text-slate-800 dark:text-slate-200 truncate max-w-[260px]">
+                                  {uploaded.name}
+                                </span>
+                                <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+                                  ·
+                                </span>
+                                <span className="font-mono uppercase text-[10px]">
+                                  {uploaded.mimeType === 'application/pdf'
+                                    ? 'PDF'
+                                    : uploaded.mimeType.replace('image/', '').toUpperCase()}
+                                </span>
+                                <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+                                  ·
+                                </span>
+                                <span className="font-mono tabular-nums">
+                                  {formatBytes(uploaded.sizeBytes)}
+                                </span>
+                              </p>
+                            ) : (
+                              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                                {slot.description}
+                              </p>
+                            )}
+                            {(slotError || isMissing) && (
+                              <p className="mt-1.5 text-xs text-red-600 dark:text-red-400">
+                                {slotError || 'This document is required to create the organization.'}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0 sm:self-center">
+                          {uploaded ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPreviewDoc({
+                                    title: slot.label,
+                                    name: uploaded.name,
+                                    mimeType: uploaded.mimeType,
+                                    sizeBytes: uploaded.sizeBytes,
+                                    dataUrl: uploaded.dataUrl,
+                                  })
+                                }
+                                aria-label={`Preview ${uploaded.name}`}
+                                className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span className="hidden sm:inline">Preview</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isProcessing || submitting}
+                                onClick={() => orgDocInputRefs.current[slot.type]?.click()}
+                                className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors whitespace-nowrap"
+                              >
+                                Replace
+                              </button>
+                              <button
+                                type="button"
+                                disabled={submitting}
+                                onClick={() => handleRemoveOrgDoc(slot.type)}
+                                aria-label={`Remove ${slot.label}`}
+                                className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center justify-center transition-colors shrink-0"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isProcessing || submitting}
+                              onClick={() => orgDocInputRefs.current[slot.type]?.click()}
+                              className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-[#228B22] hover:text-[#1B6E1B] dark:hover:text-[#4ade80] text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors whitespace-nowrap"
+                            >
+                              {isProcessing ? (
+                                <>
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  <span>Reading…</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Upload className="w-3.5 h-3.5" />
+                                  <span>Upload file</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+            </div>
           )}
 
           {/* Error Alert */}
@@ -3267,7 +4254,13 @@ export function CreateOrganizationPage() {
                 disabled={submitting}
                 onClick={() => {
                   setStepError(null);
-                  setStep(step === 3 ? 2 : 1);
+                  if (step === 4) {
+                    setStep(setupSchoolsNow ? 3 : 2);
+                  } else if (step === 3) {
+                    setStep(2);
+                  } else {
+                    setStep(1);
+                  }
                 }}
                 className="h-9 px-4 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
@@ -3298,19 +4291,40 @@ export function CreateOrganizationPage() {
             {step === 1 ? (
               <button
                 type="button"
-                onClick={handleGoToStep2}
-                className="h-9 px-5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22]"
+                disabled={step1Checking || submitting}
+                onClick={() => void handleGoToStep2()}
+                className="h-9 px-5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] disabled:opacity-60 disabled:cursor-not-allowed text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22]"
               >
-                <span>Continue to {structure === 'SINGLE' ? 'school' : 'schools'}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                {step1Checking ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Checking…</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Continue to {structure === 'SINGLE' ? 'school' : 'schools'}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </>
+                )}
               </button>
-            ) : step === 2 && setupSchoolsNow ? (
+            ) : step === 2 ? (
               <button
                 type="button"
-                onClick={handleGoToStep3}
+                onClick={setupSchoolsNow ? handleGoToStep3 : handleGoToStep4}
                 className="h-9 px-5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22]"
               >
-                <span>Continue to documents</span>
+                <span>
+                  {setupSchoolsNow ? 'Continue to school documents' : 'Continue to org identity'}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            ) : step === 3 ? (
+              <button
+                type="button"
+                onClick={handleGoToStep4}
+                className="h-9 px-5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22]"
+              >
+                <span>Continue to org identity</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             ) : (
@@ -3515,7 +4529,10 @@ export function CreateOrganizationPage() {
               {[
                 { label: 'Organization name', done: orgNameValid },
                 { label: 'Organization code', done: orgCodeValid },
-                { label: 'Location & phone', done: orgCountyValid && orgSubCountyValid && orgPhoneValid },
+                {
+                  label: 'Location, phone & email',
+                  done: orgCountyValid && orgSubCountyValid && orgPhoneValid && orgEmailValid,
+                },
                 { label: 'Valid workspace URL', done: slugValid && effectiveSlug.length >= 2 },
                 {
                   label: setupSchoolsNow ? 'Initial school details' : 'Schools skipped for now',
@@ -3524,6 +4541,7 @@ export function CreateOrganizationPage() {
                 ...(setupSchoolsNow
                   ? [{ label: 'Required school documents', done: documentsStepReady }]
                   : []),
+                { label: 'Organization identity documents', done: orgDocumentsStepReady },
               ].map((item) => (
                 <div key={item.label} className="flex items-center gap-2">
                   <span
@@ -3555,19 +4573,33 @@ export function CreateOrganizationPage() {
   );
 
   if (isFirstOrgOnboarding) {
-    const totalOnboardingSteps = setupSchoolsNow ? 5 : 4;
-    const completedStepsCount = step === 1 ? 2 : step === 2 ? 3 : 4;
+    const totalOnboardingSteps = setupSchoolsNow ? 6 : 5;
+    const completedStepsCount = setupSchoolsNow
+      ? step === 1
+        ? 2
+        : step === 2
+          ? 3
+          : step === 3
+            ? 4
+            : 5
+      : step === 1
+        ? 2
+        : step === 2
+          ? 3
+          : 4;
     const progressWidthClass = setupSchoolsNow
       ? step === 1
+        ? 'w-2/6'
+        : step === 2
+          ? 'w-3/6'
+          : step === 3
+            ? 'w-4/6'
+            : 'w-5/6'
+      : step === 1
         ? 'w-2/5'
         : step === 2
           ? 'w-3/5'
-          : 'w-4/5'
-      : step === 1
-        ? 'w-2/4'
-        : step === 2
-          ? 'w-3/4'
-          : 'w-full';
+          : 'w-4/5';
     const onboardingSteps = [
       {
         num: '01',
@@ -3605,10 +4637,10 @@ export function CreateOrganizationPage() {
         detail: setupSchoolsNow
           ? `${draftSchools.length} ${draftSchools.length === 1 ? 'school' : 'schools'} queued`
           : 'Skipped for now',
-        state: step === 2 ? ('active' as const) : step === 3 ? ('done' as const) : ('upcoming' as const),
+        state: step === 2 ? ('active' as const) : step > 2 ? ('done' as const) : ('upcoming' as const),
         onClick: () => {
-          if (!submitting) {
-            handleGoToStep2();
+          if (!submitting && !step1Checking) {
+            void handleGoToStep2();
             setOnboardingSidebarOpen(false);
           }
         },
@@ -3622,7 +4654,7 @@ export function CreateOrganizationPage() {
               detail: documentsStepReady
                 ? 'Required files attached'
                 : `${REQUIRED_SCHOOL_DOC_TYPES.length} required per school`,
-              state: step === 3 ? ('active' as const) : ('upcoming' as const),
+              state: step === 3 ? ('active' as const) : step > 3 ? ('done' as const) : ('upcoming' as const),
               onClick: () => {
                 if (!submitting) {
                   handleGoToStep3();
@@ -3633,6 +4665,21 @@ export function CreateOrganizationPage() {
             },
           ]
         : []),
+      {
+        num: setupSchoolsNow ? '06' : '05',
+        title: 'Organization identity',
+        detail: orgDocumentsStepReady
+          ? 'Identity files attached'
+          : `${uploadedOrgRequiredCount}/${REQUIRED_ORG_DOC_TYPES.length} required uploaded`,
+        state: step === 4 ? ('active' as const) : orgDocumentsStepReady ? ('done' as const) : ('upcoming' as const),
+        onClick: () => {
+          if (!submitting) {
+            handleGoToStep4();
+            setOnboardingSidebarOpen(false);
+          }
+        },
+        disabled: submitting,
+      },
     ];
 
     const OnboardingSidebarContent = (

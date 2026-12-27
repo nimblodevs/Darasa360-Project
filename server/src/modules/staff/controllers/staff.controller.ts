@@ -17,11 +17,17 @@ import {
   createTeacherAssignmentSchema,
   updateStaffSchema,
 } from '../../../../../shared/schemas.ts';
+import type { ConfigService } from '../../../config/config.service.ts';
+import type { DarasaDatabase } from '../../../core/db.ts';
 import { ApiError } from '../../../core/errors.ts';
 import type { AuthzService } from '../../authz/public.ts';
 import type { MembershipService } from '../../memberships/public.ts';
 import type { StaffService } from '../public.ts';
 import { JwtAuthGuard } from '../../../common/guards/auth.guard.ts';
+import {
+  getContactVerificationPolicy,
+  verifyEmailVerificationProof,
+} from '../../../common/utils/contact-verification.ts';
 import {
   getAuthContext,
   resolveSchoolScopeAndPermission,
@@ -33,6 +39,8 @@ import { TOKENS } from '../../../common/constants/tokens.ts';
 @UseGuards(JwtAuthGuard)
 export class StaffController {
   constructor(
+    @Inject(TOKENS.DB) private readonly db: DarasaDatabase,
+    @Inject(TOKENS.CONFIG) private readonly config: ConfigService,
     @Inject(TOKENS.STAFF) private readonly staff: StaffService,
     @Inject(TOKENS.AUTHZ) private readonly authz: AuthzService,
     @Inject(TOKENS.MEMBERSHIPS) private readonly memberships: MembershipService
@@ -86,6 +94,17 @@ export class StaffController {
       this.memberships
     );
     const body = createStaffSchema.parse(rawBody);
+    const policy = getContactVerificationPolicy(this.db);
+    if (policy.requireEmail) {
+      const secret = this.config.get().jwtAccessSecret;
+      if (!verifyEmailVerificationProof(body.emailVerificationToken, ctx.userId, body.email, secret)) {
+        throw new ApiError(
+          400,
+          'STAFF_EMAIL_NOT_VERIFIED',
+          `Verify the staff email "${body.email}" with an OTP code before creating the staff record.`
+        );
+      }
+    }
     const member = this.staff.createStaff({
       tenantId,
       schoolId,

@@ -18,11 +18,17 @@ import {
   studentQuerySchema,
   updateStudentSchema,
 } from '../../../../../shared/schemas.ts';
+import type { ConfigService } from '../../../config/config.service.ts';
+import type { DarasaDatabase } from '../../../core/db.ts';
 import { ApiError } from '../../../core/errors.ts';
 import type { AuthzService } from '../../authz/public.ts';
 import type { MembershipService } from '../../memberships/public.ts';
 import type { StudentsService } from '../public.ts';
 import { JwtAuthGuard } from '../../../common/guards/auth.guard.ts';
+import {
+  getContactVerificationPolicy,
+  verifyPhoneVerificationProof,
+} from '../../../common/utils/contact-verification.ts';
 import {
   getAuthContext,
   resolveSchoolScopeAndPermission,
@@ -34,6 +40,8 @@ import { TOKENS } from '../../../common/constants/tokens.ts';
 @UseGuards(JwtAuthGuard)
 export class StudentsController {
   constructor(
+    @Inject(TOKENS.DB) private readonly db: DarasaDatabase,
+    @Inject(TOKENS.CONFIG) private readonly config: ConfigService,
     @Inject(TOKENS.STUDENTS) private readonly students: StudentsService,
     @Inject(TOKENS.AUTHZ) private readonly authz: AuthzService,
     @Inject(TOKENS.MEMBERSHIPS) private readonly memberships: MembershipService
@@ -220,6 +228,17 @@ export class StudentsController {
       throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this student campus scope.');
     }
     const body = linkGuardianSchema.parse(rawBody);
+    const policy = getContactVerificationPolicy(this.db);
+    if (policy.requirePhone) {
+      const secret = this.config.get().jwtAccessSecret;
+      if (!verifyPhoneVerificationProof(body.phoneVerificationToken, ctx.userId, body.phone, secret)) {
+        throw new ApiError(
+          400,
+          'GUARDIAN_PHONE_NOT_VERIFIED',
+          `Verify the guardian phone number "${body.phone}" with an OTP code before saving.`
+        );
+      }
+    }
     const student = this.students.linkGuardian({
       tenantId,
       schoolId: raw.schoolId,

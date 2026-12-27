@@ -913,8 +913,8 @@ export function SettingsPage() {
                         }
                       />
                       <ToggleRow
-                        label="Require school email verification"
-                        description="When enabled, users must verify school email addresses with an OTP code before creating an organization or school. When off, the Verify button is hidden."
+                        label="Require email verification on forms"
+                        description="When enabled, forms requiring an email address (organizations, schools, staff, and memberships) must verify it with an OTP code. When off, the Verify button is hidden."
                         checked={platformDraft.requireSchoolEmailVerification}
                         onChange={(v) =>
                           setPlatformDraft({
@@ -924,8 +924,8 @@ export function SettingsPage() {
                         }
                       />
                       <ToggleRow
-                        label="Require school phone verification"
-                        description="When enabled, users must verify school phone numbers with an OTP code before creating an organization or school. When off, the Verify button is hidden."
+                        label="Require phone verification on forms"
+                        description="When enabled, forms requiring a phone number (organizations, schools, and guardians) must verify it with an OTP code. When off, the Verify button is hidden."
                         checked={platformDraft.requireSchoolPhoneVerification}
                         onChange={(v) =>
                           setPlatformDraft({

@@ -483,7 +483,7 @@ export function AddBranchModal({
                         ) : (
                           <>
                             <Crosshair className="w-3.5 h-3.5" />
-                            <span>{latInput.trim() && lngInput.trim() ? 'Refresh' : 'Use location'}</span>
+                            <span>{latInput.trim() && lngInput.trim() ? 'Refresh GPS' : 'Use GPS location'}</span>
                           </>
                         )}
                       </button>
@@ -513,16 +513,13 @@ export function AddBranchModal({
                       <input
                         id="campus-latitude-input"
                         type="text"
-                        inputMode="decimal"
+                        readOnly
                         required
                         aria-required="true"
+                        aria-readonly="true"
                         value={latInput}
-                        onChange={(e) => {
-                          setLatInput(e.target.value);
-                          setLocationError(null);
-                        }}
-                        placeholder="e.g. -1.286389"
-                        className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        placeholder="Use GPS button"
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans cursor-default select-text focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
                       />
                     </div>
                     <div>
@@ -534,16 +531,13 @@ export function AddBranchModal({
                       <input
                         id="campus-longitude-input"
                         type="text"
-                        inputMode="decimal"
+                        readOnly
                         required
                         aria-required="true"
+                        aria-readonly="true"
                         value={lngInput}
-                        onChange={(e) => {
-                          setLngInput(e.target.value);
-                          setLocationError(null);
-                        }}
-                        placeholder="e.g. 36.817223"
-                        className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        placeholder="Use GPS button"
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans cursor-default select-text focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
                       />
                     </div>
                   </div>

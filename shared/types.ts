@@ -41,6 +41,23 @@ export interface UserSessionInfo {
   isCurrent: boolean;
 }
 
+export type OrganizationDocumentType =
+  | 'CERTIFICATE_OF_INCORPORATION'
+  | 'TAX_COMPLIANCE'
+  | 'DIRECTOR_ID_COPY'
+  | 'CR12_OR_LIST'
+  | 'OTHER';
+
+export interface OrganizationDocumentRecord {
+  id: string;
+  type: OrganizationDocumentType;
+  name: string;
+  mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+  sizeBytes: number;
+  dataUrl: string;
+  uploadedAt: string;
+}
+
 export interface TenantRecord {
   id: string;
   name: string;
@@ -56,6 +73,7 @@ export interface TenantRecord {
   poAddress?: string | null;
   phoneNumber?: string | null;
   email?: string | null;
+  documents?: OrganizationDocumentRecord[];
   status: RecordStatus;
   createdAt: string;
   updatedAt: string;
@@ -88,6 +106,7 @@ export interface SchoolRecord {
   code: string;
   operatingModel: OperatingModel;
   schoolType?: SchoolType;
+  isInitial?: boolean;
   email?: string | null;
   phoneNumber?: string | null;
   poAddress?: string | null;
@@ -190,10 +209,13 @@ export interface PlatformUserSummary {
   id: string;
   email: string;
   fullName: string;
+  avatarUrl?: string | null;
   status: RecordStatus;
   isPlatformAdmin: boolean;
   emailVerified: boolean;
+  emailVerifiedAt?: string | null;
   twoFactorEnabled: boolean;
+  twoFactorMethod?: 'TOTP' | 'EMAIL_OTP' | null;
   tenantMemberships: PlatformTenantMembershipItem[];
   schoolMemberships: PlatformMembershipSummary[];
   createdAt: string;
