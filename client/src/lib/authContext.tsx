@@ -33,7 +33,12 @@ export interface PendingTwoFactor {
 
 export type LoginOutcome =
   | { status: 'two_factor_required'; email: string }
-  | { status: 'authenticated'; hasOrganization: boolean; isPlatformAdmin: boolean };
+  | {
+      status: 'authenticated';
+      hasOrganization: boolean;
+      isPlatformAdmin: boolean;
+      mustChangePassword: boolean;
+    };
 
 interface AuthContextValue {
   user: SafeUser | null;
@@ -57,7 +62,17 @@ interface AuthContextValue {
   clearLastConfirmedEmail: () => void;
   toggleTheme: () => void;
   login: (email: string, password: string, twoFactorCode?: string) => Promise<LoginOutcome>;
-  verifyTwoFactorLogin: (code: string) => Promise<{ hasOrganization: boolean; isPlatformAdmin: boolean }>;
+  verifyTwoFactorLogin: (
+    code: string
+  ) => Promise<{
+    hasOrganization: boolean;
+    isPlatformAdmin: boolean;
+    mustChangePassword: boolean;
+  }>;
+  changePassword: (
+    currentPassword: string,
+    newPassword: string
+  ) => Promise<{ hasOrganization: boolean; isPlatformAdmin: boolean }>;
   resendTwoFactorLoginOtp: () => Promise<{
     emailDeliveryConfigured: boolean;
     expiresInMinutes: number;
@@ -175,7 +190,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [resetSession]);
 
   useEffect(() => {
-    if (!user) {
+    if (!user || user.mustChangePassword) {
       setDefaultExportFormat('both');
       return;
     }
@@ -241,6 +256,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return {
         hasOrganization: ctxRes.contexts.length > 0,
         isPlatformAdmin: Boolean(me.user.isPlatformAdmin),
+        mustChangePassword: Boolean(me.user.mustChangePassword),
       };
     },
     [applyContext]
@@ -310,8 +326,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return { status: 'two_factor_required', email: res.email };
         }
 
-        const { hasOrganization, isPlatformAdmin } = await hydrateAuthenticatedSession(res);
-        return { status: 'authenticated', hasOrganization, isPlatformAdmin };
+        const { hasOrganization, isPlatformAdmin, mustChangePassword } =
+          await hydrateAuthenticatedSession(res);
+        return {
+          status: 'authenticated',
+          hasOrganization,
+          isPlatformAdmin,
+          mustChangePassword,
+        };
       } finally {
         setLoading(false);
       }
@@ -320,7 +342,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const verifyTwoFactorLogin = useCallback(
-    async (code: string): Promise<{ hasOrganization: boolean; isPlatformAdmin: boolean }> => {
+    async (
+      code: string
+    ): Promise<{
+      hasOrganization: boolean;
+      isPlatformAdmin: boolean;
+      mustChangePassword: boolean;
+    }> => {
       if (!pendingTwoFactor) {
         throw new Error('Your verification session expired. Please sign in again.');
       }
@@ -344,6 +372,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [hydrateAuthenticatedSession, pendingTwoFactor]
+  );
+
+  const changePassword = useCallback(
+    async (
+      currentPassword: string,
+      newPassword: string
+    ): Promise<{ hasOrganization: boolean; isPlatformAdmin: boolean }> => {
+      setLoading(true);
+      try {
+        const res = await apiFetch<{ user: SafeUser }>('/auth/change-password', {
+          method: 'POST',
+          body: JSON.stringify({ currentPassword, newPassword }),
+        });
+        setUser(res.user);
+        return {
+          hasOrganization: contexts.length > 0,
+          isPlatformAdmin: Boolean(res.user.isPlatformAdmin),
+        };
+      } finally {
+        setLoading(false);
+      }
+    },
+    [contexts.length]
   );
 
   const resendTwoFactorLoginOtp = useCallback(async () => {
@@ -742,6 +793,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       toggleTheme,
       login,
       verifyTwoFactorLogin,
+      changePassword,
       resendTwoFactorLoginOtp,
       register,
       verifyEmail,
@@ -773,6 +825,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       toggleTheme,
       login,
       verifyTwoFactorLogin,
+      changePassword,
       resendTwoFactorLoginOtp,
       register,
       verifyEmail,

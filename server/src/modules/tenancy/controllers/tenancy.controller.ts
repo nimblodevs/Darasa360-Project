@@ -1666,7 +1666,10 @@ export class TenancyController {
       },
     ];
 
-    const fileBase = tenant?.name ? `${tenant.name}-branches` : 'branches';
+    const singleSchoolScope =
+      ctx.scope === 'SCHOOL' && schools.length === 1 ? schools[0] : null;
+    const entityName = singleSchoolScope?.name ?? tenant?.name;
+    const fileBase = entityName ? `${entityName}-branches` : 'branches';
     const filename = sanitizeExportFilename(fileBase, query.format);
 
     if (query.format === 'xlsx') {
@@ -1683,7 +1686,11 @@ export class TenancyController {
               ? 'Inactive'
               : 'All statuses';
       const filterParts = [
-        schoolMatch ? `School: ${schoolMatch.name}` : 'All schools',
+        schoolMatch
+          ? `School: ${schoolMatch.name}`
+          : singleSchoolScope
+            ? `School: ${singleSchoolScope.name}`
+            : 'All schools',
         statusLabel,
         search ? `Search: "${query.search!.trim()}"` : null,
       ].filter((part): part is string => Boolean(part));
@@ -1691,7 +1698,7 @@ export class TenancyController {
       const exportedBy = ctx.email || '';
 
       const buffer = await buildXlsxBuffer('Branches', columns, filtered, {
-        title: tenant?.name || 'Darasa360',
+        title: entityName || 'Darasa360',
         subtitle: 'Branches Directory Report',
         metadata: [
           { label: 'Exported', value: formatExportDate(new Date()) },

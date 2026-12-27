@@ -12,6 +12,7 @@ function toSafeUser(row: DbUserRow): SafeUser {
     avatarUrl: row.avatarUrl ?? null,
     status: row.status,
     isPlatformAdmin: Boolean(row.isPlatformAdmin),
+    mustChangePassword: Boolean(row.mustChangePassword),
     emailVerified: Boolean(row.emailVerified),
     emailVerifiedAt: row.emailVerifiedAt ?? null,
     twoFactorEnabled,
@@ -135,6 +136,24 @@ export class IdentityService {
     }
     if (patch.avatarUrl !== undefined) {
       dbPatch.avatarUrl = patch.avatarUrl?.trim() || null;
+    }
+    const updated = this.db.updateUser(userId, dbPatch);
+    if (!updated) {
+      throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+    }
+    return toSafeUser(updated);
+  }
+
+  public updatePassword(
+    userId: string,
+    newPassword: string,
+    options?: { clearMustChangePassword?: boolean }
+  ): SafeUser {
+    const dbPatch: Partial<DbUserRow> = {
+      passwordHash: hashPassword(newPassword),
+    };
+    if (options?.clearMustChangePassword) {
+      dbPatch.mustChangePassword = false;
     }
     const updated = this.db.updateUser(userId, dbPatch);
     if (!updated) {

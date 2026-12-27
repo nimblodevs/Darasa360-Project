@@ -144,7 +144,12 @@ export function TwoFactorPage() {
     if (!canSubmit) return;
     setError(null);
     try {
-      const { hasOrganization } = await verifyTwoFactorLogin(combinedCode);
+      const { hasOrganization, mustChangePassword } = await verifyTwoFactorLogin(combinedCode);
+      if (mustChangePassword) {
+        notify('success', 'Signed in. Please set a new password to continue.');
+        navigate('/change-password', true);
+        return;
+      }
       notify(
         'success',
         hasOrganization

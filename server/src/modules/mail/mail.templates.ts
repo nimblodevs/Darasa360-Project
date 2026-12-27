@@ -730,3 +730,120 @@ export function buildSchoolEmailOtpTemplate(input: {
     text,
   };
 }
+
+export function buildAccountCreatedTemplate(input: {
+  fullName: string;
+  email: string;
+  userCode: string;
+  temporaryPassword: string;
+  signInUrl: string;
+  workspaceLabel?: string | null;
+  roleLabel?: string | null;
+}): RenderedEmail {
+  const firstName = getFirstName(input.fullName);
+  const safeUserCode = escapeHtml(input.userCode.trim());
+  const safeEmail = escapeHtml(input.email.trim());
+  const safeTempPassword = escapeHtml(input.temporaryPassword);
+  const safeWorkspace = input.workspaceLabel?.trim() ? escapeHtml(input.workspaceLabel.trim()) : null;
+  const safeRole = input.roleLabel?.trim() ? escapeHtml(input.roleLabel.trim()) : null;
+
+  const accessRows = [
+    safeWorkspace
+      ? `
+            <tr>
+              <td style="padding:6px 0;font-size:13px;color:${BRAND.muted};border-top:1px solid ${BRAND.border};">Workspace</td>
+              <td align="right" style="padding:6px 0;font-size:13px;font-weight:600;color:${BRAND.ink};border-top:1px solid ${BRAND.border};">${safeWorkspace}</td>
+            </tr>`
+      : '',
+    safeRole
+      ? `
+            <tr>
+              <td style="padding:6px 0;font-size:13px;color:${BRAND.muted};border-top:1px solid ${BRAND.border};">Assigned role</td>
+              <td align="right" style="padding:6px 0;font-size:13px;font-weight:600;color:${BRAND.ink};border-top:1px solid ${BRAND.border};">${safeRole}</td>
+            </tr>`
+      : '',
+  ].join('');
+
+  const bodyHtml = `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="dm-box" style="width:100%;border-collapse:collapse;background-color:${BRAND.surface};border:1px solid ${BRAND.border};border-radius:12px;margin:8px 0 20px 0;">
+      <tr>
+        <td style="padding:20px 22px;">
+          <p class="dm-muted" style="margin:0 0 12px 0;font-size:11px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:${BRAND.muted};">
+            Your account credentials
+          </p>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+            <tr>
+              <td style="padding:6px 0;font-size:13px;color:${BRAND.muted};">User ID</td>
+              <td align="right" style="padding:6px 0;font-family:'JetBrains Mono','SFMono-Regular',Menlo,Monaco,Consolas,monospace;font-size:14px;font-weight:700;color:${BRAND.forestDark};">${safeUserCode}</td>
+            </tr>
+            <tr>
+              <td style="padding:6px 0;font-size:13px;color:${BRAND.muted};border-top:1px solid ${BRAND.border};">Sign-in email</td>
+              <td align="right" style="padding:6px 0;font-size:13px;font-weight:600;color:${BRAND.ink};border-top:1px solid ${BRAND.border};">${safeEmail}</td>
+            </tr>
+            <tr>
+              <td style="padding:6px 0;font-size:13px;color:${BRAND.muted};border-top:1px solid ${BRAND.border};">Temporary password</td>
+              <td align="right" style="padding:6px 0;border-top:1px solid ${BRAND.border};">
+                <span style="display:inline-block;padding:4px 10px;border-radius:6px;background-color:#ffffff;border:1px solid #cbd5e1;font-family:'JetBrains Mono','SFMono-Regular',Menlo,Monaco,Consolas,monospace;font-size:13px;font-weight:700;color:${BRAND.pine};letter-spacing:0.02em;">
+                  ${safeTempPassword}
+                </span>
+              </td>
+            </tr>
+            ${accessRows}
+          </table>
+        </td>
+      </tr>
+    </table>
+
+    <p class="dm-muted" style="margin:0;font-size:13px;line-height:1.6;color:${BRAND.slate};">
+      For your security, you will be prompted to replace this temporary password with a private password the first time you sign in.
+    </p>
+  `;
+
+  const secondaryNoteHtml = `
+    <p class="dm-muted" style="margin:0;font-size:12px;line-height:1.6;color:${BRAND.muted};">
+      Keep your User ID (<strong style="font-family:'JetBrains Mono',monospace;color:${BRAND.slate};">${safeUserCode}</strong>) for future reference. Do not share your password with anyone. If you weren&rsquo;t expecting this account, contact your school or platform administrator.
+    </p>
+  `;
+
+  const html = renderEmailShell({
+    preheader: `Your Darasa360 account is ready. User ID: ${input.userCode}. Sign in with your temporary password.`,
+    eyebrow: 'Account created',
+    heading: `Welcome to Darasa360, ${firstName}`,
+    lead: 'An administrator has created a Darasa360 account for you. Use your email address and temporary password below to sign in and complete setup.',
+    ctaLabel: 'Sign in to Darasa360',
+    ctaUrl: input.signInUrl,
+    bodyHtml,
+    secondaryNoteHtml,
+    recipientEmail: input.email,
+  });
+
+  const textLines = [
+    `Hello ${firstName},`,
+    '',
+    'An administrator has created a Darasa360 account for you.',
+    '',
+    `User ID: ${input.userCode.trim()}`,
+    `Sign-in email: ${input.email.trim()}`,
+    `Temporary password: ${input.temporaryPassword}`,
+  ];
+  if (input.workspaceLabel?.trim()) {
+    textLines.push(`Workspace: ${input.workspaceLabel.trim()}`);
+  }
+  if (input.roleLabel?.trim()) {
+    textLines.push(`Assigned role: ${input.roleLabel.trim()}`);
+  }
+  textLines.push(
+    '',
+    `Sign in here: ${input.signInUrl}`,
+    '',
+    'You will be required to change this temporary password on your first sign-in.',
+    'Do not share your credentials with anyone.'
+  );
+
+  return {
+    subject: `Your Darasa360 account (${input.userCode.trim()}) is ready`,
+    html,
+    text: textLines.join('\n'),
+  };
+}
+

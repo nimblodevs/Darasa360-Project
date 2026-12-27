@@ -395,7 +395,7 @@ export function BranchDetailModal({
       }}
     >
       <div
-        className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden animate-modal-in"
+        className="w-full max-w-5xl max-h-[92vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -773,22 +773,23 @@ export function BranchDetailModal({
           </>
         ) : (
           <form onSubmit={handleSave} className="flex flex-col flex-1 min-h-0">
-            <div className="flex-1 overflow-y-auto px-6 sm:px-7 py-6 space-y-6">
-              <div className="flex flex-col sm:flex-row gap-5 items-start">
+            <div className="flex-1 overflow-y-auto px-6 sm:px-7 py-5 space-y-5">
+              {/* Identity Bar */}
+              <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center">
                 <LogoUploadAvatar
                   logoUrl={logoUrl}
                   name={name || branch.name}
                   code={branch.code}
                   defaultInitials="BR"
                   label="Branch logo"
-                  helperText="Click to upload · PNG, JPG, WebP (max 2 MB)"
+                  helperText="PNG, JPG, WebP (max 2 MB)"
                   disabled={saving}
-                  sizeClass="w-24 h-24"
-                  textClass="text-2xl"
+                  sizeClass="w-20 h-20"
+                  textClass="text-xl"
                   onChange={setLogoUrl}
                 />
-                <div className="flex-1 min-w-0 w-full grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div className="sm:col-span-2">
+                <div className="flex-1 min-w-0 w-full grid grid-cols-1 sm:grid-cols-4 gap-4">
+                  <div className="sm:col-span-3">
                     <FormFieldLabel
                       htmlFor="edit-branch-name"
                       label="Branch name"
@@ -804,7 +805,7 @@ export function BranchDetailModal({
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       placeholder="e.g. Westlands Branch"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
                     />
                   </div>
                   <div>
@@ -814,258 +815,260 @@ export function BranchDetailModal({
                       type="text"
                       readOnly
                       value={branch.code}
-                      className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-mono tabular-nums uppercase text-slate-500 dark:text-slate-400 focus:outline-none cursor-default"
+                      className="w-full h-9.5 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-mono tabular-nums uppercase text-slate-500 dark:text-slate-400 focus:outline-none cursor-default"
                     />
                   </div>
                 </div>
               </div>
 
-              <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Location &amp; coordinates
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Update the physical area, landmark, or refresh GPS coordinates.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={locating || saving}
-                      onClick={handleCaptureLocation}
-                      className="h-9 px-3 text-xs font-medium rounded-lg border border-[#228B22]/40 text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/8 transition-colors inline-flex items-center gap-1.5 disabled:opacity-60 whitespace-nowrap shrink-0"
-                    >
-                      {locating ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>Locating…</span>
-                        </>
-                      ) : (
-                        <>
-                          <Crosshair className="w-3.5 h-3.5" />
-                          <span>{latInput.trim() && lngInput.trim() ? 'Refresh GPS' : 'Use GPS location'}</span>
-                        </>
-                      )}
-                    </button>
-                    {(latInput.trim() || lngInput.trim()) && !locating && (
+              <div className="pt-5 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-0 lg:divide-x lg:divide-slate-200/80 dark:lg:divide-slate-800">
+                {/* Left Column: Location & Coordinates */}
+                <div className="lg:col-span-6 lg:pr-7 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Location &amp; coordinates
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Physical area, landmark, and GPS coordinates.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        aria-label="Clear coordinates"
-                        onClick={() => {
-                          setLatInput('');
-                          setLngInput('');
-                          setLocationError(null);
-                        }}
-                        className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shrink-0"
+                        disabled={locating || saving}
+                        onClick={handleCaptureLocation}
+                        className="h-8 px-3 text-xs font-medium rounded-lg border border-[#228B22]/40 text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/8 transition-colors inline-flex items-center gap-1.5 disabled:opacity-60 whitespace-nowrap shrink-0"
                       >
-                        <X className="w-3.5 h-3.5" />
+                        {locating ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>Locating…</span>
+                          </>
+                        ) : (
+                          <>
+                            <Crosshair className="w-3.5 h-3.5" />
+                            <span>{latInput.trim() && lngInput.trim() ? 'Refresh GPS' : 'Use GPS'}</span>
+                          </>
+                        )}
                       </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label
-                      htmlFor="edit-branch-county"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      County
-                    </label>
-                    <select
-                      id="edit-branch-county"
-                      value={county}
-                      onChange={(e) => {
-                        setCounty(e.target.value);
-                        setSubCounty('');
-                      }}
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    >
-                      <option value="">Select county</option>
-                      {KENYA_COUNTIES.map((c) => (
-                        <option key={c.code} value={c.name}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="edit-branch-sub-county"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Sub-county
-                    </label>
-                    <select
-                      id="edit-branch-sub-county"
-                      value={subCounty}
-                      disabled={!county}
-                      onChange={(e) => setSubCounty(e.target.value)}
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 disabled:bg-slate-50 disabled:dark:bg-slate-950/60 disabled:text-slate-400 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    >
-                      <option value="">
-                        {county ? 'Select sub-county' : 'Select county first'}
-                      </option>
-                      {subCounty && !getSubCountiesForCounty(county).includes(subCounty) && (
-                        <option value={subCounty}>{subCounty}</option>
+                      {(latInput.trim() || lngInput.trim()) && !locating && (
+                        <button
+                          type="button"
+                          aria-label="Clear coordinates"
+                          onClick={() => {
+                            setLatInput('');
+                            setLngInput('');
+                            setLocationError(null);
+                          }}
+                          className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
                       )}
-                      {getSubCountiesForCounty(county).map((sc) => (
-                        <option key={sc} value={sc}>
-                          {sc}
-                        </option>
-                      ))}
-                    </select>
+                    </div>
                   </div>
-                  <div>
-                    <label
-                      htmlFor="edit-branch-location"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Area / Location
-                    </label>
-                    <input
-                      ref={locationInputRef}
-                      id="edit-branch-location"
-                      type="text"
-                      maxLength={160}
-                      value={location}
-                      onChange={(e) => setLocation(e.target.value)}
-                      placeholder="e.g. Westlands, Nairobi"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="edit-branch-landmark"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Nearest landmark
-                    </label>
-                    <input
-                      id="edit-branch-landmark"
-                      type="text"
-                      maxLength={160}
-                      value={landmark}
-                      onChange={(e) => setLandmark(e.target.value)}
-                      placeholder="e.g. Opposite Sarit Centre"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    />
-                  </div>
-                  <div>
-                    <FormFieldLabel
-                      htmlFor="edit-branch-lat"
-                      label="Latitude"
-                      required
-                    />
-                    <input
-                      id="edit-branch-lat"
-                      type="text"
-                      readOnly
-                      required
-                      aria-required="true"
-                      aria-readonly="true"
-                      value={latInput}
-                      placeholder="Use GPS button"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans cursor-default select-text focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    />
-                  </div>
-                  <div>
-                    <FormFieldLabel
-                      htmlFor="edit-branch-lng"
-                      label="Longitude"
-                      required
-                    />
-                    <input
-                      id="edit-branch-lng"
-                      type="text"
-                      readOnly
-                      required
-                      aria-required="true"
-                      aria-readonly="true"
-                      value={lngInput}
-                      placeholder="Use GPS button"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans cursor-default select-text focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    />
-                  </div>
-                </div>
-                {locationError && (
-                  <p className="text-[11px] text-red-600 dark:text-red-400">{locationError}</p>
-                )}
-              </div>
 
-              <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Contact &amp; address
-                    </h3>
-                    {!branch.isDefault && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
                       <label
-                        htmlFor="edit-branch-use-hq-contacts"
-                        className={`inline-flex items-center gap-2 text-xs select-none ${
-                          resolvedHq.hasAny
-                            ? 'text-slate-700 dark:text-slate-300 cursor-pointer'
-                            : 'text-slate-400 dark:text-slate-500 cursor-not-allowed'
-                        }`}
+                        htmlFor="edit-branch-county"
+                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
                       >
-                        <input
-                          id="edit-branch-use-hq-contacts"
-                          type="checkbox"
-                          checked={useHqContacts}
-                          disabled={!resolvedHq.hasAny || saving}
-                          onChange={(e) => handleToggleHqContacts(e.target.checked)}
-                          className="h-3.5 w-3.5 rounded border-slate-300 dark:border-slate-600 accent-[#228B22] disabled:cursor-not-allowed"
-                        />
-                        <span className="whitespace-nowrap">Use HQ / Main contacts</span>
+                        County
                       </label>
-                    )}
+                      <select
+                        id="edit-branch-county"
+                        value={county}
+                        onChange={(e) => {
+                          setCounty(e.target.value);
+                          setSubCounty('');
+                        }}
+                        className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      >
+                        <option value="">Select county</option>
+                        {KENYA_COUNTIES.map((c) => (
+                          <option key={c.code} value={c.name}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="edit-branch-sub-county"
+                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                      >
+                        Sub-county
+                      </label>
+                      <select
+                        id="edit-branch-sub-county"
+                        value={subCounty}
+                        disabled={!county}
+                        onChange={(e) => setSubCounty(e.target.value)}
+                        className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 disabled:bg-slate-50 disabled:dark:bg-slate-950/60 disabled:text-slate-400 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      >
+                        <option value="">
+                          {county ? 'Select sub-county' : 'Select county first'}
+                        </option>
+                        {subCounty && !getSubCountiesForCounty(county).includes(subCounty) && (
+                          <option value={subCounty}>{subCounty}</option>
+                        )}
+                        {getSubCountiesForCounty(county).map((sc) => (
+                          <option key={sc} value={sc}>
+                            {sc}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="edit-branch-location"
+                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                      >
+                        Area / Location
+                      </label>
+                      <input
+                        ref={locationInputRef}
+                        id="edit-branch-location"
+                        type="text"
+                        maxLength={160}
+                        value={location}
+                        onChange={(e) => setLocation(e.target.value)}
+                        placeholder="e.g. Westlands, Nairobi"
+                        className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="edit-branch-landmark"
+                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                      >
+                        Nearest landmark
+                      </label>
+                      <input
+                        id="edit-branch-landmark"
+                        type="text"
+                        maxLength={160}
+                        value={landmark}
+                        onChange={(e) => setLandmark(e.target.value)}
+                        placeholder="e.g. Opposite Sarit Centre"
+                        className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      />
+                    </div>
+                    <div>
+                      <FormFieldLabel
+                        htmlFor="edit-branch-lat"
+                        label="Latitude"
+                        required
+                      />
+                      <input
+                        id="edit-branch-lat"
+                        type="text"
+                        readOnly
+                        required
+                        aria-required="true"
+                        aria-readonly="true"
+                        value={latInput}
+                        placeholder="Use GPS button"
+                        className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans cursor-default select-text focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      />
+                    </div>
+                    <div>
+                      <FormFieldLabel
+                        htmlFor="edit-branch-lng"
+                        label="Longitude"
+                        required
+                      />
+                      <input
+                        id="edit-branch-lng"
+                        type="text"
+                        readOnly
+                        required
+                        aria-required="true"
+                        aria-readonly="true"
+                        value={lngInput}
+                        placeholder="Use GPS button"
+                        className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans cursor-default select-text focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      />
+                    </div>
                   </div>
-                  {!branch.isDefault && (
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                      {resolvedHq.hasAny
-                        ? hqSummary
-                        : 'No HQ / Main email, phone, or address saved for this school yet.'}
-                    </p>
+                  {locationError && (
+                    <p className="text-[11px] text-red-600 dark:text-red-400">{locationError}</p>
                   )}
                 </div>
 
-                <VerifiedContactField
-                  id="edit-branch-email"
-                  label="Email"
-                  type="email"
-                  value={email}
-                  placeholder="e.g. westlands@school.ac.ke"
-                  maxLength={255}
-                  required={false}
-                  showVerify={verificationPolicy.requireEmail && Boolean(email.trim())}
-                  canVerify={branchEmailOtp.canVerify}
-                  verified={isEmailVerifiedNow}
-                  checking={branchEmailOtp.checking}
-                  availabilityError={branchEmailOtp.availabilityError}
-                  otpSent={branchEmailOtp.otpSent}
-                  otp={branchEmailOtp.otp}
-                  otpSending={branchEmailOtp.otpSending}
-                  otpVerifying={branchEmailOtp.otpVerifying}
-                  otpError={branchEmailOtp.otpError}
-                  otpPreview={branchEmailOtp.otpPreview}
-                  previewHint="Email verification code (preview):"
-                  cooldownRemaining={branchEmailOtp.cooldownRemaining}
-                  disabled={saving}
-                  otpAriaLabel="Branch email verification code"
-                  verifiedLabel="Branch email address verified"
-                  onChange={(val) => {
-                    if (useHqContacts) setUseHqContacts(false);
-                    branchEmailOtp.handleValueChange(val);
-                    setEmail(val);
-                  }}
-                  onSendOtp={() => void branchEmailOtp.sendOtp()}
-                  onOtpChange={branchEmailOtp.setOtp}
-                  onConfirmOtp={() => void branchEmailOtp.confirmOtp()}
-                />
+                {/* Right Column: Contact & Address */}
+                <div className="lg:col-span-6 lg:pl-7 pt-5 border-t border-slate-100 dark:border-slate-800 lg:pt-0 lg:border-t-0 space-y-3.5">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Contact &amp; address
+                      </h3>
+                      {!branch.isDefault && (
+                        <label
+                          htmlFor="edit-branch-use-hq-contacts"
+                          className={`inline-flex items-center gap-2 text-xs select-none ${
+                            resolvedHq.hasAny
+                              ? 'text-slate-700 dark:text-slate-300 cursor-pointer'
+                              : 'text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                          }`}
+                        >
+                          <input
+                            id="edit-branch-use-hq-contacts"
+                            type="checkbox"
+                            checked={useHqContacts}
+                            disabled={!resolvedHq.hasAny || saving}
+                            onChange={(e) => handleToggleHqContacts(e.target.checked)}
+                            className="h-3.5 w-3.5 rounded border-slate-300 dark:border-slate-600 accent-[#228B22] disabled:cursor-not-allowed"
+                          />
+                          <span className="whitespace-nowrap">Use HQ / Main contacts</span>
+                        </label>
+                      )}
+                    </div>
+                    {!branch.isDefault && (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {resolvedHq.hasAny
+                          ? hqSummary
+                          : 'No HQ / Main email, phone, or address saved for this school yet.'}
+                      </p>
+                    )}
+                  </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <VerifiedContactField
+                    id="edit-branch-email"
+                    label="Email"
+                    type="email"
+                    value={email}
+                    placeholder="e.g. westlands@school.ac.ke"
+                    maxLength={255}
+                    required={false}
+                    showVerify={verificationPolicy.requireEmail && Boolean(email.trim())}
+                    canVerify={branchEmailOtp.canVerify}
+                    verified={isEmailVerifiedNow}
+                    checking={branchEmailOtp.checking}
+                    availabilityError={branchEmailOtp.availabilityError}
+                    otpSent={branchEmailOtp.otpSent}
+                    otp={branchEmailOtp.otp}
+                    otpSending={branchEmailOtp.otpSending}
+                    otpVerifying={branchEmailOtp.otpVerifying}
+                    otpError={branchEmailOtp.otpError}
+                    otpPreview={branchEmailOtp.otpPreview}
+                    previewHint="Email verification code (preview):"
+                    cooldownRemaining={branchEmailOtp.cooldownRemaining}
+                    disabled={saving}
+                    otpAriaLabel="Branch email verification code"
+                    verifiedLabel="Branch email address verified"
+                    onChange={(val) => {
+                      if (useHqContacts) setUseHqContacts(false);
+                      branchEmailOtp.handleValueChange(val);
+                      setEmail(val);
+                    }}
+                    onSendOtp={() => void branchEmailOtp.sendOtp()}
+                    onOtpChange={branchEmailOtp.setOtp}
+                    onConfirmOtp={() => void branchEmailOtp.confirmOtp()}
+                  />
+
                   <VerifiedContactField
                     id="edit-branch-phone"
                     label="Phone number"
@@ -1100,10 +1103,11 @@ export function BranchDetailModal({
                     onOtpChange={branchPhoneOtp.setOtp}
                     onConfirmOtp={() => void branchPhoneOtp.confirmOtp()}
                   />
+
                   <div>
                     <label
                       htmlFor="edit-branch-po-address"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
                     >
                       Address
                     </label>
@@ -1117,14 +1121,14 @@ export function BranchDetailModal({
                         setPoAddress(e.target.value);
                       }}
                       placeholder="e.g. 419 - 01001 Kalimoni"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
                     />
                   </div>
                 </div>
               </div>
             </div>
 
-            <div className="px-6 sm:px-7 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-end gap-2.5 shrink-0">
+            <div className="px-6 sm:px-7 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-end gap-2.5 shrink-0">
               <button
                 type="button"
                 disabled={saving}

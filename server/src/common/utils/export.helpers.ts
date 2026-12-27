@@ -126,6 +126,9 @@ export function buildCsvBuffer<T>(columns: ExportColumnDef<T>[], rows: T[]): Buf
   return Buffer.from(`\uFEFF${lines.join('\r\n')}\r\n`, 'utf8');
 }
 
+const EXPORT_FONT_NAME = 'Tahoma';
+const EXPORT_FONT_SIZE = 10;
+
 export async function buildXlsxBuffer<T>(
   sheetName: string,
   columns: ExportColumnDef<T>[],
@@ -158,7 +161,7 @@ export async function buildXlsxBuffer<T>(
     },
   });
 
-  // Set column keys and widths first (without auto-inserting row 1 headers so
+  // Set column keys, widths, and default Tahoma 10pt font first (without auto-inserting row 1 headers so
   // our custom report banner occupies rows 1..N cleanly).
   sheet.columns = columns.map((col) => {
     let maxLen = col.header.length;
@@ -172,10 +175,13 @@ export async function buildXlsxBuffer<T>(
             : String(val);
       if (str.length > maxLen) maxLen = str.length;
     }
-    const width = col.width ?? Math.min(Math.max(maxLen + 4, 14), 42);
+    const width = col.width ?? Math.min(Math.max(Math.ceil(maxLen * 1.15) + 4, 14), 46);
     return {
       key: col.key,
       width,
+      style: {
+        font: { name: EXPORT_FONT_NAME, size: EXPORT_FONT_SIZE },
+      },
     };
   });
 
@@ -185,10 +191,15 @@ export async function buildXlsxBuffer<T>(
     // Row 1: Primary deep forest green title banner
     sheet.mergeCells(cursor, 1, cursor, colCount);
     const titleRow = sheet.getRow(cursor);
-    titleRow.height = 30;
+    titleRow.height = 28;
     const titleCell = titleRow.getCell(1);
     titleCell.value = sanitizeFormulaString(header.title.trim());
-    titleCell.font = { name: 'Calibri', bold: true, size: 15, color: { argb: 'FFFFFFFF' } };
+    titleCell.font = {
+      name: EXPORT_FONT_NAME,
+      bold: true,
+      size: EXPORT_FONT_SIZE,
+      color: { argb: 'FFFFFFFF' },
+    };
     titleCell.fill = {
       type: 'pattern',
       pattern: 'solid',
@@ -211,7 +222,12 @@ export async function buildXlsxBuffer<T>(
       subtitleRow.height = 19;
       const subtitleCell = subtitleRow.getCell(1);
       subtitleCell.value = sanitizeFormulaString(header.subtitle.trim());
-      subtitleCell.font = { name: 'Calibri', bold: false, size: 10, color: { argb: 'FFDCFCE7' } };
+      subtitleCell.font = {
+        name: EXPORT_FONT_NAME,
+        bold: false,
+        size: EXPORT_FONT_SIZE,
+        color: { argb: 'FFDCFCE7' },
+      };
       subtitleCell.fill = {
         type: 'pattern',
         pattern: 'solid',
@@ -239,7 +255,11 @@ export async function buildXlsxBuffer<T>(
         : `Exported: ${formatExportDate(new Date())}    |    Records: ${rows.length}`;
     const metaCell = metaRow.getCell(1);
     metaCell.value = sanitizeFormulaString(metaText);
-    metaCell.font = { name: 'Calibri', size: 9.5, color: { argb: 'FF475569' } };
+    metaCell.font = {
+      name: EXPORT_FONT_NAME,
+      size: EXPORT_FONT_SIZE,
+      color: { argb: 'FF475569' },
+    };
     metaCell.fill = {
       type: 'pattern',
       pattern: 'solid',
@@ -266,9 +286,9 @@ export async function buildXlsxBuffer<T>(
     const cell = headerRow.getCell(idx + 1);
     cell.value = sanitizeFormulaString(col.header);
     cell.font = {
-      name: 'Calibri',
+      name: EXPORT_FONT_NAME,
       bold: true,
-      size: 10,
+      size: EXPORT_FONT_SIZE,
       color: { argb: header ? 'FF0F172A' : 'FFFFFFFF' },
     };
     cell.fill = {
@@ -322,7 +342,11 @@ export async function buildXlsxBuffer<T>(
         cell.value = sanitizeFormulaString(String(raw));
       }
 
-      cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF1E293B' } };
+      cell.font = {
+        name: EXPORT_FONT_NAME,
+        size: EXPORT_FONT_SIZE,
+        color: { argb: 'FF1E293B' },
+      };
       cell.alignment = { vertical: 'middle', horizontal: 'left' };
       if (rowIdx % 2 === 1) {
         cell.fill = {

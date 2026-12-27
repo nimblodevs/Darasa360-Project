@@ -16,20 +16,35 @@ import {
   assignRoleSchema,
   auditQuerySchema,
   createMembershipSchema,
+  createPlatformUserSchema,
   createRoleSchema,
+  platformSchoolMembershipSchema,
+  platformTenantMembershipSchema,
+  updateMembershipSchema,
+  updateMembershipStatusSchema,
+  updatePlatformUserSchema,
   updateRolePermissionsSchema,
   updateRoleSchema,
 } from '../../../../../shared/schemas.ts';
+import type {
+  PlatformMembershipSummary,
+  PlatformRoleItem,
+  PlatformTenantMembershipItem,
+  PlatformUserSummary,
+  RequestAuthContext,
+} from '../../../../../shared/types.ts';
 import type { ConfigService } from '../../../config/config.service.ts';
-import { generateUuid } from '../../../core/crypto.ts';
-import type { DarasaDatabase } from '../../../core/db.ts';
+import { generateUuid, hashPassword } from '../../../core/crypto.ts';
+import type { DarasaDatabase, DbSchoolMembershipRow } from '../../../core/db.ts';
 import { ApiError } from '../../../core/errors.ts';
 import type { DomainEventBus } from '../../../core/eventBus.ts';
 import type { AuditService } from '../../audit/public.ts';
 import type { AuthzService } from '../../authz/public.ts';
 import type { IdentityService } from '../../identity/public.ts';
 import { runIsolationSuite } from '../../isolation/public.ts';
+import type { MailService } from '../../mail/public.ts';
 import type { MembershipService } from '../../memberships/public.ts';
+import type { TenancyService } from '../../tenancy/public.ts';
 import {
   LOCKED_PLATFORM_ADMIN_PERMISSIONS,
   LOCKED_TENANT_ADMIN_PERMISSIONS,
@@ -40,7 +55,11 @@ import {
   getContactVerificationPolicy,
   verifyEmailVerificationProof,
 } from '../../../common/utils/contact-verification.ts';
-import { getAuthContext, type AuthFastifyRequest } from '../../../common/utils/http.helpers.ts';
+import {
+  getAuthContext,
+  getRequestBaseUrl,
+  type AuthFastifyRequest,
+} from '../../../common/utils/http.helpers.ts';
 import { TOKENS } from '../../../common/constants/tokens.ts';
 
 @Controller()
@@ -54,8 +73,303 @@ export class RbacController {
     @Inject(TOKENS.RBAC) private readonly rbac: RbacService,
     @Inject(TOKENS.IDENTITY) private readonly identity: IdentityService,
     @Inject(TOKENS.MEMBERSHIPS) private readonly memberships: MembershipService,
-    @Inject(TOKENS.AUTHZ) private readonly authz: AuthzService
+    @Inject(TOKENS.TENANCY) private readonly tenancy: TenancyService,
+    @Inject(TOKENS.AUTHZ) private readonly authz: AuthzService,
+    @Inject(TOKENS.MAIL) private readonly mail: MailService
   ) {}
+
+  private withDirectoryRead<T>(userId: string, fn: () => T): T {
+    return this.db.withRls(
+      { currentTenantId: null, currentUserId: userId, systemBypass: true },
+      fn
+    );
+  }
+
+  private getCallerRoleScope(ctx: RequestAuthContext): 'PLATFORM' | 'TENANT' | 'SCHOOL' | 'CAMPUS' {
+    if (ctx.isPlatformAdmin) return 'PLATFORM';
+    if (ctx.scope === 'TENANT') return 'TENANT';
+    if (ctx.scope === 'SCHOOL') return 'SCHOOL';
+    return 'CAMPUS';
+  }
+
+  private getAllowedSchoolIdsForCtx(ctx: RequestAuthContext): Set<string> {
+    if (ctx.isPlatformAdmin) {
+      return new Set(
+        this.db.tables.schools.filter((s) => s.deletedAt === null).map((s) => s.id)
+      );
+    }
+    if (ctx.scope === 'TENANT' && ctx.tenantId) {
+      return new Set(
+        this.db.tables.schools
+          .filter((s) => s.tenantId === ctx.tenantId && s.deletedAt === null)
+          .map((s) => s.id)
+      );
+    }
+    if (ctx.schoolId) {
+      return new Set([ctx.schoolId]);
+    }
+    return new Set(ctx.authorizedSchoolIds);
+  }
+
+  private getAllowedCampusIdsForCtx(ctx: RequestAuthContext, schoolId: string): Set<string> | null {
+    if (ctx.isPlatformAdmin || ctx.scope === 'TENANT') return null;
+    if (ctx.scope === 'SCHOOL' && (ctx.schoolId === schoolId || ctx.authorizedSchoolIds.includes(schoolId))) {
+      return null;
+    }
+    if (ctx.campusId) return new Set([ctx.campusId]);
+    return new Set(ctx.authorizedCampusIds);
+  }
+
+  private buildRoleItemsForCtx(ctx: RequestAuthContext): PlatformRoleItem[] {
+    const scope = this.getCallerRoleScope(ctx);
+    const activeMembershipIds = new Set(
+      this.db.tables.schoolMemberships.filter((m) => m.deletedAt === null).map((m) => m.id)
+    );
+    const permsById = new Map(this.db.tables.permissions.map((p) => [p.id, p.key]));
+    const tenantsById = new Map(
+      this.db.tables.tenants.filter((t) => t.deletedAt === null).map((t) => [t.id, t])
+    );
+
+    return this.db.tables.roles
+      .filter((role) => {
+        if (scope === 'PLATFORM') return true;
+        if (role.key === 'platform_admin') return false;
+        if (role.tenantId && role.tenantId !== ctx.tenantId) return false;
+        if (scope === 'SCHOOL') return role.key !== 'tenant_admin';
+        if (scope === 'CAMPUS') return role.scopeDefault === 'CAMPUS';
+        return true;
+      })
+      .map((role) => {
+        const permissions = this.db.tables.rolePermissions
+          .filter((rp) => rp.roleId === role.id)
+          .map((rp) => permsById.get(rp.permissionId))
+          .filter((k): k is string => Boolean(k))
+          .sort();
+        const assignedCount = this.db.tables.membershipRoles.filter(
+          (mr) => mr.roleId === role.id && activeMembershipIds.has(mr.schoolMembershipId)
+        ).length;
+        const tenant = role.tenantId ? tenantsById.get(role.tenantId) : null;
+        return {
+          ...role,
+          tenantName: tenant?.name ?? null,
+          permissions,
+          isCustomized: false,
+          assignedCount,
+        };
+      })
+      .sort((a, b) => {
+        if (a.isSystem !== b.isSystem) return a.isSystem ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+  }
+
+  private buildScopedMembershipSummary(m: DbSchoolMembershipRow): PlatformMembershipSummary {
+    const user = this.db.tables.users.find((u) => u.id === m.userId && u.deletedAt === null);
+    const tenant = this.db.tables.tenants.find((t) => t.id === m.tenantId && t.deletedAt === null);
+    const school = this.db.tables.schools.find((s) => s.id === m.schoolId && s.deletedAt === null);
+    const campusIds = this.db.tables.campusMemberships
+      .filter((cm) => cm.schoolMembershipId === m.id && cm.deletedAt === null)
+      .map((cm) => cm.campusId);
+    const campuses = this.db.tables.campuses
+      .filter((c) => campusIds.includes(c.id) && c.deletedAt === null)
+      .map((c) => ({ id: c.id, name: c.name, code: c.code, isDefault: c.isDefault }));
+    const roles = this.rbac
+      .getRolesForMembership(m.id)
+      .map((r) => ({ id: r.id, key: r.key, name: r.name, scopeDefault: r.scopeDefault }));
+
+    return {
+      id: m.id,
+      tenantId: m.tenantId,
+      tenantName: tenant?.name ?? 'Unknown Organization',
+      tenantSlug: tenant?.slug ?? '',
+      schoolId: m.schoolId,
+      schoolName: school?.name ?? 'Unknown School',
+      schoolCode: school?.code ?? '',
+      userId: m.userId,
+      userEmail: user?.email ?? 'unknown',
+      userFullName: user?.fullName ?? 'Unknown User',
+      scope: m.scope,
+      status: m.status,
+      campuses,
+      roles,
+      createdAt: m.createdAt,
+    };
+  }
+
+  private buildScopedUserSummary(
+    ctx: RequestAuthContext,
+    userId: string,
+    tenantsById: Map<string, { id: string; name: string; slug: string }>
+  ): PlatformUserSummary | null {
+    const u = this.db.tables.users.find((row) => row.id === userId && row.deletedAt === null);
+    if (!u) return null;
+
+    const callerScope = this.getCallerRoleScope(ctx);
+    const allowedSchoolIds = this.getAllowedSchoolIdsForCtx(ctx);
+
+    const tenantMemberships: PlatformTenantMembershipItem[] = this.db.tables.tenantMemberships
+      .filter((tm) => tm.userId === u.id && tm.deletedAt === null)
+      .filter((tm) => callerScope === 'PLATFORM' || (callerScope === 'TENANT' && tm.tenantId === ctx.tenantId))
+      .map((tm) => {
+        const t = tenantsById.get(tm.tenantId);
+        return {
+          id: tm.id,
+          tenantId: tm.tenantId,
+          tenantName: t?.name ?? 'Unknown Organization',
+          tenantSlug: t?.slug ?? '',
+          status: tm.status,
+          createdAt: tm.createdAt,
+        };
+      })
+      .sort((a, b) => a.tenantName.localeCompare(b.tenantName));
+
+    const schoolMemberships: PlatformMembershipSummary[] = this.db.tables.schoolMemberships
+      .filter((sm) => sm.userId === u.id && sm.deletedAt === null)
+      .filter((sm) => {
+        if (callerScope === 'PLATFORM') return true;
+        if (!allowedSchoolIds.has(sm.schoolId)) return false;
+        if (callerScope === 'CAMPUS') {
+          if (sm.scope !== 'CAMPUS') return false;
+          const allowedCampusIds = this.getAllowedCampusIdsForCtx(ctx, sm.schoolId);
+          if (!allowedCampusIds) return true;
+          return this.db.tables.campusMemberships.some(
+            (cm) =>
+              cm.schoolMembershipId === sm.id &&
+              cm.deletedAt === null &&
+              allowedCampusIds.has(cm.campusId)
+          );
+        }
+        return true;
+      })
+      .map((sm) => this.buildScopedMembershipSummary(sm))
+      .sort((a, b) => a.schoolName.localeCompare(b.schoolName));
+
+    return {
+      id: u.id,
+      userCode: u.userCode ?? null,
+      email: u.email,
+      fullName: u.fullName,
+      avatarUrl: u.avatarUrl ?? null,
+      status: u.status,
+      isPlatformAdmin: Boolean(u.isPlatformAdmin),
+      mustChangePassword: Boolean(u.mustChangePassword),
+      emailVerified: Boolean(u.emailVerified),
+      emailVerifiedAt: u.emailVerifiedAt ?? null,
+      twoFactorEnabled: Boolean(u.twoFactorEnabled),
+      twoFactorMethod: u.twoFactorEnabled ? (u.twoFactorMethod ?? 'TOTP') : null,
+      tenantMemberships,
+      schoolMemberships,
+      createdAt: u.createdAt,
+      updatedAt: u.updatedAt,
+    };
+  }
+
+  private buildDirectoryRefsForCtx(ctx: RequestAuthContext) {
+    const scope = this.getCallerRoleScope(ctx);
+    const allowedSchoolIds = this.getAllowedSchoolIdsForCtx(ctx);
+
+    const allTenants = this.db.tables.tenants.filter((t) => t.deletedAt === null);
+    const tenantsById = new Map(allTenants.map((t) => [t.id, t]));
+    const tenants = allTenants
+      .filter((t) => scope === 'PLATFORM' || (ctx.tenantId && t.id === ctx.tenantId))
+      .map((t) => ({ id: t.id, name: t.name, slug: t.slug }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    const schools = this.db.tables.schools
+      .filter((s) => s.deletedAt === null && (scope === 'PLATFORM' || allowedSchoolIds.has(s.id)))
+      .map((s) => ({ id: s.id, tenantId: s.tenantId, name: s.name, code: s.code }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    const schoolIdSet = new Set(schools.map((s) => s.id));
+    const campuses = this.db.tables.campuses
+      .filter((c) => {
+        if (c.deletedAt !== null || !schoolIdSet.has(c.schoolId)) return false;
+        const allowedCampusIds = this.getAllowedCampusIdsForCtx(ctx, c.schoolId);
+        return !allowedCampusIds || allowedCampusIds.has(c.id);
+      })
+      .map((c) => ({
+        id: c.id,
+        tenantId: c.tenantId,
+        schoolId: c.schoolId,
+        name: c.name,
+        code: c.code,
+        isDefault: c.isDefault,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    const roles = this.buildRoleItemsForCtx(ctx);
+    return { tenantsById, tenants, schools, campuses, roles };
+  }
+
+  private assertCanManageUserInScope(ctx: RequestAuthContext, targetUserId: string): void {
+    const scope = this.getCallerRoleScope(ctx);
+    if (scope === 'PLATFORM') return;
+
+    const target = this.identity.findRawById(targetUserId);
+    if (!target) {
+      throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+    }
+    if (target.isPlatformAdmin) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN_SCOPE',
+        'Only platform administrators can manage platform administrator accounts.'
+      );
+    }
+
+    const allowedSchoolIds = this.getAllowedSchoolIdsForCtx(ctx);
+    const hasTenantMembership =
+      ctx.tenantId &&
+      this.db.tables.tenantMemberships.some(
+        (tm) => tm.userId === targetUserId && tm.tenantId === ctx.tenantId && tm.deletedAt === null
+      );
+
+    if (scope === 'SCHOOL' || scope === 'CAMPUS') {
+      if (hasTenantMembership) {
+        throw new ApiError(
+          403,
+          'FORBIDDEN_SCOPE',
+          'Only organization administrators can modify organization administrator accounts.'
+        );
+      }
+    }
+
+    const schoolMemberships = this.db.tables.schoolMemberships.filter(
+      (sm) => sm.userId === targetUserId && sm.deletedAt === null && allowedSchoolIds.has(sm.schoolId)
+    );
+
+    if (scope === 'TENANT') {
+      if (!hasTenantMembership && schoolMemberships.length === 0) {
+        throw new ApiError(403, 'FORBIDDEN_SCOPE', 'This user is outside your organization.');
+      }
+      return;
+    }
+
+    if (schoolMemberships.length === 0) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'This user is outside your authorized scope.');
+    }
+
+    if (scope === 'CAMPUS') {
+      const inCampus = schoolMemberships.some((sm) => {
+        if (sm.scope !== 'CAMPUS') return false;
+        const allowedCampusIds = this.getAllowedCampusIdsForCtx(ctx, sm.schoolId);
+        if (!allowedCampusIds) return true;
+        return this.db.tables.campusMemberships.some(
+          (cm) =>
+            cm.schoolMembershipId === sm.id &&
+            cm.deletedAt === null &&
+            allowedCampusIds.has(cm.campusId)
+        );
+      });
+      if (!inCampus) {
+        throw new ApiError(
+          403,
+          'FORBIDDEN_SCOPE',
+          'Branch administrators can only manage users scoped to their assigned branch.'
+        );
+      }
+    }
+  }
 
   @Get('rbac/roles')
   listRoles(@Req() req: AuthFastifyRequest) {
@@ -272,6 +586,8 @@ export class RbacController {
     const { tenantId } = this.authz.assertSchoolAccess(ctx, schoolId);
     this.authz.assertPermission(ctx, 'membership.create');
     const body = createMembershipSchema.parse(rawBody);
+    const callerScope = this.getCallerRoleScope(ctx);
+
     if (body.roleKey === 'platform_admin' && !ctx.isPlatformAdmin) {
       throw new ApiError(
         403,
@@ -279,12 +595,41 @@ export class RbacController {
         'Only platform administrators can assign the Platform Administrator role.'
       );
     }
-    if (body.roleKey === 'tenant_admin' && !ctx.isPlatformAdmin && ctx.scope !== 'TENANT') {
+    if (body.roleKey === 'tenant_admin' && !ctx.isPlatformAdmin && callerScope !== 'TENANT') {
       throw new ApiError(
         403,
         'FORBIDDEN_SCOPE',
         'Only organization administrators can assign the Organization Administrator role.'
       );
+    }
+    if (callerScope === 'CAMPUS') {
+      if (body.scope !== 'CAMPUS') {
+        throw new ApiError(
+          403,
+          'FORBIDDEN_SCOPE',
+          'Branch administrators can only assign branch-scoped memberships.'
+        );
+      }
+      const allowedCampusIds = this.getAllowedCampusIdsForCtx(ctx, schoolId);
+      const targetCampusIds = body.campusIds ?? [];
+      if (
+        allowedCampusIds &&
+        (targetCampusIds.length === 0 || targetCampusIds.some((cid) => !allowedCampusIds.has(cid)))
+      ) {
+        throw new ApiError(
+          403,
+          'FORBIDDEN_SCOPE',
+          'Branch administrators can only add members to their assigned branch.'
+        );
+      }
+      const roleObj = this.rbac.getRoleByKey(body.roleKey, tenantId);
+      if (!roleObj || roleObj.scopeDefault !== 'CAMPUS') {
+        throw new ApiError(
+          403,
+          'FORBIDDEN_SCOPE',
+          'Branch administrators can only assign branch-scoped roles.'
+        );
+      }
     }
     const policy = getContactVerificationPolicy(this.db);
     if (policy.requireEmail) {
@@ -324,6 +669,779 @@ export class RbacController {
     });
 
     return { membership: summary };
+  }
+
+  @Get('users/directory')
+  listUsersDirectory(@Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    if (!ctx.isPlatformAdmin) {
+      if (!ctx.tenantId) {
+        throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Select an organization context first.');
+      }
+      this.authz.assertTenantAccess(ctx, ctx.tenantId);
+      this.authz.assertPermission(ctx, 'membership.read');
+    }
+
+    return this.withDirectoryRead(ctx.userId, () => {
+      const callerScope = this.getCallerRoleScope(ctx);
+      const { tenantsById, tenants, schools, campuses, roles } = this.buildDirectoryRefsForCtx(ctx);
+      const allowedSchoolIds = this.getAllowedSchoolIdsForCtx(ctx);
+
+      const userIdSet = new Set<string>();
+      if (callerScope === 'PLATFORM') {
+        for (const u of this.db.tables.users) {
+          if (u.deletedAt === null) userIdSet.add(u.id);
+        }
+      } else {
+        if (callerScope === 'TENANT' && ctx.tenantId) {
+          for (const tm of this.db.tables.tenantMemberships) {
+            if (tm.deletedAt === null && tm.tenantId === ctx.tenantId) userIdSet.add(tm.userId);
+          }
+        }
+        for (const sm of this.db.tables.schoolMemberships) {
+          if (sm.deletedAt !== null || !allowedSchoolIds.has(sm.schoolId)) continue;
+          if (callerScope === 'CAMPUS') {
+            if (sm.scope !== 'CAMPUS') continue;
+            const allowedCampusIds = this.getAllowedCampusIdsForCtx(ctx, sm.schoolId);
+            if (allowedCampusIds) {
+              const matchesCampus = this.db.tables.campusMemberships.some(
+                (cm) =>
+                  cm.schoolMembershipId === sm.id &&
+                  cm.deletedAt === null &&
+                  allowedCampusIds.has(cm.campusId)
+              );
+              if (!matchesCampus) continue;
+            }
+          }
+          userIdSet.add(sm.userId);
+        }
+      }
+
+      const users: PlatformUserSummary[] = Array.from(userIdSet)
+        .map((id) => this.buildScopedUserSummary(ctx, id, tenantsById))
+        .filter((u): u is PlatformUserSummary => u !== null)
+        .sort((a, b) => a.fullName.localeCompare(b.fullName));
+
+      return { users, tenants, schools, campuses, roles, callerScope };
+    });
+  }
+
+  @Post('users')
+  @HttpCode(201)
+  async createScopedUser(@Body() rawBody: unknown, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    if (!ctx.isPlatformAdmin) {
+      if (!ctx.tenantId) {
+        throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Select an organization context first.');
+      }
+      this.authz.assertTenantAccess(ctx, ctx.tenantId);
+      this.authz.assertPermission(ctx, 'membership.create');
+    }
+
+    const body = createPlatformUserSchema.parse(rawBody);
+    const callerScope = this.getCallerRoleScope(ctx);
+
+    if (callerScope !== 'PLATFORM') {
+      if (body.roleKey === 'platform_admin') {
+        throw new ApiError(
+          403,
+          'PLATFORM_ADMIN_REQUIRED',
+          'Only platform administrators can assign the Platform Administrator role.'
+        );
+      }
+
+      if (body.tenantId) {
+        if (callerScope !== 'TENANT' || body.tenantId !== ctx.tenantId) {
+          throw new ApiError(
+            403,
+            'FORBIDDEN_SCOPE',
+            'Only organization administrators can add organization admins to their own organization.'
+          );
+        }
+      } else if (!body.schoolId || !body.roleKey) {
+        throw new ApiError(
+          400,
+          'ACCESS_SCOPE_REQUIRED',
+          'Assign this new user to a school or branch within your authorized scope.'
+        );
+      }
+
+      if (body.schoolId && body.roleKey) {
+        const { tenantId } = this.authz.assertSchoolAccess(ctx, body.schoolId);
+        const roleObj = this.rbac.getRoleByKey(body.roleKey, tenantId);
+        if (!roleObj || (roleObj.tenantId && roleObj.tenantId !== tenantId)) {
+          throw new ApiError(400, 'INVALID_ROLE', 'Selected role is not valid for this organization.');
+        }
+        if (callerScope === 'SCHOOL' && roleObj.key === 'tenant_admin') {
+          throw new ApiError(
+            403,
+            'FORBIDDEN_SCOPE',
+            'Only organization administrators can assign the Organization Administrator role.'
+          );
+        }
+        if (callerScope === 'CAMPUS') {
+          if (body.scope !== 'CAMPUS') {
+            throw new ApiError(
+              403,
+              'FORBIDDEN_SCOPE',
+              'Branch administrators can only create branch-scoped users.'
+            );
+          }
+          if (roleObj.scopeDefault !== 'CAMPUS') {
+            throw new ApiError(
+              403,
+              'FORBIDDEN_SCOPE',
+              'Branch administrators can only assign branch-scoped roles.'
+            );
+          }
+          const allowedCampusIds = this.getAllowedCampusIdsForCtx(ctx, body.schoolId);
+          const requestedCampusIds = body.campusIds ?? [];
+          if (
+            allowedCampusIds &&
+            (requestedCampusIds.length === 0 ||
+              requestedCampusIds.some((cid) => !allowedCampusIds.has(cid)))
+          ) {
+            throw new ApiError(
+              403,
+              'FORBIDDEN_SCOPE',
+              'Branch administrators can only assign users to their own branch.'
+            );
+          }
+        }
+      }
+    }
+
+    const normalizedEmail = body.email.trim().toLowerCase();
+    const jwtSecret = this.config.get().jwtAccessSecret;
+    const requireEmail = Boolean(getContactVerificationPolicy(this.db).requireEmail);
+
+    if (
+      requireEmail &&
+      !verifyEmailVerificationProof(body.emailVerificationToken, ctx.userId, normalizedEmail, jwtSecret)
+    ) {
+      throw new ApiError(
+        400,
+        'EMAIL_VERIFICATION_REQUIRED',
+        'Please verify this email address with an OTP code before creating the user.'
+      );
+    }
+
+    const emailVerified = Boolean(
+      body.emailVerificationToken &&
+        verifyEmailVerificationProof(body.emailVerificationToken, ctx.userId, normalizedEmail, jwtSecret)
+    );
+
+    const existing = this.identity.findRawByEmail(normalizedEmail);
+    if (existing) {
+      throw new ApiError(409, 'EMAIL_EXISTS', 'An account with this email already exists.');
+    }
+
+    const created = this.db.transaction(() => {
+      const now = new Date().toISOString();
+      const userId = generateUuid();
+      const userCode = this.db.generateNextUserCode();
+      this.db.insertUser({
+        id: userId,
+        userCode,
+        email: normalizedEmail,
+        passwordHash: hashPassword(body.password),
+        fullName: body.fullName.trim(),
+        status: body.status,
+        isPlatformAdmin: false,
+        mustChangePassword: true,
+        emailVerified,
+        emailVerifiedAt: emailVerified ? now : null,
+        emailVerificationTokenHash: null,
+        emailVerificationExpiresAt: null,
+        twoFactorEnabled: false,
+        twoFactorMethod: null,
+        twoFactorSecretEncrypted: null,
+        twoFactorEmailOtpHash: null,
+        twoFactorEmailOtpExpiresAt: null,
+        twoFactorRecoveryCodesHash: [],
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      });
+
+      let auditTenantId: string | null = ctx.tenantId ?? null;
+      let auditSchoolId: string | null = null;
+      let auditCampusId: string | null = null;
+      let workspaceLabel: string | null = null;
+      let roleLabel: string | null = null;
+
+      if (body.tenantId) {
+        const tenant = this.tenancy.getTenantById(body.tenantId);
+        if (!tenant) throw new ApiError(404, 'TENANT_NOT_FOUND', 'Organization not found.');
+        auditTenantId = tenant.id;
+        workspaceLabel = tenant.name;
+        roleLabel = 'Organization Administrator';
+        this.memberships.addTenantMembership({
+          tenantId: tenant.id,
+          userId,
+          actorUserId: ctx.userId,
+          correlationId: req.correlationId,
+          ip: ctx.ip,
+          userAgent: ctx.userAgent,
+        });
+      }
+
+      if (body.schoolId && body.roleKey) {
+        const school = this.tenancy.getSchoolById(body.schoolId);
+        if (!school) throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'School not found.');
+        auditTenantId = school.tenantId;
+        auditSchoolId = school.id;
+        auditCampusId = body.scope === 'CAMPUS' ? (body.campusIds?.[0] ?? null) : null;
+        const roleObj = this.rbac.getRoleByKey(body.roleKey, school.tenantId);
+        workspaceLabel = school.name;
+        roleLabel = roleObj?.name ?? body.roleKey;
+        this.memberships.addSchoolMembership({
+          tenantId: school.tenantId,
+          schoolId: school.id,
+          userId,
+          scope: body.scope ?? 'SCHOOL',
+          campusIds: body.scope === 'CAMPUS' ? (body.campusIds ?? []) : undefined,
+          roleKey: body.roleKey,
+          actorUserId: ctx.userId,
+          correlationId: req.correlationId,
+          ip: ctx.ip,
+          userAgent: ctx.userAgent,
+        });
+      }
+
+      this.audit.record({
+        tenantId: auditTenantId,
+        schoolId: auditSchoolId,
+        campusId: auditCampusId,
+        actorUserId: ctx.userId,
+        action: 'user.created',
+        entityType: 'user',
+        entityId: userId,
+        metadata: {
+          userCode,
+          email: normalizedEmail,
+          status: body.status,
+          createdByScope: callerScope,
+          mustChangePassword: true,
+          emailVerified,
+          initialTenantId: body.tenantId ?? null,
+          initialSchoolId: body.schoolId ?? null,
+        },
+        correlationId: req.correlationId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      });
+
+      const tenantsById = new Map(
+        this.db.tables.tenants.filter((t) => t.deletedAt === null).map((t) => [t.id, t])
+      );
+      const user = this.buildScopedUserSummary(ctx, userId, tenantsById);
+      return { user, userCode, workspaceLabel, roleLabel };
+    });
+
+    const emailDelivery = await this.mail.sendAccountCreatedEmail({
+      to: normalizedEmail,
+      fullName: body.fullName.trim(),
+      userCode: created.userCode,
+      temporaryPassword: body.password,
+      workspaceLabel: created.workspaceLabel,
+      roleLabel: created.roleLabel,
+      baseUrl: getRequestBaseUrl(req),
+    });
+
+    return { user: created.user, emailDelivery };
+  }
+
+  @Get('users/:userId')
+  getScopedUserById(@Param('userId') userId: string, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    if (!ctx.isPlatformAdmin) {
+      if (!ctx.tenantId) {
+        throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Select an organization context first.');
+      }
+      this.authz.assertTenantAccess(ctx, ctx.tenantId);
+      this.authz.assertPermission(ctx, 'membership.read');
+    }
+
+    return this.withDirectoryRead(ctx.userId, () => {
+      const callerScope = this.getCallerRoleScope(ctx);
+      if (callerScope !== 'PLATFORM') {
+        const target = this.identity.findRawById(userId);
+        if (!target) throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+        const allowedSchoolIds = this.getAllowedSchoolIdsForCtx(ctx);
+        const visibleInTenant =
+          callerScope === 'TENANT' &&
+          ctx.tenantId &&
+          this.db.tables.tenantMemberships.some(
+            (tm) => tm.userId === userId && tm.tenantId === ctx.tenantId && tm.deletedAt === null
+          );
+        const visibleInSchool = this.db.tables.schoolMemberships.some((sm) => {
+          if (sm.userId !== userId || sm.deletedAt !== null || !allowedSchoolIds.has(sm.schoolId)) {
+            return false;
+          }
+          if (callerScope === 'CAMPUS') {
+            if (sm.scope !== 'CAMPUS') return false;
+            const allowedCampusIds = this.getAllowedCampusIdsForCtx(ctx, sm.schoolId);
+            if (!allowedCampusIds) return true;
+            return this.db.tables.campusMemberships.some(
+              (cm) =>
+                cm.schoolMembershipId === sm.id &&
+                cm.deletedAt === null &&
+                allowedCampusIds.has(cm.campusId)
+            );
+          }
+          return true;
+        });
+        if (!visibleInTenant && !visibleInSchool) {
+          throw new ApiError(403, 'FORBIDDEN_SCOPE', 'This user is outside your authorized scope.');
+        }
+      }
+
+      const { tenantsById, tenants, schools, campuses, roles } = this.buildDirectoryRefsForCtx(ctx);
+      const user = this.buildScopedUserSummary(ctx, userId, tenantsById);
+      if (!user) throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+      return { user, tenants, schools, campuses, roles, callerScope };
+    });
+  }
+
+  @Patch('users/:userId')
+  updateScopedUser(
+    @Param('userId') userId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    if (!ctx.isPlatformAdmin) {
+      if (!ctx.tenantId) {
+        throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Select an organization context first.');
+      }
+      this.authz.assertTenantAccess(ctx, ctx.tenantId);
+      this.authz.assertPermission(ctx, 'membership.create');
+    }
+
+    const body = updatePlatformUserSchema.parse(rawBody);
+    if (userId === ctx.userId && body.status !== undefined && body.status !== 'ACTIVE') {
+      throw new ApiError(
+        400,
+        'CANNOT_DISABLE_SELF',
+        'You cannot suspend or deactivate your own account.'
+      );
+    }
+
+    this.assertCanManageUserInScope(ctx, userId);
+
+    return this.db.transaction(() => {
+      const target = this.identity.findRawById(userId);
+      if (!target) throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+
+      const patch: { fullName?: string; status?: 'ACTIVE' | 'INACTIVE' | 'SUSPENDED' } = {};
+      if (body.fullName !== undefined) patch.fullName = body.fullName;
+      if (body.status !== undefined) patch.status = body.status;
+
+      const updated = this.db.updateUser(userId, patch);
+      if (!updated) throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+
+      this.audit.record({
+        tenantId: ctx.isPlatformAdmin ? null : ctx.tenantId,
+        schoolId: ctx.isPlatformAdmin || ctx.scope === 'TENANT' ? null : ctx.schoolId,
+        campusId: ctx.scope === 'CAMPUS' ? ctx.campusId : null,
+        actorUserId: ctx.userId,
+        action: 'user.updated',
+        entityType: 'user',
+        entityId: userId,
+        metadata: {
+          previousFullName: target.fullName,
+          fullName: updated.fullName,
+          previousStatus: target.status,
+          status: updated.status,
+        },
+        correlationId: req.correlationId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      });
+
+      const tenantsById = new Map(
+        this.db.tables.tenants.filter((t) => t.deletedAt === null).map((t) => [t.id, t])
+      );
+      const user = this.buildScopedUserSummary(ctx, userId, tenantsById);
+      return { user };
+    });
+  }
+
+  @Post('users/:userId/tenant-memberships')
+  @HttpCode(201)
+  addScopedTenantMembership(
+    @Param('userId') userId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const body = platformTenantMembershipSchema.parse(rawBody);
+    const callerScope = this.getCallerRoleScope(ctx);
+    if (callerScope !== 'PLATFORM' && (callerScope !== 'TENANT' || body.tenantId !== ctx.tenantId)) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN_SCOPE',
+        'Only platform or organization administrators can grant organization access.'
+      );
+    }
+    if (callerScope !== 'PLATFORM') {
+      this.authz.assertPermission(ctx, 'membership.role.assign');
+    }
+
+    const target = this.identity.findRawById(userId);
+    if (!target) throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+    const tenant = this.tenancy.getTenantById(body.tenantId);
+    if (!tenant) throw new ApiError(404, 'TENANT_NOT_FOUND', 'Organization not found.');
+
+    const membership = this.db.transaction(() =>
+      this.memberships.addTenantMembership({
+        tenantId: tenant.id,
+        userId: target.id,
+        actorUserId: ctx.userId,
+        correlationId: req.correlationId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      })
+    );
+    return {
+      membership: {
+        id: membership.id,
+        tenantId: tenant.id,
+        tenantName: tenant.name,
+        tenantSlug: tenant.slug,
+        status: membership.status,
+        createdAt: membership.createdAt,
+      },
+    };
+  }
+
+  @Patch('users/:userId/tenant-memberships/:membershipId')
+  updateScopedTenantMembership(
+    @Param('userId') userId: string,
+    @Param('membershipId') membershipId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const body = updateMembershipStatusSchema.parse(rawBody);
+    const callerScope = this.getCallerRoleScope(ctx);
+    if (callerScope !== 'PLATFORM' && callerScope !== 'TENANT') {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Forbidden.');
+    }
+    if (callerScope !== 'PLATFORM') {
+      this.authz.assertPermission(ctx, 'membership.role.assign');
+    }
+
+    return this.db.transaction(() => {
+      const existing = this.db.tables.tenantMemberships.find(
+        (m) => m.id === membershipId && m.userId === userId && m.deletedAt === null
+      );
+      if (!existing) {
+        throw new ApiError(404, 'MEMBERSHIP_NOT_FOUND', 'Organization membership not found.');
+      }
+      if (callerScope !== 'PLATFORM' && existing.tenantId !== ctx.tenantId) {
+        throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Cross-tenant access denied.');
+      }
+      const updated = this.db.updateTenantMembership(existing.id, { status: body.status });
+      this.audit.record({
+        tenantId: existing.tenantId,
+        schoolId: null,
+        campusId: null,
+        actorUserId: ctx.userId,
+        action: 'tenant_membership.updated',
+        entityType: 'tenant_membership',
+        entityId: existing.id,
+        metadata: { userId, previousStatus: existing.status, status: body.status },
+        correlationId: req.correlationId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      });
+      return { membership: updated };
+    });
+  }
+
+  @Delete('users/:userId/tenant-memberships/:membershipId')
+  removeScopedTenantMembership(
+    @Param('userId') userId: string,
+    @Param('membershipId') membershipId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const callerScope = this.getCallerRoleScope(ctx);
+    if (callerScope !== 'PLATFORM' && callerScope !== 'TENANT') {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Forbidden.');
+    }
+    if (callerScope !== 'PLATFORM') {
+      this.authz.assertPermission(ctx, 'membership.role.assign');
+    }
+
+    return this.db.transaction(() => {
+      const existing = this.db.tables.tenantMemberships.find(
+        (m) => m.id === membershipId && m.userId === userId && m.deletedAt === null
+      );
+      if (!existing) {
+        throw new ApiError(404, 'MEMBERSHIP_NOT_FOUND', 'Organization membership not found.');
+      }
+      if (callerScope !== 'PLATFORM' && existing.tenantId !== ctx.tenantId) {
+        throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Cross-tenant access denied.');
+      }
+      this.db.softDeleteTenantMembership(existing.id);
+      this.audit.record({
+        tenantId: existing.tenantId,
+        schoolId: null,
+        campusId: null,
+        actorUserId: ctx.userId,
+        action: 'tenant_membership.removed',
+        entityType: 'tenant_membership',
+        entityId: existing.id,
+        metadata: { userId },
+        correlationId: req.correlationId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      });
+      return { ok: true };
+    });
+  }
+
+  @Post('users/:userId/school-memberships')
+  @HttpCode(201)
+  addScopedSchoolMembership(
+    @Param('userId') userId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const body = platformSchoolMembershipSchema.parse(rawBody);
+    const callerScope = this.getCallerRoleScope(ctx);
+    if (callerScope !== 'PLATFORM') {
+      this.authz.assertPermission(ctx, 'membership.create');
+      this.authz.assertSchoolAccess(ctx, body.schoolId);
+    }
+
+    const target = this.identity.findRawById(userId);
+    if (!target) throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+    const school = this.tenancy.getSchoolById(body.schoolId);
+    if (!school) throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'School not found.');
+
+    if (callerScope !== 'PLATFORM') {
+      const roleObj = this.rbac.getRoleByKey(body.roleKey, school.tenantId);
+      if (!roleObj || roleObj.key === 'platform_admin') {
+        throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Role cannot be assigned in your scope.');
+      }
+      if (callerScope === 'SCHOOL' && roleObj.key === 'tenant_admin') {
+        throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only org admins can assign Organization Admin.');
+      }
+      if (callerScope === 'CAMPUS') {
+        if (body.scope !== 'CAMPUS' || roleObj.scopeDefault !== 'CAMPUS') {
+          throw new ApiError(
+            403,
+            'FORBIDDEN_SCOPE',
+            'Branch administrators can only assign branch-scoped roles.'
+          );
+        }
+        const allowedCampusIds = this.getAllowedCampusIdsForCtx(ctx, school.id);
+        const requested = body.campusIds ?? [];
+        if (
+          allowedCampusIds &&
+          (requested.length === 0 || requested.some((cid) => !allowedCampusIds.has(cid)))
+        ) {
+          throw new ApiError(
+            403,
+            'FORBIDDEN_SCOPE',
+            'Branch administrators can only assign their own branch.'
+          );
+        }
+      }
+    }
+
+    const summary = this.db.transaction(() =>
+      this.memberships.addSchoolMembership({
+        tenantId: school.tenantId,
+        schoolId: school.id,
+        userId: target.id,
+        scope: body.scope,
+        campusIds: body.campusIds,
+        roleKey: body.roleKey,
+        actorUserId: ctx.userId,
+        correlationId: req.correlationId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      })
+    );
+    const row = this.memberships.getSchoolMembershipById(summary.id);
+    return { membership: row ? this.buildScopedMembershipSummary(row) : summary };
+  }
+
+  @Patch('memberships/:membershipId')
+  updateScopedSchoolMembership(
+    @Param('membershipId') membershipId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const callerScope = this.getCallerRoleScope(ctx);
+    const body = updateMembershipSchema.parse(rawBody);
+
+    return this.db.transaction(() => {
+      const existing = this.memberships.getSchoolMembershipById(membershipId);
+      if (!existing) {
+        throw new ApiError(404, 'MEMBERSHIP_NOT_FOUND', 'Membership not found.');
+      }
+      if (callerScope !== 'PLATFORM') {
+        this.authz.assertSchoolAccess(ctx, existing.schoolId);
+        this.authz.assertPermission(ctx, 'membership.role.assign');
+      }
+
+      const targetSchool = body.schoolId
+        ? this.tenancy.getSchoolById(body.schoolId)
+        : this.tenancy.getSchoolById(existing.schoolId);
+      if (!targetSchool) {
+        throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'Target school not found.');
+      }
+      if (callerScope !== 'PLATFORM') {
+        this.authz.assertSchoolAccess(ctx, targetSchool.id);
+      }
+
+      const nextScope = body.scope ?? existing.scope;
+      const nextStatus = body.status ?? existing.status;
+
+      const updated = this.db.updateSchoolMembership(existing.id, {
+        tenantId: targetSchool.tenantId,
+        schoolId: targetSchool.id,
+        scope: nextScope,
+        status: nextStatus,
+      });
+      if (!updated) throw new ApiError(404, 'MEMBERSHIP_NOT_FOUND', 'Membership not found.');
+
+      const schoolChanged = targetSchool.id !== existing.schoolId;
+      if (nextScope === 'SCHOOL') {
+        this.db.replaceCampusMemberships(updated.id, targetSchool.tenantId, targetSchool.id, []);
+      } else if (body.campusIds !== undefined || schoolChanged) {
+        let targetCampusIds = body.campusIds ?? [];
+        if (targetCampusIds.length === 0) {
+          const def = this.tenancy.getDefaultCampus(targetSchool.tenantId, targetSchool.id);
+          if (def) targetCampusIds = [def.id];
+        }
+        this.db.replaceCampusMemberships(
+          updated.id,
+          targetSchool.tenantId,
+          targetSchool.id,
+          targetCampusIds
+        );
+      }
+
+      if (body.roleIds !== undefined) {
+        const uniqueRoleIds = Array.from(new Set(body.roleIds));
+        const validRoles = uniqueRoleIds.map((rid) => {
+          const r = this.rbac.getRoleById(rid);
+          if (!r || (r.tenantId != null && r.tenantId !== targetSchool.tenantId)) {
+            throw new ApiError(
+              400,
+              'INVALID_ROLE',
+              'One or more selected roles are not valid for the target organization.'
+            );
+          }
+          if (callerScope !== 'PLATFORM' && r.key === 'platform_admin') {
+            throw new ApiError(
+              403,
+              'PLATFORM_ADMIN_REQUIRED',
+              'Only platform administrators can assign the Platform Administrator role.'
+            );
+          }
+          if (callerScope === 'SCHOOL' && r.key === 'tenant_admin') {
+            throw new ApiError(
+              403,
+              'FORBIDDEN_SCOPE',
+              'Only organization administrators can assign the Organization Administrator role.'
+            );
+          }
+          return r;
+        });
+
+        const existingRoleLinks = this.db.tables.membershipRoles.filter(
+          (mr) => mr.schoolMembershipId === updated.id
+        );
+        const existingRoleIds = new Set(existingRoleLinks.map((mr) => mr.roleId));
+        const nextRoleIds = new Set(validRoles.map((r) => r.id));
+
+        for (const oldLink of existingRoleLinks) {
+          if (!nextRoleIds.has(oldLink.roleId)) {
+            this.db.deleteMembershipRole(updated.id, oldLink.roleId);
+          }
+        }
+        const now = new Date().toISOString();
+        for (const role of validRoles) {
+          if (!existingRoleIds.has(role.id)) {
+            this.db.insertMembershipRole({
+              id: generateUuid(),
+              schoolMembershipId: updated.id,
+              roleId: role.id,
+              grantedBy: ctx.userId,
+              grantedAt: now,
+            });
+          }
+        }
+      }
+
+      this.audit.record({
+        tenantId: updated.tenantId,
+        schoolId: updated.schoolId,
+        campusId: null,
+        actorUserId: ctx.userId,
+        action: 'membership.updated',
+        entityType: 'school_membership',
+        entityId: updated.id,
+        metadata: {
+          userId: updated.userId,
+          schoolId: updated.schoolId,
+          scope: updated.scope,
+          status: updated.status,
+          campusCount: body.campusIds?.length,
+          roleCount: body.roleIds?.length,
+        },
+        correlationId: req.correlationId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      });
+
+      return { membership: this.buildScopedMembershipSummary(updated) };
+    });
+  }
+
+  @Delete('memberships/:membershipId')
+  removeScopedSchoolMembership(
+    @Param('membershipId') membershipId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const callerScope = this.getCallerRoleScope(ctx);
+
+    return this.db.transaction(() => {
+      const existing = this.memberships.getSchoolMembershipById(membershipId);
+      if (!existing) {
+        throw new ApiError(404, 'MEMBERSHIP_NOT_FOUND', 'Membership not found.');
+      }
+      if (callerScope !== 'PLATFORM') {
+        this.authz.assertSchoolAccess(ctx, existing.schoolId);
+        this.authz.assertPermission(ctx, 'membership.role.assign');
+      }
+      this.db.softDeleteSchoolMembership(existing.id);
+      this.audit.record({
+        tenantId: existing.tenantId,
+        schoolId: existing.schoolId,
+        campusId: null,
+        actorUserId: ctx.userId,
+        action: 'membership.removed',
+        entityType: 'school_membership',
+        entityId: existing.id,
+        metadata: { userId: existing.userId },
+        correlationId: req.correlationId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      });
+      return { ok: true };
+    });
   }
 
   @Post('memberships/:id/roles')

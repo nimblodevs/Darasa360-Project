@@ -64,6 +64,29 @@ export function formatContextLabel(ctx: AuthorizedContext | null): string {
   return `${ctx.schoolName ?? ctx.tenantName} · ${ctx.campusName ?? 'Campus'}`;
 }
 
+export function formatRoleBreadcrumb(
+  ctx: AuthorizedContext | null,
+  roleKey: string | null | undefined
+): string {
+  if (!ctx) return 'Darasa360';
+  if (roleKey === 'platform_admin' || roleKey === 'tenant_admin') {
+    return ctx.tenantName;
+  }
+  if (roleKey === 'school_admin' || roleKey === 'auditor' || ctx.scope === 'SCHOOL') {
+    return ctx.schoolName ?? ctx.tenantName;
+  }
+  if (
+    roleKey === 'campus_admin' ||
+    roleKey === 'teacher' ||
+    roleKey === 'bursar' ||
+    ctx.scope === 'CAMPUS'
+  ) {
+    const schoolLabel = ctx.schoolName ?? ctx.tenantName;
+    return ctx.campusName ? `${schoolLabel} · ${ctx.campusName}` : schoolLabel;
+  }
+  return ctx.scope === 'TENANT' ? ctx.tenantName : (ctx.schoolName ?? ctx.tenantName);
+}
+
 function formatRoleLabel(roleKey: string | null | undefined): string {
   if (!roleKey) return 'Member';
   if (roleKey === 'platform_admin') return 'Platform Admin';
@@ -894,7 +917,7 @@ export function AppShell({
             </button>
             <div className="flex items-center gap-2 text-sm min-w-0">
               <span className="text-slate-500 dark:text-slate-400 hidden sm:inline whitespace-nowrap">
-                {breadcrumb ?? (activeContext ? activeContext.tenantName : 'Darasa360')}
+                {breadcrumb ?? formatRoleBreadcrumb(activeContext, currentRoleKey)}
               </span>
               <span className="text-slate-300 dark:text-slate-700 hidden sm:inline" aria-hidden="true">
                 /

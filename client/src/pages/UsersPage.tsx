@@ -8,67 +8,47 @@ import {
   Layers,
   Shield,
   ShieldCheck,
-  Trash2,
+  ShieldPlus,
   UserPlus,
   Users,
 } from 'lucide-react';
 import type {
-  CampusRecord,
   MembershipSummary,
+  PermissionRecord,
   PlatformMembershipSummary,
   PlatformRoleItem,
   PlatformUserSummary,
   RecordStatus,
-  RoleRecord,
+  RoleWithPermissions,
   SchoolRecord,
 } from '../../../shared/types.ts';
-import { AddUserModal } from '../components/AddUserModal.tsx';
+import {
+  AddUserModal,
+  type AdminRoleScope,
+  type UserCampusRef,
+  type UserSchoolRef,
+  type UserTenantRef,
+} from '../components/AddUserModal.tsx';
 import { AppShell } from '../components/AppShell.tsx';
+import { AssignMemberRolesModal } from '../components/AssignMemberRolesModal.tsx';
 import { DataTable, type ColumnDef, type ExportFormat } from '../components/DataTable.tsx';
-import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { UserAvatar } from '../components/UserAvatar.tsx';
-import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
+import { UserDetailModal } from '../components/UserDetailModal.tsx';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
-import {
-  useContactOtpVerification,
-  useContactVerificationPolicy,
-} from '../lib/useContactVerification.ts';
 
-type RoleWithPerms = RoleRecord & { permissions: string[] };
 type ActiveTab = 'users' | 'memberships' | 'matrix';
 
-interface TenantRef {
-  id: string;
-  name: string;
-  slug: string;
-}
-
-interface SchoolRef {
-  id: string;
-  tenantId: string;
-  name: string;
-  code: string;
-}
-
-interface CampusRef {
-  id: string;
-  tenantId: string;
-  schoolId: string;
-  name: string;
-  code: string;
-  isDefault: boolean;
-}
-
-interface PlatformUsersResponse {
+interface DirectoryUsersResponse {
   users: PlatformUserSummary[];
-  tenants: TenantRef[];
-  schools: SchoolRef[];
-  campuses: CampusRef[];
+  tenants: UserTenantRef[];
+  schools: UserSchoolRef[];
+  campuses: UserCampusRef[];
   roles: PlatformRoleItem[];
+  callerScope: AdminRoleScope;
 }
 
 function statusTextClass(status: RecordStatus): string {
@@ -81,6 +61,12 @@ function statusLabel(status: RecordStatus): string {
   if (status === 'ACTIVE') return 'Active';
   if (status === 'SUSPENDED') return 'Suspended';
   return 'Inactive';
+}
+
+function statusDotClass(status: RecordStatus): string {
+  if (status === 'ACTIVE') return 'bg-[#228B22] dark:bg-[#4ade80]';
+  if (status === 'SUSPENDED') return 'bg-amber-500 dark:bg-amber-400';
+  return 'bg-slate-400 dark:bg-slate-500';
 }
 
 function formatDateShort(iso: string): string {
@@ -123,24 +109,43 @@ function getTwoFactorLabel(u: PlatformUserSummary): string {
 const FILTER_SELECT_CLASS =
   'h-9 pl-3 pr-7 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 appearance-none cursor-pointer hover:border-slate-300 dark:hover:border-slate-600 focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22] transition-colors whitespace-nowrap';
 
-export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
-  const { user: currentUser, activeContext, contexts } = useAuth();
+export function UsersPage({
+  initialTab,
+  initialUserId = null,
+  initialUserMode = 'view',
+}: {
+  initialTab?: ActiveTab;
+  initialUserId?: string | null;
+  initialUserMode?: 'view' | 'edit';
+} = {}) {
+  const { user: currentUser, activeContext, activeRoleKey, contexts, hasPermission, refreshContexts } = useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
   const queryClient = useQueryClient();
 
   const isPlatformAdmin = Boolean(currentUser?.isPlatformAdmin);
+  const canReadUsers = isPlatformAdmin || Boolean(activeContext && hasPermission('membership.read'));
+  const canAddUsers = isPlatformAdmin || Boolean(activeContext && hasPermission('membership.create'));
+  const canManageRoles =
+    isPlatformAdmin || Boolean(activeContext && hasPermission('membership.role.assign'));
   const tenantId = isPlatformAdmin
     ? activeContext?.tenantId ?? null
     : activeContext?.tenantId ?? contexts[0]?.tenantId ?? null;
   const isPlatformAllMode = isPlatformAdmin && !tenantId;
   const isTenantAdmin = isPlatformAdmin || activeContext?.scope === 'TENANT';
 
+  const fallbackScope: AdminRoleScope = isPlatformAdmin
+    ? 'PLATFORM'
+    : activeContext?.scope === 'TENANT'
+      ? 'TENANT'
+      : activeContext?.scope === 'SCHOOL'
+        ? 'SCHOOL'
+        : 'CAMPUS';
+
   const [tab, setTab] = useState<ActiveTab>(() => {
     const params = new URLSearchParams(window.location.search);
     const urlTab = params.get('tab');
     if (urlTab === 'matrix') return 'matrix';
-    if (!isPlatformAdmin) return 'memberships';
     if (initialTab) return initialTab;
     return urlTab === 'memberships' ? 'memberships' : 'users';
   });
@@ -152,10 +157,6 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
       setTab('matrix');
       return;
     }
-    if (!isPlatformAdmin) {
-      setTab((prev) => (prev === 'matrix' ? 'matrix' : 'memberships'));
-      return;
-    }
     if (initialTab) {
       setTab(initialTab);
       return;
@@ -163,9 +164,9 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
     if (urlTab === 'memberships') {
       setTab('memberships');
     }
-  }, [isPlatformAdmin, initialTab]);
+  }, [initialTab]);
 
-  // ---------------- Platform Users state ----------------
+  // ---------------- Directory Users state ----------------
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | RecordStatus>('ALL');
   const [accessFilter, setAccessFilter] = useState<
@@ -175,18 +176,34 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
     'ALL' | '2FA_ON' | '2FA_OFF' | 'UNVERIFIED'
   >('ALL');
   const [addUserOpen, setAddUserOpen] = useState(false);
+  const [detailUserId, setDetailUserId] = useState<string | null>(initialUserId);
+  const [detailMode, setDetailMode] = useState<'view' | 'edit'>(initialUserMode);
+
+  useEffect(() => {
+    if (initialUserId) {
+      setDetailUserId(initialUserId);
+      setDetailMode(initialUserMode);
+    }
+  }, [initialUserId, initialUserMode]);
 
   const usersQuery = useQuery({
-    queryKey: ['platform-users'],
-    enabled: isPlatformAdmin,
-    queryFn: () => apiFetch<PlatformUsersResponse>('/platform/users'),
+    queryKey: [
+      'users-directory',
+      activeContext?.tenantId ?? null,
+      activeContext?.schoolId ?? null,
+      activeContext?.campusId ?? null,
+      activeRoleKey ?? null,
+    ],
+    enabled: canReadUsers,
+    queryFn: () => apiFetch<DirectoryUsersResponse>('/users/directory'),
   });
 
   const users = usersQuery.data?.users ?? [];
   const tenants = usersQuery.data?.tenants ?? [];
-  const platformSchools = usersQuery.data?.schools ?? [];
-  const platformCampuses = usersQuery.data?.campuses ?? [];
-  const platformRoles = usersQuery.data?.roles ?? [];
+  const directorySchools = usersQuery.data?.schools ?? [];
+  const directoryCampuses = usersQuery.data?.campuses ?? [];
+  const directoryRoles = usersQuery.data?.roles ?? [];
+  const callerScope: AdminRoleScope = usersQuery.data?.callerScope ?? fallbackScope;
 
   const exportUsersMutation = useMutation({
     mutationFn: async (format: ExportFormat) => {
@@ -216,32 +233,20 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
   // ---------------- School Memberships state ----------------
   const [schools, setSchools] = useState<SchoolRecord[]>([]);
   const [selectedSchoolId, setSelectedSchoolId] = useState<string>('');
-  const [campuses, setCampuses] = useState<CampusRecord[]>([]);
   const [memberships, setMemberships] = useState<MembershipSummary[]>([]);
-  const [roles, setRoles] = useState<RoleWithPerms[]>([]);
+  const [roles, setRoles] = useState<RoleWithPermissions[]>([]);
+  const [totalPermissions, setTotalPermissions] = useState(0);
   const [membershipsLoading, setMembershipsLoading] = useState(false);
-
-  const [memberEmail, setMemberEmail] = useState('');
-  const [memberFullName, setMemberFullName] = useState('');
-  const [memberScope, setMemberScope] = useState<'SCHOOL' | 'CAMPUS'>('SCHOOL');
-  const [memberRoleKey, setMemberRoleKey] = useState('teacher');
-  const [memberCampusId, setMemberCampusId] = useState('');
-  const [submittingMember, setSubmittingMember] = useState(false);
-
-  const verificationPolicy = useContactVerificationPolicy();
-  const memberEmailOtp = useContactOtpVerification({
-    kind: 'email',
-    value: memberEmail,
-    contextLabel: memberFullName.trim() || undefined,
-    onNotify: notify,
-  });
+  const [assignRoleMembership, setAssignRoleMembership] = useState<MembershipSummary | null>(null);
 
   const loadMembershipsBase = useCallback(async () => {
     try {
-      const roleRes = await apiFetch<{ roles: RoleWithPerms[] }>(
-        isPlatformAdmin ? '/platform/roles' : '/rbac/roles'
-      );
+      const roleRes = await apiFetch<{
+        roles: RoleWithPermissions[];
+        permissions: PermissionRecord[];
+      }>(isPlatformAdmin ? '/platform/roles' : '/rbac/roles');
       setRoles(roleRes.roles);
+      setTotalPermissions(roleRes.permissions?.length ?? 0);
     } catch {
       // ignore if unauthorized
     }
@@ -280,7 +285,6 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
       try {
         const mRes = await apiFetch<{ memberships: MembershipSummary[] }>('/platform/memberships');
         setMemberships(mRes.memberships);
-        setCampuses([]);
       } catch (err) {
         notify('error', err instanceof Error ? err.message : 'Unable to load memberships.');
         setMemberships([]);
@@ -291,18 +295,14 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
     }
     if (!selectedSchoolId) {
       setMemberships([]);
-      setCampuses([]);
       return;
     }
     setMembershipsLoading(true);
     try {
-      const [mRes, cRes] = await Promise.all([
-        apiFetch<{ memberships: MembershipSummary[] }>(`/schools/${selectedSchoolId}/memberships`),
-        apiFetch<{ campuses: CampusRecord[] }>(`/schools/${selectedSchoolId}/campuses`),
-      ]);
+      const mRes = await apiFetch<{ memberships: MembershipSummary[] }>(
+        `/schools/${selectedSchoolId}/memberships`
+      );
       setMemberships(mRes.memberships);
-      setCampuses(cRes.campuses);
-      setMemberCampusId(cRes.campuses[0]?.id ?? '');
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to load memberships for this school.');
       setMemberships([]);
@@ -320,7 +320,10 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
   }, [loadSchoolData]);
 
   const refreshAll = async () => {
-    const tasks: Array<Promise<unknown>> = [loadSchoolData()];
+    const tasks: Array<Promise<unknown>> = [
+      loadSchoolData(),
+      queryClient.invalidateQueries({ queryKey: ['users-directory'] }),
+    ];
     if (isPlatformAdmin) {
       tasks.push(
         queryClient.invalidateQueries({ queryKey: ['platform-users'] }),
@@ -388,8 +391,10 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
   const userStats = useMemo(() => {
     const active = users.filter((u) => u.status === 'ACTIVE').length;
     const admins = users.filter((u) => u.isPlatformAdmin).length;
+    const orgAdmins = users.filter((u) => u.tenantMemberships.length > 0).length;
+    const emailVerified = users.filter((u) => u.emailVerified).length;
     const twoFactorCount = users.filter((u) => u.twoFactorEnabled).length;
-    return { total: users.length, active, admins, twoFactorCount };
+    return { total: users.length, active, admins, orgAdmins, emailVerified, twoFactorCount };
   }, [users]);
 
   const membershipStats = useMemo(() => {
@@ -399,45 +404,16 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
     return { total: memberships.length, schoolWide, branchScoped, totalRolesAssigned };
   }, [memberships]);
 
-  const selectedSchool = schools.find((s) => s.id === selectedSchoolId) ?? null;
-
-  // ---------------- Platform User navigation ----------------
-  const openManageModal = (target: PlatformUserSummary) => {
-    navigate(`/app/users/${target.id}`);
+  // ---------------- User Modal navigation ----------------
+  const openUserModal = (userId: string, mode: 'view' | 'edit' = 'view') => {
+    setDetailUserId(userId);
+    setDetailMode(mode);
   };
 
-  // ---------------- School Memberships handlers ----------------
-  const handleAddMembershipByEmail = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedSchoolId || selectedSchoolId === 'ALL') return;
-    if (verificationPolicy.requireEmail && !memberEmailOtp.verified) {
-      notify('error', 'Please verify the member email address before adding.');
-      return;
-    }
-    setSubmittingMember(true);
-    try {
-      await apiFetch(`/schools/${selectedSchoolId}/memberships`, {
-        method: 'POST',
-        body: JSON.stringify({
-          email: memberEmail.trim(),
-          fullName: memberFullName.trim() || undefined,
-          scope: memberScope,
-          roleKey: memberRoleKey,
-          campusIds: memberScope === 'CAMPUS' && memberCampusId ? [memberCampusId] : undefined,
-          ...(verificationPolicy.requireEmail && memberEmailOtp.verificationToken
-            ? { emailVerificationToken: memberEmailOtp.verificationToken }
-            : {}),
-        }),
-      });
-      setMemberEmail('');
-      setMemberFullName('');
-      memberEmailOtp.reset();
-      await refreshAll();
-      notify('success', 'Membership and role assignment recorded.');
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to add membership.');
-    } finally {
-      setSubmittingMember(false);
+  const closeUserModal = () => {
+    setDetailUserId(null);
+    if (initialUserId) {
+      navigate('/app/users', true);
     }
   };
 
@@ -469,230 +445,538 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
     return map;
   }, [users]);
 
-  const userColumns: ColumnDef<PlatformUserSummary>[] = [
-    {
-      key: 'user',
-      header: 'User',
-      sticky: true,
-      sortable: true,
-      sortValue: (u) => u.fullName,
-      className: 'min-w-[240px] max-w-[280px]',
-      render: (u) => (
-        <div className="flex items-center gap-3 min-w-0">
-          <UserAvatar
-            avatarUrl={u.avatarUrl}
-            fullName={u.fullName}
-            email={u.email}
-            sizeClass="w-8 h-8"
-            textClass="text-[11px]"
-          />
-          <div className="min-w-0">
-            <p className="text-[13px] font-medium text-slate-900 dark:text-slate-100 truncate leading-tight">
-              {u.fullName}
-            </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5">
-              {u.email}
-            </p>
-          </div>
+  const effectiveViewMode: 'ALL' | 'ADMIN' | 'ORG_ADMIN' | 'SCHOOL_MEMBER' | 'UNASSIGNED' =
+    callerScope === 'SCHOOL' || callerScope === 'CAMPUS' ? 'SCHOOL_MEMBER' : accessFilter;
+
+  const userTableMeta = useMemo(() => {
+    switch (effectiveViewMode) {
+      case 'ADMIN':
+        return {
+          title: 'Platform administrators',
+          description:
+            'Global administrators with unrestricted access across all organizations and schools.',
+          searchPlaceholder: 'Search administrators by name or email...',
+          countLabel: 'admins',
+        };
+      case 'ORG_ADMIN':
+        return {
+          title: 'Organization administrators',
+          description:
+            'Users managing organizations, schools, branches, and members within their assigned tenant.',
+          searchPlaceholder: 'Search name, email, or organization...',
+          countLabel: 'org admins',
+        };
+      case 'SCHOOL_MEMBER':
+        return {
+          title: 'School members',
+          description:
+            'Staff and members assigned to specific schools or branches with scoped RBAC roles.',
+          searchPlaceholder: 'Search name, email, school, or role...',
+          countLabel: 'members',
+        };
+      case 'UNASSIGNED':
+        return {
+          title: 'Unassigned accounts',
+          description:
+            'Accounts without an active organization or school membership yet. Click Assign role to grant access.',
+          searchPlaceholder: 'Search name or email...',
+          countLabel: 'users',
+        };
+      default:
+        return {
+          title: isPlatformAdmin ? 'All user accounts' : 'User accounts',
+          description:
+            'Click any row to view or edit profile details, memberships, and account security.',
+          searchPlaceholder: 'Search name, email, org, school, or role...',
+          countLabel: 'users',
+        };
+    }
+  }, [effectiveViewMode, isPlatformAdmin]);
+
+  const userIdentityColumn: ColumnDef<PlatformUserSummary> = {
+    key: 'user',
+    header:
+      effectiveViewMode === 'ADMIN'
+        ? 'Administrator'
+        : effectiveViewMode === 'SCHOOL_MEMBER'
+          ? 'Member'
+          : 'User',
+    sticky: true,
+    sortable: true,
+    sortValue: (u) => u.fullName,
+    exportValue: (u) => `${u.fullName} (${u.email})${u.emailVerified ? '' : ' [Unverified]'}`,
+    className: 'min-w-[230px] max-w-[300px]',
+    render: (u) => (
+      <div className="flex items-center gap-3 min-w-0">
+        <UserAvatar
+          avatarUrl={u.avatarUrl}
+          fullName={u.fullName}
+          email={u.email}
+          sizeClass="w-8 h-8"
+          textClass="text-[11px]"
+        />
+        <div className="min-w-0">
+          <p className="text-[13px] font-medium text-slate-900 dark:text-slate-100 truncate leading-tight">
+            {u.fullName}
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5 flex items-center gap-1 min-w-0">
+            <span className="truncate">{u.email}</span>
+            {u.emailVerified ? (
+              <BadgeCheck
+                className="w-3.5 h-3.5 text-[#1B6E1B] dark:text-[#4ade80] shrink-0"
+                aria-label="Email verified"
+              />
+            ) : (
+              <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400 shrink-0">
+                · Unverified
+              </span>
+            )}
+          </p>
         </div>
-      ),
-    },
-    {
-      key: 'accountType',
-      header: 'Account type',
-      sortable: true,
-      sortValue: (u) => getAccountTypeRank(u),
-      className: 'min-w-[140px] whitespace-nowrap',
-      render: (u) => {
-        const label = getAccountType(u);
-        return (
+      </div>
+    ),
+  };
+
+  const userStatusSecurityColumn: ColumnDef<PlatformUserSummary> = {
+    key: 'status',
+    header: effectiveViewMode === 'ADMIN' ? 'Security & status' : 'Status',
+    sortable: true,
+    sortValue: (u) => u.status,
+    exportValue: (u) =>
+      `${statusLabel(u.status)}${u.twoFactorEnabled ? ` · 2FA: ${getTwoFactorLabel(u)}` : ' · 2FA: Off'}`,
+    className: 'min-w-[140px] whitespace-nowrap',
+    render: (u) => (
+      <div className="min-w-0 space-y-0.5">
+        <span className="inline-flex items-center gap-1.5 text-xs leading-tight">
           <span
-            className={`text-xs ${
-              u.isPlatformAdmin
-                ? 'font-medium text-[#1B6E1B] dark:text-[#4ade80]'
-                : u.tenantMemberships.length > 0 || u.schoolMemberships.length > 0
-                  ? 'text-slate-700 dark:text-slate-300'
-                  : 'text-slate-400 dark:text-slate-500'
-            }`}
-          >
-            {label}
-          </span>
-        );
-      },
-    },
-    {
-      key: 'organizations',
-      header: 'Organizations',
-      sortable: true,
-      sortValue: (u) => u.tenantMemberships.length,
-      className: 'min-w-[170px] max-w-[220px]',
-      render: (u) => {
-        if (u.tenantMemberships.length === 0) {
-          return <span className="text-xs text-slate-400 dark:text-slate-500">—</span>;
-        }
-        const shown = u.tenantMemberships.slice(0, 2);
-        const remaining = u.tenantMemberships.length - shown.length;
-        return (
-          <div className="min-w-0 space-y-0.5">
-            {shown.map((tm) => (
-              <p
-                key={tm.id}
-                className="text-xs text-slate-700 dark:text-slate-300 truncate leading-snug"
-              >
-                {tm.tenantName}
-              </p>
-            ))}
-            {remaining > 0 && (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                +{remaining} more
-              </p>
-            )}
-          </div>
-        );
-      },
-    },
-    {
-      key: 'schools',
-      header: 'Schools & branches',
-      sortable: true,
-      sortValue: (u) => u.schoolMemberships.length,
-      className: 'min-w-[230px] max-w-[290px]',
-      render: (u) => {
-        if (u.schoolMemberships.length === 0) {
-          return <span className="text-xs text-slate-400 dark:text-slate-500">—</span>;
-        }
-        const shown = u.schoolMemberships.slice(0, 2);
-        const remaining = u.schoolMemberships.length - shown.length;
-        return (
-          <div className="min-w-0 space-y-0.5 text-xs">
-            {shown.map((sm) => (
-              <p key={sm.id} className="truncate leading-snug text-slate-700 dark:text-slate-300">
-                <span className="font-medium text-slate-900 dark:text-slate-100">
-                  {sm.schoolName}
-                </span>
-                <span className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
-                <span className="text-slate-500 dark:text-slate-400">
-                  {sm.scope === 'SCHOOL'
-                    ? 'All branches'
-                    : sm.campuses.map((c) => c.name).join(', ') || 'Branch'}
-                </span>
-              </p>
-            ))}
-            {remaining > 0 && (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                +{remaining} more
-              </p>
-            )}
-          </div>
-        );
-      },
-    },
-    {
-      key: 'roles',
-      header: 'Roles',
-      sortable: true,
-      sortValue: (u) => getDistinctRoleNames(u).length,
-      className: 'min-w-[160px] max-w-[230px]',
-      render: (u) => {
-        const roleNames = getDistinctRoleNames(u);
-        if (roleNames.length === 0) {
-          return <span className="text-xs text-slate-400 dark:text-slate-500">—</span>;
-        }
-        const shown = roleNames.slice(0, 2).join(' · ');
-        const remaining = roleNames.length - 2;
-        return (
-          <div className="min-w-0">
-            <p className="text-xs text-slate-700 dark:text-slate-300 truncate leading-snug" title={roleNames.join(', ')}>
-              {shown}
-            </p>
-            {remaining > 0 && (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                +{remaining} more
-              </p>
-            )}
-          </div>
-        );
-      },
-    },
-    {
-      key: 'emailVerified',
-      header: 'Email',
-      sortable: true,
-      sortValue: (u) => (u.emailVerified ? 1 : 0),
-      className: 'min-w-[100px] whitespace-nowrap',
-      render: (u) =>
-        u.emailVerified ? (
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80]">
-            <BadgeCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Verified</span>
-          </span>
-        ) : (
-          <span className="text-xs text-amber-700 dark:text-amber-400 font-medium">
-            Unverified
-          </span>
-        ),
-    },
-    {
-      key: 'twoFactor',
-      header: '2FA',
-      sortable: true,
-      sortValue: (u) => (u.twoFactorEnabled ? 1 : 0),
-      className: 'min-w-[120px] whitespace-nowrap',
-      render: (u) =>
-        u.twoFactorEnabled ? (
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80]">
-            <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>{getTwoFactorLabel(u)}</span>
-          </span>
-        ) : (
-          <span className="text-xs text-slate-400 dark:text-slate-500">Off</span>
-        ),
-    },
-    {
-      key: 'status',
-      header: 'Status',
-      sortable: true,
-      sortValue: (u) => u.status,
-      className: 'min-w-[92px] whitespace-nowrap',
-      render: (u) => (
-        <span className={`text-xs ${statusTextClass(u.status)}`}>{statusLabel(u.status)}</span>
-      ),
-    },
-    {
-      key: 'createdAt',
-      header: 'Joined',
-      sortable: true,
-      sortValue: (u) => new Date(u.createdAt).getTime() || 0,
-      className: 'whitespace-nowrap tabular-nums text-xs text-slate-500 dark:text-slate-400 min-w-[96px]',
-      render: (u) => formatDateShort(u.createdAt),
-    },
-    {
-      key: 'updatedAt',
-      header: 'Updated',
-      sortable: true,
-      sortValue: (u) => new Date(u.updatedAt).getTime() || 0,
-      className: 'whitespace-nowrap tabular-nums text-xs text-slate-500 dark:text-slate-400 min-w-[96px]',
-      render: (u) => formatDateShort(u.updatedAt),
-    },
-    {
-      key: 'actions',
-      header: 'Action',
-      align: 'right',
-      className: 'text-right whitespace-nowrap min-w-[100px]',
-      render: (u) => (
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusDotClass(u.status)}`}
+            aria-hidden="true"
+          />
+          <span className={statusTextClass(u.status)}>{statusLabel(u.status)}</span>
+        </span>
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight flex items-center gap-1">
+          {u.twoFactorEnabled ? (
+            <>
+              <ShieldCheck
+                className="w-3 h-3 text-[#1B6E1B] dark:text-[#4ade80] shrink-0"
+                aria-hidden="true"
+              />
+              <span>2FA · {getTwoFactorLabel(u)}</span>
+            </>
+          ) : (
+            <span>2FA off</span>
+          )}
+        </p>
+      </div>
+    ),
+  };
+
+  const userJoinedColumn: ColumnDef<PlatformUserSummary> = {
+    key: 'createdAt',
+    header: 'Joined',
+    sortable: true,
+    sortValue: (u) => new Date(u.createdAt).getTime() || 0,
+    exportValue: (u) => formatDateShort(u.createdAt),
+    className: 'whitespace-nowrap tabular-nums text-xs text-slate-500 dark:text-slate-400 min-w-[96px]',
+    render: (u) => (
+      <span title={`Last updated ${formatDateShort(u.updatedAt)}`}>
+        {formatDateShort(u.createdAt)}
+      </span>
+    ),
+  };
+
+  const userActionColumn: ColumnDef<PlatformUserSummary> = {
+    key: 'actions',
+    header: 'Action',
+    align: 'right',
+    className: 'text-right whitespace-nowrap min-w-[126px]',
+    render: (u) => {
+      const preferredMembership =
+        u.schoolMemberships.find(
+          (sm) =>
+            (selectedSchoolId && selectedSchoolId !== 'ALL' && sm.schoolId === selectedSchoolId) ||
+            (activeContext?.schoolId && sm.schoolId === activeContext.schoolId)
+        ) ?? u.schoolMemberships[0] ?? null;
+
+      if (!canManageRoles && !preferredMembership) {
+        return <span className="text-xs text-slate-400">—</span>;
+      }
+
+      return canManageRoles ? (
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            openManageModal(u);
+            if (preferredMembership) {
+              setAssignRoleMembership(preferredMembership);
+            } else {
+              openUserModal(u.id, 'edit');
+            }
           }}
-          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+          className="h-8 px-3 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
         >
-          Manage
+          <ShieldPlus className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Assign role</span>
         </button>
-      ),
+      ) : (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (preferredMembership) {
+              setAssignRoleMembership(preferredMembership);
+            }
+          }}
+          className="h-8 px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+        >
+          <span>View roles</span>
+        </button>
+      );
     },
-  ];
+  };
+
+  const userColumns: ColumnDef<PlatformUserSummary>[] = useMemo(() => {
+    if (effectiveViewMode === 'ADMIN') {
+      return [
+        userIdentityColumn,
+        {
+          key: 'privileges',
+          header: 'Access level',
+          className: 'min-w-[220px]',
+          exportValue: () => 'Full platform access (all organizations & schools)',
+          render: () => (
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] leading-tight">
+                Full platform access
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
+                All organizations, schools &amp; settings
+              </p>
+            </div>
+          ),
+        },
+        userStatusSecurityColumn,
+        userJoinedColumn,
+      ];
+    }
+
+    if (effectiveViewMode === 'ORG_ADMIN') {
+      return [
+        userIdentityColumn,
+        {
+          key: 'organizations',
+          header: 'Organization',
+          sortable: true,
+          sortValue: (u) => u.tenantMemberships[0]?.tenantName ?? '',
+          exportValue: (u) =>
+            u.tenantMemberships.map((tm) => tm.tenantName).join(', ') || '—',
+          className: 'min-w-[200px] max-w-[260px]',
+          render: (u) => {
+            if (u.tenantMemberships.length === 0) {
+              return <span className="text-xs text-slate-400 dark:text-slate-500">—</span>;
+            }
+            const first = u.tenantMemberships[0];
+            const remaining = u.tenantMemberships.length - 1;
+            return (
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate leading-tight">
+                  {first.tenantName}
+                  {remaining > 0 && (
+                    <span className="ml-1.5 font-normal text-slate-500 dark:text-slate-400 tabular-nums">
+                      +{remaining}
+                    </span>
+                  )}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
+                  Organization-wide admin
+                </p>
+              </div>
+            );
+          },
+        },
+        {
+          key: 'schoolCoverage',
+          header: 'School access',
+          sortable: true,
+          sortValue: (u) => u.schoolMemberships.length,
+          exportValue: (u) =>
+            u.schoolMemberships.length > 0
+              ? `${u.schoolMemberships.length} school assignment${u.schoolMemberships.length === 1 ? '' : 's'}`
+              : 'All schools in org',
+          className: 'min-w-[160px]',
+          render: (u) => {
+            if (u.schoolMemberships.length === 0) {
+              return (
+                <span className="text-xs text-slate-600 dark:text-slate-400">
+                  All schools in org
+                </span>
+              );
+            }
+            const roles = getDistinctRoleNames(u);
+            return (
+              <div className="min-w-0">
+                <p className="text-xs text-slate-800 dark:text-slate-200 leading-tight tabular-nums">
+                  {u.schoolMemberships.length} school{u.schoolMemberships.length === 1 ? '' : 's'} assigned
+                </p>
+                {roles.length > 0 && (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5">
+                    {roles.slice(0, 2).join(' · ')}
+                  </p>
+                )}
+              </div>
+            );
+          },
+        },
+        userStatusSecurityColumn,
+        userJoinedColumn,
+        userActionColumn,
+      ];
+    }
+
+    if (effectiveViewMode === 'SCHOOL_MEMBER') {
+      return [
+        userIdentityColumn,
+        {
+          key: 'schools',
+          header: 'School & branch',
+          sortable: true,
+          sortValue: (u) => u.schoolMemberships[0]?.schoolName ?? '',
+          exportValue: (u) =>
+            u.schoolMemberships
+              .map(
+                (sm) =>
+                  `${sm.schoolName} (${
+                    sm.scope === 'SCHOOL'
+                      ? 'All branches'
+                      : sm.campuses.map((c) => c.name).join(', ') || 'Branch'
+                  })`
+              )
+              .join('; ') || '—',
+          className: 'min-w-[200px] max-w-[260px]',
+          render: (u) => {
+            if (u.schoolMemberships.length === 0) {
+              return <span className="text-xs text-slate-400 dark:text-slate-500">—</span>;
+            }
+            const first = u.schoolMemberships[0];
+            const remaining = u.schoolMemberships.length - 1;
+            const branchLabel =
+              first.scope === 'SCHOOL'
+                ? 'All branches'
+                : first.campuses.map((c) => c.name).join(', ') || 'Branch';
+            return (
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate leading-tight">
+                  {first.schoolName}
+                  {remaining > 0 && (
+                    <span className="ml-1.5 font-normal text-slate-500 dark:text-slate-400 tabular-nums">
+                      +{remaining}
+                    </span>
+                  )}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5">
+                  {branchLabel}
+                </p>
+              </div>
+            );
+          },
+        },
+        {
+          key: 'roles',
+          header: 'Roles',
+          sortable: true,
+          sortValue: (u) => getDistinctRoleNames(u).join(', '),
+          exportValue: (u) => getDistinctRoleNames(u).join(', ') || 'No role assigned',
+          className: 'min-w-[170px] max-w-[240px]',
+          render: (u) => {
+            const roleNames = getDistinctRoleNames(u);
+            if (roleNames.length === 0) {
+              return (
+                <span className="text-xs text-slate-400 dark:text-slate-500">No role assigned</span>
+              );
+            }
+            const shown = roleNames.slice(0, 2).join(' · ');
+            const remaining = roleNames.length - 2;
+            return (
+              <p
+                className="text-xs text-slate-700 dark:text-slate-300 truncate leading-snug"
+                title={roleNames.join(', ')}
+              >
+                {shown}
+                {remaining > 0 && (
+                  <span className="ml-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    +{remaining}
+                  </span>
+                )}
+              </p>
+            );
+          },
+        },
+        userStatusSecurityColumn,
+        userActionColumn,
+      ];
+    }
+
+    if (effectiveViewMode === 'UNASSIGNED') {
+      return [
+        userIdentityColumn,
+        {
+          key: 'assignmentState',
+          header: 'Access scope',
+          className: 'min-w-[190px]',
+          exportValue: () => 'No organization or school membership',
+          render: () => (
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-amber-700 dark:text-amber-400 leading-tight">
+                Awaiting assignment
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
+                No org or school membership
+              </p>
+            </div>
+          ),
+        },
+        userStatusSecurityColumn,
+        userJoinedColumn,
+        userActionColumn,
+      ];
+    }
+
+    // Default: ALL account types — 6 crisp, scannable columns (down from 11!)
+    return [
+      userIdentityColumn,
+      {
+        key: 'accountType',
+        header: 'Account type',
+        sortable: true,
+        sortValue: (u) => getAccountTypeRank(u),
+        exportValue: (u) => getAccountType(u),
+        className: 'min-w-[132px] whitespace-nowrap',
+        render: (u) => {
+          const label = getAccountType(u);
+          return (
+            <span
+              className={`text-xs ${
+                u.isPlatformAdmin
+                  ? 'font-medium text-[#1B6E1B] dark:text-[#4ade80]'
+                  : u.tenantMemberships.length > 0 || u.schoolMemberships.length > 0
+                    ? 'font-medium text-slate-700 dark:text-slate-300'
+                    : 'text-slate-400 dark:text-slate-500'
+              }`}
+            >
+              {label}
+            </span>
+          );
+        },
+      },
+      {
+        key: 'accessScope',
+        header: 'Access & roles',
+        sortable: true,
+        sortValue: (u) =>
+          u.isPlatformAdmin
+            ? 'All organizations'
+            : u.tenantMemberships[0]?.tenantName ?? u.schoolMemberships[0]?.schoolName ?? '',
+        exportValue: (u) => {
+          if (u.isPlatformAdmin) return 'Full platform access';
+          const parts: string[] = [];
+          if (u.tenantMemberships.length > 0) {
+            parts.push(u.tenantMemberships.map((tm) => tm.tenantName).join(', '));
+          }
+          if (u.schoolMemberships.length > 0) {
+            parts.push(
+              u.schoolMemberships
+                .map((sm) => {
+                  const branch =
+                    sm.scope === 'SCHOOL'
+                      ? 'All branches'
+                      : sm.campuses.map((c) => c.name).join(', ') || 'Branch';
+                  const r = sm.roles.map((role) => role.name).join(', ');
+                  return r ? `${sm.schoolName} (${branch}) — ${r}` : `${sm.schoolName} (${branch})`;
+                })
+                .join('; ')
+            );
+          }
+          return parts.join(' | ') || 'No access assigned';
+        },
+        className: 'min-w-[220px] max-w-[300px]',
+        render: (u) => {
+          if (u.isPlatformAdmin) {
+            return (
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-900 dark:text-slate-100 leading-tight">
+                  All organizations
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
+                  Unrestricted platform scope
+                </p>
+              </div>
+            );
+          }
+          if (u.tenantMemberships.length > 0) {
+            const first = u.tenantMemberships[0];
+            const extraOrgs = u.tenantMemberships.length - 1;
+            const roleNames = getDistinctRoleNames(u);
+            return (
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate leading-tight">
+                  {first.tenantName}
+                  {extraOrgs > 0 && (
+                    <span className="ml-1.5 font-normal text-slate-500 dark:text-slate-400 tabular-nums">
+                      +{extraOrgs}
+                    </span>
+                  )}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5">
+                  {u.schoolMemberships.length > 0
+                    ? `${u.schoolMemberships.length} school${u.schoolMemberships.length === 1 ? '' : 's'}${
+                        roleNames.length > 0 ? ` · ${roleNames.slice(0, 2).join(', ')}` : ''
+                      }`
+                    : 'All schools in organization'}
+                </p>
+              </div>
+            );
+          }
+          if (u.schoolMemberships.length > 0) {
+            const first = u.schoolMemberships[0];
+            const extraSchools = u.schoolMemberships.length - 1;
+            const branch =
+              first.scope === 'SCHOOL'
+                ? 'All branches'
+                : first.campuses.map((c) => c.name).join(', ') || 'Branch';
+            const roleNames = getDistinctRoleNames(u);
+            return (
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate leading-tight">
+                  {first.schoolName}
+                  <span className="ml-1.5 font-normal text-slate-500 dark:text-slate-400">
+                    · {branch}
+                  </span>
+                  {extraSchools > 0 && (
+                    <span className="ml-1.5 font-normal text-slate-500 dark:text-slate-400 tabular-nums">
+                      +{extraSchools}
+                    </span>
+                  )}
+                </p>
+                <p
+                  className="text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5"
+                  title={roleNames.join(', ')}
+                >
+                  {roleNames.length > 0 ? roleNames.slice(0, 2).join(' · ') : 'No role assigned'}
+                  {roleNames.length > 2 ? ` +${roleNames.length - 2}` : ''}
+                </p>
+              </div>
+            );
+          }
+          return (
+            <span className="text-xs text-slate-400 dark:text-slate-500">No access assigned</span>
+          );
+        },
+      },
+      userStatusSecurityColumn,
+      userJoinedColumn,
+      userActionColumn,
+    ];
+  }, [effectiveViewMode, canManageRoles, selectedSchoolId, activeContext?.schoolId]);
 
   const showSchoolColInMemberships =
     isPlatformAllMode && (!selectedSchoolId || selectedSchoolId === 'ALL');
@@ -807,15 +1091,20 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                   </span>
                 )}
                 <span className="text-slate-800 dark:text-slate-200">{r.name}</span>
-                <button
-                  type="button"
-                  onClick={() => handleRemoveRole(m.id, r.id)}
-                  className="text-slate-400 hover:text-red-600 dark:hover:text-red-400 leading-none px-0.5 rounded focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                  aria-label={`Remove ${r.name} role`}
-                  title={`Remove ${r.name}`}
-                >
-                  ×
-                </button>
+                {canManageRoles && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleRemoveRole(m.id, r.id);
+                    }}
+                    className="text-slate-400 hover:text-red-600 dark:hover:text-red-400 leading-none px-0.5 rounded focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                    aria-label={`Remove ${r.name} role`}
+                    title={`Remove ${r.name}`}
+                  >
+                    ×
+                  </button>
+                )}
               </span>
             ))
           )}
@@ -840,33 +1129,50 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
       className: 'whitespace-nowrap tabular-nums text-xs text-slate-500 dark:text-slate-400 min-w-[96px]',
       render: (m) => formatDateShort(m.createdAt),
     },
-    ...(isPlatformAdmin
-      ? [
-          {
-            key: 'actions',
-            header: 'Action',
-            align: 'right' as const,
-            className: 'text-right whitespace-nowrap min-w-[100px]',
-            render: (m: MembershipSummary) => {
-              const target = usersById.get(m.userId);
-              if (!target) return <span className="text-xs text-slate-400">—</span>;
-              return (
-                <button
-                  type="button"
-                  onClick={() => openManageModal(target)}
-                  className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                >
-                  Manage
-                </button>
-              );
-            },
-          },
-        ]
-      : []),
+    {
+      key: 'actions',
+      header: 'Action',
+      align: 'right',
+      className: 'text-right whitespace-nowrap min-w-[126px]',
+      render: (m) =>
+        canManageRoles ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setAssignRoleMembership(m);
+            }}
+            className="h-8 px-3 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+          >
+            <ShieldPlus className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Assign role</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setAssignRoleMembership(m);
+            }}
+            className="h-8 px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <span>View roles</span>
+          </button>
+        ),
+    },
   ];
 
-  const showUsersTab = isPlatformAdmin && tab === 'users';
+  const showUsersTab = canReadUsers && tab === 'users';
   const showMatrixTab = tab === 'matrix';
+
+  const heroDescription =
+    callerScope === 'PLATFORM'
+      ? 'Manage user accounts, organization access, school and branch memberships, and RBAC roles.'
+      : callerScope === 'TENANT'
+        ? 'Add and manage users, school and branch assignments, and roles across your organization.'
+        : callerScope === 'SCHOOL'
+          ? 'Add and manage staff and members across your school and its branches.'
+          : 'Add and manage members assigned to your branch.';
 
   return (
     <AppShell
@@ -884,11 +1190,7 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                 <h2 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-white">
                   Users &amp; Memberships
                 </h2>
-                <p className="text-xs sm:text-sm text-white/80 mt-0.5">
-                  {isPlatformAdmin
-                    ? 'Manage user accounts, organization access, school and branch memberships, and RBAC roles.'
-                    : 'Assign school-wide or campus-scoped memberships and granular RBAC roles.'}
-                </p>
+                <p className="text-xs sm:text-sm text-white/80 mt-0.5">{heroDescription}</p>
               </div>
             </div>
           </div>
@@ -899,7 +1201,7 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
           aria-label="Users, memberships, and role matrix view"
           className="flex items-center gap-6 border-b border-slate-200 dark:border-slate-800 overflow-x-auto"
         >
-          {isPlatformAdmin && (
+          {canReadUsers && (
             <button
               type="button"
               role="tab"
@@ -911,7 +1213,7 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                   : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
               }`}
             >
-              All Users
+              {isPlatformAdmin ? 'All Users' : 'Users'}
               <span className="ml-2 font-mono text-xs tabular-nums text-slate-400 dark:text-slate-500">
                 {userStats.total}
               </span>
@@ -968,12 +1270,26 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                   icon: CheckCircle2,
                   tone: 'positive',
                 },
-                {
-                  label: 'Platform admins',
-                  value: userStats.admins,
-                  icon: Shield,
-                  tone: 'positive',
-                },
+                callerScope === 'PLATFORM'
+                  ? {
+                      label: 'Platform admins',
+                      value: userStats.admins,
+                      icon: Shield,
+                      tone: 'positive',
+                    }
+                  : callerScope === 'TENANT'
+                    ? {
+                        label: 'Org admins',
+                        value: userStats.orgAdmins,
+                        icon: Shield,
+                        tone: 'positive',
+                      }
+                    : {
+                        label: 'Email verified',
+                        value: userStats.emailVerified,
+                        icon: BadgeCheck,
+                        tone: 'positive',
+                      },
                 {
                   label: '2FA enabled',
                   value: userStats.twoFactorCount,
@@ -984,10 +1300,10 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
             />
 
             <DataTable
-              title="All user accounts"
-              description="Click any row to manage organization access, school memberships, roles, and account status."
+              title={userTableMeta.title}
+              description={userTableMeta.description}
               showCount
-              countLabel="users"
+              countLabel={userTableMeta.countLabel}
               totalUnfilteredCount={users.length}
               loading={usersQuery.isLoading}
               rows={filteredUsers}
@@ -998,26 +1314,32 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
               searchable
               searchValue={search}
               onSearchChange={setSearch}
-              searchPlaceholder="Search name, email, org, school, or role..."
+              searchPlaceholder={userTableMeta.searchPlaceholder}
               onRefresh={() => void refreshAll()}
               refreshing={usersQuery.isFetching && !usersQuery.isLoading}
-              onRowClick={(u) => openManageModal(u)}
-              exportConfig={{
-                onExport: (format) => exportUsersMutation.mutateAsync(format).then(() => undefined),
-                exporting: exportUsersMutation.isPending,
-                exportingFormat: exportUsersMutation.isPending
-                  ? exportUsersMutation.variables ?? null
-                  : null,
-              }}
+              onRowClick={(u) => openUserModal(u.id, 'view')}
+              exportConfig={
+                isPlatformAdmin
+                  ? {
+                      onExport: (format) => exportUsersMutation.mutateAsync(format).then(() => undefined),
+                      exporting: exportUsersMutation.isPending,
+                      exportingFormat: exportUsersMutation.isPending
+                        ? exportUsersMutation.variables ?? null
+                        : null,
+                    }
+                  : undefined
+              }
               actions={
-                <button
-                  type="button"
-                  onClick={() => setAddUserOpen(true)}
-                  className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                >
-                  <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Add user</span>
-                </button>
+                canAddUsers ? (
+                  <button
+                    type="button"
+                    onClick={() => setAddUserOpen(true)}
+                    className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Add user</span>
+                  </button>
+                ) : undefined
               }
               emptyTitle="No users found"
               emptyDescription="Adjust your search or filters to view matching accounts."
@@ -1034,33 +1356,39 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
               }
               toolbar={
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative inline-flex items-center">
-                    <select
-                      aria-label="Filter users by account type"
-                      value={accessFilter}
-                      onChange={(e) =>
-                        setAccessFilter(
-                          e.target.value as
-                            | 'ALL'
-                            | 'ADMIN'
-                            | 'ORG_ADMIN'
-                            | 'SCHOOL_MEMBER'
-                            | 'UNASSIGNED'
-                        )
-                      }
-                      className={FILTER_SELECT_CLASS}
-                    >
-                      <option value="ALL">All account types</option>
-                      <option value="ADMIN">Platform admins</option>
-                      <option value="ORG_ADMIN">Organization admins</option>
-                      <option value="SCHOOL_MEMBER">School members</option>
-                      <option value="UNASSIGNED">Unassigned</option>
-                    </select>
-                    <ChevronDown
-                      className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2"
-                      aria-hidden="true"
-                    />
-                  </div>
+                  {(callerScope === 'PLATFORM' || callerScope === 'TENANT') && (
+                    <div className="relative inline-flex items-center">
+                      <select
+                        aria-label="Filter users by account type"
+                        value={accessFilter}
+                        onChange={(e) =>
+                          setAccessFilter(
+                            e.target.value as
+                              | 'ALL'
+                              | 'ADMIN'
+                              | 'ORG_ADMIN'
+                              | 'SCHOOL_MEMBER'
+                              | 'UNASSIGNED'
+                          )
+                        }
+                        className={FILTER_SELECT_CLASS}
+                      >
+                        <option value="ALL">All account types</option>
+                        {callerScope === 'PLATFORM' && (
+                          <option value="ADMIN">Platform admins</option>
+                        )}
+                        <option value="ORG_ADMIN">Organization admins</option>
+                        <option value="SCHOOL_MEMBER">School members</option>
+                        {callerScope === 'PLATFORM' && (
+                          <option value="UNASSIGNED">Unassigned</option>
+                        )}
+                      </select>
+                      <ChevronDown
+                        className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2"
+                        aria-hidden="true"
+                      />
+                    </div>
+                  )}
                   <div className="relative inline-flex items-center">
                     <select
                       aria-label="Filter users by security status"
@@ -1196,8 +1524,21 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
               searchPlaceholder="Search members by name, email, school, or role..."
               onRefresh={() => void refreshAll()}
               refreshing={membershipsLoading}
+              onRowClick={(m) => openUserModal(m.userId, 'view')}
+              actions={
+                canAddUsers ? (
+                  <button
+                    type="button"
+                    onClick={() => setAddUserOpen(true)}
+                    className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Add user</span>
+                  </button>
+                ) : undefined
+              }
               emptyTitle="No memberships yet"
-              emptyDescription="Select a school and add a user membership below."
+              emptyDescription="Click Add user to create a new account or link an existing member to this school."
               toolbar={
                 schools.length > 0 ? (
                   <div className="relative inline-flex items-center">
@@ -1224,149 +1565,62 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                 ) : undefined
               }
             />
-
-            {selectedSchoolId && selectedSchoolId !== 'ALL' && (
-              <form
-                onSubmit={handleAddMembershipByEmail}
-                className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-5 space-y-4"
-              >
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Add membership to {selectedSchool?.name ?? 'school'}
-                  </h3>
-                  {verificationPolicy.requireEmail && (
-                    <span className="text-xs text-slate-500 dark:text-slate-400">
-                      Email verification required
-                    </span>
-                  )}
-                </div>
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-                  <div className="lg:col-span-5">
-                    <VerifiedContactField
-                      id="member-email"
-                      label="Email"
-                      type="email"
-                      value={memberEmail}
-                      placeholder="user@school.ac.ke"
-                      maxLength={255}
-                      required
-                      showVerify={verificationPolicy.requireEmail}
-                      canVerify={memberEmailOtp.canVerify}
-                      verified={memberEmailOtp.verified}
-                      checking={memberEmailOtp.checking}
-                      otpSent={memberEmailOtp.otpSent}
-                      otp={memberEmailOtp.otp}
-                      otpSending={memberEmailOtp.otpSending}
-                      otpVerifying={memberEmailOtp.otpVerifying}
-                      otpError={memberEmailOtp.otpError}
-                      otpPreview={memberEmailOtp.otpPreview}
-                      previewHint="Email verification code (preview):"
-                      cooldownRemaining={memberEmailOtp.cooldownRemaining}
-                      otpAriaLabel="Member email verification code"
-                      verifiedLabel="Member email address verified"
-                      onChange={(val) => {
-                        memberEmailOtp.handleValueChange(val);
-                        setMemberEmail(val);
-                      }}
-                      onSendOtp={memberEmailOtp.sendOtp}
-                      onOtpChange={memberEmailOtp.setOtp}
-                      onConfirmOtp={memberEmailOtp.confirmOtp}
-                    />
-                  </div>
-                  <div className="lg:col-span-3">
-                    <FormFieldLabel htmlFor="member-full-name" label="Full name" optional />
-                    <input
-                      id="member-full-name"
-                      type="text"
-                      value={memberFullName}
-                      onChange={(e) => setMemberFullName(e.target.value)}
-                      placeholder="e.g. Jane Doe"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:outline-none focus:ring-2 focus:ring-[#228B22]/25 focus:border-[#228B22]"
-                    />
-                  </div>
-                  <div className="lg:col-span-2">
-                    <FormFieldLabel htmlFor="member-scope" label="Scope" required />
-                    <select
-                      id="member-scope"
-                      required
-                      aria-required="true"
-                      value={memberScope}
-                      onChange={(e) => setMemberScope(e.target.value as 'SCHOOL' | 'CAMPUS')}
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                    >
-                      <option value="SCHOOL">School-wide</option>
-                      <option value="CAMPUS">Campus-scoped</option>
-                    </select>
-                  </div>
-                  <div className="lg:col-span-2">
-                    <FormFieldLabel htmlFor="member-role" label="Initial role" required />
-                    <select
-                      id="member-role"
-                      required
-                      aria-required="true"
-                      value={memberRoleKey}
-                      onChange={(e) => setMemberRoleKey(e.target.value)}
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                    >
-                      {roles
-                        .filter((r) => r.key !== 'platform_admin' && (isTenantAdmin || r.key !== 'tenant_admin'))
-                        .map((r) => (
-                          <option key={r.id} value={r.key}>
-                            {r.name}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
-                  {memberScope === 'CAMPUS' && selectedSchool?.operatingModel === 'MULTI_CAMPUS' ? (
-                    <div className="w-full sm:w-72">
-                      <FormFieldLabel htmlFor="member-campus" label="Assigned campus" required />
-                      <select
-                        id="member-campus"
-                        required
-                        aria-required="true"
-                        value={memberCampusId}
-                        onChange={(e) => setMemberCampusId(e.target.value)}
-                        className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                      >
-                        {campuses.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  ) : (
-                    <div />
-                  )}
-                  <button
-                    type="submit"
-                    disabled={submittingMember || (verificationPolicy.requireEmail && !memberEmailOtp.verified)}
-                    className="h-10 px-4 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
-                  >
-                    {submittingMember ? 'Saving…' : 'Add member'}
-                  </button>
-                </div>
-              </form>
-            )}
           </>
         )}
       </div>
 
-      {isPlatformAdmin && (
+      {canAddUsers && (
         <AddUserModal
           open={addUserOpen}
+          callerScope={callerScope}
+          activeTenantId={tenantId}
+          activeSchoolId={
+            selectedSchoolId && selectedSchoolId !== 'ALL'
+              ? selectedSchoolId
+              : activeContext?.schoolId ?? null
+          }
+          activeCampusId={activeContext?.campusId ?? null}
           tenants={tenants}
-          schools={platformSchools}
-          campuses={platformCampuses}
-          roles={platformRoles}
+          schools={directorySchools}
+          campuses={directoryCampuses}
+          roles={directoryRoles}
           onClose={() => setAddUserOpen(false)}
           onCreated={async () => {
             await refreshAll();
           }}
         />
       )}
+
+      <UserDetailModal
+        userId={detailUserId}
+        initialMode={detailMode}
+        callerScope={callerScope}
+        currentUserId={currentUser?.id}
+        canEditProfile={canAddUsers}
+        canManageRoles={canManageRoles}
+        tenants={tenants}
+        schools={directorySchools}
+        campuses={directoryCampuses}
+        roles={directoryRoles}
+        onClose={closeUserModal}
+        onUpdated={async () => {
+          await refreshAll();
+        }}
+      />
+
+      <AssignMemberRolesModal
+        membership={assignRoleMembership}
+        roles={roles}
+        totalPermissions={totalPermissions}
+        canManageRoles={canManageRoles}
+        isPlatformAdmin={isPlatformAdmin}
+        isTenantAdmin={isTenantAdmin}
+        onClose={() => setAssignRoleMembership(null)}
+        onSaved={async () => {
+          await Promise.all([refreshAll(), refreshContexts()]);
+        }}
+        onViewPermissions={(roleId) => navigate(`/app/permissions?role=${roleId}`)}
+      />
     </AppShell>
   );
 }

@@ -256,7 +256,7 @@ export function OrganizationDetailModal({
       }}
     >
       <div
-        className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden animate-modal-in"
+        className="w-full max-w-5xl max-h-[92vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -577,249 +577,252 @@ export function OrganizationDetailModal({
           </>
         ) : (
           <form onSubmit={handleSave} className="flex flex-col flex-1 min-h-0">
-            <div className="flex-1 overflow-y-auto px-6 sm:px-7 py-6 space-y-6">
-              {/* Logo & Core Identity */}
-              <div className="flex flex-col sm:flex-row gap-5 items-start">
-                <LogoUploadAvatar
-                  logoUrl={logoUrl}
-                  name={name || organization.name}
-                  code={organization.code ?? undefined}
-                  defaultInitials="OR"
-                  label="Organization logo"
-                  helperText="Click to upload · PNG, JPG, WebP (max 2 MB)"
-                  disabled={saving}
-                  sizeClass="w-24 h-24"
-                  textClass="text-2xl"
-                  onChange={setLogoUrl}
-                />
+            <div className="flex-1 overflow-y-auto px-6 sm:px-7 py-5">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-0 lg:divide-x lg:divide-slate-200/80 dark:lg:divide-slate-800">
+                {/* Left Column: Identity & Statements */}
+                <div className="lg:col-span-6 lg:pr-7 space-y-4">
+                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Identity &amp; statements
+                  </h3>
 
-                <div className="flex-1 min-w-0 w-full space-y-4">
-                  <div>
-                    <FormFieldLabel
-                      htmlFor="edit-org-name"
-                      label="Organization name"
-                      required
-                      meta={`${name.length}/120`}
+                  <div className="flex flex-col sm:flex-row gap-4 items-start">
+                    <LogoUploadAvatar
+                      logoUrl={logoUrl}
+                      name={name || organization.name}
+                      code={organization.code ?? undefined}
+                      defaultInitials="OR"
+                      label="Organization logo"
+                      helperText="PNG, JPG, WebP (max 2 MB)"
+                      disabled={saving}
+                      sizeClass="w-20 h-20"
+                      textClass="text-xl"
+                      onChange={setLogoUrl}
                     />
+
+                    <div className="flex-1 min-w-0 w-full space-y-3">
+                      <div>
+                        <FormFieldLabel
+                          htmlFor="edit-org-name"
+                          label="Organization name"
+                          required
+                          meta={`${name.length}/120`}
+                        />
+                        <input
+                          id="edit-org-name"
+                          type="text"
+                          required
+                          aria-required="true"
+                          autoFocus
+                          maxLength={120}
+                          value={name}
+                          onChange={(e) => setName(e.target.value)}
+                          className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label
+                            htmlFor="edit-org-slug"
+                            className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                          >
+                            Identifier (slug)
+                          </label>
+                          <input
+                            id="edit-org-slug"
+                            type="text"
+                            readOnly
+                            value={`/${organization.slug}`}
+                            className="w-full h-9.5 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-mono text-slate-500 dark:text-slate-400 focus:outline-none cursor-default"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="edit-org-structure"
+                            className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                          >
+                            School structure
+                          </label>
+                          <select
+                            id="edit-org-structure"
+                            disabled={!canChangeStructure}
+                            value={schoolStructure}
+                            onChange={(e) =>
+                              setSchoolStructure(e.target.value as OrganizationSchoolStructure)
+                            }
+                            className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 disabled:bg-slate-50 dark:disabled:bg-slate-950/60 disabled:text-slate-500 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                          >
+                            <option value="SINGLE">One school</option>
+                            <option value="MULTIPLE">Multiple schools</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label
+                        htmlFor="edit-org-motto"
+                        className="text-xs font-medium text-slate-700 dark:text-slate-300"
+                      >
+                        Motto
+                      </label>
+                      <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                        {motto.length}/160
+                      </span>
+                    </div>
                     <input
-                      id="edit-org-name"
+                      id="edit-org-motto"
                       type="text"
-                      required
-                      aria-required="true"
-                      autoFocus
-                      maxLength={120}
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      maxLength={160}
+                      value={motto}
+                      onChange={(e) => setMotto(e.target.value)}
+                      placeholder="e.g. Excellence, Integrity & Service"
+                      className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label
+                          htmlFor="edit-org-vision"
+                          className="text-xs font-medium text-slate-700 dark:text-slate-300"
+                        >
+                          Vision
+                        </label>
+                        <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                          {vision.length}/500
+                        </span>
+                      </div>
+                      <textarea
+                        id="edit-org-vision"
+                        rows={3}
+                        maxLength={500}
+                        value={vision}
+                        onChange={(e) => setVision(e.target.value)}
+                        placeholder="The future your organization aspires to shape for learners."
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 resize-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label
+                          htmlFor="edit-org-mission"
+                          className="text-xs font-medium text-slate-700 dark:text-slate-300"
+                        >
+                          Mission
+                        </label>
+                        <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                          {mission.length}/500
+                        </span>
+                      </div>
+                      <textarea
+                        id="edit-org-mission"
+                        rows={3}
+                        maxLength={500}
+                        value={mission}
+                        onChange={(e) => setMission(e.target.value)}
+                        placeholder="How your schools deliver quality education every day."
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 resize-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right Column: Location & Contact */}
+                <div className="lg:col-span-6 lg:pl-7 pt-5 border-t border-slate-100 dark:border-slate-800 lg:pt-0 lg:border-t-0 space-y-4">
+                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Location &amp; contact
+                  </h3>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div>
                       <label
-                        htmlFor="edit-org-slug"
-                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                        htmlFor="edit-org-county"
+                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
                       >
-                        Identifier (slug)
+                        County
                       </label>
-                      <input
-                        id="edit-org-slug"
-                        type="text"
-                        readOnly
-                        value={`/${organization.slug}`}
-                        className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-mono text-slate-500 dark:text-slate-400 focus:outline-none cursor-default"
-                      />
+                      <div className="relative">
+                        <select
+                          id="edit-org-county"
+                          value={county}
+                          onChange={(e) => {
+                            const nextCounty = e.target.value;
+                            setCounty(nextCounty);
+                            const validSubs = getSubCountiesForCounty(nextCounty);
+                            if (!validSubs.includes(subCounty)) {
+                              setSubCounty('');
+                            }
+                          }}
+                          className="w-full h-9.5 pl-3 pr-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 appearance-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        >
+                          <option value="">Select county</option>
+                          {KENYA_COUNTIES.map((c) => (
+                            <option key={c.code} value={c.name}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500"
+                        />
+                      </div>
                     </div>
+
                     <div>
                       <label
-                        htmlFor="edit-org-structure"
-                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                        htmlFor="edit-org-sub-county"
+                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
                       >
-                        School structure
+                        Sub-county
                       </label>
-                      <select
-                        id="edit-org-structure"
-                        disabled={!canChangeStructure}
-                        value={schoolStructure}
-                        onChange={(e) =>
-                          setSchoolStructure(e.target.value as OrganizationSchoolStructure)
-                        }
-                        className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 disabled:bg-slate-50 dark:disabled:bg-slate-950/60 disabled:text-slate-500 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                      >
-                        <option value="SINGLE">One school</option>
-                        <option value="MULTIPLE">Multiple schools</option>
-                      </select>
+                      <div className="relative">
+                        <select
+                          id="edit-org-sub-county"
+                          value={subCounty}
+                          disabled={!county}
+                          onChange={(e) => setSubCounty(e.target.value)}
+                          className="w-full h-9.5 pl-3 pr-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 appearance-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] disabled:bg-slate-100/80 dark:disabled:bg-slate-900/60 disabled:text-slate-400 dark:disabled:text-slate-500 disabled:cursor-not-allowed"
+                        >
+                          <option value="">
+                            {county ? 'Select sub-county' : 'Select a county first'}
+                          </option>
+                          {getSubCountiesForCounty(county).map((sub) => (
+                            <option key={sub} value={sub}>
+                              {sub}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500"
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
-              </div>
 
-              {/* Branding & Statements */}
-              <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <label
-                      htmlFor="edit-org-motto"
-                      className="text-xs font-medium text-slate-700 dark:text-slate-300"
-                    >
-                      Motto
-                    </label>
-                    <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                      {motto.length}/160
-                    </span>
-                  </div>
-                  <input
-                    id="edit-org-motto"
-                    type="text"
-                    maxLength={160}
-                    value={motto}
-                    onChange={(e) => setMotto(e.target.value)}
-                    placeholder="e.g. Excellence, Integrity & Service"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <label
-                        htmlFor="edit-org-vision"
-                        className="text-xs font-medium text-slate-700 dark:text-slate-300"
-                      >
-                        Vision
-                      </label>
-                      <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                        {vision.length}/500
-                      </span>
-                    </div>
-                    <textarea
-                      id="edit-org-vision"
-                      rows={3}
-                      maxLength={500}
-                      value={vision}
-                      onChange={(e) => setVision(e.target.value)}
-                      placeholder="The future your organization aspires to shape for learners."
-                      className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 resize-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                    <label
+                      htmlFor="edit-org-address"
+                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                    >
+                      Address
+                    </label>
+                    <input
+                      id="edit-org-address"
+                      type="text"
+                      maxLength={160}
+                      value={poAddress}
+                      onChange={(e) => setPoAddress(e.target.value)}
+                      placeholder="e.g. P.O. Box 12345-00100, Nairobi"
+                      className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
                     />
                   </div>
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <label
-                        htmlFor="edit-org-mission"
-                        className="text-xs font-medium text-slate-700 dark:text-slate-300"
-                      >
-                        Mission
-                      </label>
-                      <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                        {mission.length}/500
-                      </span>
-                    </div>
-                    <textarea
-                      id="edit-org-mission"
-                      rows={3}
-                      maxLength={500}
-                      value={mission}
-                      onChange={(e) => setMission(e.target.value)}
-                      placeholder="How your schools deliver quality education every day."
-                      className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 resize-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    />
-                  </div>
-                </div>
-              </div>
 
-              {/* Location & Contact */}
-              <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
-                <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  Location &amp; contact
-                </p>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label
-                      htmlFor="edit-org-county"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      County
-                    </label>
-                    <div className="relative">
-                      <select
-                        id="edit-org-county"
-                        value={county}
-                        onChange={(e) => {
-                          const nextCounty = e.target.value;
-                          setCounty(nextCounty);
-                          const validSubs = getSubCountiesForCounty(nextCounty);
-                          if (!validSubs.includes(subCounty)) {
-                            setSubCounty('');
-                          }
-                        }}
-                        className="w-full h-10 pl-3 pr-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 appearance-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                      >
-                        <option value="">Select county</option>
-                        {KENYA_COUNTIES.map((c) => (
-                          <option key={c.code} value={c.name}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown
-                        aria-hidden="true"
-                        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="edit-org-sub-county"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Sub-county
-                    </label>
-                    <div className="relative">
-                      <select
-                        id="edit-org-sub-county"
-                        value={subCounty}
-                        disabled={!county}
-                        onChange={(e) => setSubCounty(e.target.value)}
-                        className="w-full h-10 pl-3 pr-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 appearance-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] disabled:bg-slate-100/80 dark:disabled:bg-slate-900/60 disabled:text-slate-400 dark:disabled:text-slate-500 disabled:cursor-not-allowed"
-                      >
-                        <option value="">
-                          {county ? 'Select sub-county' : 'Select a county first'}
-                        </option>
-                        {getSubCountiesForCounty(county).map((sub) => (
-                          <option key={sub} value={sub}>
-                            {sub}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown
-                        aria-hidden="true"
-                        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="edit-org-address"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    Address
-                  </label>
-                  <input
-                    id="edit-org-address"
-                    type="text"
-                    maxLength={160}
-                    value={poAddress}
-                    onChange={(e) => setPoAddress(e.target.value)}
-                    placeholder="e.g. P.O. Box 12345-00100, Nairobi"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <VerifiedContactField
                     id="edit-org-phone"
                     label="Phone number"
@@ -853,6 +856,7 @@ export function OrganizationDetailModal({
                     onOtpChange={orgPhoneOtp.setOtp}
                     onConfirmOtp={() => void orgPhoneOtp.confirmOtp()}
                   />
+
                   <VerifiedContactField
                     id="edit-org-email"
                     label="Email address"
@@ -889,7 +893,7 @@ export function OrganizationDetailModal({
               </div>
             </div>
 
-            <div className="px-6 sm:px-7 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-end gap-2.5 shrink-0">
+            <div className="px-6 sm:px-7 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-end gap-2.5 shrink-0">
               <button
                 type="button"
                 disabled={saving}

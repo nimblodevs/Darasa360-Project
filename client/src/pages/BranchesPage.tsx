@@ -298,6 +298,40 @@ export function BranchesPage() {
     ? 'All organizations'
     : tenantDetails?.name ?? activeContext?.tenantName ?? 'Active organization';
 
+  const effectiveRoleKey = activeRoleKey ?? activeContext?.roleKeys[0] ?? null;
+  const isSchoolScopedView =
+    !isPlatformAllMode &&
+    effectiveRoleKey !== 'platform_admin' &&
+    effectiveRoleKey !== 'tenant_admin' &&
+    (effectiveRoleKey === 'school_admin' ||
+      effectiveRoleKey === 'auditor' ||
+      effectiveRoleKey === 'campus_admin' ||
+      effectiveRoleKey === 'teacher' ||
+      effectiveRoleKey === 'bursar' ||
+      activeContext?.scope === 'SCHOOL' ||
+      activeContext?.scope === 'CAMPUS');
+
+  const activeSchool = useMemo(() => {
+    if (!isSchoolScopedView) return null;
+    if (activeContext?.schoolId) {
+      return schools.find((s) => s.id === activeContext.schoolId) ?? null;
+    }
+    return schools.length === 1 ? schools[0] : null;
+  }, [isSchoolScopedView, activeContext?.schoolId, schools]);
+
+  const showMultiSchoolControls = !isSchoolScopedView || schools.length > 1;
+  const headerDisplayName = isSchoolScopedView
+    ? activeSchool?.name ?? activeContext?.schoolName ?? orgDisplayName
+    : orgDisplayName;
+  const headerLogoUrl = isSchoolScopedView
+    ? activeSchool?.logoUrl ?? tenantDetails?.logoUrl ?? null
+    : tenantDetails?.logoUrl ?? null;
+  const headerSubtitle = isSchoolScopedView
+    ? activeSchool?.code
+      ? `${activeSchool.code} · Manage branches, locations, coordinates, and contacts`
+      : 'Manage school branches, locations, coordinates, and contacts'
+    : 'Manage branches, locations, coordinates, and contacts';
+
   const selectedBranchSchool = useMemo(
     () =>
       selectedBranch ? schools.find((s) => s.id === selectedBranch.schoolId) ?? null : null,
@@ -317,7 +351,10 @@ export function BranchesPage() {
   }, [branches, selectedBranch, selectedBranchSchool]);
 
   return (
-    <AppShell title="Branches">
+    <AppShell
+      title="Branches"
+      breadcrumb={isSchoolScopedView ? headerDisplayName : undefined}
+    >
       {!canViewBranches ? (
         <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 sm:p-12 text-center">
           <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex items-center justify-center mx-auto">
@@ -359,30 +396,30 @@ export function BranchesPage() {
         </section>
       ) : (
         <div className="space-y-6">
-          {/* Organization Header & KPI Strip */}
+          {/* Scoped Header (Organization or School) & KPI Strip */}
           <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
             <div className="px-5 sm:px-6 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3.5 min-w-0">
                 <div className="w-11 h-11 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden">
-                  {tenantDetails?.logoUrl ? (
+                  {headerLogoUrl ? (
                     <img
-                      src={tenantDetails.logoUrl}
-                      alt={`${orgDisplayName} logo`}
+                      src={headerLogoUrl}
+                      alt={`${headerDisplayName} logo`}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                   ) : (
                     <span className="font-display text-sm font-bold text-[#1B6E1B] dark:text-[#4ade80]">
-                      {getEntityInitials(orgDisplayName)}
+                      {getEntityInitials(headerDisplayName)}
                     </span>
                   )}
                 </div>
                 <div className="min-w-0">
                   <h2 className="font-display text-lg font-bold tracking-tight text-white truncate">
-                    {orgDisplayName}
+                    {headerDisplayName}
                   </h2>
                   <p className="mt-0.5 text-xs text-emerald-100/90">
-                    Manage branches, locations, coordinates, and contacts
+                    {headerSubtitle}
                   </p>
                 </div>
               </div>
@@ -461,12 +498,16 @@ export function BranchesPage() {
             refreshingLabel="Refreshing branches…"
             onRefresh={() => branchesQuery.refetch()}
             searchable
-            searchPlaceholder="Search branch, school, county, landmark, phone…"
+            searchPlaceholder={
+              showMultiSchoolControls
+                ? 'Search branch, school, county, landmark, phone…'
+                : 'Search branch, county, landmark, phone…'
+            }
             searchValue={branchSearch}
             onSearchChange={setBranchSearch}
             toolbar={
               <>
-                {schools.length > 0 && (
+                {showMultiSchoolControls && schools.length > 0 && (
                   <select
                     aria-label="Filter by school"
                     value={branchSchoolFilter}
@@ -547,18 +588,25 @@ export function BranchesPage() {
                 : 'Try adjusting your search or filter criteria.'
             }
             columns={[
-              {
-                key: 'school',
-                header: 'School',
-                render: (b) => (
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <SchoolLogoThumb logoUrl={b.logoUrl ?? tenantDetails?.logoUrl} name={b.schoolName} />
-                    <span className="text-xs font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap">
-                      {b.schoolName}
-                    </span>
-                  </div>
-                ),
-              },
+              ...(showMultiSchoolControls
+                ? [
+                    {
+                      key: 'school',
+                      header: 'School',
+                      render: (b: BranchWithSchool) => (
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <SchoolLogoThumb
+                            logoUrl={b.logoUrl ?? tenantDetails?.logoUrl}
+                            name={b.schoolName}
+                          />
+                          <span className="text-xs font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                            {b.schoolName}
+                          </span>
+                        </div>
+                      ),
+                    },
+                  ]
+                : []),
               {
                 key: 'branch',
                 header: 'Branch',
@@ -805,7 +853,9 @@ export function BranchesPage() {
         open={addBranchOpen}
         schools={schools}
         hqCampuses={branches.filter((b) => b.isDefault)}
-        initialSchoolId={branchSchoolFilter !== 'ALL' ? branchSchoolFilter : null}
+        initialSchoolId={
+          branchSchoolFilter !== 'ALL' ? branchSchoolFilter : (activeSchool?.id ?? null)
+        }
         onClose={() => setAddBranchOpen(false)}
         onCreated={async () => {
           await Promise.all([refreshBranchesData(), refreshContexts()]);

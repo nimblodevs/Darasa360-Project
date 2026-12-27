@@ -863,8 +863,8 @@ export function StudentsPage() {
           aria-modal="true"
           aria-labelledby="enroll-modal-title"
         >
-          <div className="w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl">
-            <div className="px-6 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex items-center justify-between gap-4 shrink-0">
+          <div className="w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl">
+            <div className="px-6 py-3.5 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex items-center justify-between gap-4 shrink-0">
               <div>
                 <h3
                   id="enroll-modal-title"
@@ -886,172 +886,186 @@ export function StudentsPage() {
               </button>
             </div>
 
-            <form onSubmit={handleEnroll} className="p-6 space-y-4 overflow-y-auto flex-1">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <FormFieldLabel htmlFor="enroll-admission-number" label="Admission Number" required />
-                  <input
-                    id="enroll-admission-number"
-                    required
-                    aria-required="true"
-                    value={enrollForm.admissionNumber}
-                    onChange={(e) =>
-                      setEnrollForm((p) => ({ ...p, admissionNumber: e.target.value }))
-                    }
-                    placeholder="e.g. SAV/2026/007"
-                    className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                  />
+            <form onSubmit={handleEnroll} className="flex flex-col flex-1 min-h-0">
+              <div className="overflow-y-auto flex-1 grid grid-cols-1 lg:grid-cols-12 lg:divide-x divide-slate-200 dark:divide-slate-800">
+                {/* Left Column: Identity & Admission */}
+                <div className="lg:col-span-7 p-5 space-y-4">
+                  <h4 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Identity &amp; admission
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <FormFieldLabel htmlFor="enroll-admission-number" label="Admission Number" required />
+                      <input
+                        id="enroll-admission-number"
+                        required
+                        aria-required="true"
+                        value={enrollForm.admissionNumber}
+                        onChange={(e) =>
+                          setEnrollForm((p) => ({ ...p, admissionNumber: e.target.value }))
+                        }
+                        placeholder="e.g. SAV/2026/007"
+                        className="w-full h-9.5 px-3 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      />
+                    </div>
+                    <div>
+                      <FormFieldLabel htmlFor="enroll-nemis-upi" label="NEMIS UPI" optional />
+                      <input
+                        id="enroll-nemis-upi"
+                        value={enrollForm.nationalNemisUpi}
+                        onChange={(e) =>
+                          setEnrollForm((p) => ({ ...p, nationalNemisUpi: e.target.value }))
+                        }
+                        placeholder="e.g. NEM-482910"
+                        className="w-full h-9.5 px-3 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                    <div>
+                      <FormFieldLabel htmlFor="enroll-first-name" label="First Name" required />
+                      <input
+                        id="enroll-first-name"
+                        required
+                        aria-required="true"
+                        value={enrollForm.firstName}
+                        onChange={(e) => setEnrollForm((p) => ({ ...p, firstName: e.target.value }))}
+                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      />
+                    </div>
+                    <div>
+                      <FormFieldLabel htmlFor="enroll-middle-name" label="Middle Name" optional />
+                      <input
+                        id="enroll-middle-name"
+                        value={enrollForm.middleName}
+                        onChange={(e) => setEnrollForm((p) => ({ ...p, middleName: e.target.value }))}
+                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      />
+                    </div>
+                    <div>
+                      <FormFieldLabel htmlFor="enroll-last-name" label="Last Name" required />
+                      <input
+                        id="enroll-last-name"
+                        required
+                        aria-required="true"
+                        value={enrollForm.lastName}
+                        onChange={(e) => setEnrollForm((p) => ({ ...p, lastName: e.target.value }))}
+                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <FormFieldLabel label="Date of Birth" required />
+                      <DatePicker
+                        required
+                        value={enrollForm.dateOfBirth}
+                        max={new Date().toISOString().slice(0, 10)}
+                        placeholder="Select date of birth"
+                        ariaLabel="Date of Birth"
+                        onChange={(next) => setEnrollForm((p) => ({ ...p, dateOfBirth: next }))}
+                      />
+                    </div>
+                    <div>
+                      <FormFieldLabel htmlFor="enroll-gender" label="Gender" required />
+                      <select
+                        id="enroll-gender"
+                        required
+                        aria-required="true"
+                        value={enrollForm.gender}
+                        onChange={(e) =>
+                          setEnrollForm((p) => ({ ...p, gender: e.target.value as Gender }))
+                        }
+                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      >
+                        <option value="FEMALE">Female</option>
+                        <option value="MALE">Male</option>
+                        <option value="OTHER">Other</option>
+                      </select>
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <FormFieldLabel htmlFor="enroll-nemis-upi" label="NEMIS UPI" optional />
-                  <input
-                    id="enroll-nemis-upi"
-                    value={enrollForm.nationalNemisUpi}
-                    onChange={(e) =>
-                      setEnrollForm((p) => ({ ...p, nationalNemisUpi: e.target.value }))
-                    }
-                    placeholder="e.g. NEM-482910"
-                    className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                  />
+
+                {/* Right Column: Placement & Medical Notes */}
+                <div className="lg:col-span-5 p-5 space-y-4 border-t lg:border-t-0 border-slate-200 dark:border-slate-800">
+                  <h4 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Placement &amp; health
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <FormFieldLabel htmlFor="enroll-grade-level" label="Grade Level" required />
+                      <input
+                        id="enroll-grade-level"
+                        required
+                        aria-required="true"
+                        value={enrollForm.gradeLevel}
+                        onChange={(e) => setEnrollForm((p) => ({ ...p, gradeLevel: e.target.value }))}
+                        placeholder="e.g. Grade 4, Form 2"
+                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      />
+                    </div>
+                    <div>
+                      <FormFieldLabel htmlFor="enroll-stream" label="Stream" required />
+                      <input
+                        id="enroll-stream"
+                        required
+                        aria-required="true"
+                        value={enrollForm.stream}
+                        onChange={(e) => setEnrollForm((p) => ({ ...p, stream: e.target.value }))}
+                        placeholder="e.g. East, Blue"
+                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      />
+                    </div>
+                  </div>
+
+                  {isMultiCampus && campuses.length > 0 && (
+                    <div>
+                      <FormFieldLabel htmlFor="enroll-campus" label="Campus" required />
+                      <select
+                        id="enroll-campus"
+                        required
+                        aria-required="true"
+                        value={enrollForm.campusId}
+                        onChange={(e) => setEnrollForm((p) => ({ ...p, campusId: e.target.value }))}
+                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      >
+                        {campuses.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} ({c.code})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div>
+                    <FormFieldLabel htmlFor="enroll-medical-notes" label="Medical Notes" optional />
+                    <textarea
+                      id="enroll-medical-notes"
+                      rows={isMultiCampus && campuses.length > 0 ? 3 : 4}
+                      value={enrollForm.medicalNotes}
+                      onChange={(e) => setEnrollForm((p) => ({ ...p, medicalNotes: e.target.value }))}
+                      placeholder="Allergies, medication, or emergency notes"
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <FormFieldLabel htmlFor="enroll-first-name" label="First Name" required />
-                  <input
-                    id="enroll-first-name"
-                    required
-                    aria-required="true"
-                    value={enrollForm.firstName}
-                    onChange={(e) => setEnrollForm((p) => ({ ...p, firstName: e.target.value }))}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                  />
-                </div>
-                <div>
-                  <FormFieldLabel htmlFor="enroll-middle-name" label="Middle Name" optional />
-                  <input
-                    id="enroll-middle-name"
-                    value={enrollForm.middleName}
-                    onChange={(e) => setEnrollForm((p) => ({ ...p, middleName: e.target.value }))}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                  />
-                </div>
-                <div>
-                  <FormFieldLabel htmlFor="enroll-last-name" label="Last Name" required />
-                  <input
-                    id="enroll-last-name"
-                    required
-                    aria-required="true"
-                    value={enrollForm.lastName}
-                    onChange={(e) => setEnrollForm((p) => ({ ...p, lastName: e.target.value }))}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <FormFieldLabel label="Date of Birth" required />
-                  <DatePicker
-                    required
-                    value={enrollForm.dateOfBirth}
-                    max={new Date().toISOString().slice(0, 10)}
-                    placeholder="Select date of birth"
-                    ariaLabel="Date of Birth"
-                    onChange={(next) => setEnrollForm((p) => ({ ...p, dateOfBirth: next }))}
-                  />
-                </div>
-                <div>
-                  <FormFieldLabel htmlFor="enroll-gender" label="Gender" required />
-                  <select
-                    id="enroll-gender"
-                    required
-                    aria-required="true"
-                    value={enrollForm.gender}
-                    onChange={(e) =>
-                      setEnrollForm((p) => ({ ...p, gender: e.target.value as Gender }))
-                    }
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                  >
-                    <option value="FEMALE">Female</option>
-                    <option value="MALE">Male</option>
-                    <option value="OTHER">Other</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <FormFieldLabel htmlFor="enroll-grade-level" label="Grade Level" required />
-                  <input
-                    id="enroll-grade-level"
-                    required
-                    aria-required="true"
-                    value={enrollForm.gradeLevel}
-                    onChange={(e) => setEnrollForm((p) => ({ ...p, gradeLevel: e.target.value }))}
-                    placeholder="e.g. Grade 4, Form 2, PP2"
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                  />
-                </div>
-                <div>
-                  <FormFieldLabel htmlFor="enroll-stream" label="Stream" required />
-                  <input
-                    id="enroll-stream"
-                    required
-                    aria-required="true"
-                    value={enrollForm.stream}
-                    onChange={(e) => setEnrollForm((p) => ({ ...p, stream: e.target.value }))}
-                    placeholder="e.g. East, Blue"
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                  />
-                </div>
-              </div>
-
-              {isMultiCampus && campuses.length > 0 && (
-                <div>
-                  <FormFieldLabel htmlFor="enroll-campus" label="Campus" required />
-                  <select
-                    id="enroll-campus"
-                    required
-                    aria-required="true"
-                    value={enrollForm.campusId}
-                    onChange={(e) => setEnrollForm((p) => ({ ...p, campusId: e.target.value }))}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                  >
-                    {campuses.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              <div>
-                <FormFieldLabel htmlFor="enroll-medical-notes" label="Medical Notes" optional />
-                <textarea
-                  id="enroll-medical-notes"
-                  rows={2}
-                  value={enrollForm.medicalNotes}
-                  onChange={(e) => setEnrollForm((p) => ({ ...p, medicalNotes: e.target.value }))}
-                  placeholder="Allergies, medication, or emergency notes"
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                />
-              </div>
-
-              <div className="pt-2 flex items-center justify-end gap-2.5 border-t border-slate-200 dark:border-slate-800">
+              <div className="px-6 py-3.5 bg-slate-50 dark:bg-slate-900/80 flex items-center justify-end gap-2.5 border-t border-slate-200 dark:border-slate-800 shrink-0">
                 <button
                   type="button"
                   onClick={() => setEnrollOpen(false)}
-                  className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={enrolling}
-                  className="px-4 py-2 text-sm font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
+                  className="px-4 py-2 text-sm font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60 whitespace-nowrap shrink-0"
                 >
                   {enrolling ? 'Enrolling…' : 'Enroll student'}
                 </button>
@@ -1070,8 +1084,8 @@ export function StudentsPage() {
           aria-labelledby="student-detail-title"
         >
           <div className="flex-1" onClick={() => setSelectedStudent(null)} aria-hidden="true" />
-          <div className="relative w-full max-w-xl h-full overflow-y-auto bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col">
-            <div className="sticky top-0 z-10 px-6 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex items-start justify-between gap-4">
+          <div className="relative w-full max-w-5xl h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-6 py-3.5 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex items-start justify-between gap-4 shrink-0">
               <div className="min-w-0">
                 <h3
                   id="student-detail-title"
@@ -1095,205 +1109,225 @@ export function StudentsPage() {
               </button>
             </div>
 
-            <div className="p-6 space-y-8 flex-1">
-              {/* Profile edit form */}
-              <form onSubmit={handleSaveEdit} className="space-y-4">
-                <div className="flex items-center justify-between gap-3">
-                  <h4 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Student Profile
-                  </h4>
-                  <span className="text-[11px] font-mono text-slate-400 tabular-nums">
-                    Admitted {selectedStudent.admissionDate}
-                  </span>
-                </div>
+            <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 lg:divide-x divide-slate-200 dark:divide-slate-800">
+              {/* Left Column: Profile edit form */}
+              <div className="lg:col-span-7 p-6 flex flex-col justify-between gap-6">
+                <form onSubmit={handleSaveEdit} className="space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <h4 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Student profile
+                    </h4>
+                    <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                      Admitted {selectedStudent.admissionDate}
+                    </span>
+                  </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <FormFieldLabel htmlFor="edit-first-name" label="First Name" required={canUpdate} tone="muted" />
+                      <input
+                        id="edit-first-name"
+                        required={canUpdate}
+                        aria-required={canUpdate || undefined}
+                        disabled={!canUpdate}
+                        value={editForm.firstName}
+                        onChange={(e) => setEditForm((p) => ({ ...p, firstName: e.target.value }))}
+                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      />
+                    </div>
+                    <div>
+                      <FormFieldLabel htmlFor="edit-middle-name" label="Middle Name" optional={canUpdate} tone="muted" />
+                      <input
+                        id="edit-middle-name"
+                        disabled={!canUpdate}
+                        value={editForm.middleName}
+                        onChange={(e) => setEditForm((p) => ({ ...p, middleName: e.target.value }))}
+                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      />
+                    </div>
+                    <div>
+                      <FormFieldLabel htmlFor="edit-last-name" label="Last Name" required={canUpdate} tone="muted" />
+                      <input
+                        id="edit-last-name"
+                        required={canUpdate}
+                        aria-required={canUpdate || undefined}
+                        disabled={!canUpdate}
+                        value={editForm.lastName}
+                        onChange={(e) => setEditForm((p) => ({ ...p, lastName: e.target.value }))}
+                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <FormFieldLabel htmlFor="edit-grade-level" label="Grade Level" required={canUpdate} tone="muted" />
+                      <input
+                        id="edit-grade-level"
+                        required={canUpdate}
+                        aria-required={canUpdate || undefined}
+                        disabled={!canUpdate}
+                        value={editForm.gradeLevel}
+                        onChange={(e) => setEditForm((p) => ({ ...p, gradeLevel: e.target.value }))}
+                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      />
+                    </div>
+                    <div>
+                      <FormFieldLabel htmlFor="edit-stream" label="Stream" required={canUpdate} tone="muted" />
+                      <input
+                        id="edit-stream"
+                        required={canUpdate}
+                        aria-required={canUpdate || undefined}
+                        disabled={!canUpdate}
+                        value={editForm.stream}
+                        onChange={(e) => setEditForm((p) => ({ ...p, stream: e.target.value }))}
+                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      />
+                    </div>
+                    <div>
+                      <FormFieldLabel htmlFor="edit-status" label="Status" required={canUpdate} tone="muted" />
+                      <select
+                        id="edit-status"
+                        required={canUpdate}
+                        aria-required={canUpdate || undefined}
+                        disabled={!canUpdate}
+                        value={editForm.status}
+                        onChange={(e) =>
+                          setEditForm((p) => ({ ...p, status: e.target.value as StudentStatus }))
+                        }
+                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      >
+                        <option value="ACTIVE">Active</option>
+                        <option value="GRADUATED">Graduated</option>
+                        <option value="TRANSFERRED">Transferred</option>
+                        <option value="WITHDRAWN">Withdrawn</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <FormFieldLabel htmlFor="edit-nemis-upi" label="NEMIS UPI" optional={canUpdate} tone="muted" />
+                      <input
+                        id="edit-nemis-upi"
+                        disabled={!canUpdate}
+                        value={editForm.nationalNemisUpi}
+                        onChange={(e) =>
+                          setEditForm((p) => ({ ...p, nationalNemisUpi: e.target.value }))
+                        }
+                        className="w-full h-9.5 px-3 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      />
+                    </div>
+                    <div>
+                      <FormFieldLabel label="Date of Birth" required={canUpdate} tone="muted" />
+                      <DatePicker
+                        size="sm"
+                        required={canUpdate}
+                        disabled={!canUpdate}
+                        value={editForm.dateOfBirth}
+                        max={new Date().toISOString().slice(0, 10)}
+                        placeholder="Select date of birth"
+                        ariaLabel="Date of Birth"
+                        onChange={(next) => setEditForm((p) => ({ ...p, dateOfBirth: next }))}
+                      />
+                    </div>
+                    <div>
+                      <FormFieldLabel htmlFor="edit-gender" label="Gender" required={canUpdate} tone="muted" />
+                      <select
+                        id="edit-gender"
+                        required={canUpdate}
+                        aria-required={canUpdate || undefined}
+                        disabled={!canUpdate}
+                        value={editForm.gender}
+                        onChange={(e) =>
+                          setEditForm((p) => ({ ...p, gender: e.target.value as Gender }))
+                        }
+                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      >
+                        <option value="FEMALE">Female</option>
+                        <option value="MALE">Male</option>
+                        <option value="OTHER">Other</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {isMultiCampus && campuses.length > 0 && (
+                    <div>
+                      <FormFieldLabel htmlFor="edit-campus" label="Campus" required={canUpdate} tone="muted" />
+                      <select
+                        id="edit-campus"
+                        required={canUpdate}
+                        aria-required={canUpdate || undefined}
+                        disabled={!canUpdate}
+                        value={editForm.campusId}
+                        onChange={(e) => setEditForm((p) => ({ ...p, campusId: e.target.value }))}
+                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      >
+                        {campuses.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} ({c.code})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
                   <div>
-                    <FormFieldLabel htmlFor="edit-first-name" label="First Name" required={canUpdate} tone="muted" />
-                    <input
-                      id="edit-first-name"
-                      required={canUpdate}
-                      aria-required={canUpdate || undefined}
+                    <FormFieldLabel htmlFor="edit-medical-notes" label="Medical Notes" optional={canUpdate} tone="muted" />
+                    <textarea
+                      id="edit-medical-notes"
+                      rows={3}
                       disabled={!canUpdate}
-                      value={editForm.firstName}
-                      onChange={(e) => setEditForm((p) => ({ ...p, firstName: e.target.value }))}
-                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      value={editForm.medicalNotes}
+                      onChange={(e) => setEditForm((p) => ({ ...p, medicalNotes: e.target.value }))}
+                      placeholder="No medical notes recorded"
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                     />
                   </div>
-                  <div>
-                    <FormFieldLabel htmlFor="edit-middle-name" label="Middle Name" optional={canUpdate} tone="muted" />
-                    <input
-                      id="edit-middle-name"
-                      disabled={!canUpdate}
-                      value={editForm.middleName}
-                      onChange={(e) => setEditForm((p) => ({ ...p, middleName: e.target.value }))}
-                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                    />
-                  </div>
-                  <div>
-                    <FormFieldLabel htmlFor="edit-last-name" label="Last Name" required={canUpdate} tone="muted" />
-                    <input
-                      id="edit-last-name"
-                      required={canUpdate}
-                      aria-required={canUpdate || undefined}
-                      disabled={!canUpdate}
-                      value={editForm.lastName}
-                      onChange={(e) => setEditForm((p) => ({ ...p, lastName: e.target.value }))}
-                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                    />
-                  </div>
-                </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <FormFieldLabel htmlFor="edit-grade-level" label="Grade Level" required={canUpdate} tone="muted" />
-                    <input
-                      id="edit-grade-level"
-                      required={canUpdate}
-                      aria-required={canUpdate || undefined}
-                      disabled={!canUpdate}
-                      value={editForm.gradeLevel}
-                      onChange={(e) => setEditForm((p) => ({ ...p, gradeLevel: e.target.value }))}
-                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                    />
-                  </div>
-                  <div>
-                    <FormFieldLabel htmlFor="edit-stream" label="Stream" required={canUpdate} tone="muted" />
-                    <input
-                      id="edit-stream"
-                      required={canUpdate}
-                      aria-required={canUpdate || undefined}
-                      disabled={!canUpdate}
-                      value={editForm.stream}
-                      onChange={(e) => setEditForm((p) => ({ ...p, stream: e.target.value }))}
-                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                    />
-                  </div>
-                </div>
+                  {canUpdate && (
+                    <div className="flex justify-end pt-1">
+                      <button
+                        type="submit"
+                        disabled={editSaving}
+                        className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60 whitespace-nowrap shrink-0"
+                      >
+                        {editSaving ? 'Saving…' : 'Save changes'}
+                      </button>
+                    </div>
+                  )}
+                </form>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <FormFieldLabel htmlFor="edit-status" label="Status" required={canUpdate} tone="muted" />
-                    <select
-                      id="edit-status"
-                      required={canUpdate}
-                      aria-required={canUpdate || undefined}
-                      disabled={!canUpdate}
-                      value={editForm.status}
-                      onChange={(e) =>
-                        setEditForm((p) => ({ ...p, status: e.target.value as StudentStatus }))
-                      }
-                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                    >
-                      <option value="ACTIVE">Active</option>
-                      <option value="GRADUATED">Graduated</option>
-                      <option value="TRANSFERRED">Transferred</option>
-                      <option value="WITHDRAWN">Withdrawn</option>
-                    </select>
-                  </div>
-                  <div>
-                    <FormFieldLabel htmlFor="edit-nemis-upi" label="NEMIS UPI" optional={canUpdate} tone="muted" />
-                    <input
-                      id="edit-nemis-upi"
-                      disabled={!canUpdate}
-                      value={editForm.nationalNemisUpi}
-                      onChange={(e) =>
-                        setEditForm((p) => ({ ...p, nationalNemisUpi: e.target.value }))
-                      }
-                      className="w-full px-3 py-1.5 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <FormFieldLabel label="Date of Birth" required={canUpdate} tone="muted" />
-                    <DatePicker
-                      size="sm"
-                      required={canUpdate}
-                      disabled={!canUpdate}
-                      value={editForm.dateOfBirth}
-                      max={new Date().toISOString().slice(0, 10)}
-                      placeholder="Select date of birth"
-                      ariaLabel="Date of Birth"
-                      onChange={(next) => setEditForm((p) => ({ ...p, dateOfBirth: next }))}
-                    />
-                  </div>
-                  <div>
-                    <FormFieldLabel htmlFor="edit-gender" label="Gender" required={canUpdate} tone="muted" />
-                    <select
-                      id="edit-gender"
-                      required={canUpdate}
-                      aria-required={canUpdate || undefined}
-                      disabled={!canUpdate}
-                      value={editForm.gender}
-                      onChange={(e) =>
-                        setEditForm((p) => ({ ...p, gender: e.target.value as Gender }))
-                      }
-                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                    >
-                      <option value="FEMALE">Female</option>
-                      <option value="MALE">Male</option>
-                      <option value="OTHER">Other</option>
-                    </select>
-                  </div>
-                </div>
-
-                {isMultiCampus && campuses.length > 0 && (
-                  <div>
-                    <FormFieldLabel htmlFor="edit-campus" label="Campus" required={canUpdate} tone="muted" />
-                    <select
-                      id="edit-campus"
-                      required={canUpdate}
-                      aria-required={canUpdate || undefined}
-                      disabled={!canUpdate}
-                      value={editForm.campusId}
-                      onChange={(e) => setEditForm((p) => ({ ...p, campusId: e.target.value }))}
-                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                    >
-                      {campuses.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name} ({c.code})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                <div>
-                  <FormFieldLabel htmlFor="edit-medical-notes" label="Medical Notes" optional={canUpdate} tone="muted" />
-                  <textarea
-                    id="edit-medical-notes"
-                    rows={2}
-                    disabled={!canUpdate}
-                    value={editForm.medicalNotes}
-                    onChange={(e) => setEditForm((p) => ({ ...p, medicalNotes: e.target.value }))}
-                    placeholder="No medical notes recorded"
-                    className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                  />
-                </div>
-
-                {canUpdate && (
-                  <div className="flex justify-end">
+                {/* Soft-delete / archive */}
+                {canDelete && (
+                  <section className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+                    <div>
+                      <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        Archive student record
+                      </h4>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Soft-deletes from active rosters while preserving audit history.
+                      </p>
+                    </div>
                     <button
-                      type="submit"
-                      disabled={editSaving}
-                      className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
+                      type="button"
+                      onClick={() => setArchiveTarget(selectedStudent)}
+                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors whitespace-nowrap shrink-0"
                     >
-                      {editSaving ? 'Saving…' : 'Save changes'}
+                      Archive student
                     </button>
-                  </div>
+                  </section>
                 )}
-              </form>
+              </div>
 
-              {/* Guardians Section */}
-              <section className="pt-6 border-t border-slate-200 dark:border-slate-800 space-y-4">
+              {/* Right Column: Guardians Section */}
+              <section className="lg:col-span-5 p-6 border-t lg:border-t-0 border-slate-200 dark:border-slate-800 space-y-4">
                 <div className="flex items-center justify-between gap-4">
                   <div>
                     <h4 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Guardians & Emergency Contacts
+                      Guardians &amp; emergency contacts
                     </h4>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
                       {selectedStudent.guardians.length} linked
                     </p>
                   </div>
@@ -1301,7 +1335,7 @@ export function StudentsPage() {
                     <button
                       type="button"
                       onClick={() => setGuardianFormOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
                     >
                       <UserPlus className="w-3.5 h-3.5" />
                       <span>Link guardian</span>
@@ -1312,7 +1346,7 @@ export function StudentsPage() {
                 {guardianFormOpen && (
                   <form
                     onSubmit={handleLinkGuardian}
-                    className="p-4 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 space-y-3"
+                    className="pb-4 border-b border-slate-200 dark:border-slate-800 space-y-3"
                   >
                     <div className="space-y-3">
                       <div>
@@ -1325,7 +1359,7 @@ export function StudentsPage() {
                           onChange={(e) =>
                             setGuardianForm((p) => ({ ...p, fullName: e.target.value }))
                           }
-                          className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25"
+                          className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25"
                         />
                       </div>
                       <VerifiedContactField
@@ -1361,7 +1395,7 @@ export function StudentsPage() {
                       />
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <FormFieldLabel htmlFor="guardian-relationship" label="Relationship" required />
                         <select
@@ -1375,7 +1409,7 @@ export function StudentsPage() {
                               relationship: e.target.value as GuardianRelationship,
                             }))
                           }
-                          className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                          className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                         >
                           <option value="MOTHER">Mother</option>
                           <option value="FATHER">Father</option>
@@ -1384,36 +1418,6 @@ export function StudentsPage() {
                           <option value="OTHER">Other</option>
                         </select>
                       </div>
-                      <VerifiedContactField
-                        id="guardian-email"
-                        label="Email"
-                        type="email"
-                        value={guardianForm.email}
-                        placeholder="guardian@example.com"
-                        maxLength={160}
-                        required={false}
-                        showVerify={verificationPolicy.requireEmail && Boolean(guardianForm.email.trim())}
-                        canVerify={guardianEmailOtp.canVerify}
-                        verified={guardianEmailOtp.verified}
-                        checking={guardianEmailOtp.checking}
-                        otpSent={guardianEmailOtp.otpSent}
-                        otp={guardianEmailOtp.otp}
-                        otpSending={guardianEmailOtp.otpSending}
-                        otpVerifying={guardianEmailOtp.otpVerifying}
-                        otpError={guardianEmailOtp.otpError}
-                        otpPreview={guardianEmailOtp.otpPreview}
-                        previewHint="Enter the 6-digit code sent to this email."
-                        cooldownRemaining={guardianEmailOtp.cooldownRemaining}
-                        otpAriaLabel="Guardian email verification code"
-                        verifiedLabel="Verified email address"
-                        onChange={(val) => {
-                          guardianEmailOtp.handleValueChange(val);
-                          setGuardianForm((p) => ({ ...p, email: val }));
-                        }}
-                        onSendOtp={guardianEmailOtp.sendOtp}
-                        onOtpChange={guardianEmailOtp.setOtp}
-                        onConfirmOtp={guardianEmailOtp.confirmOtp}
-                      />
                       <div>
                         <FormFieldLabel htmlFor="guardian-occupation" label="Occupation" optional />
                         <input
@@ -1422,10 +1426,41 @@ export function StudentsPage() {
                           onChange={(e) =>
                             setGuardianForm((p) => ({ ...p, occupation: e.target.value }))
                           }
-                          className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                          className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                         />
                       </div>
                     </div>
+
+                    <VerifiedContactField
+                      id="guardian-email"
+                      label="Email"
+                      type="email"
+                      value={guardianForm.email}
+                      placeholder="guardian@example.com"
+                      maxLength={160}
+                      required={false}
+                      showVerify={verificationPolicy.requireEmail && Boolean(guardianForm.email.trim())}
+                      canVerify={guardianEmailOtp.canVerify}
+                      verified={guardianEmailOtp.verified}
+                      checking={guardianEmailOtp.checking}
+                      otpSent={guardianEmailOtp.otpSent}
+                      otp={guardianEmailOtp.otp}
+                      otpSending={guardianEmailOtp.otpSending}
+                      otpVerifying={guardianEmailOtp.otpVerifying}
+                      otpError={guardianEmailOtp.otpError}
+                      otpPreview={guardianEmailOtp.otpPreview}
+                      previewHint="Enter the 6-digit code sent to this email."
+                      cooldownRemaining={guardianEmailOtp.cooldownRemaining}
+                      otpAriaLabel="Guardian email verification code"
+                      verifiedLabel="Verified email address"
+                      onChange={(val) => {
+                        guardianEmailOtp.handleValueChange(val);
+                        setGuardianForm((p) => ({ ...p, email: val }));
+                      }}
+                      onSendOtp={guardianEmailOtp.sendOtp}
+                      onOtpChange={guardianEmailOtp.setOtp}
+                      onConfirmOtp={guardianEmailOtp.confirmOtp}
+                    />
 
                     <div className="flex flex-wrap items-center gap-5 pt-1 text-xs text-slate-700 dark:text-slate-300">
                       <label className="inline-flex items-center gap-2 cursor-pointer">
@@ -1463,7 +1498,7 @@ export function StudentsPage() {
                           guardianPhoneOtp.reset();
                           guardianEmailOtp.reset();
                         }}
-                        className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-900"
+                        className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
                       >
                         Cancel
                       </button>
@@ -1474,7 +1509,7 @@ export function StudentsPage() {
                           (verificationPolicy.requirePhone && !guardianPhoneOtp.verified) ||
                           (verificationPolicy.requireEmail && Boolean(guardianForm.email.trim()) && !guardianEmailOtp.verified)
                         }
-                        className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60 disabled:cursor-not-allowed"
+                        className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                       >
                         {linkingGuardian ? 'Linking…' : 'Add guardian'}
                       </button>
@@ -1487,9 +1522,9 @@ export function StudentsPage() {
                     No guardians linked to this student yet.
                   </p>
                 ) : (
-                  <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg">
+                  <div className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-slate-200 dark:border-slate-800">
                     {selectedStudent.guardians.map((g) => (
-                      <div key={g.linkId} className="p-3.5 flex items-start justify-between gap-3">
+                      <div key={g.linkId} className="py-3.5 flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
                             {g.fullName}
@@ -1532,7 +1567,7 @@ export function StudentsPage() {
                             disabled={unlinkingGuardianId === g.guardianId}
                             onClick={() => handleUnlinkGuardian(g.guardianId)}
                             aria-label={`Remove guardian ${g.fullName}`}
-                            className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 transition-colors disabled:opacity-50"
+                            className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 transition-colors disabled:opacity-50 shrink-0"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -1542,27 +1577,6 @@ export function StudentsPage() {
                   </div>
                 )}
               </section>
-
-              {/* Soft-delete / archive */}
-              {canDelete && (
-                <section className="pt-6 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-                  <div>
-                    <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                      Archive student record
-                    </h4>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Soft-deletes the profile from active directories while preserving audit history.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setArchiveTarget(selectedStudent)}
-                    className="px-3 py-1.5 text-xs font-medium rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    Archive student
-                  </button>
-                </section>
-              )}
             </div>
           </div>
         </div>

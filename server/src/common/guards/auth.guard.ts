@@ -31,7 +31,7 @@ export class JwtAuthGuard implements CanActivate {
 
     const requested = parseContextHeader(req);
     const requestedRoleKey = parseActiveRoleHeader(req);
-    req.authContext = this.resolver.resolveFromBearerToken({
+    const resolved = this.resolver.resolveFromBearerToken({
       token,
       requestedTenantId: requested.tenantId,
       requestedSchoolId: requested.schoolId,
@@ -41,6 +41,25 @@ export class JwtAuthGuard implements CanActivate {
       ip: getClientIp(req),
       userAgent: getHeader(req, 'user-agent') ?? null,
     });
+
+    if (resolved.mustChangePassword) {
+      const rawUrl = (req.raw?.url ?? req.url ?? '').split('?')[0].replace(/\/+$/, '');
+      const allowed =
+        rawUrl === '/api/v1/auth/change-password' ||
+        rawUrl === '/api/v1/auth/logout' ||
+        rawUrl === '/api/v1/auth/refresh' ||
+        rawUrl === '/api/v1/users/me' ||
+        rawUrl === '/api/v1/me/contexts';
+      if (!allowed) {
+        throw new ApiError(
+          403,
+          'PASSWORD_CHANGE_REQUIRED',
+          'You must change your temporary password before accessing the platform.'
+        );
+      }
+    }
+
+    req.authContext = resolved;
     return true;
   }
 }

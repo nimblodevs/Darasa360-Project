@@ -27,6 +27,7 @@ export interface SafeUser {
   twoFactorMethod?: TwoFactorMethod | null;
   isPlatformAdmin?: boolean;
   isPlatformAdminAccount?: boolean;
+  mustChangePassword?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -215,11 +216,13 @@ export interface PlatformTenantMembershipItem {
 
 export interface PlatformUserSummary {
   id: string;
+  userCode?: string | null;
   email: string;
   fullName: string;
   avatarUrl?: string | null;
   status: RecordStatus;
   isPlatformAdmin: boolean;
+  mustChangePassword?: boolean;
   emailVerified: boolean;
   emailVerifiedAt?: string | null;
   twoFactorEnabled: boolean;
@@ -289,6 +292,7 @@ export interface RequestAuthContext {
   isPlatformAdmin?: boolean;
   isPlatformAdminAccount?: boolean;
   isDevRoleOverride?: boolean;
+  mustChangePassword?: boolean;
   tenantId: string | null;
   schoolId: string | null;
   campusId: string | null;
@@ -758,6 +762,7 @@ export interface UserPreferences {
 export interface PlatformSettings {
   platformName: string;
   supportEmail: string;
+  userPrefix: string;
   allowSelfRegistration: boolean;
   requireEmailVerification: boolean;
   requireSchoolEmailVerification: boolean;
@@ -874,6 +879,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   platformName: 'Darasa360',
   supportEmail: 'support@darasa360.ac.ke',
+  userPrefix: 'USR-',
   allowSelfRegistration: true,
   requireEmailVerification: true,
   requireSchoolEmailVerification: true,

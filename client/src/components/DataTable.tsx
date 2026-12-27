@@ -15,8 +15,10 @@ import {
   Search,
   X,
 } from 'lucide-react';
+import { apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useDefaultExportFormat } from '../lib/authContext.tsx';
 import { LoadingState, TableSkeletonRows } from './LoadingState.tsx';
+import { useToast } from './ToastProvider.tsx';
 
 export type ExportFormat = 'csv' | 'xlsx';
 
@@ -29,6 +31,12 @@ export interface ColumnDef<T> {
   sticky?: boolean;
   sortable?: boolean;
   sortValue?: (row: T) => string | number | boolean | null | undefined;
+  /** Override whether this column is included in built-in table exports (action columns are skipped by default). */
+  exportable?: boolean;
+  /** Optional plain-text header label for built-in table exports. */
+  exportHeader?: string;
+  /** Optional explicit cell value extractor for built-in table exports. */
+  exportValue?: (row: T) => string | number | boolean | null | undefined;
   render: (row: T) => React.ReactNode;
 }
 
@@ -79,8 +87,16 @@ export interface DataTableProps<T> {
   /** Optional filter controls & right-aligned actions inside the header */
   toolbar?: React.ReactNode;
   actions?: React.ReactNode;
-  /** Server-backed CSV & Excel export menu */
+  /** Optional server-backed CSV & Excel export override; when omitted, DataTable auto-exports visible columns & filtered rows. */
   exportConfig?: DataTableExportConfig;
+  /** Optional filename base for built-in automatic exports. */
+  exportFilename?: string;
+  /** Optional report title for built-in Excel exports (defaults to table title). */
+  exportTitle?: string;
+  /** Optional report subtitle for built-in Excel exports (defaults to table description). */
+  exportSubtitle?: string;
+  /** Opt out of the built-in export button on this table. */
+  disableExport?: boolean;
   /** Default sorting state */
   defaultSortKey?: string;
   defaultSortDirection?: 'asc' | 'desc';
@@ -108,6 +124,74 @@ function compareValues(a: unknown, b: unknown, dir: SortDirection): number {
   if (typeof a === 'number' && typeof b === 'number') return (a - b) * mult;
   if (typeof a === 'boolean' && typeof b === 'boolean') return (Number(a) - Number(b)) * mult;
   return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' }) * mult;
+}
+
+const BLOCK_TAGS = new Set(['p', 'div', 'li', 'tr', 'br', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+
+function extractNodeText(node: React.ReactNode): string {
+  if (node == null || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') {
+    const t = String(node).trim();
+    return t === '×' || t === '✕' ? '' : t;
+  }
+  if (Array.isArray(node)) {
+    return node.map(extractNodeText).filter(Boolean).join(' ');
+  }
+  if (!React.isValidElement(node)) return '';
+
+  const props = node.props as Record<string, unknown> | undefined;
+  if (!props) return '';
+  if (props['aria-hidden'] === true || props['aria-hidden'] === 'true') return '';
+  if (props['data-export-ignore'] !== undefined) return '';
+
+  // Skip intrinsic UI chrome elements (icons, inputs, selects)
+  if (typeof node.type === 'string') {
+    const tag = node.type.toLowerCase();
+    if (tag === 'svg' || tag === 'path' || tag === 'input' || tag === 'select' || tag === 'option') {
+      return '';
+    }
+    const childText = extractNodeText(props.children as React.ReactNode);
+    if (!childText) return '';
+    if (BLOCK_TAGS.has(tag)) {
+      return ` ${childText} `;
+    }
+    return childText;
+  }
+
+  // Skip custom React components (e.g. UserAvatar, VerifiedBadgeIcon) unless they wrap children
+  return extractNodeText(props.children as React.ReactNode);
+}
+
+function normalizeExportCell(raw: string): string {
+  return raw
+    .replace(/\s+/g, ' ')
+    .replace(/\s*·\s*/g, ' · ')
+    .replace(/^(·\s*)+|(\s*·)+$/g, '')
+    .trim();
+}
+
+function isColumnExportable<T>(col: ColumnDef<T>): boolean {
+  if (col.exportable === false) return false;
+  if (col.exportable === true) return true;
+  const key = col.key.toLowerCase();
+  if (key === 'action' || key === 'actions' || key === 'assign' || key === 'select') {
+    return false;
+  }
+  const headerText =
+    typeof col.header === 'string'
+      ? col.header.trim().toLowerCase()
+      : normalizeExportCell(extractNodeText(col.header)).toLowerCase();
+  if (headerText === 'action' || headerText === 'actions') {
+    return false;
+  }
+  return true;
+}
+
+function resolveColumnHeader<T>(col: ColumnDef<T>): string {
+  if (col.exportHeader && col.exportHeader.trim()) return col.exportHeader.trim();
+  if (typeof col.header === 'string' && col.header.trim()) return col.header.trim();
+  const extracted = normalizeExportCell(extractNodeText(col.header));
+  return extracted || col.key;
 }
 
 function ExportMenu({ config, rowCount }: { config: DataTableExportConfig; rowCount: number }) {
@@ -264,6 +348,10 @@ export function DataTable<T>({
   toolbar,
   actions,
   exportConfig,
+  exportFilename,
+  exportTitle,
+  exportSubtitle,
+  disableExport = false,
   defaultSortKey,
   defaultSortDirection = 'asc',
   dense = false,
@@ -273,6 +361,9 @@ export function DataTable<T>({
   showPagination = true,
   className = '',
 }: DataTableProps<T>) {
+  const { notify } = useToast();
+  const [builtInExporting, setBuiltInExporting] = useState(false);
+  const [builtInExportFormat, setBuiltInExportFormat] = useState<ExportFormat | null>(null);
   const resolvedPageSizeOptions = useMemo(() => {
     const base =
       pageSizeOptions && pageSizeOptions.length > 0 ? pageSizeOptions : DEFAULT_PAGE_SIZE_OPTIONS;
@@ -399,6 +490,88 @@ export function DataTable<T>({
     });
   };
 
+  const exportColumns = useMemo(
+    () => columns.filter((c) => isColumnExportable(c)),
+    [columns]
+  );
+
+  const builtInExportConfig: DataTableExportConfig | null = useMemo(() => {
+    if (exportConfig || disableExport || exportColumns.length === 0) return null;
+    return {
+      exporting: builtInExporting,
+      exportingFormat: builtInExportFormat,
+      onExport: async (format: ExportFormat) => {
+        const exportRowsSource = groups ? groups.flatMap((g) => g.rows) : sortedRows;
+        if (exportRowsSource.length === 0) return;
+
+        const headers = exportColumns.map((col) => resolveColumnHeader(col));
+        const bodyRows = exportRowsSource.map((row) =>
+          exportColumns.map((col) => {
+            if (col.exportValue) {
+              const explicit = col.exportValue(row);
+              return explicit === undefined ? '' : explicit;
+            }
+            const rendered = col.render(row);
+            const text = normalizeExportCell(extractNodeText(rendered));
+            if (text) return text.slice(0, 4000);
+            if (col.sortValue) {
+              const fallback = col.sortValue(row);
+              return fallback === undefined ? '' : fallback;
+            }
+            return '';
+          })
+        );
+
+        const resolvedTitle =
+          exportTitle || title || (typeof document !== 'undefined' ? document.title.split('—')[0].trim() : 'Export') || 'Table Export';
+        const resolvedBaseName = exportFilename || resolvedTitle || 'darasa360-export';
+
+        setBuiltInExporting(true);
+        setBuiltInExportFormat(format);
+        try {
+          const { blob, filename } = await apiFetchBlob('/exports/table', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              format,
+              filename: resolvedBaseName,
+              title: resolvedTitle,
+              subtitle: exportSubtitle || description || undefined,
+              headers,
+              rows: bodyRows,
+            }),
+          });
+          downloadBlob(blob, filename ?? `${resolvedBaseName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.${format}`);
+          notify(
+            'success',
+            format === 'xlsx' ? 'Table exported to Excel.' : 'Table exported to CSV.'
+          );
+        } catch (err) {
+          notify('error', err instanceof Error ? err.message : 'Unable to export table.');
+        } finally {
+          setBuiltInExporting(false);
+          setBuiltInExportFormat(null);
+        }
+      },
+    };
+  }, [
+    exportConfig,
+    disableExport,
+    exportColumns,
+    builtInExporting,
+    builtInExportFormat,
+    groups,
+    sortedRows,
+    exportTitle,
+    title,
+    exportFilename,
+    exportSubtitle,
+    description,
+    notify,
+  ]);
+
+  const activeExportConfig = exportConfig ?? builtInExportConfig;
+
   const hasHeader = Boolean(
     title ||
       description ||
@@ -406,14 +579,14 @@ export function DataTable<T>({
       searchable ||
       toolbar ||
       actions ||
-      exportConfig ||
+      activeExportConfig ||
       onRefresh
   );
   const hasFooter = Boolean(
     !loading && (paginationEnabled || (showCount && totalRows > 0))
   );
   const hasTitleBlock = Boolean(title || description || showCount);
-  const hasActionControls = Boolean(onRefresh || exportConfig || actions);
+  const hasActionControls = Boolean(onRefresh || activeExportConfig || actions);
   const showTopMetaRow = hasTitleBlock;
   const showToolbarRow = Boolean(searchable || toolbar || (!hasTitleBlock && hasActionControls));
 
@@ -433,7 +606,7 @@ export function DataTable<T>({
             <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-[#228B22] dark:text-[#4ade80]' : ''}`} />
           </button>
         )}
-        {exportConfig && <ExportMenu config={exportConfig} rowCount={totalRows} />}
+        {activeExportConfig && <ExportMenu config={activeExportConfig} rowCount={totalRows} />}
         {actions}
       </div>
     ) : null;

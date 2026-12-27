@@ -1,14 +1,26 @@
 import { z } from 'zod';
 
+export const passwordPolicySchema = z
+  .string()
+  .min(10, 'Password must be at least 10 characters')
+  .max(128, 'Password must be 128 characters or fewer')
+  .regex(/[A-Z]/, 'Password must include an uppercase letter')
+  .regex(/[a-z]/, 'Password must include a lowercase letter')
+  .regex(/[0-9]/, 'Password must include a number');
+
+export const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'Current password is required').max(128),
+    newPassword: passwordPolicySchema,
+  })
+  .refine((val) => val.newPassword !== val.currentPassword, {
+    message: 'New password must be different from your current password',
+    path: ['newPassword'],
+  });
+
 export const registerSchema = z.object({
   email: z.string().trim().email('Enter a valid email address').max(255).toLowerCase(),
-  password: z
-    .string()
-    .min(10, 'Password must be at least 10 characters')
-    .max(128, 'Password must be 128 characters or fewer')
-    .regex(/[A-Z]/, 'Password must include an uppercase letter')
-    .regex(/[a-z]/, 'Password must include a lowercase letter')
-    .regex(/[0-9]/, 'Password must include a number'),
+  password: passwordPolicySchema,
   fullName: z.string().trim().min(2, 'Full name is required').max(120),
   organizationName: z.string().trim().min(2).max(120).optional(),
   organizationSchoolStructure: z.enum(['SINGLE', 'MULTIPLE']).optional(),
@@ -696,7 +708,7 @@ export const userExportQuerySchema = z.object({
 export const createPlatformUserSchema = z.object({
   fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(120),
   email: z.string().trim().email('Valid email address required').max(255).toLowerCase(),
-  password: z.string().min(8, 'Password must be at least 8 characters').max(128),
+  password: passwordPolicySchema,
   status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional().default('ACTIVE'),
   isPlatformAdmin: z.boolean().optional().default(false),
   emailVerificationToken: z.string().trim().min(1).max(1024).optional(),
@@ -985,6 +997,7 @@ export const updatePreferencesSchema = z.object({
 export const updatePlatformSettingsSchema = z.object({
   platformName: z.string().trim().min(2).max(80),
   supportEmail: z.string().trim().email('Valid support email required').max(255),
+  userPrefix: prefixSchema.default('USR-'),
   allowSelfRegistration: z.boolean(),
   requireEmailVerification: z.boolean(),
   requireSchoolEmailVerification: z.boolean().default(true),

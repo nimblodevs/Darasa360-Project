@@ -43,12 +43,14 @@ import {
 
 export interface DbUserRow {
   id: string;
+  userCode?: string | null;
   email: string;
   passwordHash: string;
   fullName: string;
   avatarUrl?: string | null;
   status: RecordStatus;
   isPlatformAdmin?: boolean;
+  mustChangePassword?: boolean;
   emailVerified: boolean;
   emailVerifiedAt: string | null;
   emailVerificationTokenHash: string | null;
@@ -288,6 +290,7 @@ export class DarasaDatabase {
     this.state = this.loadInitialState();
     this.seedSystemRbac();
     this.seedPlatformAdmin();
+    this.backfillMissingUserCodes();
     this.flushIfNeeded();
   }
 
@@ -300,6 +303,7 @@ export class DarasaDatabase {
         const base = { ...createEmptyState(), ...parsed };
         base.users = (base.users ?? []).map((u) => ({
           ...u,
+          userCode: typeof u.userCode === 'string' && u.userCode.trim() ? u.userCode.trim() : null,
           isPlatformAdmin: Boolean(u.isPlatformAdmin),
           emailVerified: u.emailVerified ?? true,
           emailVerifiedAt: u.emailVerifiedAt ?? null,
@@ -588,13 +592,75 @@ export class DarasaDatabase {
     });
   }
 
+  // ---- User ID prefix & sequence helpers ----
+  public getUserIdPrefix(): string {
+    const raw = this.state.settings?.platform?.userPrefix;
+    const cleaned = typeof raw === 'string' ? raw.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') : '';
+    return cleaned || 'USR-';
+  }
+
+  public generateNextUserCode(prefixOverride?: string): string {
+    const rawPrefix = prefixOverride ?? this.getUserIdPrefix();
+    const prefix = rawPrefix.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') || 'USR-';
+    let maxSeq = 0;
+
+    for (const u of this.state.users) {
+      if (!u.userCode) continue;
+      const code = u.userCode.trim().toUpperCase();
+      if (!code.startsWith(prefix)) continue;
+      const suffix = code.slice(prefix.length);
+      if (/^\d+$/.test(suffix)) {
+        const parsed = Number.parseInt(suffix, 10);
+        if (Number.isFinite(parsed) && parsed > maxSeq) {
+          maxSeq = parsed;
+        }
+      }
+    }
+
+    let next = maxSeq + 1;
+    let candidate = `${prefix}${String(next).padStart(4, '0')}`;
+    const existing = new Set(
+      this.state.users
+        .map((u) => u.userCode?.trim().toUpperCase())
+        .filter((v): v is string => Boolean(v))
+    );
+    while (existing.has(candidate.toUpperCase())) {
+      next += 1;
+      candidate = `${prefix}${String(next).padStart(4, '0')}`;
+    }
+    return candidate;
+  }
+
+  private backfillMissingUserCodes(): void {
+    const missing = this.state.users
+      .filter((u) => !u.userCode || !u.userCode.trim())
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    if (missing.length === 0) return;
+
+    const prefix = this.getUserIdPrefix();
+    for (const u of missing) {
+      u.userCode = this.generateNextUserCode(prefix);
+    }
+  }
+
   // ---- Constraint-enforced writes ----
   public insertUser(row: DbUserRow): DbUserRow {
     const normalized = row.email.toLowerCase();
     if (this.state.users.some((u) => u.email.toLowerCase() === normalized && u.deletedAt === null)) {
       throw new DbConstraintError('uq_users_email', 'A user with this email already exists.');
     }
-    const copy = { ...row, email: normalized };
+    const resolvedUserCode =
+      typeof row.userCode === 'string' && row.userCode.trim()
+        ? row.userCode.trim().toUpperCase()
+        : this.generateNextUserCode();
+    if (
+      this.state.users.some(
+        (u) => u.userCode && u.userCode.trim().toUpperCase() === resolvedUserCode
+      )
+    ) {
+      throw new DbConstraintError('uq_users_user_code', 'A user with this User ID already exists.');
+    }
+    const copy = { ...row, email: normalized, userCode: resolvedUserCode };
     this.state.users.push(copy);
     this.flushIfNeeded();
     return copy;

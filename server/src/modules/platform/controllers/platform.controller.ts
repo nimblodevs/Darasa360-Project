@@ -57,6 +57,7 @@ import { ApiError } from '../../../core/errors.ts';
 import type { AuditService } from '../../audit/public.ts';
 import type { AuthzService } from '../../authz/public.ts';
 import type { IdentityService } from '../../identity/public.ts';
+import type { MailService } from '../../mail/public.ts';
 import type { MembershipService } from '../../memberships/public.ts';
 import {
   LOCKED_PLATFORM_ADMIN_PERMISSIONS,
@@ -65,7 +66,11 @@ import {
 } from '../../rbac/public.ts';
 import type { TenancyService } from '../../tenancy/public.ts';
 import { JwtAuthGuard } from '../../../common/guards/auth.guard.ts';
-import { getAuthContext, type AuthFastifyRequest } from '../../../common/utils/http.helpers.ts';
+import {
+  getAuthContext,
+  getRequestBaseUrl,
+  type AuthFastifyRequest,
+} from '../../../common/utils/http.helpers.ts';
 import { TOKENS } from '../../../common/constants/tokens.ts';
 
 @Controller('platform')
@@ -79,7 +84,8 @@ export class PlatformController {
     @Inject(TOKENS.IDENTITY) private readonly identity: IdentityService,
     @Inject(TOKENS.MEMBERSHIPS) private readonly memberships: MembershipService,
     @Inject(TOKENS.RBAC) private readonly rbac: RbacService,
-    @Inject(TOKENS.AUDIT) private readonly audit: AuditService
+    @Inject(TOKENS.AUDIT) private readonly audit: AuditService,
+    @Inject(TOKENS.MAIL) private readonly mail: MailService
   ) {}
 
   private withPlatformRead<T>(userId: string, fn: () => T): T {
@@ -854,11 +860,13 @@ export class PlatformController {
 
     return {
       id: u.id,
+      userCode: u.userCode ?? null,
       email: u.email,
       fullName: u.fullName,
       avatarUrl: u.avatarUrl ?? null,
       status: u.status,
       isPlatformAdmin: Boolean(u.isPlatformAdmin),
+      mustChangePassword: Boolean(u.mustChangePassword),
       emailVerified: Boolean(u.emailVerified),
       emailVerifiedAt: u.emailVerifiedAt ?? null,
       twoFactorEnabled: Boolean(u.twoFactorEnabled),
@@ -979,6 +987,7 @@ export class PlatformController {
     });
 
     const columns: ExportColumnDef<PlatformUserSummary>[] = [
+      { header: 'User ID', key: 'userCode', width: 16, asText: true, value: (u) => u.userCode ?? '' },
       { header: 'Full Name', key: 'fullName', width: 24, value: (u) => u.fullName },
       { header: 'Email', key: 'email', width: 28, value: (u) => u.email },
       {
@@ -1119,7 +1128,7 @@ export class PlatformController {
 
   @Post('users')
   @HttpCode(201)
-  createPlatformUser(@Body() rawBody: unknown, @Req() req: AuthFastifyRequest) {
+  async createPlatformUser(@Body() rawBody: unknown, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
     this.authz.assertPlatformAdmin(ctx);
     const body = createPlatformUserSchema.parse(rawBody);
@@ -1149,16 +1158,19 @@ export class PlatformController {
       throw new ApiError(409, 'EMAIL_EXISTS', 'An account with this email already exists.');
     }
 
-    return this.db.transaction(() => {
+    const created = this.db.transaction(() => {
       const now = new Date().toISOString();
       const userId = generateUuid();
+      const userCode = this.db.generateNextUserCode();
       this.db.insertUser({
         id: userId,
+        userCode,
         email: normalizedEmail,
         passwordHash: hashPassword(body.password),
         fullName: body.fullName.trim(),
         status: body.status,
-        isPlatformAdmin: body.isPlatformAdmin,
+        isPlatformAdmin: false,
+        mustChangePassword: true,
         emailVerified,
         emailVerifiedAt: emailVerified ? now : null,
         emailVerificationTokenHash: null,
@@ -1174,11 +1186,16 @@ export class PlatformController {
         deletedAt: null,
       });
 
+      let workspaceLabel: string | null = null;
+      let roleLabel: string | null = null;
+
       if (body.tenantId) {
         const tenant = this.tenancy.getTenantById(body.tenantId);
         if (!tenant) {
           throw new ApiError(404, 'TENANT_NOT_FOUND', 'Organization not found.');
         }
+        workspaceLabel = tenant.name;
+        roleLabel = 'Organization Administrator';
         this.memberships.addTenantMembership({
           tenantId: tenant.id,
           userId,
@@ -1194,6 +1211,9 @@ export class PlatformController {
         if (!school) {
           throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'School not found.');
         }
+        const roleObj = this.rbac.getRoleByKey(body.roleKey, school.tenantId);
+        workspaceLabel = school.name;
+        roleLabel = roleObj?.name ?? body.roleKey;
         this.memberships.addSchoolMembership({
           tenantId: school.tenantId,
           schoolId: school.id,
@@ -1217,9 +1237,11 @@ export class PlatformController {
         entityType: 'user',
         entityId: userId,
         metadata: {
+          userCode,
           email: normalizedEmail,
           status: body.status,
-          isPlatformAdmin: body.isPlatformAdmin,
+          isPlatformAdmin: false,
+          mustChangePassword: true,
           emailVerified,
           initialTenantId: body.tenantId ?? null,
           initialSchoolId: body.schoolId ?? null,
@@ -1233,8 +1255,20 @@ export class PlatformController {
         this.db.tables.tenants.filter((t) => t.deletedAt === null).map((t) => [t.id, t])
       );
       const user = this.buildPlatformUserSummary(userId, tenantsById);
-      return { user };
+      return { user, userCode, workspaceLabel, roleLabel };
     });
+
+    const emailDelivery = await this.mail.sendAccountCreatedEmail({
+      to: normalizedEmail,
+      fullName: body.fullName.trim(),
+      userCode: created.userCode,
+      temporaryPassword: body.password,
+      workspaceLabel: created.workspaceLabel,
+      roleLabel: created.roleLabel,
+      baseUrl: getRequestBaseUrl(req),
+    });
+
+    return { user: created.user, emailDelivery };
   }
 
   @Get('users/:userId')

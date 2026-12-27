@@ -6,6 +6,7 @@ import { ToastProvider } from './components/ToastProvider.tsx';
 import { AuthPage } from './pages/AuthPage.tsx';
 import { ConfirmEmailPage } from './pages/ConfirmEmailPage.tsx';
 import { TwoFactorPage } from './pages/TwoFactorPage.tsx';
+import { ChangePasswordPage } from './pages/ChangePasswordPage.tsx';
 import { DashboardPage } from './pages/DashboardPage.tsx';
 import { OrganizationPage } from './pages/OrganizationPage.tsx';
 import { SchoolsPage } from './pages/SchoolsPage.tsx';
@@ -41,7 +42,9 @@ function AppRoutes() {
 
   const canAccessRoute = (routePath: string): boolean => {
     if (isPlatformAdmin) return true;
-    if (/^\/app\/users\/[^/]+$/.test(routePath)) return false;
+    if (/^\/app\/users\/[^/]+$/.test(routePath)) {
+      return Boolean(activeContext && hasPermission('membership.read'));
+    }
     switch (routePath) {
       case '/app/isolation':
       case '/app/api-docs':
@@ -82,13 +85,20 @@ function AppRoutes() {
       return;
     }
 
+    if (user && user.mustChangePassword) {
+      if (path !== '/change-password') {
+        navigate('/change-password', true);
+      }
+      return;
+    }
+
     if (user && contextsLoaded) {
       const hasOrg = contexts.length > 0;
       if (!hasOrg && !activeContext && !isPlatformAdmin) {
         if (path !== '/app/organizations/new' && path !== '/app/account' && path !== '/app/settings') {
           navigate('/app/organizations/new', true);
         }
-      } else if (isAuthRoute || path === '/' || path === '/app') {
+      } else if (isAuthRoute || path === '/change-password' || path === '/' || path === '/app') {
         navigate('/app/dashboard', true);
       } else if (path === '/app/memberships') {
         navigate(canAccessRoute('/app/users') ? '/app/users?tab=memberships' : '/app/dashboard', true);
@@ -125,6 +135,10 @@ function AppRoutes() {
     return <AuthPage mode={path === '/register' ? 'register' : 'login'} />;
   }
 
+  if (user.mustChangePassword) {
+    return <ChangePasswordPage />;
+  }
+
   if (!canAccessRoute(path)) {
     if ((path === '/app/schools' || path === '/app/schools/new' || path === '/app/tenancy') && canViewBranches) {
       return <BranchesPage />;
@@ -132,7 +146,7 @@ function AppRoutes() {
     return <DashboardPage />;
   }
 
-  if (userDetailId && isPlatformAdmin) {
+  if (userDetailId && (isPlatformAdmin || Boolean(activeContext && hasPermission('membership.read')))) {
     return <UserDetailPage userId={userDetailId} />;
   }
 

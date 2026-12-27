@@ -1,6 +1,7 @@
 import nodemailer, { type Transporter } from 'nodemailer';
 import type { ConfigService } from '../../config/config.service.ts';
 import {
+  buildAccountCreatedTemplate,
   buildOrganizationReadyTemplate,
   buildSchoolEmailOtpTemplate,
   buildSignInAlertTemplate,
@@ -222,6 +223,29 @@ export class MailService {
       schoolName: input.schoolName,
       otp: input.otp,
       expiresInMinutes: input.expiresInMinutes,
+    });
+    return this.send(input.to, rendered);
+  }
+
+  public sendAccountCreatedEmail(input: {
+    to: string;
+    fullName: string;
+    userCode: string;
+    temporaryPassword: string;
+    workspaceLabel?: string | null;
+    roleLabel?: string | null;
+    baseUrl?: string | null;
+  }): Promise<MailSendResult> {
+    const origin = this.getBaseUrl(input.baseUrl);
+    const signInUrl = `${origin}/login`;
+    const rendered = buildAccountCreatedTemplate({
+      fullName: input.fullName,
+      email: input.to,
+      userCode: input.userCode,
+      temporaryPassword: input.temporaryPassword,
+      signInUrl,
+      workspaceLabel: input.workspaceLabel,
+      roleLabel: input.roleLabel,
     });
     return this.send(input.to, rendered);
   }

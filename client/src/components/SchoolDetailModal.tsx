@@ -504,7 +504,7 @@ export function SchoolDetailModal({
       }}
     >
       <div
-        className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden animate-modal-in"
+        className={`w-full ${mode === 'edit' ? 'max-w-6xl' : 'max-w-4xl'} max-h-[92vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden animate-modal-in`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -1024,537 +1024,545 @@ export function SchoolDetailModal({
           </>
         ) : (
           <form onSubmit={handleSave} className="flex flex-col flex-1 min-h-0">
-            <div className="flex-1 overflow-y-auto px-6 sm:px-7 py-6 space-y-6">
-              <div className="flex flex-col sm:flex-row gap-5 items-start">
-                <LogoUploadAvatar
-                  logoUrl={logoUrl}
-                  name={name || school.name}
-                  code={school.code}
-                  defaultInitials="SC"
-                  label="School logo"
-                  helperText="Click to upload · PNG, JPG, WebP (max 2 MB)"
-                  disabled={saving}
-                  sizeClass="w-24 h-24"
-                  textClass="text-2xl"
-                  onChange={setLogoUrl}
-                />
-                <div className="flex-1 min-w-0 w-full grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div className="sm:col-span-2">
-                    <FormFieldLabel
-                      htmlFor="edit-school-name"
-                      label="School name"
-                      required
+            <div className="flex-1 overflow-y-auto px-6 sm:px-7 py-5">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-0 lg:divide-x lg:divide-slate-200/80 dark:lg:divide-slate-800">
+                {/* Left Column: Identity & Registration */}
+                <div className="lg:col-span-6 lg:pr-7 space-y-4">
+                  <div className="flex flex-col sm:flex-row gap-4 items-start">
+                    <LogoUploadAvatar
+                      logoUrl={logoUrl}
+                      name={name || school.name}
+                      code={school.code}
+                      defaultInitials="SC"
+                      label="School logo"
+                      helperText="PNG, JPG, WebP (max 2 MB)"
+                      disabled={saving}
+                      sizeClass="w-20 h-20"
+                      textClass="text-xl"
+                      onChange={setLogoUrl}
                     />
-                    <input
-                      id="edit-school-name"
-                      type="text"
-                      required
-                      aria-required="true"
-                      autoFocus
-                      maxLength={140}
-                      value={name}
-                      aria-invalid={Boolean(fieldErrors.name)}
-                      onChange={(e) => {
-                        setName(e.target.value);
-                        if (fieldErrors.name) setFieldErrors((p) => ({ ...p, name: undefined }));
-                      }}
-                      placeholder="e.g. Savanna Academy"
-                      className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
-                        fieldErrors.name
-                          ? 'border-red-400 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500'
-                          : 'border-slate-300 dark:border-slate-700 focus:ring-[#228B22]/35 focus:border-[#228B22]'
-                      }`}
-                    />
-                    {fieldErrors.name && (
-                      <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.name}</p>
-                    )}
+                    <div className="flex-1 min-w-0 w-full grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                      <div className="sm:col-span-2">
+                        <FormFieldLabel
+                          htmlFor="edit-school-name"
+                          label="School name"
+                          required
+                        />
+                        <input
+                          id="edit-school-name"
+                          type="text"
+                          required
+                          aria-required="true"
+                          autoFocus
+                          maxLength={140}
+                          value={name}
+                          aria-invalid={Boolean(fieldErrors.name)}
+                          onChange={(e) => {
+                            setName(e.target.value);
+                            if (fieldErrors.name) setFieldErrors((p) => ({ ...p, name: undefined }));
+                          }}
+                          placeholder="e.g. Savanna Academy"
+                          className={`w-full h-9.5 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
+                            fieldErrors.name
+                              ? 'border-red-400 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500'
+                              : 'border-slate-300 dark:border-slate-700 focus:ring-[#228B22]/35 focus:border-[#228B22]'
+                          }`}
+                        />
+                        {fieldErrors.name && (
+                          <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.name}</p>
+                        )}
+                      </div>
+                      <div>
+                        <FormFieldLabel htmlFor="edit-school-code" label="School code" />
+                        <input
+                          id="edit-school-code"
+                          type="text"
+                          readOnly
+                          value={school.code}
+                          className="w-full h-9.5 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-mono tabular-nums uppercase text-slate-500 dark:text-slate-400 focus:outline-none cursor-default"
+                        />
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <FormFieldLabel htmlFor="edit-school-code" label="School code" />
-                    <input
-                      id="edit-school-code"
-                      type="text"
-                      readOnly
-                      value={school.code}
-                      className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-mono tabular-nums uppercase text-slate-500 dark:text-slate-400 focus:outline-none cursor-default"
-                    />
-                  </div>
-                </div>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <FormFieldLabel
-                    htmlFor="edit-school-model"
-                    label="Operating model"
-                    required
-                  />
-                  <select
-                    id="edit-school-model"
-                    required
-                    aria-required="true"
-                    value={operatingModel}
-                    onChange={(e) => setOperatingModel(e.target.value as OperatingModel)}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                  >
-                    <option value="STANDALONE">Standalone</option>
-                    <option value="MULTI_CAMPUS">Multi-campus</option>
-                  </select>
-                </div>
-                <div>
-                  <FormFieldLabel
-                    htmlFor="edit-school-type"
-                    label="School type"
-                    required
-                  />
-                  <select
-                    id="edit-school-type"
-                    required
-                    aria-required="true"
-                    value={schoolType}
-                    onChange={(e) => setSchoolType(e.target.value as SchoolType)}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                  >
-                    <option value="PRIVATE">Private</option>
-                    <option value="PUBLIC">Public</option>
-                  </select>
-                </div>
-                <div>
-                  <FormFieldLabel
-                    htmlFor="edit-school-status"
-                    label="Status"
-                    required
-                  />
-                  <select
-                    id="edit-school-status"
-                    required
-                    aria-required="true"
-                    value={status}
-                    onChange={(e) => setStatus(e.target.value as RecordStatus)}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                  >
-                    <option value="ACTIVE">Active</option>
-                    <option value="SUSPENDED">Suspended</option>
-                    <option value="INACTIVE">Inactive</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
-                <div>
-                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Registration &amp; identifiers
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Official ministry, examination centre, and founding details.
-                  </p>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label
-                      htmlFor="edit-school-reg"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Registration number
-                    </label>
-                    <input
-                      id="edit-school-reg"
-                      type="text"
-                      maxLength={80}
-                      value={registrationNumber}
-                      aria-invalid={Boolean(fieldErrors.registrationNumber)}
-                      onChange={(e) => {
-                        setRegistrationNumber(e.target.value);
-                        if (fieldErrors.registrationNumber) {
-                          setFieldErrors((p) => ({ ...p, registrationNumber: undefined }));
-                        }
-                      }}
-                      placeholder="e.g. MOE/SEC/12345"
-                      className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm font-mono text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
-                        fieldErrors.registrationNumber
-                          ? 'border-red-400 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500'
-                          : 'border-slate-300 dark:border-slate-700 focus:ring-[#228B22]/35 focus:border-[#228B22]'
-                      }`}
-                    />
-                    {fieldErrors.registrationNumber && (
-                      <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                        {fieldErrors.registrationNumber}
-                      </p>
-                    )}
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="edit-school-year"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Established year
-                    </label>
-                    <input
-                      id="edit-school-year"
-                      type="number"
-                      min={1800}
-                      max={new Date().getFullYear()}
-                      value={establishedYear}
-                      onChange={(e) => setEstablishedYear(e.target.value)}
-                      placeholder="e.g. 2005"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="edit-school-nemis"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      NEMIS code
-                    </label>
-                    <input
-                      id="edit-school-nemis"
-                      type="text"
-                      maxLength={40}
-                      value={nemisNumber}
-                      aria-invalid={Boolean(fieldErrors.nemisNumber)}
-                      onChange={(e) => {
-                        setNemisNumber(e.target.value);
-                        if (fieldErrors.nemisNumber) {
-                          setFieldErrors((p) => ({ ...p, nemisNumber: undefined }));
-                        }
-                      }}
-                      placeholder="e.g. K23456"
-                      className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm font-mono uppercase text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:normal-case placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
-                        fieldErrors.nemisNumber
-                          ? 'border-red-400 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500'
-                          : 'border-slate-300 dark:border-slate-700 focus:ring-[#228B22]/35 focus:border-[#228B22]'
-                      }`}
-                    />
-                    {fieldErrors.nemisNumber && (
-                      <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                        {fieldErrors.nemisNumber}
-                      </p>
-                    )}
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="edit-school-knec"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      KNEC centre number
-                    </label>
-                    <input
-                      id="edit-school-knec"
-                      type="text"
-                      maxLength={32}
-                      value={knecCentreNumber}
-                      aria-invalid={Boolean(fieldErrors.knecCentreNumber)}
-                      onChange={(e) => {
-                        setKnecCentreNumber(e.target.value);
-                        if (fieldErrors.knecCentreNumber) {
-                          setFieldErrors((p) => ({ ...p, knecCentreNumber: undefined }));
-                        }
-                      }}
-                      placeholder="e.g. 20400123"
-                      className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm font-mono uppercase text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:normal-case placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
-                        fieldErrors.knecCentreNumber
-                          ? 'border-red-400 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500'
-                          : 'border-slate-300 dark:border-slate-700 focus:ring-[#228B22]/35 focus:border-[#228B22]'
-                      }`}
-                    />
-                    {fieldErrors.knecCentreNumber && (
-                      <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                        {fieldErrors.knecCentreNumber}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Location &amp; coordinates
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Update the physical area, landmark, or refresh GPS coordinates.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={locating || saving}
-                      onClick={handleCaptureLocation}
-                      className="h-9 px-3 text-xs font-medium rounded-lg border border-[#228B22]/40 text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/8 transition-colors inline-flex items-center gap-1.5 disabled:opacity-60 whitespace-nowrap shrink-0"
-                    >
-                      {locating ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>Locating…</span>
-                        </>
-                      ) : (
-                        <>
-                          <Crosshair className="w-3.5 h-3.5" />
-                          <span>{latInput.trim() && lngInput.trim() ? 'Refresh GPS' : 'Use GPS location'}</span>
-                        </>
-                      )}
-                    </button>
-                    {(latInput.trim() || lngInput.trim()) && !locating && (
-                      <button
-                        type="button"
-                        aria-label="Clear coordinates"
-                        onClick={() => {
-                          setLatInput('');
-                          setLngInput('');
-                          setLocationError(null);
-                        }}
-                        className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shrink-0"
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                    <div>
+                      <FormFieldLabel
+                        htmlFor="edit-school-model"
+                        label="Operating model"
+                        required
+                      />
+                      <select
+                        id="edit-school-model"
+                        required
+                        aria-required="true"
+                        value={operatingModel}
+                        onChange={(e) => setOperatingModel(e.target.value as OperatingModel)}
+                        className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
                       >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
+                        <option value="STANDALONE">Standalone</option>
+                        <option value="MULTI_CAMPUS">Multi-campus</option>
+                      </select>
+                    </div>
+                    <div>
+                      <FormFieldLabel
+                        htmlFor="edit-school-type"
+                        label="School type"
+                        required
+                      />
+                      <select
+                        id="edit-school-type"
+                        required
+                        aria-required="true"
+                        value={schoolType}
+                        onChange={(e) => setSchoolType(e.target.value as SchoolType)}
+                        className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      >
+                        <option value="PRIVATE">Private</option>
+                        <option value="PUBLIC">Public</option>
+                      </select>
+                    </div>
+                    <div>
+                      <FormFieldLabel
+                        htmlFor="edit-school-status"
+                        label="Status"
+                        required
+                      />
+                      <select
+                        id="edit-school-status"
+                        required
+                        aria-required="true"
+                        value={status}
+                        onChange={(e) => setStatus(e.target.value as RecordStatus)}
+                        className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      >
+                        <option value="ACTIVE">Active</option>
+                        <option value="SUSPENDED">Suspended</option>
+                        <option value="INACTIVE">Inactive</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                    <div>
+                      <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Registration &amp; identifiers
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Official ministry, examination centre, and founding details.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div>
+                        <label
+                          htmlFor="edit-school-reg"
+                          className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          Registration number
+                        </label>
+                        <input
+                          id="edit-school-reg"
+                          type="text"
+                          maxLength={80}
+                          value={registrationNumber}
+                          aria-invalid={Boolean(fieldErrors.registrationNumber)}
+                          onChange={(e) => {
+                            setRegistrationNumber(e.target.value);
+                            if (fieldErrors.registrationNumber) {
+                              setFieldErrors((p) => ({ ...p, registrationNumber: undefined }));
+                            }
+                          }}
+                          placeholder="e.g. MOE/SEC/12345"
+                          className={`w-full h-9.5 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm font-mono text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
+                            fieldErrors.registrationNumber
+                              ? 'border-red-400 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500'
+                              : 'border-slate-300 dark:border-slate-700 focus:ring-[#228B22]/35 focus:border-[#228B22]'
+                          }`}
+                        />
+                        {fieldErrors.registrationNumber && (
+                          <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                            {fieldErrors.registrationNumber}
+                          </p>
+                        )}
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="edit-school-year"
+                          className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          Established year
+                        </label>
+                        <input
+                          id="edit-school-year"
+                          type="number"
+                          min={1800}
+                          max={new Date().getFullYear()}
+                          value={establishedYear}
+                          onChange={(e) => setEstablishedYear(e.target.value)}
+                          placeholder="e.g. 2005"
+                          className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="edit-school-nemis"
+                          className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          NEMIS code
+                        </label>
+                        <input
+                          id="edit-school-nemis"
+                          type="text"
+                          maxLength={40}
+                          value={nemisNumber}
+                          aria-invalid={Boolean(fieldErrors.nemisNumber)}
+                          onChange={(e) => {
+                            setNemisNumber(e.target.value);
+                            if (fieldErrors.nemisNumber) {
+                              setFieldErrors((p) => ({ ...p, nemisNumber: undefined }));
+                            }
+                          }}
+                          placeholder="e.g. K23456"
+                          className={`w-full h-9.5 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm font-mono uppercase text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:normal-case placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
+                            fieldErrors.nemisNumber
+                              ? 'border-red-400 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500'
+                              : 'border-slate-300 dark:border-slate-700 focus:ring-[#228B22]/35 focus:border-[#228B22]'
+                          }`}
+                        />
+                        {fieldErrors.nemisNumber && (
+                          <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                            {fieldErrors.nemisNumber}
+                          </p>
+                        )}
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="edit-school-knec"
+                          className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          KNEC centre number
+                        </label>
+                        <input
+                          id="edit-school-knec"
+                          type="text"
+                          maxLength={32}
+                          value={knecCentreNumber}
+                          aria-invalid={Boolean(fieldErrors.knecCentreNumber)}
+                          onChange={(e) => {
+                            setKnecCentreNumber(e.target.value);
+                            if (fieldErrors.knecCentreNumber) {
+                              setFieldErrors((p) => ({ ...p, knecCentreNumber: undefined }));
+                            }
+                          }}
+                          placeholder="e.g. 20400123"
+                          className={`w-full h-9.5 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm font-mono uppercase text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:normal-case placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
+                            fieldErrors.knecCentreNumber
+                              ? 'border-red-400 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500'
+                              : 'border-slate-300 dark:border-slate-700 focus:ring-[#228B22]/35 focus:border-[#228B22]'
+                          }`}
+                        />
+                        {fieldErrors.knecCentreNumber && (
+                          <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                            {fieldErrors.knecCentreNumber}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right Column: Location & Contact */}
+                <div className="lg:col-span-6 lg:pl-7 pt-5 border-t border-slate-100 dark:border-slate-800 lg:pt-0 lg:border-t-0 space-y-4">
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          Location &amp; coordinates
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          Physical area, landmark, and GPS coordinates.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={locating || saving}
+                          onClick={handleCaptureLocation}
+                          className="h-8 px-3 text-xs font-medium rounded-lg border border-[#228B22]/40 text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/8 transition-colors inline-flex items-center gap-1.5 disabled:opacity-60 whitespace-nowrap shrink-0"
+                        >
+                          {locating ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>Locating…</span>
+                            </>
+                          ) : (
+                            <>
+                              <Crosshair className="w-3.5 h-3.5" />
+                              <span>{latInput.trim() && lngInput.trim() ? 'Refresh GPS' : 'Use GPS'}</span>
+                            </>
+                          )}
+                        </button>
+                        {(latInput.trim() || lngInput.trim()) && !locating && (
+                          <button
+                            type="button"
+                            aria-label="Clear coordinates"
+                            onClick={() => {
+                              setLatInput('');
+                              setLngInput('');
+                              setLocationError(null);
+                            }}
+                            className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shrink-0"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div>
+                        <label
+                          htmlFor="edit-school-county"
+                          className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          County
+                        </label>
+                        <select
+                          id="edit-school-county"
+                          value={county}
+                          onChange={(e) => {
+                            setCounty(e.target.value);
+                            setSubCounty('');
+                          }}
+                          className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        >
+                          <option value="">Select county</option>
+                          {KENYA_COUNTIES.map((c) => (
+                            <option key={c.code} value={c.name}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="edit-school-sub-county"
+                          className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          Sub-county
+                        </label>
+                        <select
+                          id="edit-school-sub-county"
+                          value={subCounty}
+                          disabled={!county}
+                          onChange={(e) => setSubCounty(e.target.value)}
+                          className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 disabled:bg-slate-50 disabled:dark:bg-slate-950/60 disabled:text-slate-400 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        >
+                          <option value="">
+                            {county ? 'Select sub-county' : 'Select county first'}
+                          </option>
+                          {subCounty && !getSubCountiesForCounty(county).includes(subCounty) && (
+                            <option value={subCounty}>{subCounty}</option>
+                          )}
+                          {getSubCountiesForCounty(county).map((sc) => (
+                            <option key={sc} value={sc}>
+                              {sc}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="edit-school-location"
+                          className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          Area / Location
+                        </label>
+                        <input
+                          ref={locationInputRef}
+                          id="edit-school-location"
+                          type="text"
+                          maxLength={160}
+                          value={location}
+                          onChange={(e) => setLocation(e.target.value)}
+                          placeholder="e.g. Westlands, Nairobi"
+                          className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="edit-school-landmark"
+                          className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          Nearest landmark
+                        </label>
+                        <input
+                          id="edit-school-landmark"
+                          type="text"
+                          maxLength={160}
+                          value={landmark}
+                          onChange={(e) => setLandmark(e.target.value)}
+                          placeholder="e.g. Opposite Sarit Centre"
+                          className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        />
+                      </div>
+                      <div>
+                        <FormFieldLabel
+                          htmlFor="edit-school-lat"
+                          label="Latitude"
+                          required
+                        />
+                        <input
+                          id="edit-school-lat"
+                          type="text"
+                          readOnly
+                          required
+                          aria-required="true"
+                          aria-readonly="true"
+                          value={latInput}
+                          placeholder="Use GPS button"
+                          className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans cursor-default select-text focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        />
+                      </div>
+                      <div>
+                        <FormFieldLabel
+                          htmlFor="edit-school-lng"
+                          label="Longitude"
+                          required
+                        />
+                        <input
+                          id="edit-school-lng"
+                          type="text"
+                          readOnly
+                          required
+                          aria-required="true"
+                          aria-readonly="true"
+                          value={lngInput}
+                          placeholder="Use GPS button"
+                          className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans cursor-default select-text focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        />
+                      </div>
+                    </div>
+                    {locationError && (
+                      <p className="text-[11px] text-red-600 dark:text-red-400">{locationError}</p>
                     )}
                   </div>
-                </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label
-                      htmlFor="edit-school-county"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      County
-                    </label>
-                    <select
-                      id="edit-school-county"
-                      value={county}
-                      onChange={(e) => {
-                        setCounty(e.target.value);
-                        setSubCounty('');
-                      }}
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    >
-                      <option value="">Select county</option>
-                      {KENYA_COUNTIES.map((c) => (
-                        <option key={c.code} value={c.name}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="edit-school-sub-county"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Sub-county
-                    </label>
-                    <select
-                      id="edit-school-sub-county"
-                      value={subCounty}
-                      disabled={!county}
-                      onChange={(e) => setSubCounty(e.target.value)}
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 disabled:bg-slate-50 disabled:dark:bg-slate-950/60 disabled:text-slate-400 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    >
-                      <option value="">
-                        {county ? 'Select sub-county' : 'Select county first'}
-                      </option>
-                      {subCounty && !getSubCountiesForCounty(county).includes(subCounty) && (
-                        <option value={subCounty}>{subCounty}</option>
-                      )}
-                      {getSubCountiesForCounty(county).map((sc) => (
-                        <option key={sc} value={sc}>
-                          {sc}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="edit-school-location"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Area / Location
-                    </label>
-                    <input
-                      ref={locationInputRef}
-                      id="edit-school-location"
-                      type="text"
-                      maxLength={160}
-                      value={location}
-                      onChange={(e) => setLocation(e.target.value)}
-                      placeholder="e.g. Westlands, Nairobi"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="edit-school-landmark"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Nearest landmark
-                    </label>
-                    <input
-                      id="edit-school-landmark"
-                      type="text"
-                      maxLength={160}
-                      value={landmark}
-                      onChange={(e) => setLandmark(e.target.value)}
-                      placeholder="e.g. Opposite Sarit Centre"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    />
-                  </div>
-                  <div>
-                    <FormFieldLabel
-                      htmlFor="edit-school-lat"
-                      label="Latitude"
-                      required
-                    />
-                    <input
-                      id="edit-school-lat"
-                      type="text"
-                      readOnly
-                      required
-                      aria-required="true"
-                      aria-readonly="true"
-                      value={latInput}
-                      placeholder="Use GPS button"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans cursor-default select-text focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    />
-                  </div>
-                  <div>
-                    <FormFieldLabel
-                      htmlFor="edit-school-lng"
-                      label="Longitude"
-                      required
-                    />
-                    <input
-                      id="edit-school-lng"
-                      type="text"
-                      readOnly
-                      required
-                      aria-required="true"
-                      aria-readonly="true"
-                      value={lngInput}
-                      placeholder="Use GPS button"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans cursor-default select-text focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    />
-                  </div>
-                </div>
-                {locationError && (
-                  <p className="text-[11px] text-red-600 dark:text-red-400">{locationError}</p>
-                )}
-              </div>
-
-              <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
-                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Contact &amp; address
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <VerifiedContactField
-                    id="edit-school-email"
-                    label="Email"
-                    type="email"
-                    value={email}
-                    placeholder="e.g. info@school.ac.ke"
-                    maxLength={255}
-                    required={false}
-                    showVerify={verificationPolicy.requireEmail && Boolean(email.trim())}
-                    canVerify={schoolEmailOtp.canVerify}
-                    verified={isEmailVerifiedNow}
-                    checking={schoolEmailOtp.checking}
-                    availabilityError={schoolEmailOtp.availabilityError}
-                    fieldError={fieldErrors.email}
-                    otpSent={schoolEmailOtp.otpSent}
-                    otp={schoolEmailOtp.otp}
-                    otpSending={schoolEmailOtp.otpSending}
-                    otpVerifying={schoolEmailOtp.otpVerifying}
-                    otpError={schoolEmailOtp.otpError}
-                    otpPreview={schoolEmailOtp.otpPreview}
-                    previewHint="Email verification code (preview):"
-                    cooldownRemaining={schoolEmailOtp.cooldownRemaining}
-                    disabled={saving}
-                    otpAriaLabel="School email verification code"
-                    verifiedLabel="School email address verified"
-                    onChange={(val) => {
-                      schoolEmailOtp.handleValueChange(val);
-                      setEmail(val);
-                      if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: undefined }));
-                    }}
-                    onSendOtp={() => void schoolEmailOtp.sendOtp()}
-                    onOtpChange={schoolEmailOtp.setOtp}
-                    onConfirmOtp={() => void schoolEmailOtp.confirmOtp()}
-                  />
-                  <VerifiedContactField
-                    id="edit-school-phone"
-                    label="Phone number"
-                    type="tel"
-                    value={phone}
-                    placeholder="e.g. +254 712 345 678"
-                    maxLength={40}
-                    required={false}
-                    showVerify={verificationPolicy.requirePhone && Boolean(phone.trim())}
-                    canVerify={schoolPhoneOtp.canVerify}
-                    verified={isPhoneVerifiedNow}
-                    checking={schoolPhoneOtp.checking}
-                    availabilityError={schoolPhoneOtp.availabilityError}
-                    fieldError={fieldErrors.phone}
-                    otpSent={schoolPhoneOtp.otpSent}
-                    otp={schoolPhoneOtp.otp}
-                    otpSending={schoolPhoneOtp.otpSending}
-                    otpVerifying={schoolPhoneOtp.otpVerifying}
-                    otpError={schoolPhoneOtp.otpError}
-                    otpPreview={schoolPhoneOtp.otpPreview}
-                    previewHint="Phone verification code (preview):"
-                    cooldownRemaining={schoolPhoneOtp.cooldownRemaining}
-                    disabled={saving}
-                    inputClassName="font-mono tabular-nums"
-                    otpAriaLabel="School phone verification code"
-                    verifiedLabel="School phone number verified"
-                    onChange={(val) => {
-                      schoolPhoneOtp.handleValueChange(val);
-                      setPhone(val);
-                      if (fieldErrors.phone) setFieldErrors((p) => ({ ...p, phone: undefined }));
-                    }}
-                    onSendOtp={() => void schoolPhoneOtp.sendOtp()}
-                    onOtpChange={schoolPhoneOtp.setOtp}
-                    onConfirmOtp={() => void schoolPhoneOtp.confirmOtp()}
-                  />
-                  <div>
-                    <label
-                      htmlFor="edit-school-website"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Website
-                    </label>
-                    <input
-                      id="edit-school-website"
-                      type="url"
-                      maxLength={200}
-                      value={website}
-                      onChange={(e) => setWebsite(e.target.value)}
-                      placeholder="https://school.ac.ke"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="edit-school-po-address"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Address
-                    </label>
-                    <input
-                      id="edit-school-po-address"
-                      type="text"
-                      maxLength={160}
-                      value={poAddress}
-                      onChange={(e) => setPoAddress(e.target.value)}
-                      placeholder="e.g. 419 - 01001 Kalimoni"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    />
+                  <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                    <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Contact &amp; address
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <VerifiedContactField
+                        id="edit-school-email"
+                        label="Email"
+                        type="email"
+                        value={email}
+                        placeholder="e.g. info@school.ac.ke"
+                        maxLength={255}
+                        required={false}
+                        showVerify={verificationPolicy.requireEmail && Boolean(email.trim())}
+                        canVerify={schoolEmailOtp.canVerify}
+                        verified={isEmailVerifiedNow}
+                        checking={schoolEmailOtp.checking}
+                        availabilityError={schoolEmailOtp.availabilityError}
+                        fieldError={fieldErrors.email}
+                        otpSent={schoolEmailOtp.otpSent}
+                        otp={schoolEmailOtp.otp}
+                        otpSending={schoolEmailOtp.otpSending}
+                        otpVerifying={schoolEmailOtp.otpVerifying}
+                        otpError={schoolEmailOtp.otpError}
+                        otpPreview={schoolEmailOtp.otpPreview}
+                        previewHint="Email verification code (preview):"
+                        cooldownRemaining={schoolEmailOtp.cooldownRemaining}
+                        disabled={saving}
+                        otpAriaLabel="School email verification code"
+                        verifiedLabel="School email address verified"
+                        onChange={(val) => {
+                          schoolEmailOtp.handleValueChange(val);
+                          setEmail(val);
+                          if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: undefined }));
+                        }}
+                        onSendOtp={() => void schoolEmailOtp.sendOtp()}
+                        onOtpChange={schoolEmailOtp.setOtp}
+                        onConfirmOtp={() => void schoolEmailOtp.confirmOtp()}
+                      />
+                      <VerifiedContactField
+                        id="edit-school-phone"
+                        label="Phone number"
+                        type="tel"
+                        value={phone}
+                        placeholder="e.g. +254 712 345 678"
+                        maxLength={40}
+                        required={false}
+                        showVerify={verificationPolicy.requirePhone && Boolean(phone.trim())}
+                        canVerify={schoolPhoneOtp.canVerify}
+                        verified={isPhoneVerifiedNow}
+                        checking={schoolPhoneOtp.checking}
+                        availabilityError={schoolPhoneOtp.availabilityError}
+                        fieldError={fieldErrors.phone}
+                        otpSent={schoolPhoneOtp.otpSent}
+                        otp={schoolPhoneOtp.otp}
+                        otpSending={schoolPhoneOtp.otpSending}
+                        otpVerifying={schoolPhoneOtp.otpVerifying}
+                        otpError={schoolPhoneOtp.otpError}
+                        otpPreview={schoolPhoneOtp.otpPreview}
+                        previewHint="Phone verification code (preview):"
+                        cooldownRemaining={schoolPhoneOtp.cooldownRemaining}
+                        disabled={saving}
+                        inputClassName="font-mono tabular-nums"
+                        otpAriaLabel="School phone verification code"
+                        verifiedLabel="School phone number verified"
+                        onChange={(val) => {
+                          schoolPhoneOtp.handleValueChange(val);
+                          setPhone(val);
+                          if (fieldErrors.phone) setFieldErrors((p) => ({ ...p, phone: undefined }));
+                        }}
+                        onSendOtp={() => void schoolPhoneOtp.sendOtp()}
+                        onOtpChange={schoolPhoneOtp.setOtp}
+                        onConfirmOtp={() => void schoolPhoneOtp.confirmOtp()}
+                      />
+                      <div>
+                        <label
+                          htmlFor="edit-school-website"
+                          className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          Website
+                        </label>
+                        <input
+                          id="edit-school-website"
+                          type="url"
+                          maxLength={200}
+                          value={website}
+                          onChange={(e) => setWebsite(e.target.value)}
+                          placeholder="https://school.ac.ke"
+                          className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="edit-school-po-address"
+                          className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          Address
+                        </label>
+                        <input
+                          id="edit-school-po-address"
+                          type="text"
+                          maxLength={160}
+                          value={poAddress}
+                          onChange={(e) => setPoAddress(e.target.value)}
+                          placeholder="e.g. 419 - 01001 Kalimoni"
+                          className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        />
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
 
-            <div className="px-6 sm:px-7 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-end gap-2.5 shrink-0">
+            <div className="px-6 sm:px-7 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-end gap-2.5 shrink-0">
               <button
                 type="button"
                 disabled={saving}

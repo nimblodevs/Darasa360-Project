@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import {
+  changePasswordSchema,
   loginSchema,
   refreshSchema,
   registerSchema,
@@ -209,6 +210,29 @@ export class AuthController {
       userAgent: ctx.userAgent,
     });
     return { ok: true };
+  }
+
+  @Post('change-password')
+  @HttpCode(200)
+  @UseGuards(JwtAuthGuard)
+  changePassword(
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply
+  ) {
+    const ctx = getAuthContext(req);
+    applyRateLimit(this.authIpLimiter, `change-pw-ip:${getClientIp(req)}`, reply);
+    applyRateLimit(this.loginAccountLimiter, `change-pw-acct:${ctx.userId}`, reply);
+    const body = changePasswordSchema.parse(rawBody);
+    return this.auth.changePassword({
+      userId: ctx.userId,
+      sessionId: ctx.sessionId,
+      currentPassword: body.currentPassword,
+      newPassword: body.newPassword,
+      correlationId: req.correlationId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
   }
 
   @Post('2fa/enroll')

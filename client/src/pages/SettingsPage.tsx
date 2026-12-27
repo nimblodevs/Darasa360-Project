@@ -849,6 +849,27 @@ export function SettingsPage() {
                           ))}
                         </select>
                       </Field>
+                      <Field
+                        label="User ID prefix"
+                        required={data.capabilities.canEditPlatform}
+                        hint={`Preview: ${(platformDraft.userPrefix || 'USR-').trim().toUpperCase()}0001`}
+                      >
+                        <input
+                          type="text"
+                          required={data.capabilities.canEditPlatform}
+                          aria-required={data.capabilities.canEditPlatform || undefined}
+                          maxLength={16}
+                          placeholder="USR-"
+                          className={`${INPUT_CLASS} font-mono uppercase`}
+                          value={platformDraft.userPrefix ?? 'USR-'}
+                          onChange={(e) =>
+                            setPlatformDraft({
+                              ...platformDraft,
+                              userPrefix: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''),
+                            })
+                          }
+                        />
+                      </Field>
                     </div>
                   </SectionCard>
 

@@ -100,6 +100,12 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
         return;
       }
 
+      if (outcome.mustChangePassword) {
+        notify('success', 'Signed in. Please set a new password to continue.');
+        navigate('/change-password', true);
+        return;
+      }
+
       notify(
         'success',
         outcome.isPlatformAdmin

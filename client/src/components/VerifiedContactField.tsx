@@ -25,6 +25,7 @@ export interface VerifiedContactFieldProps {
   fieldError?: string;
   disabled?: boolean;
   inputClassName?: string;
+  otpPanelClassName?: string;
   otpAriaLabel: string;
   verifiedLabel: string;
   onChange: (value: string) => void;
@@ -64,6 +65,7 @@ export function VerifiedContactField({
   fieldError,
   disabled = false,
   inputClassName = '',
+  otpPanelClassName = '',
   otpAriaLabel,
   verifiedLabel,
   onChange,
@@ -125,7 +127,9 @@ export function VerifiedContactField({
       </div>
 
       {showVerify && otpSent && !showVerifiedIcon && !availabilityError && (
-        <div className="mt-2.5 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 space-y-2.5">
+        <div
+          className={`mt-2 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 space-y-2.5 ${otpPanelClassName}`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-[11px] text-slate-600 dark:text-slate-400">
               Enter the 6-digit OTP sent to{' '}

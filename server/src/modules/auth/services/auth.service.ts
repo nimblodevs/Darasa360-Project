@@ -1206,6 +1206,60 @@ export class AuthService {
     });
   }
 
+  public changePassword(input: {
+    userId: string;
+    sessionId: string;
+    currentPassword: string;
+    newPassword: string;
+    correlationId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): { user: SafeUser } {
+    const rawUser = this.identity.findRawById(input.userId);
+    if (!rawUser || rawUser.status !== 'ACTIVE') {
+      throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+    }
+    const verified = this.identity.verifyCredentials(rawUser.email, input.currentPassword);
+    if (!verified) {
+      throw new ApiError(401, 'INVALID_CURRENT_PASSWORD', 'Current or temporary password is incorrect.');
+    }
+    if (input.currentPassword === input.newPassword) {
+      throw new ApiError(
+        400,
+        'PASSWORD_REUSE',
+        'New password must be different from your current password.'
+      );
+    }
+
+    const updated = this.db.transaction(() => {
+      const user = this.identity.updatePassword(rawUser.id, input.newPassword, {
+        clearMustChangePassword: true,
+      });
+      const primaryCtx = this.memberships.getAuthorizedContextsForUser(user.id)[0] ?? null;
+
+      this.audit.record({
+        tenantId: primaryCtx?.tenantId ?? null,
+        schoolId: primaryCtx?.schoolId ?? null,
+        campusId: primaryCtx?.campusId ?? null,
+        actorUserId: user.id,
+        action: 'auth.password_changed',
+        entityType: 'user',
+        entityId: user.id,
+        metadata: {
+          sessionId: input.sessionId,
+          clearedMustChangePassword: Boolean(rawUser.mustChangePassword),
+        },
+        correlationId: input.correlationId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+
+      return user;
+    });
+
+    return { user: updated };
+  }
+
   public verifyAccessToken(token: string): { userId: string; sessionId: string; email: string } {
     const cfg = this.config.get();
     const payload = verifyJwt(token, cfg.jwtAccessSecret);
