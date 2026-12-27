@@ -6,7 +6,10 @@ import {
   GitBranch,
   GraduationCap,
   MapPin,
+  PauseCircle,
   Plus,
+  PowerOff,
+  RotateCcw,
 } from 'lucide-react';
 import type {
   OperatingModel,
@@ -16,7 +19,9 @@ import type {
   TenantRecord,
 } from '../../../shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
+import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ExportFormat } from '../components/DataTable.tsx';
+import { ICON_ACTION_CLASSES, IconActionButton } from '../components/IconActionButton.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
 import { AddBranchModal, type SchoolOption } from '../components/AddBranchModal.tsx';
 import {
@@ -92,6 +97,11 @@ export function SchoolsPage() {
   const [selectedSchool, setSelectedSchool] = useState<SchoolDetailRecord | null>(null);
   const [detailMode, setDetailMode] = useState<'view' | 'edit'>('view');
   const [updatingStructure, setUpdatingStructure] = useState(false);
+  const [statusTarget, setStatusTarget] = useState<{
+    school: SchoolDetailRecord;
+    nextStatus: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE';
+  } | null>(null);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
 
   const [platformTenants, setPlatformTenants] = useState<
     Array<{ id: string; name: string; slug: string }>
@@ -296,6 +306,32 @@ export function SchoolsPage() {
     );
     setSelectedSchool((prev) => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev));
     await Promise.all([loadTenantAndSchools(true), refreshContexts()]);
+  };
+
+  const handleConfirmSchoolStatus = async () => {
+    if (!statusTarget) return;
+    setUpdatingStatus(true);
+    try {
+      const { school, nextStatus } = statusTarget;
+      const res = await apiFetch<{ school: SchoolRecord }>(`/schools/${school.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      setStatusTarget(null);
+      await handleSchoolUpdated(res.school);
+      notify(
+        'success',
+        nextStatus === 'SUSPENDED'
+          ? `${school.name} suspended.`
+          : nextStatus === 'INACTIVE'
+            ? `${school.name} deactivated.`
+            : `${school.name} activated.`
+      );
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to update school status.');
+    } finally {
+      setUpdatingStatus(false);
+    }
   };
 
   const orgDisplayName = isPlatformAllMode
@@ -796,23 +832,56 @@ export function SchoolsPage() {
                 key: 'actions',
                 header: 'Actions',
                 align: 'right',
-                render: (s) => (
-                  <div
-                    className="inline-flex items-center justify-end gap-1 whitespace-nowrap"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    {canViewBranches && (
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/app/branches?schoolId=${s.id}`)}
-                        aria-label={`View branches for ${s.name}`}
-                        className="h-7 px-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22] whitespace-nowrap shrink-0"
-                      >
-                        View branches
-                      </button>
-                    )}
-                  </div>
-                ),
+                render: (s) => {
+                  const canManageStatus = canEditSchool(s);
+                  return (
+                    <div
+                      className="inline-flex items-center justify-end gap-1 whitespace-nowrap"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {canManageStatus && s.status !== 'ACTIVE' && (
+                        <IconActionButton
+                          tooltip="Activate"
+                          ariaLabel={`Activate ${s.name}`}
+                          onClick={() => setStatusTarget({ school: s, nextStatus: 'ACTIVE' })}
+                          className={ICON_ACTION_CLASSES.activate}
+                        >
+                          <RotateCcw className="w-[15px] h-[15px]" />
+                        </IconActionButton>
+                      )}
+                      {canManageStatus && s.status !== 'SUSPENDED' && (
+                        <IconActionButton
+                          tooltip="Suspend"
+                          ariaLabel={`Suspend ${s.name}`}
+                          onClick={() => setStatusTarget({ school: s, nextStatus: 'SUSPENDED' })}
+                          className={ICON_ACTION_CLASSES.suspend}
+                        >
+                          <PauseCircle className="w-[15px] h-[15px]" />
+                        </IconActionButton>
+                      )}
+                      {canManageStatus && s.status !== 'INACTIVE' && (
+                        <IconActionButton
+                          tooltip="Deactivate"
+                          ariaLabel={`Deactivate ${s.name}`}
+                          onClick={() => setStatusTarget({ school: s, nextStatus: 'INACTIVE' })}
+                          className={ICON_ACTION_CLASSES.deactivate}
+                        >
+                          <PowerOff className="w-[15px] h-[15px]" />
+                        </IconActionButton>
+                      )}
+                      {canViewBranches && (
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/app/branches?schoolId=${s.id}`)}
+                          aria-label={`View branches for ${s.name}`}
+                          className="h-7 px-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22] whitespace-nowrap shrink-0"
+                        >
+                          View branches
+                        </button>
+                      )}
+                    </div>
+                  );
+                },
               },
             ]}
           />
@@ -840,6 +909,35 @@ export function SchoolsPage() {
         }}
         onClose={() => setSelectedSchool(null)}
         onUpdated={handleSchoolUpdated}
+      />
+
+      <ConfirmDialog
+        open={Boolean(statusTarget)}
+        title={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? `Suspend ${statusTarget.school.name}?`
+            : statusTarget?.nextStatus === 'INACTIVE'
+              ? `Deactivate ${statusTarget.school.name}?`
+              : `Activate ${statusTarget?.school.name ?? 'school'}?`
+        }
+        description={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'The school will be marked as Suspended while keeping its branches, students, and staff records intact.'
+            : statusTarget?.nextStatus === 'INACTIVE'
+              ? 'The school will be marked as Inactive while preserving historical records. You can reactivate it later.'
+              : 'The school will be restored to Active status.'
+        }
+        confirmLabel={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'Suspend'
+            : statusTarget?.nextStatus === 'INACTIVE'
+              ? 'Deactivate'
+              : 'Activate'
+        }
+        destructive={statusTarget?.nextStatus === 'INACTIVE'}
+        busy={updatingStatus}
+        onCancel={() => setStatusTarget(null)}
+        onConfirm={handleConfirmSchoolStatus}
       />
     </AppShell>
   );

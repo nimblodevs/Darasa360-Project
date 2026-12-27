@@ -22,6 +22,8 @@ export interface ListStudentsInput {
   search?: string;
   status?: StudentStatus;
   campusId?: string;
+  archiveScope?: 'active' | 'archived' | 'all';
+  includeArchivedCount?: boolean;
   limit: number;
   offset: number;
 }
@@ -174,21 +176,26 @@ export class StudentsService {
     return { campusNameById, guardiansByStudentId };
   }
 
-  public getStudentById(studentId: string): StudentRecord | null {
-    return this.db.tables.students.find((s) => s.id === studentId && s.deletedAt === null) ?? null;
+  public getStudentById(studentId: string, includeArchived = false): StudentRecord | null {
+    return (
+      this.db.tables.students.find(
+        (s) => s.id === studentId && (includeArchived || s.deletedAt === null)
+      ) ?? null
+    );
   }
 
   public getStudentScoped(
     tenantId: string,
     schoolId: string,
     allowedCampusIds: string[] | null,
-    studentId: string
+    studentId: string,
+    includeArchived = false
   ): StudentWithGuardians | null {
     const row = this.db.withRls(
       { currentTenantId: tenantId, currentUserId: null },
       () =>
         this.db
-          .selectStudents()
+          .selectStudents(includeArchived)
           .find((s) => s.id === studentId && s.schoolId === schoolId)
     );
     if (!row) return null;
@@ -204,10 +211,11 @@ export class StudentsService {
     total: number;
     stats: StudentSummaryStats;
   } {
-    const scopedRows = this.db.withRls(
+    const archiveScope = input.archiveScope ?? 'active';
+    const allScopedRows = this.db.withRls(
       { currentTenantId: input.tenantId, currentUserId: null },
       () =>
-        this.db.selectStudents().filter((s) => {
+        this.db.selectStudents(archiveScope !== 'active' || Boolean(input.includeArchivedCount)).filter((s) => {
           if (s.schoolId !== input.schoolId) return false;
           if (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(s.campusId)) {
             return false;
@@ -216,31 +224,45 @@ export class StudentsService {
         })
     );
 
+    const activeScopedRows = allScopedRows.filter((s) => s.deletedAt === null);
+    const archivedCount = allScopedRows.length - activeScopedRows.length;
     const { campusNameById, guardiansByStudentId } = this.buildMaps(input.tenantId, input.schoolId);
 
     let active = 0;
     let graduated = 0;
     let transferred = 0;
     let withdrawn = 0;
+    let inactive = 0;
+    let suspended = 0;
     let guardiansLinked = 0;
-    for (const s of scopedRows) {
+    for (const s of activeScopedRows) {
       if (s.status === 'ACTIVE') active += 1;
       else if (s.status === 'GRADUATED') graduated += 1;
       else if (s.status === 'TRANSFERRED') transferred += 1;
       else if (s.status === 'WITHDRAWN') withdrawn += 1;
+      else if (s.status === 'INACTIVE') inactive += 1;
+      else if (s.status === 'SUSPENDED') suspended += 1;
       guardiansLinked += (guardiansByStudentId.get(s.id) ?? []).length;
     }
 
     const stats: StudentSummaryStats = {
-      total: scopedRows.length,
+      total: activeScopedRows.length,
       active,
       graduated,
       transferred,
       withdrawn,
+      inactive,
+      suspended,
       guardiansLinked,
+      ...(input.includeArchivedCount ? { archived: archivedCount } : {}),
     };
 
-    let filtered = scopedRows;
+    let filtered =
+      archiveScope === 'archived'
+        ? allScopedRows.filter((s) => s.deletedAt !== null)
+        : archiveScope === 'all'
+          ? allScopedRows
+          : activeScopedRows;
     if (input.campusId) {
       if (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(input.campusId)) {
         throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied to the requested campus.');
@@ -548,6 +570,64 @@ export class StudentsService {
     });
 
     return archived;
+  }
+
+  public restoreStudent(input: StudentActionMeta): StudentWithGuardians {
+    const existing = this.getStudentScoped(
+      input.tenantId,
+      input.schoolId,
+      input.allowedCampusIds,
+      input.studentId,
+      true
+    );
+    if (!existing) {
+      throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student record not found in your scope.');
+    }
+    if (existing.deletedAt === null) {
+      throw new ApiError(409, 'STUDENT_ALREADY_ACTIVE', 'This student record is already active.');
+    }
+
+    const previousDeletedAt = existing.deletedAt;
+    const restored = this.db.transaction(() => {
+      const row = this.db.restoreStudent(input.studentId, input.schoolId, input.tenantId);
+      if (!row) {
+        throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Archived student record not found.');
+      }
+
+      this.audit.record({
+        tenantId: input.tenantId,
+        schoolId: input.schoolId,
+        campusId: row.campusId,
+        actorUserId: input.actorUserId,
+        action: 'student.restored',
+        entityType: 'student',
+        entityId: row.id,
+        metadata: {
+          admissionNumber: row.admissionNumber,
+          previousDeletedAt,
+          status: row.status,
+        },
+        correlationId: input.correlationId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+
+      return row;
+    });
+
+    this.events.emit({
+      name: 'StudentUpdated',
+      occurredAt: restored.updatedAt,
+      correlationId: input.correlationId,
+      actorUserId: input.actorUserId,
+      tenantId: input.tenantId,
+      schoolId: input.schoolId,
+      campusId: restored.campusId,
+      payload: { studentId: restored.id, updatedFields: ['deletedAt', 'status'] },
+    });
+
+    const { campusNameById, guardiansByStudentId } = this.buildMaps(input.tenantId, input.schoolId);
+    return this.enrichStudent(restored, campusNameById, guardiansByStudentId);
   }
 
   public linkGuardian(input: LinkGuardianInput): StudentWithGuardians {

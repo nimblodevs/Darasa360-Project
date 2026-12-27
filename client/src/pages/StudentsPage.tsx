@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Phone,
+  PauseCircle,
   Plus,
+  PowerOff,
+  RotateCcw,
   Search,
-  Trash2,
-  UserPlus,
   X,
 } from 'lucide-react';
 import type {
@@ -21,10 +21,13 @@ import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
 import { DatePicker } from '../components/DatePicker.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
+import { ICON_ACTION_CLASSES, IconActionButton } from '../components/IconActionButton.tsx';
 import { InfoCard } from '../components/InfoCard.tsx';
+import {
+  StudentDetailModal,
+  type StudentDetailRecord,
+} from '../components/StudentDetailModal.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
-import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
-import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
@@ -40,6 +43,8 @@ interface SchoolWithCount extends SchoolRecord {
 const STATUS_OPTIONS: Array<{ value: 'ALL' | StudentStatus; label: string }> = [
   { value: 'ALL', label: 'All' },
   { value: 'ACTIVE', label: 'Active' },
+  { value: 'SUSPENDED', label: 'Suspended' },
+  { value: 'INACTIVE', label: 'Inactive' },
   { value: 'GRADUATED', label: 'Graduated' },
   { value: 'TRANSFERRED', label: 'Transferred' },
   { value: 'WITHDRAWN', label: 'Withdrawn' },
@@ -47,6 +52,8 @@ const STATUS_OPTIONS: Array<{ value: 'ALL' | StudentStatus; label: string }> = [
 
 const STATUS_LABEL: Record<StudentStatus, string> = {
   ACTIVE: 'Active',
+  SUSPENDED: 'Suspended',
+  INACTIVE: 'Inactive',
   GRADUATED: 'Graduated',
   TRANSFERRED: 'Transferred',
   WITHDRAWN: 'Withdrawn',
@@ -74,6 +81,10 @@ function statusTextClass(status: StudentStatus): string {
   switch (status) {
     case 'ACTIVE':
       return 'text-[#228B22] dark:text-[#4ade80] font-medium';
+    case 'SUSPENDED':
+      return 'text-amber-700 dark:text-amber-400 font-medium';
+    case 'INACTIVE':
+      return 'text-slate-400 dark:text-slate-500 font-medium';
     case 'GRADUATED':
       return 'text-slate-700 dark:text-slate-300 font-medium';
     case 'TRANSFERRED':
@@ -84,7 +95,7 @@ function statusTextClass(status: StudentStatus): string {
 }
 
 export function StudentsPage() {
-  const { user, activeContext, contexts, hasPermission } = useAuth();
+  const { user, activeContext, activeRoleKey, serverContext, contexts, hasPermission } = useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
 
@@ -92,7 +103,7 @@ export function StudentsPage() {
   const [selectedSchoolId, setSelectedSchoolId] = useState<string>('');
   const [campuses, setCampuses] = useState<CampusRecord[]>([]);
 
-  const [students, setStudents] = useState<Array<StudentWithGuardians & { tenantName?: string; schoolName?: string }>>([]);
+  const [students, setStudents] = useState<StudentDetailRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [stats, setStats] = useState<StudentSummaryStats>({
     total: 0,
@@ -101,21 +112,30 @@ export function StudentsPage() {
     transferred: 0,
     withdrawn: 0,
     guardiansLinked: 0,
+    archived: 0,
   });
   const [loading, setLoading] = useState(false);
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | StudentStatus>('ALL');
   const [campusFilter, setCampusFilter] = useState<string>('ALL');
+  const [archiveScope, setArchiveScope] = useState<'active' | 'archived' | 'all'>('active');
 
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [enrolling, setEnrolling] = useState(false);
   const [seeding, setSeeding] = useState(false);
 
-  const [selectedStudent, setSelectedStudent] = useState<StudentWithGuardians | null>(null);
+  const [selectedStudent, setSelectedStudent] = useState<StudentDetailRecord | null>(null);
   const [editSaving, setEditSaving] = useState(false);
-  const [archiveTarget, setArchiveTarget] = useState<StudentWithGuardians | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<StudentDetailRecord | null>(null);
   const [archiving, setArchiving] = useState(false);
+  const [restoreTarget, setRestoreTarget] = useState<StudentDetailRecord | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const [statusTarget, setStatusTarget] = useState<{
+    student: StudentDetailRecord;
+    nextStatus: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE';
+  } | null>(null);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
 
   const [guardianFormOpen, setGuardianFormOpen] = useState(false);
   const [linkingGuardian, setLinkingGuardian] = useState(false);
@@ -179,6 +199,32 @@ export function StudentsPage() {
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
   const isPlatformAllMode = isPlatformAdmin && !activeTenantId;
   const isAllSchools = isPlatformAllMode && (!selectedSchoolId || selectedSchoolId === 'ALL');
+  const isDevRoleOverride = Boolean(serverContext?.isDevRoleOverride);
+
+  const canViewArchived = useMemo(() => {
+    if (isPlatformAdmin) return true;
+    if (isDevRoleOverride) {
+      return (
+        activeContext?.scope === 'TENANT' &&
+        (activeRoleKey === 'tenant_admin' ||
+          activeContext.roleKeys.includes('tenant_admin') ||
+          Boolean(serverContext?.roleKeys.includes('tenant_admin')))
+      );
+    }
+    if (!activeTenantId) return false;
+    return contexts.some(
+      (c) =>
+        c.tenantId === activeTenantId &&
+        c.scope === 'TENANT' &&
+        c.roleKeys.includes('tenant_admin')
+    );
+  }, [isPlatformAdmin, isDevRoleOverride, activeContext, activeRoleKey, serverContext, activeTenantId, contexts]);
+
+  useEffect(() => {
+    if (!canViewArchived && archiveScope !== 'active') {
+      setArchiveScope('active');
+    }
+  }, [canViewArchived, archiveScope]);
 
   // Derive effective permissions for the currently selected school
   const schoolPermissions = useMemo(() => {
@@ -267,14 +313,16 @@ export function StudentsPage() {
   }, [selectedSchoolId]);
 
   const loadStudents = useCallback(async () => {
+    const effectiveArchiveScope = canViewArchived ? archiveScope : 'active';
     if (isPlatformAllMode && (!selectedSchoolId || selectedSchoolId === 'ALL')) {
       setLoading(true);
       try {
         const params = new URLSearchParams();
         if (search.trim()) params.set('search', search.trim());
         if (statusFilter !== 'ALL') params.set('status', statusFilter);
+        if (effectiveArchiveScope !== 'active') params.set('archiveScope', effectiveArchiveScope);
         const data = await apiFetch<{
-          students: Array<StudentWithGuardians & { tenantName?: string; schoolName?: string }>;
+          students: StudentDetailRecord[];
           total: number;
           stats: StudentSummaryStats;
         }>(`/platform/students?${params.toString()}`);
@@ -301,11 +349,12 @@ export function StudentsPage() {
       if (search.trim()) params.set('search', search.trim());
       if (statusFilter !== 'ALL') params.set('status', statusFilter);
       if (isMultiCampus && campusFilter !== 'ALL') params.set('campusId', campusFilter);
+      if (effectiveArchiveScope !== 'active') params.set('archiveScope', effectiveArchiveScope);
       params.set('limit', '100');
       params.set('offset', '0');
 
       const data = await apiFetch<{
-        items: StudentWithGuardians[];
+        items: StudentDetailRecord[];
         total: number;
         stats: StudentSummaryStats;
       }>(`/schools/${selectedSchoolId}/students?${params.toString()}`);
@@ -320,7 +369,7 @@ export function StudentsPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedSchoolId, search, statusFilter, campusFilter, isMultiCampus, notify, isPlatformAllMode]);
+  }, [selectedSchoolId, search, statusFilter, campusFilter, isMultiCampus, notify, isPlatformAllMode, canViewArchived, archiveScope]);
 
   useEffect(() => {
     void loadSchools();
@@ -337,7 +386,7 @@ export function StudentsPage() {
     return () => window.clearTimeout(timer);
   }, [loadStudents]);
 
-  const openDetail = (student: StudentWithGuardians) => {
+  const openDetail = (student: StudentDetailRecord) => {
     setSelectedStudent(student);
     setGuardianFormOpen(false);
     guardianPhoneOtp.reset();
@@ -430,13 +479,13 @@ export function StudentsPage() {
     }
   };
 
-  const handleSaveEdit = async (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent): Promise<boolean> => {
     e.preventDefault();
-    if (!selectedStudent) return;
+    if (!selectedStudent || selectedStudent.deletedAt) return false;
     const trimmedStream = editForm.stream.trim();
     if (!trimmedStream) {
       notify('error', 'Stream is required.');
-      return;
+      return false;
     }
     setEditSaving(true);
     try {
@@ -459,11 +508,17 @@ export function StudentsPage() {
         `/students/${selectedStudent.id}`,
         { method: 'PATCH', body: JSON.stringify(payload) }
       );
-      setSelectedStudent(res.student);
+      setSelectedStudent((prev) => ({
+        ...res.student,
+        tenantName: prev?.tenantName,
+        schoolName: prev?.schoolName,
+      }));
       notify('success', 'Student record updated.');
       await loadStudents();
+      return true;
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to update student.');
+      return false;
     } finally {
       setEditSaving(false);
     }
@@ -484,6 +539,67 @@ export function StudentsPage() {
       notify('error', err instanceof Error ? err.message : 'Unable to archive student.');
     } finally {
       setArchiving(false);
+    }
+  };
+
+  const handleRestoreConfirm = async () => {
+    if (!restoreTarget) return;
+    setRestoring(true);
+    try {
+      const res = await apiFetch<{ student: StudentWithGuardians }>(
+        `/students/${restoreTarget.id}/restore`,
+        { method: 'POST' }
+      );
+      notify('success', `Reactivated ${formatStudentName(restoreTarget)}.`);
+      setRestoreTarget(null);
+      if (selectedStudent?.id === restoreTarget.id) {
+        if (archiveScope === 'archived') {
+          setSelectedStudent(null);
+        } else {
+          setSelectedStudent((prev) => ({
+            ...res.student,
+            tenantName: prev?.tenantName,
+            schoolName: prev?.schoolName,
+          }));
+        }
+      }
+      await loadStudents();
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to reactivate student.');
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const handleConfirmStudentStatus = async () => {
+    if (!statusTarget) return;
+    setUpdatingStatus(true);
+    try {
+      const { student, nextStatus } = statusTarget;
+      const res = await apiFetch<{ student: StudentWithGuardians }>(`/students/${student.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      setStatusTarget(null);
+      if (selectedStudent?.id === student.id) {
+        setSelectedStudent((prev) =>
+          prev ? { ...res.student, tenantName: prev.tenantName, schoolName: prev.schoolName } : prev
+        );
+      }
+      await loadStudents();
+      const name = formatStudentName(student);
+      notify(
+        'success',
+        nextStatus === 'SUSPENDED'
+          ? `${name} suspended.`
+          : nextStatus === 'INACTIVE'
+            ? `${name} deactivated.`
+            : `${name} activated.`
+      );
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to update student status.');
+    } finally {
+      setUpdatingStatus(false);
     }
   };
 
@@ -561,13 +677,19 @@ export function StudentsPage() {
     }
   };
 
-  const columns: ColumnDef<StudentWithGuardians & { tenantName?: string; schoolName?: string }>[] = useMemo(() => {
-    const base: ColumnDef<StudentWithGuardians & { tenantName?: string; schoolName?: string }>[] = [
+  const columns: ColumnDef<StudentDetailRecord>[] = useMemo(() => {
+    const base: ColumnDef<StudentDetailRecord>[] = [
       {
         key: 'admissionNumber',
         header: 'Admission No.',
         render: (row) => (
-          <span className="font-mono text-xs font-medium text-slate-900 dark:text-slate-100 tabular-nums whitespace-nowrap">
+          <span
+            className={`font-mono text-xs font-medium tabular-nums whitespace-nowrap ${
+              row.deletedAt
+                ? 'text-slate-500 dark:text-slate-400'
+                : 'text-slate-900 dark:text-slate-100'
+            }`}
+          >
             {row.admissionNumber}
           </span>
         ),
@@ -576,7 +698,7 @@ export function StudentsPage() {
         key: 'name',
         header: 'Student',
         render: (row) => (
-          <div className="min-w-0">
+          <div className={`min-w-0 ${row.deletedAt ? 'opacity-75' : ''}`}>
             <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
               {formatStudentName(row)}
             </p>
@@ -634,8 +756,11 @@ export function StudentsPage() {
         key: 'status',
         header: 'Status',
         render: (row) => (
-          <span className={`text-xs whitespace-nowrap ${statusTextClass(row.status)}`}>
-            {STATUS_LABEL[row.status]}
+          <span className="text-xs whitespace-nowrap">
+            <span className={statusTextClass(row.status)}>{STATUS_LABEL[row.status]}</span>
+            {row.deletedAt && (
+              <span className="text-slate-500 dark:text-slate-400"> · Archived</span>
+            )}
           </span>
         ),
       },
@@ -664,8 +789,71 @@ export function StudentsPage() {
       }
     );
 
+    if (canUpdate || canViewArchived) {
+      base.push({
+        key: 'actions',
+        header: 'Actions',
+        align: 'right',
+        render: (row) => {
+          const name = formatStudentName(row);
+          return (
+            <div
+              className="inline-flex items-center justify-end gap-1 whitespace-nowrap"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {row.deletedAt ? (
+                canViewArchived ? (
+                  <IconActionButton
+                    tooltip="Reactivate"
+                    ariaLabel={`Reactivate ${name}`}
+                    onClick={() => setRestoreTarget(row)}
+                    className={ICON_ACTION_CLASSES.activate}
+                  >
+                    <RotateCcw className="w-[15px] h-[15px]" />
+                  </IconActionButton>
+                ) : null
+              ) : canUpdate ? (
+                <>
+                  {(row.status === 'SUSPENDED' || row.status === 'INACTIVE') && (
+                    <IconActionButton
+                      tooltip="Activate"
+                      ariaLabel={`Activate ${name}`}
+                      onClick={() => setStatusTarget({ student: row, nextStatus: 'ACTIVE' })}
+                      className={ICON_ACTION_CLASSES.activate}
+                    >
+                      <RotateCcw className="w-[15px] h-[15px]" />
+                    </IconActionButton>
+                  )}
+                  {row.status !== 'SUSPENDED' && (
+                    <IconActionButton
+                      tooltip="Suspend"
+                      ariaLabel={`Suspend ${name}`}
+                      onClick={() => setStatusTarget({ student: row, nextStatus: 'SUSPENDED' })}
+                      className={ICON_ACTION_CLASSES.suspend}
+                    >
+                      <PauseCircle className="w-[15px] h-[15px]" />
+                    </IconActionButton>
+                  )}
+                  {row.status !== 'INACTIVE' && (
+                    <IconActionButton
+                      tooltip="Deactivate"
+                      ariaLabel={`Deactivate ${name}`}
+                      onClick={() => setStatusTarget({ student: row, nextStatus: 'INACTIVE' })}
+                      className={ICON_ACTION_CLASSES.deactivate}
+                    >
+                      <PowerOff className="w-[15px] h-[15px]" />
+                    </IconActionButton>
+                  )}
+                </>
+              ) : null}
+            </div>
+          );
+        },
+      });
+    }
+
     return base;
-  }, [isMultiCampus, isAllSchools]);
+  }, [isMultiCampus, isAllSchools, canUpdate, canViewArchived]);
 
   if (!activeContext && !isPlatformAdmin) {
     return (
@@ -769,6 +957,44 @@ export function StudentsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {canViewArchived && (
+            <div
+              className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5"
+              role="group"
+              aria-label="Filter by archive state"
+            >
+              {(
+                [
+                  { value: 'active', label: 'Active' },
+                  {
+                    value: 'archived',
+                    label:
+                      (stats.archived ?? 0) > 0
+                        ? `Archived (${stats.archived})`
+                        : 'Archived',
+                  },
+                  { value: 'all', label: 'All' },
+                ] as const
+              ).map((opt) => {
+                const active = archiveScope === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setArchiveScope(opt.value)}
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap tabular-nums ${
+                      active
+                        ? 'bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <div
             className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5 overflow-x-auto"
             role="group"
@@ -820,19 +1046,28 @@ export function StudentsPage() {
           loading={loading}
           onRowClick={openDetail}
           emptyTitle={
-            search || statusFilter !== 'ALL' || campusFilter !== 'ALL'
-              ? 'No matching students'
-              : 'No students enrolled yet'
+            archiveScope === 'archived'
+              ? 'No archived students'
+              : search || statusFilter !== 'ALL' || campusFilter !== 'ALL'
+                ? 'No matching students'
+                : 'No students enrolled yet'
           }
           emptyDescription={
-            search || statusFilter !== 'ALL' || campusFilter !== 'ALL'
-              ? 'Adjust your search or status filter to view more student records.'
-              : isAllSchools
-                ? 'No student records exist across organizations yet. Select a specific school to enroll students.'
-                : 'Enroll your first student or load a realistic sample roster to explore guardian links and status tracking.'
+            archiveScope === 'archived'
+              ? 'Archived student records will appear here for read-only review.'
+              : search || statusFilter !== 'ALL' || campusFilter !== 'ALL'
+                ? 'Adjust your search or status filter to view more student records.'
+                : isAllSchools
+                  ? 'No student records exist across organizations yet. Select a specific school to enroll students.'
+                  : 'Enroll your first student or load a realistic sample roster to explore guardian links and status tracking.'
           }
           emptyAction={
-            !isAllSchools && !search && statusFilter === 'ALL' && campusFilter === 'ALL' && canCreate ? (
+            archiveScope === 'active' &&
+            !isAllSchools &&
+            !search &&
+            statusFilter === 'ALL' &&
+            campusFilter === 'ALL' &&
+            canCreate ? (
               <div className="flex flex-wrap items-center justify-center gap-2.5">
                 <button
                   type="button"
@@ -1075,511 +1310,41 @@ export function StudentsPage() {
         </div>
       )}
 
-      {/* Student Detail & Guardians Slide-Over Drawer */}
+      {/* Student Detail & Guardians Centered Modal */}
       {selectedStudent && (
-        <div
-          className="fixed inset-0 z-50 flex justify-end bg-slate-950/50 backdrop-blur-[1px]"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="student-detail-title"
-        >
-          <div className="flex-1" onClick={() => setSelectedStudent(null)} aria-hidden="true" />
-          <div className="relative w-full max-w-5xl h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden">
-            <div className="px-6 py-3.5 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex items-start justify-between gap-4 shrink-0">
-              <div className="min-w-0">
-                <h3
-                  id="student-detail-title"
-                  className="font-display text-lg font-semibold text-white truncate"
-                >
-                  {formatStudentName(selectedStudent)}
-                </h3>
-                <p className="mt-0.5 text-xs text-emerald-100/90 font-mono tabular-nums">
-                  <span className="text-white">{selectedStudent.admissionNumber}</span>
-                  {selectedStudent.nationalNemisUpi ? ` · ${selectedStudent.nationalNemisUpi}` : ''}
-                  {` · `}<span className="font-sans font-medium text-white">{STATUS_LABEL[selectedStudent.status]}</span>
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedStudent(null)}
-                aria-label="Close student profile"
-                className="w-8 h-8 -mr-1 inline-flex items-center justify-center rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition-colors focus-visible:outline-2 focus-visible:outline-white shrink-0"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 lg:divide-x divide-slate-200 dark:divide-slate-800">
-              {/* Left Column: Profile edit form */}
-              <div className="lg:col-span-7 p-6 flex flex-col justify-between gap-6">
-                <form onSubmit={handleSaveEdit} className="space-y-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <h4 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Student profile
-                    </h4>
-                    <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                      Admitted {selectedStudent.admissionDate}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <FormFieldLabel htmlFor="edit-first-name" label="First Name" required={canUpdate} tone="muted" />
-                      <input
-                        id="edit-first-name"
-                        required={canUpdate}
-                        aria-required={canUpdate || undefined}
-                        disabled={!canUpdate}
-                        value={editForm.firstName}
-                        onChange={(e) => setEditForm((p) => ({ ...p, firstName: e.target.value }))}
-                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                      />
-                    </div>
-                    <div>
-                      <FormFieldLabel htmlFor="edit-middle-name" label="Middle Name" optional={canUpdate} tone="muted" />
-                      <input
-                        id="edit-middle-name"
-                        disabled={!canUpdate}
-                        value={editForm.middleName}
-                        onChange={(e) => setEditForm((p) => ({ ...p, middleName: e.target.value }))}
-                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                      />
-                    </div>
-                    <div>
-                      <FormFieldLabel htmlFor="edit-last-name" label="Last Name" required={canUpdate} tone="muted" />
-                      <input
-                        id="edit-last-name"
-                        required={canUpdate}
-                        aria-required={canUpdate || undefined}
-                        disabled={!canUpdate}
-                        value={editForm.lastName}
-                        onChange={(e) => setEditForm((p) => ({ ...p, lastName: e.target.value }))}
-                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <FormFieldLabel htmlFor="edit-grade-level" label="Grade Level" required={canUpdate} tone="muted" />
-                      <input
-                        id="edit-grade-level"
-                        required={canUpdate}
-                        aria-required={canUpdate || undefined}
-                        disabled={!canUpdate}
-                        value={editForm.gradeLevel}
-                        onChange={(e) => setEditForm((p) => ({ ...p, gradeLevel: e.target.value }))}
-                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                      />
-                    </div>
-                    <div>
-                      <FormFieldLabel htmlFor="edit-stream" label="Stream" required={canUpdate} tone="muted" />
-                      <input
-                        id="edit-stream"
-                        required={canUpdate}
-                        aria-required={canUpdate || undefined}
-                        disabled={!canUpdate}
-                        value={editForm.stream}
-                        onChange={(e) => setEditForm((p) => ({ ...p, stream: e.target.value }))}
-                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                      />
-                    </div>
-                    <div>
-                      <FormFieldLabel htmlFor="edit-status" label="Status" required={canUpdate} tone="muted" />
-                      <select
-                        id="edit-status"
-                        required={canUpdate}
-                        aria-required={canUpdate || undefined}
-                        disabled={!canUpdate}
-                        value={editForm.status}
-                        onChange={(e) =>
-                          setEditForm((p) => ({ ...p, status: e.target.value as StudentStatus }))
-                        }
-                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                      >
-                        <option value="ACTIVE">Active</option>
-                        <option value="GRADUATED">Graduated</option>
-                        <option value="TRANSFERRED">Transferred</option>
-                        <option value="WITHDRAWN">Withdrawn</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <FormFieldLabel htmlFor="edit-nemis-upi" label="NEMIS UPI" optional={canUpdate} tone="muted" />
-                      <input
-                        id="edit-nemis-upi"
-                        disabled={!canUpdate}
-                        value={editForm.nationalNemisUpi}
-                        onChange={(e) =>
-                          setEditForm((p) => ({ ...p, nationalNemisUpi: e.target.value }))
-                        }
-                        className="w-full h-9.5 px-3 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                      />
-                    </div>
-                    <div>
-                      <FormFieldLabel label="Date of Birth" required={canUpdate} tone="muted" />
-                      <DatePicker
-                        size="sm"
-                        required={canUpdate}
-                        disabled={!canUpdate}
-                        value={editForm.dateOfBirth}
-                        max={new Date().toISOString().slice(0, 10)}
-                        placeholder="Select date of birth"
-                        ariaLabel="Date of Birth"
-                        onChange={(next) => setEditForm((p) => ({ ...p, dateOfBirth: next }))}
-                      />
-                    </div>
-                    <div>
-                      <FormFieldLabel htmlFor="edit-gender" label="Gender" required={canUpdate} tone="muted" />
-                      <select
-                        id="edit-gender"
-                        required={canUpdate}
-                        aria-required={canUpdate || undefined}
-                        disabled={!canUpdate}
-                        value={editForm.gender}
-                        onChange={(e) =>
-                          setEditForm((p) => ({ ...p, gender: e.target.value as Gender }))
-                        }
-                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                      >
-                        <option value="FEMALE">Female</option>
-                        <option value="MALE">Male</option>
-                        <option value="OTHER">Other</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  {isMultiCampus && campuses.length > 0 && (
-                    <div>
-                      <FormFieldLabel htmlFor="edit-campus" label="Campus" required={canUpdate} tone="muted" />
-                      <select
-                        id="edit-campus"
-                        required={canUpdate}
-                        aria-required={canUpdate || undefined}
-                        disabled={!canUpdate}
-                        value={editForm.campusId}
-                        onChange={(e) => setEditForm((p) => ({ ...p, campusId: e.target.value }))}
-                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                      >
-                        {campuses.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name} ({c.code})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  <div>
-                    <FormFieldLabel htmlFor="edit-medical-notes" label="Medical Notes" optional={canUpdate} tone="muted" />
-                    <textarea
-                      id="edit-medical-notes"
-                      rows={3}
-                      disabled={!canUpdate}
-                      value={editForm.medicalNotes}
-                      onChange={(e) => setEditForm((p) => ({ ...p, medicalNotes: e.target.value }))}
-                      placeholder="No medical notes recorded"
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                    />
-                  </div>
-
-                  {canUpdate && (
-                    <div className="flex justify-end pt-1">
-                      <button
-                        type="submit"
-                        disabled={editSaving}
-                        className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60 whitespace-nowrap shrink-0"
-                      >
-                        {editSaving ? 'Saving…' : 'Save changes'}
-                      </button>
-                    </div>
-                  )}
-                </form>
-
-                {/* Soft-delete / archive */}
-                {canDelete && (
-                  <section className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-                    <div>
-                      <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                        Archive student record
-                      </h4>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        Soft-deletes from active rosters while preserving audit history.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setArchiveTarget(selectedStudent)}
-                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors whitespace-nowrap shrink-0"
-                    >
-                      Archive student
-                    </button>
-                  </section>
-                )}
-              </div>
-
-              {/* Right Column: Guardians Section */}
-              <section className="lg:col-span-5 p-6 border-t lg:border-t-0 border-slate-200 dark:border-slate-800 space-y-4">
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <h4 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Guardians &amp; emergency contacts
-                    </h4>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                      {selectedStudent.guardians.length} linked
-                    </p>
-                  </div>
-                  {canUpdate && !guardianFormOpen && (
-                    <button
-                      type="button"
-                      onClick={() => setGuardianFormOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-                    >
-                      <UserPlus className="w-3.5 h-3.5" />
-                      <span>Link guardian</span>
-                    </button>
-                  )}
-                </div>
-
-                {guardianFormOpen && (
-                  <form
-                    onSubmit={handleLinkGuardian}
-                    className="pb-4 border-b border-slate-200 dark:border-slate-800 space-y-3"
-                  >
-                    <div className="space-y-3">
-                      <div>
-                        <FormFieldLabel htmlFor="guardian-full-name" label="Full Name" required />
-                        <input
-                          id="guardian-full-name"
-                          required
-                          aria-required="true"
-                          value={guardianForm.fullName}
-                          onChange={(e) =>
-                            setGuardianForm((p) => ({ ...p, fullName: e.target.value }))
-                          }
-                          className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25"
-                        />
-                      </div>
-                      <VerifiedContactField
-                        id="guardian-phone"
-                        label="Phone"
-                        type="tel"
-                        value={guardianForm.phone}
-                        placeholder="+254 712 345 678"
-                        maxLength={32}
-                        required
-                        showVerify={verificationPolicy.requirePhone}
-                        canVerify={guardianPhoneOtp.canVerify}
-                        verified={guardianPhoneOtp.verified}
-                        checking={guardianPhoneOtp.checking}
-                        otpSent={guardianPhoneOtp.otpSent}
-                        otp={guardianPhoneOtp.otp}
-                        otpSending={guardianPhoneOtp.otpSending}
-                        otpVerifying={guardianPhoneOtp.otpVerifying}
-                        otpError={guardianPhoneOtp.otpError}
-                        otpPreview={guardianPhoneOtp.otpPreview}
-                        previewHint="SMS verification code (preview):"
-                        cooldownRemaining={guardianPhoneOtp.cooldownRemaining}
-                        inputClassName="font-mono"
-                        otpAriaLabel="Guardian phone verification code"
-                        verifiedLabel="Guardian phone number verified"
-                        onChange={(val) => {
-                          guardianPhoneOtp.handleValueChange(val);
-                          setGuardianForm((p) => ({ ...p, phone: val }));
-                        }}
-                        onSendOtp={guardianPhoneOtp.sendOtp}
-                        onOtpChange={guardianPhoneOtp.setOtp}
-                        onConfirmOtp={guardianPhoneOtp.confirmOtp}
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <FormFieldLabel htmlFor="guardian-relationship" label="Relationship" required />
-                        <select
-                          id="guardian-relationship"
-                          required
-                          aria-required="true"
-                          value={guardianForm.relationship}
-                          onChange={(e) =>
-                            setGuardianForm((p) => ({
-                              ...p,
-                              relationship: e.target.value as GuardianRelationship,
-                            }))
-                          }
-                          className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                        >
-                          <option value="MOTHER">Mother</option>
-                          <option value="FATHER">Father</option>
-                          <option value="GUARDIAN">Guardian</option>
-                          <option value="SPONSOR">Sponsor</option>
-                          <option value="OTHER">Other</option>
-                        </select>
-                      </div>
-                      <div>
-                        <FormFieldLabel htmlFor="guardian-occupation" label="Occupation" optional />
-                        <input
-                          id="guardian-occupation"
-                          value={guardianForm.occupation}
-                          onChange={(e) =>
-                            setGuardianForm((p) => ({ ...p, occupation: e.target.value }))
-                          }
-                          className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                        />
-                      </div>
-                    </div>
-
-                    <VerifiedContactField
-                      id="guardian-email"
-                      label="Email"
-                      type="email"
-                      value={guardianForm.email}
-                      placeholder="guardian@example.com"
-                      maxLength={160}
-                      required={false}
-                      showVerify={verificationPolicy.requireEmail && Boolean(guardianForm.email.trim())}
-                      canVerify={guardianEmailOtp.canVerify}
-                      verified={guardianEmailOtp.verified}
-                      checking={guardianEmailOtp.checking}
-                      otpSent={guardianEmailOtp.otpSent}
-                      otp={guardianEmailOtp.otp}
-                      otpSending={guardianEmailOtp.otpSending}
-                      otpVerifying={guardianEmailOtp.otpVerifying}
-                      otpError={guardianEmailOtp.otpError}
-                      otpPreview={guardianEmailOtp.otpPreview}
-                      previewHint="Enter the 6-digit code sent to this email."
-                      cooldownRemaining={guardianEmailOtp.cooldownRemaining}
-                      otpAriaLabel="Guardian email verification code"
-                      verifiedLabel="Verified email address"
-                      onChange={(val) => {
-                        guardianEmailOtp.handleValueChange(val);
-                        setGuardianForm((p) => ({ ...p, email: val }));
-                      }}
-                      onSendOtp={guardianEmailOtp.sendOtp}
-                      onOtpChange={guardianEmailOtp.setOtp}
-                      onConfirmOtp={guardianEmailOtp.confirmOtp}
-                    />
-
-                    <div className="flex flex-wrap items-center gap-5 pt-1 text-xs text-slate-700 dark:text-slate-300">
-                      <label className="inline-flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={guardianForm.isPrimary}
-                          onChange={(e) =>
-                            setGuardianForm((p) => ({ ...p, isPrimary: e.target.checked }))
-                          }
-                          className="accent-[#228B22]"
-                        />
-                        Primary guardian
-                      </label>
-                      <label className="inline-flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={guardianForm.isEmergencyContact}
-                          onChange={(e) =>
-                            setGuardianForm((p) => ({
-                              ...p,
-                              isEmergencyContact: e.target.checked,
-                            }))
-                          }
-                          className="accent-[#228B22]"
-                        />
-                        Emergency contact
-                      </label>
-                    </div>
-
-                    <div className="flex items-center justify-end gap-2 pt-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setGuardianFormOpen(false);
-                          guardianPhoneOtp.reset();
-                          guardianEmailOtp.reset();
-                        }}
-                        className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={
-                          linkingGuardian ||
-                          (verificationPolicy.requirePhone && !guardianPhoneOtp.verified) ||
-                          (verificationPolicy.requireEmail && Boolean(guardianForm.email.trim()) && !guardianEmailOtp.verified)
-                        }
-                        className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
-                      >
-                        {linkingGuardian ? 'Linking…' : 'Add guardian'}
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                {selectedStudent.guardians.length === 0 ? (
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    No guardians linked to this student yet.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-slate-200 dark:border-slate-800">
-                    {selectedStudent.guardians.map((g) => (
-                      <div key={g.linkId} className="py-3.5 flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                            {g.fullName}
-                            <span className="ml-1.5 text-xs font-normal text-slate-500 dark:text-slate-400">
-                              · {RELATIONSHIP_LABEL[g.relationship]}
-                              {g.isPrimary ? ' · Primary' : ''}
-                              {g.isEmergencyContact ? ' · Emergency' : ''}
-                            </span>
-                          </p>
-                          <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                            <span className="inline-flex items-center gap-1 font-mono tabular-nums">
-                              <Phone className="w-3 h-3 text-slate-400" />
-                              <span>{g.phone}</span>
-                              {g.phoneVerifiedAt && (
-                                <VerifiedBadgeIcon
-                                  label="Verified phone number"
-                                  verifiedAt={g.phoneVerifiedAt}
-                                  className="w-3.5 h-3.5"
-                                />
-                              )}
-                            </span>
-                            {g.email && (
-                              <span className="inline-flex items-center gap-1">
-                                <span>· {g.email}</span>
-                                {g.emailVerifiedAt && (
-                                  <VerifiedBadgeIcon
-                                    label="Verified email address"
-                                    verifiedAt={g.emailVerifiedAt}
-                                    className="w-3.5 h-3.5"
-                                  />
-                                )}
-                              </span>
-                            )}
-                            {g.occupation && <span>· {g.occupation}</span>}
-                          </p>
-                        </div>
-                        {canUpdate && (
-                          <button
-                            type="button"
-                            disabled={unlinkingGuardianId === g.guardianId}
-                            onClick={() => handleUnlinkGuardian(g.guardianId)}
-                            aria-label={`Remove guardian ${g.fullName}`}
-                            className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 transition-colors disabled:opacity-50 shrink-0"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-            </div>
-          </div>
-        </div>
+        <StudentDetailModal
+          student={selectedStudent}
+          isMultiCampus={isMultiCampus}
+          isAllSchools={isAllSchools}
+          campuses={campuses}
+          canUpdate={canUpdate}
+          canDelete={canDelete}
+          canRestore={canViewArchived}
+          suppressEscape={Boolean(archiveTarget || restoreTarget)}
+          editForm={editForm}
+          setEditForm={setEditForm}
+          editSaving={editSaving}
+          onSaveEdit={handleSaveEdit}
+          onArchiveClick={(s) => setArchiveTarget(s)}
+          onRestoreClick={(s) => setRestoreTarget(s)}
+          guardianFormOpen={guardianFormOpen}
+          setGuardianFormOpen={setGuardianFormOpen}
+          guardianForm={guardianForm}
+          setGuardianForm={setGuardianForm}
+          linkingGuardian={linkingGuardian}
+          unlinkingGuardianId={unlinkingGuardianId}
+          onLinkGuardian={handleLinkGuardian}
+          onUnlinkGuardian={handleUnlinkGuardian}
+          verificationPolicy={verificationPolicy}
+          guardianPhoneOtp={guardianPhoneOtp}
+          guardianEmailOtp={guardianEmailOtp}
+          onClose={() => {
+            setSelectedStudent(null);
+            setGuardianFormOpen(false);
+            guardianPhoneOtp.reset();
+            guardianEmailOtp.reset();
+          }}
+        />
       )}
 
       <ConfirmDialog
@@ -1595,6 +1360,51 @@ export function StudentsPage() {
         busy={archiving}
         onConfirm={handleArchiveConfirm}
         onCancel={() => setArchiveTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(restoreTarget)}
+        title="Reactivate student record"
+        description={
+          restoreTarget
+            ? `Reactivate ${formatStudentName(restoreTarget)} (${restoreTarget.admissionNumber})? The student will return to active rosters with status set to Active.`
+            : ''
+        }
+        confirmLabel="Reactivate student"
+        busy={restoring}
+        onConfirm={handleRestoreConfirm}
+        onCancel={() => setRestoreTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(statusTarget)}
+        title={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'Suspend student'
+            : statusTarget?.nextStatus === 'INACTIVE'
+              ? 'Deactivate student'
+              : 'Activate student'
+        }
+        description={
+          statusTarget
+            ? statusTarget.nextStatus === 'SUSPENDED'
+              ? `Suspend ${formatStudentName(statusTarget.student)} (${statusTarget.student.admissionNumber})? Historical records and guardian links remain intact.`
+              : statusTarget.nextStatus === 'INACTIVE'
+                ? `Deactivate ${formatStudentName(statusTarget.student)} (${statusTarget.student.admissionNumber})? The student will remain visible in rosters as Inactive and can be reactivated later.`
+                : `Activate ${formatStudentName(statusTarget.student)} (${statusTarget.student.admissionNumber})? Their status will return to Active.`
+            : ''
+        }
+        confirmLabel={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'Suspend'
+            : statusTarget?.nextStatus === 'INACTIVE'
+              ? 'Deactivate'
+              : 'Activate'
+        }
+        destructive={statusTarget?.nextStatus === 'INACTIVE'}
+        busy={updatingStatus}
+        onConfirm={handleConfirmStudentStatus}
+        onCancel={() => setStatusTarget(null)}
       />
     </AppShell>
   );

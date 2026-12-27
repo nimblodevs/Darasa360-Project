@@ -1,20 +1,30 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
   Check,
   ChevronLeft,
   ChevronRight,
   Copy,
+  Database,
+  Download,
   FileCode2,
+  KeyRound,
   List,
+  Settings2,
+  Shield,
   ShieldAlert,
   X,
 } from 'lucide-react';
 import type { AuditLogRecord } from '../../../shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
-import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
+import {
+  DataTable,
+  type ColumnDef,
+  type ExportFormat,
+} from '../components/DataTable.tsx';
 import { DatePicker } from '../components/DatePicker.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
-import { apiFetch } from '../lib/api.ts';
+import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 
 type CategoryFilter = 'ALL' | 'AUTH' | 'SETTINGS' | 'ACCESS' | 'RECORDS';
@@ -200,7 +210,196 @@ function toneTextClass(tone: ReturnType<typeof getActionTone>): string {
   return 'text-slate-900 dark:text-slate-100';
 }
 
-function CopyButton({ value, label = 'Copy' }: { value: string; label?: string }) {
+const nairobiExportFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: NAIROBI_TZ,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
+
+function formatExportNairobiTimestamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const parts = nairobiExportFormatter.formatToParts(date);
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? '00';
+  const hour = get('hour') === '24' ? '00' : get('hour');
+  return `${get('year')}-${get('month')}-${get('day')} ${hour}:${get('minute')}:${get('second')}`;
+}
+
+function getCategoryLabel(cat: Exclude<CategoryFilter, 'ALL'>): string {
+  switch (cat) {
+    case 'AUTH':
+      return 'Auth';
+    case 'SETTINGS':
+      return 'Settings';
+    case 'ACCESS':
+      return 'Access';
+    default:
+      return 'Records';
+  }
+}
+
+function getToneLabel(tone: ReturnType<typeof getActionTone>): string {
+  switch (tone) {
+    case 'danger':
+      return 'Alert';
+    case 'warn':
+      return 'Warning';
+    case 'accent':
+      return 'Change';
+    default:
+      return 'Info';
+  }
+}
+
+function getToneBadgeClass(tone: ReturnType<typeof getActionTone>): string {
+  switch (tone) {
+    case 'danger':
+      return 'bg-red-50 text-red-700 border-red-200/80 dark:bg-red-950/50 dark:text-red-400 dark:border-red-900/60';
+    case 'warn':
+      return 'bg-amber-50 text-amber-700 border-amber-200/80 dark:bg-amber-950/50 dark:text-amber-400 dark:border-amber-900/60';
+    case 'accent':
+      return 'bg-[#228B22]/10 text-[#1B6E1B] border-[#228B22]/25 dark:bg-emerald-950/50 dark:text-emerald-400 dark:border-emerald-900/60';
+    default:
+      return 'bg-slate-100 text-slate-600 border-slate-200/80 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
+  }
+}
+
+function getCategoryIcon(cat: Exclude<CategoryFilter, 'ALL'>, tone: ReturnType<typeof getActionTone>) {
+  if (tone === 'danger') return ShieldAlert;
+  if (cat === 'AUTH') return KeyRound;
+  if (cat === 'SETTINGS') return Settings2;
+  if (cat === 'ACCESS') return Shield;
+  return Database;
+}
+
+function humanizeMetadataKey(key: string): string {
+  const spaced = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_.-]+/g, ' ')
+    .trim()
+    .toLowerCase();
+  if (!spaced) return key;
+  return spaced
+    .replace(/\bid\b/g, 'ID')
+    .replace(/\bip\b/g, 'IP')
+    .replace(/\b2fa\b/g, '2FA')
+    .replace(/\btotp\b/g, 'TOTP')
+    .replace(/\botp\b/g, 'OTP')
+    .replace(/\burl\b/g, 'URL')
+    .replace(/^./, (c) => c.toUpperCase());
+}
+
+function isComplexValue(value: unknown): boolean {
+  if (value === null || value === undefined) return false;
+  if (typeof value !== 'object') return false;
+  if (Array.isArray(value)) {
+    return !value.every((v) => ['string', 'number', 'boolean'].includes(typeof v));
+  }
+  return true;
+}
+
+interface MetadataDiffItem {
+  key: string;
+  label: string;
+  previous: unknown;
+  next: unknown;
+}
+
+interface MetadataEntryItem {
+  key: string;
+  label: string;
+  value: unknown;
+}
+
+function parseMetadataSections(metadata: Record<string, unknown> | null | undefined): {
+  diffs: MetadataDiffItem[];
+  fields: MetadataEntryItem[];
+} {
+  if (!metadata || typeof metadata !== 'object') {
+    return { diffs: [], fields: [] };
+  }
+  const entries = Object.entries(metadata);
+  const keyMap = new Map(entries.map(([k, v]) => [k, v]));
+  const consumed = new Set<string>();
+  const diffs: MetadataDiffItem[] = [];
+
+  for (const [key, prevValue] of entries) {
+    if (!key.startsWith('previous') || key.length <= 8) continue;
+    const suffix = key.slice(8);
+    const targetKey = suffix.charAt(0).toLowerCase() + suffix.slice(1);
+    if (keyMap.has(targetKey)) {
+      diffs.push({
+        key: targetKey,
+        label: humanizeMetadataKey(targetKey),
+        previous: prevValue,
+        next: keyMap.get(targetKey),
+      });
+      consumed.add(key);
+      consumed.add(targetKey);
+    }
+  }
+
+  const fields: MetadataEntryItem[] = entries
+    .filter(([key]) => !consumed.has(key))
+    .map(([key, value]) => ({
+      key,
+      label: humanizeMetadataKey(key),
+      value,
+    }));
+
+  return { diffs, fields };
+}
+
+function formatMetadataSummary(metadata: Record<string, unknown> | null | undefined): string {
+  const { diffs, fields } = parseMetadataSections(metadata);
+  const parts: string[] = [];
+  for (const diff of diffs) {
+    parts.push(`${diff.label}: ${formatMetadataValue(diff.previous)} -> ${formatMetadataValue(diff.next)}`);
+  }
+  for (const field of fields) {
+    parts.push(`${field.label}: ${formatMetadataValue(field.value)}`);
+  }
+  return parts.join('; ').slice(0, 4000);
+}
+
+function buildAuditSummaryText(row: AuditLogRecord): string {
+  const category = getCategoryLabel(classifyAction(row.action));
+  const tone = getToneLabel(getActionTone(row.action));
+  const lines = [
+    `Event: ${humanizeAction(row.action)} (${row.action})`,
+    `Category / Severity: ${category} · ${tone}`,
+    `Timestamp (EAT): ${formatNairobiTimestamp(row.createdAt)} EAT`,
+    `Timestamp (UTC): ${row.createdAt}`,
+    `Actor: ${row.actorEmail ?? 'System'}${row.actorUserId ? ` (${row.actorUserId})` : ''}`,
+    `IP Address: ${row.ip ?? 'Internal'}`,
+    `Client: ${parseUserAgentSummary(row.userAgent)}`,
+    `Target: ${humanizeEntityType(row.entityType)}${row.entityId ? ` (${row.entityId})` : ''}`,
+    `Event ID: ${row.id}`,
+    `Correlation ID: ${row.correlationId}`,
+  ];
+  if (row.tenantId) lines.push(`Organization ID: ${row.tenantId}`);
+  if (row.schoolId) lines.push(`School ID: ${row.schoolId}`);
+  if (row.campusId) lines.push(`Branch ID: ${row.campusId}`);
+  const metaSummary = formatMetadataSummary(row.metadata);
+  if (metaSummary) lines.push(`Metadata: ${metaSummary}`);
+  return lines.join('\n');
+}
+
+function CopyButton({
+  value,
+  label = 'Copy',
+  className = '',
+}: {
+  value: string;
+  label?: string;
+  className?: string;
+}) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
@@ -217,8 +416,8 @@ function CopyButton({ value, label = 'Copy' }: { value: string; label?: string }
     <button
       type="button"
       onClick={() => void handleCopy()}
-      aria-label={label}
-      className="h-7 px-2 inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+      aria-label={copied ? `${label} copied` : label}
+      className={`h-7 px-2 inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22] ${className}`}
     >
       {copied ? (
         <>
@@ -230,6 +429,36 @@ function CopyButton({ value, label = 'Copy' }: { value: string; label?: string }
           <Copy className="w-3 h-3" aria-hidden="true" />
           <span>{label}</span>
         </>
+      )}
+    </button>
+  );
+}
+
+function CopyIconButton({ value, ariaLabel }: { value: string; ariaLabel: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Clipboard API unavailable in restricted iframe
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={() => void handleCopy()}
+      aria-label={copied ? 'Copied' : ariaLabel}
+      title={copied ? 'Copied' : ariaLabel}
+      className="w-6 h-6 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+    >
+      {copied ? (
+        <Check className="w-3 h-3 text-[#1B6E1B] dark:text-emerald-400" aria-hidden="true" />
+      ) : (
+        <Copy className="w-3 h-3" aria-hidden="true" />
       )}
     </button>
   );
@@ -251,6 +480,8 @@ export function AuditLogsPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [metadataView, setMetadataView] = useState<'formatted' | 'json'>('formatted');
   const [showRawUa, setShowRawUa] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(null);
 
   const canRead = !activeContext || hasPermission('audit.read');
 
@@ -367,6 +598,140 @@ export function AuditLogsPage() {
     [filteredItems, selectedId]
   );
   const selected = selectedIndex >= 0 ? filteredItems[selectedIndex] : null;
+  const selectedCategory = selected ? classifyAction(selected.action) : null;
+  const selectedTone = selected ? getActionTone(selected.action) : 'neutral';
+  const selectedMetaSections = useMemo(
+    () => parseMetadataSections(selected?.metadata),
+    [selected?.metadata]
+  );
+  const selectedHasScopeIds = Boolean(
+    selected && (selected.tenantId || selected.schoolId || selected.campusId)
+  );
+
+  const handleExportAuditLogs = useCallback(
+    async (format: ExportFormat) => {
+      if (filteredItems.length === 0) return;
+
+      const sortedForExport = filteredItems
+        .slice()
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+      const headers = [
+        'Event ID',
+        'Timestamp (EAT)',
+        'Timestamp (UTC ISO)',
+        'Category',
+        'Severity',
+        'Event',
+        'Action Key',
+        'Actor',
+        'Actor User ID',
+        'Target Type',
+        'Target ID',
+        'Organization ID',
+        'School ID',
+        'Branch ID',
+        'IP Address',
+        'Client',
+        'User Agent',
+        'Correlation ID',
+        'Metadata Summary',
+        'Metadata (JSON)',
+      ];
+
+      const rows = sortedForExport.map((row) => {
+        const cat = getCategoryLabel(classifyAction(row.action));
+        const sev = getToneLabel(getActionTone(row.action));
+        const metadataJson = (() => {
+          try {
+            return JSON.stringify(row.metadata ?? {}).slice(0, 4000);
+          } catch {
+            return '{}';
+          }
+        })();
+
+        return [
+          row.id,
+          formatExportNairobiTimestamp(row.createdAt),
+          row.createdAt,
+          cat,
+          sev,
+          humanizeAction(row.action),
+          row.action,
+          row.actorEmail ?? 'System',
+          row.actorUserId ?? '',
+          humanizeEntityType(row.entityType),
+          row.entityId ?? '',
+          row.tenantId ?? '',
+          row.schoolId ?? '',
+          row.campusId ?? '',
+          row.ip ?? 'Internal',
+          parseUserAgentSummary(row.userAgent),
+          (row.userAgent ?? '').slice(0, 4000),
+          row.correlationId,
+          formatMetadataSummary(row.metadata),
+          metadataJson,
+        ];
+      });
+
+      const filterParts = [
+        category !== 'ALL' ? `Category: ${getCategoryLabel(category)}` : 'All categories',
+        entityFilter !== 'ALL' ? `Target: ${humanizeEntityType(entityFilter)}` : null,
+        dateFrom || dateTo ? `Dates: ${dateFrom || 'Any'} to ${dateTo || 'Any'}` : null,
+        search.trim() ? `Search: "${search.trim()}"` : null,
+      ].filter((part): part is string => Boolean(part));
+
+      const subtitle = `${filterParts.join(' · ')} (EAT timezone)`.slice(0, 160);
+
+      setExporting(true);
+      setExportingFormat(format);
+      try {
+        const { blob, filename } = await apiFetchBlob('/exports/table', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            format,
+            filename: 'darasa360-audit-logs',
+            title: 'Darasa360 Audit Logs',
+            subtitle,
+            headers,
+            rows,
+          }),
+        });
+        downloadBlob(blob, filename ?? `darasa360-audit-logs.${format}`);
+        notify(
+          'success',
+          format === 'xlsx'
+            ? `Exported ${rows.length} audit event${rows.length === 1 ? '' : 's'} to Excel.`
+            : `Exported ${rows.length} audit event${rows.length === 1 ? '' : 's'} to CSV.`
+        );
+      } catch (err) {
+        notify('error', err instanceof Error ? err.message : 'Unable to export audit logs.');
+      } finally {
+        setExporting(false);
+        setExportingFormat(null);
+      }
+    },
+    [filteredItems, category, entityFilter, dateFrom, dateTo, search, notify]
+  );
+
+  const handleDownloadEventJson = useCallback((row: AuditLogRecord) => {
+    const payload = JSON.stringify(
+      {
+        ...row,
+        eventLabel: humanizeAction(row.action),
+        category: getCategoryLabel(classifyAction(row.action)),
+        severity: getToneLabel(getActionTone(row.action)),
+        timestampEat: `${formatExportNairobiTimestamp(row.createdAt)} EAT`,
+        clientSummary: parseUserAgentSummary(row.userAgent),
+      },
+      null,
+      2
+    );
+    const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
+    const safeAction = row.action.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+    downloadBlob(blob, `audit-${safeAction}-${row.id.slice(0, 8)}.json`);
+  }, []);
 
   useEffect(() => {
     if (!selected) return;
@@ -586,6 +951,11 @@ export function AuditLogsPage() {
             searchPlaceholder="Search action, actor, target, IP, or ID…"
             searchValue={search}
             onSearchChange={setSearch}
+            exportConfig={{
+              onExport: (format) => handleExportAuditLogs(format),
+              exporting,
+              exportingFormat,
+            }}
             onRowClick={(r) => setSelectedId(r.id)}
             rowClassName={(r) =>
               r.id === selectedId
@@ -697,109 +1067,150 @@ export function AuditLogsPage() {
         </div>
       )}
 
-      {/* Slide-over event inspector drawer */}
-      {selected && (
-        <div className="fixed inset-0 z-[70] flex justify-end" role="dialog" aria-modal="true" aria-label="Audit event details">
+      {/* Centered audit event inspector modal */}
+      {selected && selectedCategory && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="audit-modal-title"
+        >
           <div
-            className="fixed inset-0 bg-slate-950/35 dark:bg-slate-950/60 transition-opacity"
+            className="fixed inset-0 bg-slate-950/45 dark:bg-slate-950/70 backdrop-blur-[1px] transition-opacity"
             onClick={() => setSelectedId(null)}
             aria-hidden="true"
           />
-          <aside className="relative z-10 w-full max-w-lg h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col">
-            {/* Drawer Header */}
-            <header className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4 shrink-0">
-              <div className="min-w-0">
-                <p className="font-mono text-[11px] text-slate-400 dark:text-slate-500">
-                  {selected.action}
-                  <span aria-hidden="true"> · </span>
-                  <span className="font-sans">{classifyAction(selected.action)}</span>
-                </p>
-                <h2
-                  className={`mt-1 font-display text-base font-semibold leading-snug ${toneTextClass(
-                    getActionTone(selected.action)
-                  )}`}
-                >
-                  {humanizeAction(selected.action)}
-                </h2>
-                <p className="mt-1 font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                  {formatNairobiTimestamp(selected.createdAt)} EAT
-                  <span aria-hidden="true"> · </span>
-                  <span className="font-sans">{formatRelativeTime(selected.createdAt)}</span>
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close event inspector"
-                onClick={() => setSelectedId(null)}
-                className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </header>
-
-            {/* Drawer Body */}
-            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6">
-              {/* Details list */}
-              <section aria-label="Event summary">
-                <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100 mb-2">
-                  Summary
-                </h3>
-                <dl className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-b border-slate-100 dark:border-slate-800">
-                  <div className="py-2.5 flex items-start justify-between gap-4">
-                    <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">Actor</dt>
-                    <dd className="text-xs text-slate-900 dark:text-slate-100 text-right break-all">
-                      {selected.actorEmail ?? 'System'}
-                    </dd>
-                  </div>
-
-                  <div className="py-2.5 flex items-start justify-between gap-4">
-                    <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">Target</dt>
-                    <dd className="text-xs text-slate-900 dark:text-slate-100 text-right">
-                      {humanizeEntityType(selected.entityType)}
-                    </dd>
-                  </div>
-
-                  {selected.entityId && (
-                    <div className="py-2.5 flex items-center justify-between gap-3">
-                      <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">Target ID</dt>
-                      <dd className="flex items-center gap-2 min-w-0">
-                        <span className="font-mono text-[11px] text-slate-700 dark:text-slate-300 truncate max-w-[210px] tabular-nums">
-                          {selected.entityId}
+          <div className="relative z-10 w-full max-w-2xl max-h-[88vh] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden animate-modal-in">
+            {/* Modal Header */}
+            {(() => {
+              const Icon = getCategoryIcon(selectedCategory, selectedTone);
+              return (
+                <header className="px-5 py-4 sm:px-6 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-start justify-between gap-4 shrink-0">
+                  <div className="flex items-start gap-3.5 min-w-0">
+                    <div
+                      className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${getToneBadgeClass(
+                        selectedTone
+                      )}`}
+                    >
+                      <Icon className="w-5 h-5" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <h2
+                          id="audit-modal-title"
+                          className={`font-display text-base sm:text-lg font-semibold leading-tight ${toneTextClass(
+                            selectedTone
+                          )}`}
+                        >
+                          {humanizeAction(selected.action)}
+                        </h2>
+                        <span
+                          className={`text-[11px] font-medium px-2 py-0.5 rounded-md border ${getToneBadgeClass(
+                            selectedTone
+                          )}`}
+                        >
+                          {getToneLabel(selectedTone)}
                         </span>
-                        <CopyButton value={selected.entityId} label="Copy" />
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
+                        <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                          {selected.action}
+                        </span>
+                        <CopyIconButton value={selected.action} ariaLabel="Copy action key" />
+                      </div>
+                      <p
+                        className="mt-1 font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums"
+                        title={`UTC: ${selected.createdAt}`}
+                      >
+                        {formatNairobiTimestamp(selected.createdAt)} EAT
+                        <span aria-hidden="true"> · </span>
+                        <span className="font-sans">{formatRelativeTime(selected.createdAt)}</span>
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close event details"
+                    onClick={() => setSelectedId(null)}
+                    className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </header>
+              );
+            })()}
+
+            {/* Modal Body */}
+            <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-6 space-y-6">
+              {/* Compact Overview Strip */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 rounded-xl border border-slate-200 dark:border-slate-800 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 dark:divide-slate-800 bg-slate-50/50 dark:bg-slate-950/30">
+                <div className="px-3.5 py-2.5 min-w-0">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Category</p>
+                  <p className="mt-0.5 text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                    {getCategoryLabel(selectedCategory)}
+                  </p>
+                </div>
+                <div className="px-3.5 py-2.5 min-w-0">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Actor</p>
+                  <p
+                    className="mt-0.5 text-xs font-medium text-slate-900 dark:text-slate-100 truncate"
+                    title={selected.actorEmail ?? 'System'}
+                  >
+                    {selected.actorEmail ?? 'System'}
+                  </p>
+                </div>
+                <div className="px-3.5 py-2.5 min-w-0">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Target</p>
+                  <p className="mt-0.5 text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                    {humanizeEntityType(selected.entityType)}
+                  </p>
+                </div>
+              </div>
+
+              {/* Actor & Origin */}
+              <section aria-label="Actor and origin">
+                <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100 mb-2">
+                  Actor &amp; Origin
+                </h3>
+                <dl className="rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
+                    <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">Email / Principal</dt>
+                    <dd className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-xs text-slate-900 dark:text-slate-100 text-right truncate">
+                        {selected.actorEmail ?? 'System'}
+                      </span>
+                      {selected.actorEmail && (
+                        <CopyIconButton value={selected.actorEmail} ariaLabel="Copy actor email" />
+                      )}
+                    </dd>
+                  </div>
+
+                  {selected.actorUserId && (
+                    <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
+                      <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">Actor User ID</dt>
+                      <dd className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-mono text-[11px] text-slate-700 dark:text-slate-300 truncate max-w-[260px] tabular-nums">
+                          {selected.actorUserId}
+                        </span>
+                        <CopyIconButton value={selected.actorUserId} ariaLabel="Copy actor user ID" />
                       </dd>
                     </div>
                   )}
 
-                  <div className="py-2.5 flex items-center justify-between gap-3">
-                    <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">Correlation ID</dt>
-                    <dd className="flex items-center gap-2 min-w-0">
-                      <span className="font-mono text-[11px] text-slate-700 dark:text-slate-300 truncate max-w-[210px] tabular-nums">
-                        {selected.correlationId}
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
+                    <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">IP Address</dt>
+                    <dd className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-mono text-xs text-slate-800 dark:text-slate-200 tabular-nums">
+                        {selected.ip ?? 'Internal'}
                       </span>
-                      <CopyButton value={selected.correlationId} label="Copy" />
+                      {selected.ip && (
+                        <CopyIconButton value={selected.ip} ariaLabel="Copy IP address" />
+                      )}
                     </dd>
                   </div>
 
-                  <div className="py-2.5 flex items-center justify-between gap-3">
-                    <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">Event ID</dt>
-                    <dd className="flex items-center gap-2 min-w-0">
-                      <span className="font-mono text-[11px] text-slate-700 dark:text-slate-300 truncate max-w-[210px] tabular-nums">
-                        {selected.id}
-                      </span>
-                      <CopyButton value={selected.id} label="Copy" />
-                    </dd>
-                  </div>
-
-                  <div className="py-2.5 flex items-start justify-between gap-4">
-                    <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">IP address</dt>
-                    <dd className="font-mono text-xs text-slate-800 dark:text-slate-200 tabular-nums text-right">
-                      {selected.ip ?? 'Internal'}
-                    </dd>
-                  </div>
-
-                  <div className="py-2.5 space-y-1.5">
-                    <div className="flex items-start justify-between gap-4">
+                  <div className="px-3.5 py-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-4">
                       <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">Client</dt>
                       <dd className="text-xs text-slate-800 dark:text-slate-200 text-right">
                         {parseUserAgentSummary(selected.userAgent)}
@@ -807,27 +1218,116 @@ export function AuditLogsPage() {
                           <button
                             type="button"
                             onClick={() => setShowRawUa((prev) => !prev)}
-                            className="ml-2 text-[11px] text-[#1B6E1B] dark:text-emerald-400 hover:underline"
+                            className="ml-2 text-[11px] font-medium text-[#1B6E1B] dark:text-emerald-400 hover:underline focus-visible:outline-2 focus-visible:outline-[#228B22] rounded"
                           >
-                            {showRawUa ? 'Hide agent' : 'Details'}
+                            {showRawUa ? 'Hide agent' : 'Raw agent'}
                           </button>
                         )}
                       </dd>
                     </div>
                     {showRawUa && selected.userAgent && (
-                      <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 break-all leading-relaxed">
-                        {selected.userAgent}
-                      </p>
+                      <div className="flex items-start justify-between gap-2 font-mono text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5">
+                        <p className="break-all leading-relaxed flex-1">{selected.userAgent}</p>
+                        <CopyIconButton value={selected.userAgent} ariaLabel="Copy user agent" />
+                      </div>
                     )}
                   </div>
                 </dl>
               </section>
 
-              {/* Metadata section */}
+              {/* Target & Tracing */}
+              <section aria-label="Target and tracing identifiers">
+                <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100 mb-2">
+                  Target &amp; Tracing
+                </h3>
+                <dl className="rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
+                    <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">Target Type</dt>
+                    <dd className="text-xs text-slate-900 dark:text-slate-100 text-right">
+                      {humanizeEntityType(selected.entityType)}
+                      <span className="ml-1.5 font-mono text-[11px] text-slate-400 dark:text-slate-500">
+                        {selected.entityType}
+                      </span>
+                    </dd>
+                  </div>
+
+                  {selected.entityId && (
+                    <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
+                      <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">Target ID</dt>
+                      <dd className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-mono text-[11px] text-slate-700 dark:text-slate-300 truncate max-w-[260px] tabular-nums">
+                          {selected.entityId}
+                        </span>
+                        <CopyIconButton value={selected.entityId} ariaLabel="Copy target ID" />
+                      </dd>
+                    </div>
+                  )}
+
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
+                    <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">Event ID</dt>
+                    <dd className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-mono text-[11px] text-slate-700 dark:text-slate-300 truncate max-w-[260px] tabular-nums">
+                        {selected.id}
+                      </span>
+                      <CopyIconButton value={selected.id} ariaLabel="Copy event ID" />
+                    </dd>
+                  </div>
+
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
+                    <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">Correlation ID</dt>
+                    <dd className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-mono text-[11px] text-slate-700 dark:text-slate-300 truncate max-w-[260px] tabular-nums">
+                        {selected.correlationId}
+                      </span>
+                      <CopyIconButton value={selected.correlationId} ariaLabel="Copy correlation ID" />
+                    </dd>
+                  </div>
+
+                  {selectedHasScopeIds && (
+                    <>
+                      {selected.tenantId && (
+                        <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
+                          <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">Organization ID</dt>
+                          <dd className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-mono text-[11px] text-slate-700 dark:text-slate-300 truncate max-w-[260px] tabular-nums">
+                              {selected.tenantId}
+                            </span>
+                            <CopyIconButton value={selected.tenantId} ariaLabel="Copy organization ID" />
+                          </dd>
+                        </div>
+                      )}
+                      {selected.schoolId && (
+                        <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
+                          <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">School ID</dt>
+                          <dd className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-mono text-[11px] text-slate-700 dark:text-slate-300 truncate max-w-[260px] tabular-nums">
+                              {selected.schoolId}
+                            </span>
+                            <CopyIconButton value={selected.schoolId} ariaLabel="Copy school ID" />
+                          </dd>
+                        </div>
+                      )}
+                      {selected.campusId && (
+                        <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
+                          <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">Branch ID</dt>
+                          <dd className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-mono text-[11px] text-slate-700 dark:text-slate-300 truncate max-w-[260px] tabular-nums">
+                              {selected.campusId}
+                            </span>
+                            <CopyIconButton value={selected.campusId} ariaLabel="Copy branch ID" />
+                          </dd>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </dl>
+              </section>
+
+              {/* Metadata & Diffs */}
               <section aria-label="Event metadata">
-                <div className="flex items-center justify-between gap-3 mb-2">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
                   <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    Metadata
+                    Event Details &amp; Metadata
                   </h3>
                   <div className="flex items-center gap-2">
                     <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800">
@@ -863,32 +1363,114 @@ export function AuditLogsPage() {
                   </div>
                 </div>
 
-                {metadataView === 'json' || !selected.metadata || Object.keys(selected.metadata).length === 0 ? (
-                  <pre className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] font-mono text-slate-700 dark:text-slate-300 overflow-x-auto leading-relaxed">
-                    {JSON.stringify(selected.metadata ?? {}, null, 2)}
+                {metadataView === 'json' ||
+                !selected.metadata ||
+                Object.keys(selected.metadata).length === 0 ? (
+                  <pre className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] font-mono text-slate-700 dark:text-slate-300 overflow-x-auto leading-relaxed">
+                    {Object.keys(selected.metadata ?? {}).length === 0
+                      ? 'No additional metadata recorded for this event.'
+                      : JSON.stringify(selected.metadata, null, 2)}
                   </pre>
                 ) : (
-                  <dl className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-b border-slate-100 dark:border-slate-800">
-                    {Object.entries(selected.metadata).map(([key, value]) => (
-                      <div key={key} className="py-2.5 flex items-start justify-between gap-4">
-                        <dt className="font-mono text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
-                          {key}
-                        </dt>
-                        <dd className="font-mono text-[11px] text-slate-800 dark:text-slate-200 text-right break-all">
-                          {formatMetadataValue(value)}
-                        </dd>
+                  <div className="space-y-3">
+                    {selectedMetaSections.diffs.length > 0 && (
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-900">
+                        <p className="px-3.5 py-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-slate-950/50 border-b border-slate-100 dark:border-slate-800">
+                          Recorded changes
+                        </p>
+                        <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {selectedMetaSections.diffs.map((diff) => (
+                            <div key={diff.key} className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                                  {diff.label}
+                                </p>
+                                <p className="font-mono text-[10px] text-slate-400 dark:text-slate-500">
+                                  {diff.key}
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+                                <span className="px-2 py-0.5 rounded bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-400 line-through break-all">
+                                  {formatMetadataValue(diff.previous)}
+                                </span>
+                                <ArrowRight className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
+                                <span className="px-2 py-0.5 rounded bg-[#228B22]/10 text-[#1B6E1B] dark:bg-emerald-950/40 dark:text-emerald-400 break-all">
+                                  {formatMetadataValue(diff.next)}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                    ))}
-                  </dl>
+                    )}
+
+                    {selectedMetaSections.fields.length > 0 && (
+                      <dl className="rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
+                        {selectedMetaSections.fields.map((field) => (
+                          <div key={field.key} className="px-3.5 py-2.5">
+                            {isComplexValue(field.value) ? (
+                              <div className="space-y-1.5">
+                                <dt className="flex items-center justify-between gap-2">
+                                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                                    {field.label}
+                                  </span>
+                                  <span className="font-mono text-[10px] text-slate-400 dark:text-slate-500">
+                                    {field.key}
+                                  </span>
+                                </dt>
+                                <dd>
+                                  <pre className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-700 dark:text-slate-300 overflow-x-auto leading-relaxed">
+                                    {JSON.stringify(field.value, null, 2)}
+                                  </pre>
+                                </dd>
+                              </div>
+                            ) : (
+                              <div className="flex items-start justify-between gap-4">
+                                <dt className="shrink-0">
+                                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                                    {field.label}
+                                  </p>
+                                  <p className="font-mono text-[10px] text-slate-400 dark:text-slate-500">
+                                    {field.key}
+                                  </p>
+                                </dt>
+                                <dd className="font-mono text-[11px] text-slate-800 dark:text-slate-200 text-right break-all pt-0.5">
+                                  {formatMetadataValue(field.value)}
+                                </dd>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </dl>
+                    )}
+                  </div>
                 )}
               </section>
             </div>
 
-            {/* Drawer Footer: Step through events */}
-            <footer className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex items-center justify-between gap-3 shrink-0">
-              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                Event {selectedIndex + 1} of {filteredItems.length}
-              </span>
+            {/* Modal Footer */}
+            <footer className="px-5 py-3 sm:px-6 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                  Event {selectedIndex + 1} of {filteredItems.length}
+                </span>
+                <span className="hidden sm:inline text-slate-300 dark:text-slate-700" aria-hidden="true">
+                  |
+                </span>
+                <CopyButton
+                  value={buildAuditSummaryText(selected)}
+                  label="Copy summary"
+                  className="h-8"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleDownloadEventJson(selected)}
+                  className="h-8 px-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                >
+                  <Download className="w-3 h-3" aria-hidden="true" />
+                  <span>JSON</span>
+                </button>
+              </div>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
@@ -916,7 +1498,7 @@ export function AuditLogsPage() {
                 </button>
               </div>
             </footer>
-          </aside>
+          </div>
         </div>
       )}
     </AppShell>

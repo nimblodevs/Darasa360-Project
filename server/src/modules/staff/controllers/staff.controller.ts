@@ -31,7 +31,9 @@ import {
   verifyPhoneVerificationProof,
 } from '../../../common/utils/contact-verification.ts';
 import {
+  canViewArchivedRecords,
   getAuthContext,
+  parseArchiveScope,
   resolveSchoolScopeAndPermission,
   type AuthFastifyRequest,
 } from '../../../common/utils/http.helpers.ts';
@@ -64,11 +66,23 @@ export class StaffController {
     );
     const search = typeof rawQuery.search === 'string' ? rawQuery.search : undefined;
     const status =
-      rawQuery.status === 'ACTIVE' || rawQuery.status === 'ON_LEAVE' || rawQuery.status === 'INACTIVE'
+      rawQuery.status === 'ACTIVE' ||
+      rawQuery.status === 'ON_LEAVE' ||
+      rawQuery.status === 'SUSPENDED' ||
+      rawQuery.status === 'INACTIVE'
         ? rawQuery.status
         : undefined;
     const campusId =
       typeof rawQuery.campusId === 'string' && rawQuery.campusId ? rawQuery.campusId : undefined;
+    const archiveScope = parseArchiveScope(rawQuery.archiveScope);
+    const allowArchived = canViewArchivedRecords(ctx, tenantId, this.memberships);
+    if (archiveScope !== 'active' && !allowArchived) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN_PERMISSION',
+        'Only platform administrators and organization administrators can view archived staff.'
+      );
+    }
     const items = this.staff.listStaff({
       tenantId,
       schoolId,
@@ -76,8 +90,12 @@ export class StaffController {
       search,
       status,
       campusId,
+      archiveScope,
     });
-    return { staff: items };
+    const archivedCount = allowArchived
+      ? this.staff.countArchivedStaff(tenantId, schoolId, allowedCampusIds)
+      : undefined;
+    return { staff: items, ...(archivedCount !== undefined ? { archivedCount } : {}) };
   }
 
   @Post('schools/:schoolId/staff')
@@ -246,6 +264,39 @@ export class StaffController {
       userAgent: ctx.userAgent,
     });
     return { ok: true };
+  }
+
+  @Post('staff/:staffId/restore')
+  @HttpCode(200)
+  restoreStaff(@Param('staffId') staffId: string, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const raw = this.staff.getStaffById(staffId, true);
+    if (!raw) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+    const { tenantId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'staff.read',
+      this.authz,
+      this.memberships
+    );
+    if (!canViewArchivedRecords(ctx, tenantId, this.memberships)) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN_PERMISSION',
+        'Only platform administrators and organization administrators can reactivate archived staff.'
+      );
+    }
+    const member = this.staff.restoreStaff({
+      tenantId,
+      schoolId: raw.schoolId,
+      staffId: raw.id,
+      allowedCampusIds,
+      actorUserId: ctx.userId,
+      correlationId: req.correlationId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { staff: member };
   }
 
   @Post('staff/:staffId/assignments')

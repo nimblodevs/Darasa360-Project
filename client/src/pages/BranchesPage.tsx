@@ -5,20 +5,20 @@ import {
   CheckCircle2,
   CirclePause,
   GitBranch,
+  PauseCircle,
   Plus,
-  Power,
   PowerOff,
-  Trash2,
+  RotateCcw,
 } from 'lucide-react';
 import type { TenantRecord } from '../../../shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { DataTable, type ExportFormat } from '../components/DataTable.tsx';
+import { ICON_ACTION_CLASSES, IconActionButton } from '../components/IconActionButton.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { AddBranchModal, type SchoolOption } from '../components/AddBranchModal.tsx';
 import {
   BranchDetailModal,
-  splitPoAddress,
   type BranchDetailRecord,
 } from '../components/BranchDetailModal.tsx';
 import { getSchoolsBranchAccess, useAuth } from '../lib/authContext.tsx';
@@ -80,39 +80,6 @@ function SchoolLogoThumb({ logoUrl, name }: { logoUrl?: string | null; name: str
         </span>
       )}
     </div>
-  );
-}
-
-function IconActionButton({
-  tooltip,
-  ariaLabel,
-  onClick,
-  className,
-  children,
-}: {
-  tooltip: string;
-  ariaLabel: string;
-  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
-  className: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <span className="relative inline-flex group">
-      <button
-        type="button"
-        onClick={onClick}
-        aria-label={ariaLabel}
-        className={`w-8 h-8 rounded-md inline-flex items-center justify-center transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22] shrink-0 ${className}`}
-      >
-        {children}
-      </button>
-      <span
-        role="tooltip"
-        className="pointer-events-none absolute right-full mr-2 top-1/2 -translate-y-1/2 z-30 whitespace-nowrap rounded-md bg-slate-900 dark:bg-slate-100 px-2 py-1 text-[11px] font-medium text-white dark:text-slate-900 shadow-sm opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150"
-      >
-        {tooltip}
-      </span>
-    </span>
   );
 }
 
@@ -654,23 +621,6 @@ export function BranchesPage() {
                 },
               },
               {
-                key: 'coordinates',
-                header: 'Coordinates',
-                render: (b) => {
-                  const hasCoords =
-                    typeof b.latitude === 'number' && typeof b.longitude === 'number';
-                  if (hasCoords) {
-                    return (
-                      <div className="font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300 space-y-0.5 whitespace-nowrap">
-                        <p>Lat: {b.latitude!.toFixed(6)}</p>
-                        <p>Lng: {b.longitude!.toFixed(6)}</p>
-                      </div>
-                    );
-                  }
-                  return <span className="text-xs text-slate-400">—</span>;
-                },
-              },
-              {
                 key: 'landmark',
                 header: 'Location & Landmark',
                 render: (b) => {
@@ -691,28 +641,6 @@ export function BranchesPage() {
                           }`}
                         >
                           {b.nearestLandmark}
-                        </div>
-                      )}
-                    </div>
-                  );
-                },
-              },
-              {
-                key: 'poAddress',
-                header: 'Address',
-                render: (b) => {
-                  if (!b.poAddress) {
-                    return <span className="text-xs text-slate-400">—</span>;
-                  }
-                  const { primary, secondary } = splitPoAddress(b.poAddress);
-                  return (
-                    <div className="min-w-0 whitespace-nowrap">
-                      <div className="font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">
-                        {primary}
-                      </div>
-                      {secondary && (
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                          {secondary}
                         </div>
                       )}
                     </div>
@@ -790,55 +718,39 @@ export function BranchesPage() {
                     <span className="text-[11px] text-slate-400 whitespace-nowrap">
                       Protected
                     </span>
-                  ) : b.status === 'ACTIVE' ? (
-                    <div className="inline-flex items-center justify-end gap-1 whitespace-nowrap">
-                      <IconActionButton
-                        tooltip="Suspend branch"
-                        ariaLabel={`Suspend ${b.name}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setStatusAction({ branch: b, kind: 'SUSPEND' });
-                        }}
-                        className="text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40"
-                      >
-                        <CirclePause className="w-[18px] h-[18px]" />
-                      </IconActionButton>
-                      <IconActionButton
-                        tooltip="Deactivate branch"
-                        ariaLabel={`Deactivate ${b.name}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setStatusAction({ branch: b, kind: 'DEACTIVATE' });
-                        }}
-                        className="text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
-                      >
-                        <Trash2 className="w-[18px] h-[18px]" />
-                      </IconActionButton>
-                    </div>
                   ) : (
-                    <div className="inline-flex items-center justify-end gap-1 whitespace-nowrap">
-                      <IconActionButton
-                        tooltip="Activate branch"
-                        ariaLabel={`Activate ${b.name}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setStatusAction({ branch: b, kind: 'ACTIVATE' });
-                        }}
-                        className="text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/10 dark:hover:bg-[#228B22]/20"
-                      >
-                        <Power className="w-[18px] h-[18px]" />
-                      </IconActionButton>
-                      {b.status === 'INACTIVE' && (
+                    <div
+                      className="inline-flex items-center justify-end gap-1 whitespace-nowrap"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {b.status !== 'ACTIVE' && (
+                        <IconActionButton
+                          tooltip="Activate branch"
+                          ariaLabel={`Activate ${b.name}`}
+                          onClick={() => setStatusAction({ branch: b, kind: 'ACTIVATE' })}
+                          className={ICON_ACTION_CLASSES.activate}
+                        >
+                          <RotateCcw className="w-[15px] h-[15px]" />
+                        </IconActionButton>
+                      )}
+                      {b.status !== 'SUSPENDED' && (
                         <IconActionButton
                           tooltip="Suspend branch"
                           ariaLabel={`Suspend ${b.name}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setStatusAction({ branch: b, kind: 'SUSPEND' });
-                          }}
-                          className="text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40"
+                          onClick={() => setStatusAction({ branch: b, kind: 'SUSPEND' })}
+                          className={ICON_ACTION_CLASSES.suspend}
                         >
-                          <CirclePause className="w-[18px] h-[18px]" />
+                          <PauseCircle className="w-[15px] h-[15px]" />
+                        </IconActionButton>
+                      )}
+                      {b.status !== 'INACTIVE' && (
+                        <IconActionButton
+                          tooltip="Deactivate branch"
+                          ariaLabel={`Deactivate ${b.name}`}
+                          onClick={() => setStatusAction({ branch: b, kind: 'DEACTIVATE' })}
+                          className={ICON_ACTION_CLASSES.deactivate}
+                        >
+                          <PowerOff className="w-[15px] h-[15px]" />
                         </IconActionButton>
                       )}
                     </div>

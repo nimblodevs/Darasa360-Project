@@ -32,6 +32,7 @@ import {
   verifyPhoneVerificationProof,
 } from '../../../common/utils/contact-verification.ts';
 import {
+  canViewArchivedRecords,
   getAuthContext,
   resolveSchoolScopeAndPermission,
   type AuthFastifyRequest,
@@ -64,6 +65,14 @@ export class StudentsController {
       this.memberships
     );
     const query = studentQuerySchema.parse(rawQuery);
+    const allowArchived = canViewArchivedRecords(ctx, tenantId, this.memberships);
+    if (query.archiveScope !== 'active' && !allowArchived) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN_PERMISSION',
+        'Only platform administrators and organization administrators can view archived students.'
+      );
+    }
     return this.students.listStudents({
       tenantId,
       schoolId,
@@ -71,6 +80,8 @@ export class StudentsController {
       search: query.search,
       status: query.status,
       campusId: query.campusId,
+      archiveScope: query.archiveScope,
+      includeArchivedCount: allowArchived,
       limit: query.limit,
       offset: query.offset,
     });
@@ -130,7 +141,7 @@ export class StudentsController {
   @Get('students/:studentId')
   getStudent(@Param('studentId') studentId: string, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
-    const raw = this.students.getStudentById(studentId);
+    const raw = this.students.getStudentById(studentId, true);
     if (!raw) throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
     const { tenantId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
@@ -142,7 +153,17 @@ export class StudentsController {
     if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
       throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this student campus scope.');
     }
-    const student = this.students.getStudentScoped(tenantId, raw.schoolId, allowedCampusIds, raw.id);
+    const allowArchived = canViewArchivedRecords(ctx, tenantId, this.memberships);
+    if (raw.deletedAt !== null && !allowArchived) {
+      throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+    }
+    const student = this.students.getStudentScoped(
+      tenantId,
+      raw.schoolId,
+      allowedCampusIds,
+      raw.id,
+      allowArchived
+    );
     if (!student) throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
     return { student };
   }
@@ -207,6 +228,39 @@ export class StudentsController {
       userAgent: ctx.userAgent,
     });
     return { ok: true };
+  }
+
+  @Post('students/:studentId/restore')
+  @HttpCode(200)
+  restoreStudent(@Param('studentId') studentId: string, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const raw = this.students.getStudentById(studentId, true);
+    if (!raw) throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+    const { tenantId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'student.read',
+      this.authz,
+      this.memberships
+    );
+    if (!canViewArchivedRecords(ctx, tenantId, this.memberships)) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN_PERMISSION',
+        'Only platform administrators and organization administrators can reactivate archived students.'
+      );
+    }
+    const student = this.students.restoreStudent({
+      tenantId,
+      schoolId: raw.schoolId,
+      studentId: raw.id,
+      allowedCampusIds,
+      actorUserId: ctx.userId,
+      correlationId: req.correlationId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { student };
   }
 
   @Post('students/:studentId/guardians')

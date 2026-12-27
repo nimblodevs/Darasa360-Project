@@ -562,10 +562,10 @@ export class DarasaDatabase {
     });
   }
 
-  public selectStudents(): StudentRecord[] {
+  public selectStudents(includeArchived = false): StudentRecord[] {
     const rls = this.getRlsContext();
     return this.state.students.filter((s) => {
-      if (s.deletedAt !== null) return false;
+      if (!includeArchived && s.deletedAt !== null) return false;
       if (rls.systemBypass) return true;
       if (!rls.currentTenantId) return false;
       return s.tenantId === rls.currentTenantId;
@@ -1345,6 +1345,53 @@ export class DarasaDatabase {
     return this.state.students[idx];
   }
 
+  public restoreStudent(
+    id: string,
+    schoolId: string,
+    tenantId: string
+  ): StudentRecord | null {
+    const idx = this.state.students.findIndex(
+      (s) => s.id === id && s.schoolId === schoolId && s.tenantId === tenantId && s.deletedAt !== null
+    );
+    if (idx === -1) return null;
+    const target = this.state.students[idx];
+    const campusMatch = this.state.campuses.find(
+      (c) =>
+        c.id === target.campusId &&
+        c.schoolId === schoolId &&
+        c.tenantId === tenantId &&
+        c.deletedAt === null
+    );
+    if (!campusMatch) {
+      throw new DbConstraintError(
+        'fk_students_campus_scope',
+        'Cannot reactivate student because their assigned campus is archived or unavailable.'
+      );
+    }
+    const normalizedAdm = target.admissionNumber.trim().toUpperCase();
+    const dup = this.state.students.some(
+      (s) =>
+        s.id !== target.id &&
+        s.schoolId === schoolId &&
+        s.admissionNumber.toUpperCase() === normalizedAdm &&
+        s.deletedAt === null
+    );
+    if (dup) {
+      throw new DbConstraintError(
+        'uq_students_school_admission',
+        `Cannot reactivate student: admission number "${normalizedAdm}" is already assigned to an active student in this school.`
+      );
+    }
+    this.state.students[idx] = {
+      ...target,
+      deletedAt: null,
+      status: 'ACTIVE',
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.students[idx];
+  }
+
   public insertGuardian(row: DbGuardianRow): DbGuardianRow {
     const schoolMatch = this.state.schools.find(
       (s) => s.id === row.schoolId && s.tenantId === row.tenantId && s.deletedAt === null
@@ -1463,8 +1510,10 @@ export class DarasaDatabase {
     return this.state.studentEnrollments.filter((e) => this.tenantVisible(e.tenantId));
   }
 
-  public selectStaffProfiles(): StaffProfileRecord[] {
-    return this.state.staffProfiles.filter((s) => s.deletedAt === null && this.tenantVisible(s.tenantId));
+  public selectStaffProfiles(includeArchived = false): StaffProfileRecord[] {
+    return this.state.staffProfiles.filter(
+      (s) => (includeArchived || s.deletedAt === null) && this.tenantVisible(s.tenantId)
+    );
   }
 
   public selectTeacherAssignments(): TeacherAssignmentRecord[] {
@@ -1752,6 +1801,53 @@ export class DarasaDatabase {
     this.state.staffProfiles[idx] = {
       ...this.state.staffProfiles[idx],
       ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.staffProfiles[idx];
+  }
+
+  public restoreStaffProfile(
+    id: string,
+    schoolId: string,
+    tenantId: string
+  ): StaffProfileRecord | null {
+    const idx = this.state.staffProfiles.findIndex(
+      (s) => s.id === id && s.schoolId === schoolId && s.tenantId === tenantId && s.deletedAt !== null
+    );
+    if (idx === -1) return null;
+    const target = this.state.staffProfiles[idx];
+    const campusMatch = this.state.campuses.find(
+      (c) =>
+        c.id === target.campusId &&
+        c.schoolId === schoolId &&
+        c.tenantId === tenantId &&
+        c.deletedAt === null
+    );
+    if (!campusMatch) {
+      throw new DbConstraintError(
+        'fk_staff_campus_scope',
+        'Cannot reactivate staff profile because their assigned campus is archived or unavailable.'
+      );
+    }
+    const normNo = target.staffNumber.trim().toUpperCase();
+    const dup = this.state.staffProfiles.some(
+      (s) =>
+        s.id !== target.id &&
+        s.schoolId === schoolId &&
+        s.staffNumber.toUpperCase() === normNo &&
+        s.deletedAt === null
+    );
+    if (dup) {
+      throw new DbConstraintError(
+        'uq_staff_school_number',
+        `Cannot reactivate staff profile: staff number "${normNo}" is already assigned to an active staff member in this school.`
+      );
+    }
+    this.state.staffProfiles[idx] = {
+      ...target,
+      deletedAt: null,
+      status: 'ACTIVE',
       updatedAt: new Date().toISOString(),
     };
     this.flushIfNeeded();

@@ -139,3 +139,33 @@ export function resolveSchoolScopeAndPermission(
         .map((c) => c.campusId!);
   return { tenantId, allowedCampusIds };
 }
+
+export type ArchiveScope = 'active' | 'archived' | 'all';
+
+export function parseArchiveScope(raw: unknown): ArchiveScope {
+  if (raw === 'archived' || raw === 'all' || raw === 'active') return raw;
+  return 'active';
+}
+
+export function canViewArchivedRecords(
+  ctx: RequestAuthContext,
+  tenantId: string,
+  memberships: AuthorizedContextsReader
+): boolean {
+  if (ctx.isPlatformAdmin) return true;
+  if (ctx.isDevRoleOverride) {
+    return (
+      ctx.tenantId === tenantId &&
+      ctx.scope === 'TENANT' &&
+      ctx.roleKeys.includes('tenant_admin')
+    );
+  }
+  return memberships
+    .getAuthorizedContextsForUser(ctx.userId)
+    .some(
+      (c) =>
+        c.tenantId === tenantId &&
+        c.scope === 'TENANT' &&
+        c.roleKeys.includes('tenant_admin')
+    );
+}

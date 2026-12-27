@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { All, Body, Controller, Get, Header, Post, Req, Res } from '@nestjs/common';
+import { All, Body, Controller, Get, Header, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { ApiError } from '../../../common/errors/app-error.ts';
+import { JwtAuthGuard } from '../../../common/guards/auth.guard.ts';
 import {
   buildCsvBuffer,
   buildXlsxBuffer,
@@ -42,6 +43,7 @@ const tableExportSchema = z.object({
 @Controller()
 export class SystemController {
   @Post('exports/table')
+  @UseGuards(JwtAuthGuard)
   async exportTable(
     @Body() rawBody: unknown,
     @Req() req: AuthFastifyRequest,

@@ -528,10 +528,17 @@ export class PlatformController {
         ? rawQuery.schoolId
         : null;
     const statusFilter =
-      rawQuery.status === 'ACTIVE' || rawQuery.status === 'ON_LEAVE' || rawQuery.status === 'INACTIVE'
+      rawQuery.status === 'ACTIVE' ||
+      rawQuery.status === 'ON_LEAVE' ||
+      rawQuery.status === 'SUSPENDED' ||
+      rawQuery.status === 'INACTIVE'
         ? rawQuery.status
         : null;
     const search = typeof rawQuery.search === 'string' ? rawQuery.search.trim().toLowerCase() : '';
+    const archiveScope =
+      rawQuery.archiveScope === 'archived' || rawQuery.archiveScope === 'all'
+        ? rawQuery.archiveScope
+        : 'active';
 
     return this.withPlatformRead(ctx.userId, () => {
       const tenantsById = new Map(
@@ -553,11 +560,21 @@ export class PlatformController {
         this.db.tables.subjects.filter((s) => s.deletedAt === null).map((s) => [s.id, s])
       );
 
+      const scopedAll = this.db.tables.staffProfiles
+        .filter((sp) => (!tenantFilter ? true : sp.tenantId === tenantFilter))
+        .filter((sp) => (!schoolFilter ? true : sp.schoolId === schoolFilter));
+
+      const archivedCount = scopedAll.filter((sp) => sp.deletedAt !== null).length;
+
       const staff: Array<StaffWithAssignments & { tenantName: string; schoolName: string }> =
-        this.db.tables.staffProfiles
-          .filter((sp) => sp.deletedAt === null)
-          .filter((sp) => (!tenantFilter ? true : sp.tenantId === tenantFilter))
-          .filter((sp) => (!schoolFilter ? true : sp.schoolId === schoolFilter))
+        scopedAll
+          .filter((sp) =>
+            archiveScope === 'archived'
+              ? sp.deletedAt !== null
+              : archiveScope === 'all'
+                ? true
+                : sp.deletedAt === null
+          )
           .filter((sp) => (!statusFilter ? true : sp.status === statusFilter))
           .filter((sp) => {
             if (!search) return true;
@@ -590,7 +607,7 @@ export class PlatformController {
           })
           .sort((a, b) => a.fullName.localeCompare(b.fullName));
 
-      return { staff };
+      return { staff, archivedCount };
     });
   }
 
@@ -608,12 +625,18 @@ export class PlatformController {
         : null;
     const statusFilter =
       rawQuery.status === 'ACTIVE' ||
+      rawQuery.status === 'SUSPENDED' ||
+      rawQuery.status === 'INACTIVE' ||
       rawQuery.status === 'GRADUATED' ||
       rawQuery.status === 'TRANSFERRED' ||
       rawQuery.status === 'WITHDRAWN'
         ? rawQuery.status
         : null;
     const search = typeof rawQuery.search === 'string' ? rawQuery.search.trim().toLowerCase() : '';
+    const archiveScope =
+      rawQuery.archiveScope === 'archived' || rawQuery.archiveScope === 'all'
+        ? rawQuery.archiveScope
+        : 'active';
 
     return this.withPlatformRead(ctx.userId, () => {
       const tenantsById = new Map(
@@ -629,23 +652,34 @@ export class PlatformController {
         this.db.tables.guardians.filter((g) => g.deletedAt === null).map((g) => [g.id, g])
       );
 
-      const scopedAll = this.db.tables.students
-        .filter((s) => s.deletedAt === null)
+      const allTenantStudents = this.db.tables.students
         .filter((s) => (!tenantFilter ? true : s.tenantId === tenantFilter))
         .filter((s) => (!schoolFilter ? true : s.schoolId === schoolFilter));
 
+      const activeAll = allTenantStudents.filter((s) => s.deletedAt === null);
+      const archivedCount = allTenantStudents.length - activeAll.length;
+      const scopedAll =
+        archiveScope === 'archived'
+          ? allTenantStudents.filter((s) => s.deletedAt !== null)
+          : archiveScope === 'all'
+            ? allTenantStudents
+            : activeAll;
+
       const stats: StudentSummaryStats = {
-        total: scopedAll.length,
-        active: scopedAll.filter((s) => s.status === 'ACTIVE').length,
-        graduated: scopedAll.filter((s) => s.status === 'GRADUATED').length,
-        transferred: scopedAll.filter((s) => s.status === 'TRANSFERRED').length,
-        withdrawn: scopedAll.filter((s) => s.status === 'WITHDRAWN').length,
+        total: activeAll.length,
+        active: activeAll.filter((s) => s.status === 'ACTIVE').length,
+        graduated: activeAll.filter((s) => s.status === 'GRADUATED').length,
+        transferred: activeAll.filter((s) => s.status === 'TRANSFERRED').length,
+        withdrawn: activeAll.filter((s) => s.status === 'WITHDRAWN').length,
+        inactive: activeAll.filter((s) => s.status === 'INACTIVE').length,
+        suspended: activeAll.filter((s) => s.status === 'SUSPENDED').length,
         guardiansLinked: this.db.tables.studentGuardians.filter(
           (sg) =>
             sg.deletedAt === null &&
             (!tenantFilter || sg.tenantId === tenantFilter) &&
             (!schoolFilter || sg.schoolId === schoolFilter)
         ).length,
+        archived: archivedCount,
       };
 
       const students: Array<StudentWithGuardians & { tenantName: string; schoolName: string }> =
@@ -672,6 +706,8 @@ export class PlatformController {
                   fullName: g.fullName,
                   phone: g.phone,
                   email: g.email,
+                  phoneVerifiedAt: g.phoneVerifiedAt ?? null,
+                  emailVerifiedAt: g.emailVerifiedAt ?? null,
                   occupation: g.occupation,
                   relationship: sg.relationship,
                   isPrimary: sg.isPrimary,
@@ -979,6 +1015,8 @@ export class PlatformController {
         return (
           u.fullName.toLowerCase().includes(search) ||
           u.email.toLowerCase().includes(search) ||
+          (u.userCode ?? '').toLowerCase().includes(search) ||
+          u.id.toLowerCase().includes(search) ||
           orgs.includes(search) ||
           schs.includes(search) ||
           roleNames.includes(search)

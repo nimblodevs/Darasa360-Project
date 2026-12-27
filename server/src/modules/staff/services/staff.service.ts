@@ -29,6 +29,7 @@ export interface ListStaffInput {
   search?: string;
   status?: StaffStatus;
   campusId?: string;
+  archiveScope?: 'active' | 'archived' | 'all';
 }
 
 export interface CreateStaffInput extends StaffActorMeta {
@@ -85,8 +86,12 @@ export class StaffService {
     private readonly events: DomainEventBus
   ) {}
 
-  public getStaffById(staffId: string): StaffProfileRecord | null {
-    return this.db.tables.staffProfiles.find((s) => s.id === staffId && s.deletedAt === null) ?? null;
+  public getStaffById(staffId: string, includeArchived = false): StaffProfileRecord | null {
+    return (
+      this.db.tables.staffProfiles.find(
+        (s) => s.id === staffId && (includeArchived || s.deletedAt === null)
+      ) ?? null
+    );
   }
 
   private resolveTargetCampusId(
@@ -181,10 +186,26 @@ export class StaffService {
     });
   }
 
+  public countArchivedStaff(
+    tenantId: string,
+    schoolId: string,
+    allowedCampusIds: string[] | null
+  ): number {
+    return this.db.withRls({ currentTenantId: tenantId, currentUserId: null }, () =>
+      this.db.selectStaffProfiles(true).filter((s) => {
+        if (s.schoolId !== schoolId || s.deletedAt === null) return false;
+        if (allowedCampusIds !== null && !allowedCampusIds.includes(s.campusId)) return false;
+        return true;
+      }).length
+    );
+  }
+
   public listStaff(input: ListStaffInput): StaffWithAssignments[] {
+    const archiveScope = input.archiveScope ?? 'active';
     const scopedRows = this.db.withRls({ currentTenantId: input.tenantId, currentUserId: null }, () =>
-      this.db.selectStaffProfiles().filter((s) => {
+      this.db.selectStaffProfiles(archiveScope !== 'active').filter((s) => {
         if (s.schoolId !== input.schoolId) return false;
+        if (archiveScope === 'archived' && s.deletedAt === null) return false;
         if (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(s.campusId)) {
           return false;
         }
@@ -222,10 +243,13 @@ export class StaffService {
     tenantId: string,
     schoolId: string,
     allowedCampusIds: string[] | null,
-    staffId: string
+    staffId: string,
+    includeArchived = false
   ): StaffWithAssignments | null {
     const row = this.db.withRls({ currentTenantId: tenantId, currentUserId: null }, () =>
-      this.db.selectStaffProfiles().find((s) => s.id === staffId && s.schoolId === schoolId)
+      this.db
+        .selectStaffProfiles(includeArchived)
+        .find((s) => s.id === staffId && s.schoolId === schoolId)
     );
     if (!row) return null;
     if (allowedCampusIds !== null && !allowedCampusIds.includes(row.campusId)) {
@@ -415,6 +439,54 @@ export class StaffService {
       });
       return row;
     });
+  }
+
+  public restoreStaff(input: StaffActorMeta & {
+    tenantId: string;
+    schoolId: string;
+    staffId: string;
+    allowedCampusIds: string[] | null;
+  }): StaffWithAssignments {
+    const existing = this.getStaffScoped(
+      input.tenantId,
+      input.schoolId,
+      input.allowedCampusIds,
+      input.staffId,
+      true
+    );
+    if (!existing) {
+      throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found in your scope.');
+    }
+    if (existing.deletedAt === null) {
+      throw new ApiError(409, 'STAFF_ALREADY_ACTIVE', 'This staff profile is already active.');
+    }
+
+    const previousDeletedAt = existing.deletedAt;
+    const restored = this.db.transaction(() => {
+      const row = this.db.restoreStaffProfile(input.staffId, input.schoolId, input.tenantId);
+      if (!row) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Archived staff profile not found.');
+
+      this.audit.record({
+        tenantId: input.tenantId,
+        schoolId: input.schoolId,
+        campusId: row.campusId,
+        actorUserId: input.actorUserId,
+        action: 'staff.restored',
+        entityType: 'staff_profile',
+        entityId: row.id,
+        metadata: {
+          staffNumber: row.staffNumber,
+          previousDeletedAt,
+          status: row.status,
+        },
+        correlationId: input.correlationId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+      return row;
+    });
+
+    return this.enrichList(input.tenantId, input.schoolId, [restored])[0];
   }
 
   public assignTeacher(input: AssignTeacherInput): StaffWithAssignments {

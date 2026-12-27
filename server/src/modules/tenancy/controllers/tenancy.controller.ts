@@ -1167,6 +1167,13 @@ export class TenancyController {
         'Only a platform administrator can allow multiple schools after an organization is created.'
       );
     }
+    if (body.status !== undefined && body.status !== existing.status && !isPlatformAdmin) {
+      throw new ApiError(
+        403,
+        'PLATFORM_ADMIN_REQUIRED',
+        'Only a platform administrator can suspend, deactivate, or reactivate an organization.'
+      );
+    }
     const jwtSecret = this.config.get().jwtAccessSecret;
     const targetTenantEmail =
       body.email !== undefined ? (body.email ?? '').trim().toLowerCase() : (existing.email ?? '').trim().toLowerCase();
@@ -1209,6 +1216,7 @@ export class TenancyController {
         email: body.email,
         emailVerifiedAt: tenantEmailVerifiedAt,
         phoneVerifiedAt: tenantPhoneVerifiedAt,
+        status: body.status,
         actorUserId: ctx.userId,
         actorIsPlatformAdmin: isPlatformAdmin,
         correlationId: req.correlationId,

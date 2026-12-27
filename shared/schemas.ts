@@ -478,6 +478,7 @@ export const updateTenantSchema = z.object({
   poAddress: z.string().trim().max(160, 'Address must be 160 characters or fewer').nullable().optional(),
   phoneNumber: z.string().trim().max(40, 'Phone number must be 40 characters or fewer').nullable().optional(),
   email: z.string().trim().email('Enter a valid organization email').max(255).toLowerCase().nullable().optional().or(z.literal('')),
+  status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional(),
   emailVerificationToken: z.string().trim().min(1).max(1024).optional(),
   phoneVerificationToken: z.string().trim().min(1).max(1024).optional(),
 });
@@ -788,7 +789,7 @@ export const updateStudentSchema = z.object({
   gender: z.enum(['FEMALE', 'MALE', 'OTHER']).optional(),
   gradeLevel: z.string().trim().min(1).max(40).optional(),
   stream: z.string().trim().min(1, 'Stream is required').max(40).optional(),
-  status: z.enum(['ACTIVE', 'GRADUATED', 'TRANSFERRED', 'WITHDRAWN']).optional(),
+  status: z.enum(['ACTIVE', 'SUSPENDED', 'INACTIVE', 'GRADUATED', 'TRANSFERRED', 'WITHDRAWN']).optional(),
   nationalNemisUpi: z.string().trim().max(32).optional().nullable(),
   medicalNotes: z.string().trim().max(500).optional().nullable(),
 });
@@ -807,8 +808,9 @@ export const linkGuardianSchema = z.object({
 
 export const studentQuerySchema = z.object({
   search: z.string().trim().max(120).optional(),
-  status: z.enum(['ACTIVE', 'GRADUATED', 'TRANSFERRED', 'WITHDRAWN']).optional(),
+  status: z.enum(['ACTIVE', 'SUSPENDED', 'INACTIVE', 'GRADUATED', 'TRANSFERRED', 'WITHDRAWN']).optional(),
   campusId: z.string().uuid().optional(),
+  archiveScope: z.enum(['active', 'archived', 'all']).optional().default('active'),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 });
@@ -946,7 +948,7 @@ export const updateStaffSchema = z.object({
   department: z.string().trim().max(80).optional().nullable(),
   designation: z.string().trim().min(2).max(80).optional(),
   employmentType: z.enum(['PERMANENT', 'CONTRACT', 'PART_TIME', 'INTERN']).optional(),
-  status: z.enum(['ACTIVE', 'ON_LEAVE', 'INACTIVE']).optional(),
+  status: z.enum(['ACTIVE', 'ON_LEAVE', 'SUSPENDED', 'INACTIVE']).optional(),
   phoneVerificationToken: z.string().trim().min(1).max(1024).optional(),
 });
 

@@ -6,14 +6,19 @@ import {
   GitBranch,
   Landmark,
   Layers,
+  PauseCircle,
   Plus,
+  PowerOff,
+  RotateCcw,
 } from 'lucide-react';
 import type {
   OrganizationSchoolStructure,
   TenantRecord,
 } from '../../../shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
+import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ExportFormat } from '../components/DataTable.tsx';
+import { ICON_ACTION_CLASSES, IconActionButton } from '../components/IconActionButton.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
 import {
   OrganizationDetailModal,
@@ -61,42 +66,6 @@ function OrgLogoThumb({ logoUrl, name }: { logoUrl?: string | null; name: string
   );
 }
 
-function IconActionButton({
-  tooltip,
-  ariaLabel,
-  onClick,
-  disabled,
-  className,
-  children,
-}: {
-  tooltip: string;
-  ariaLabel: string;
-  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
-  disabled?: boolean;
-  className: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <span className="relative inline-flex group">
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={onClick}
-        aria-label={ariaLabel}
-        className={`w-8 h-8 rounded-md inline-flex items-center justify-center transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22] disabled:opacity-50 disabled:cursor-not-allowed shrink-0 ${className}`}
-      >
-        {children}
-      </button>
-      <span
-        role="tooltip"
-        className="pointer-events-none absolute right-full mr-2 top-1/2 -translate-y-1/2 z-30 whitespace-nowrap rounded-md bg-slate-900 dark:bg-slate-100 px-2 py-1 text-[11px] font-medium text-white dark:text-slate-900 shadow-sm opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150"
-      >
-        {tooltip}
-      </span>
-    </span>
-  );
-}
-
 export function OrganizationPage() {
   const {
     user,
@@ -118,6 +87,11 @@ export function OrganizationPage() {
 
   const [search, setSearch] = useState('');
   const [structureFilter, setStructureFilter] = useState<StructureFilter>('ALL');
+  const [statusTarget, setStatusTarget] = useState<{
+    org: OrganizationDetailRecord;
+    nextStatus: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE';
+  } | null>(null);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
 
   const [organizations, setOrganizations] = useState<OrganizationDetailRecord[]>([]);
   const [loadingList, setLoadingList] = useState(false);
@@ -301,6 +275,32 @@ export function OrganizationPage() {
         : prev
     );
     await Promise.all([loadOrganizationsList(true), refreshContexts(activeContext?.key)]);
+  };
+
+  const handleConfirmOrgStatus = async () => {
+    if (!statusTarget) return;
+    setUpdatingStatus(true);
+    try {
+      const { org, nextStatus } = statusTarget;
+      const res = await apiFetch<{ tenant: TenantRecord }>(`/tenants/${org.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      setStatusTarget(null);
+      await handleOrgUpdated(res.tenant);
+      notify(
+        'success',
+        nextStatus === 'SUSPENDED'
+          ? `${org.name} suspended.`
+          : nextStatus === 'INACTIVE'
+            ? `${org.name} deactivated.`
+            : `${org.name} activated.`
+      );
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to update organization status.');
+    } finally {
+      setUpdatingStatus(false);
+    }
   };
 
   const activeOrgName = useMemo(() => {
@@ -686,9 +686,39 @@ export function OrganizationPage() {
                           tooltip="Switch workspace"
                           ariaLabel={`Switch to ${o.name}`}
                           onClick={() => void handleSwitchOrg(o.id)}
-                          className="text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/10 dark:hover:bg-[#228B22]/20"
+                          className={ICON_ACTION_CLASSES.activate}
                         >
                           <ArrowRightLeft className="w-[16px] h-[16px]" />
+                        </IconActionButton>
+                      )}
+                      {isPlatformAdmin && o.status !== 'ACTIVE' && (
+                        <IconActionButton
+                          tooltip="Activate"
+                          ariaLabel={`Activate ${o.name}`}
+                          onClick={() => setStatusTarget({ org: o, nextStatus: 'ACTIVE' })}
+                          className={ICON_ACTION_CLASSES.activate}
+                        >
+                          <RotateCcw className="w-[15px] h-[15px]" />
+                        </IconActionButton>
+                      )}
+                      {isPlatformAdmin && o.status !== 'SUSPENDED' && (
+                        <IconActionButton
+                          tooltip="Suspend"
+                          ariaLabel={`Suspend ${o.name}`}
+                          onClick={() => setStatusTarget({ org: o, nextStatus: 'SUSPENDED' })}
+                          className={ICON_ACTION_CLASSES.suspend}
+                        >
+                          <PauseCircle className="w-[15px] h-[15px]" />
+                        </IconActionButton>
+                      )}
+                      {isPlatformAdmin && o.status !== 'INACTIVE' && (
+                        <IconActionButton
+                          tooltip="Deactivate"
+                          ariaLabel={`Deactivate ${o.name}`}
+                          onClick={() => setStatusTarget({ org: o, nextStatus: 'INACTIVE' })}
+                          className={ICON_ACTION_CLASSES.deactivate}
+                        >
+                          <PowerOff className="w-[15px] h-[15px]" />
                         </IconActionButton>
                       )}
                       {isMember && (canViewSchools || canViewBranches) && (
@@ -717,6 +747,35 @@ export function OrganizationPage() {
         isPlatformAdmin={isPlatformAdmin}
         onClose={() => setSelectedOrg(null)}
         onUpdated={handleOrgUpdated}
+      />
+
+      <ConfirmDialog
+        open={Boolean(statusTarget)}
+        title={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? `Suspend ${statusTarget.org.name}?`
+            : statusTarget?.nextStatus === 'INACTIVE'
+              ? `Deactivate ${statusTarget.org.name}?`
+              : `Activate ${statusTarget?.org.name ?? 'organization'}?`
+        }
+        description={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'The organization will be marked as Suspended while keeping its schools, branches, and member records intact.'
+            : statusTarget?.nextStatus === 'INACTIVE'
+              ? 'The organization will be marked as Inactive while preserving historical records. You can reactivate it later.'
+              : 'The organization will be restored to Active status.'
+        }
+        confirmLabel={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'Suspend'
+            : statusTarget?.nextStatus === 'INACTIVE'
+              ? 'Deactivate'
+              : 'Activate'
+        }
+        destructive={statusTarget?.nextStatus === 'INACTIVE'}
+        busy={updatingStatus}
+        onCancel={() => setStatusTarget(null)}
+        onConfirm={handleConfirmOrgStatus}
       />
     </AppShell>
   );

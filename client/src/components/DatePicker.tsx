@@ -22,21 +22,6 @@ export interface DatePickerProps {
   yearRange?: { start: number; end: number };
 }
 
-const MONTH_NAMES = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
-
 const SHORT_MONTHS = [
   'Jan',
   'Feb',
@@ -118,7 +103,7 @@ export function DatePicker({
   const [position, setPosition] = useState<{ top: number; left: number; width: number }>({
     top: 0,
     left: 0,
-    width: 288,
+    width: 244,
   });
 
   const todayIso = useMemo(() => getTodayIso(), []);
@@ -202,13 +187,13 @@ export function DatePicker({
     const el = triggerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const popoverWidth = 288;
-    const estimatedHeight = 338;
+    const popoverWidth = 244;
+    const estimatedHeight = 286;
     const margin = 8;
 
-    let top = rect.bottom + 6;
-    if (top + estimatedHeight > window.innerHeight - margin && rect.top - estimatedHeight - 6 > margin) {
-      top = rect.top - estimatedHeight - 6;
+    let top = rect.bottom + 4;
+    if (top + estimatedHeight > window.innerHeight - margin && rect.top - estimatedHeight - 4 > margin) {
+      top = rect.top - estimatedHeight - 4;
     } else if (top + estimatedHeight > window.innerHeight - margin) {
       top = Math.max(margin, window.innerHeight - estimatedHeight - margin);
     }
@@ -367,27 +352,27 @@ export function DatePicker({
             role="dialog"
             aria-label="Date picker"
             style={{ top: position.top, left: position.left, width: position.width }}
-            className="fixed z-[90] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-3 text-slate-900 dark:text-slate-100 select-none"
+            className="fixed z-[90] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-2.5 text-slate-900 dark:text-slate-100 select-none"
           >
             {/* Header: Month/Year selectors + arrows */}
-            <div className="flex items-center justify-between gap-1.5 mb-3">
+            <div className="flex items-center justify-between gap-1 mb-2">
               <button
                 type="button"
                 aria-label="Previous month"
                 onClick={goPrevMonth}
-                className="h-7 w-7 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                className="h-6 w-6 inline-flex items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
-                <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                <ChevronLeft className="w-3 h-3" aria-hidden="true" />
               </button>
 
-              <div className="flex items-center gap-1.5 min-w-0">
+              <div className="flex items-center gap-1 min-w-0">
                 <select
                   aria-label="Month"
                   value={viewMonth}
                   onChange={(e) => setViewMonth(Number(e.target.value))}
-                  className="h-7 px-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#228B22]/30"
+                  className="h-6 px-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px] font-medium text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#228B22]/30"
                 >
-                  {MONTH_NAMES.map((m, idx) => (
+                  {SHORT_MONTHS.map((m, idx) => (
                     <option key={m} value={idx}>
                       {m}
                     </option>
@@ -397,7 +382,7 @@ export function DatePicker({
                   aria-label="Year"
                   value={viewYear}
                   onChange={(e) => setViewYear(Number(e.target.value))}
-                  className="h-7 px-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono font-medium text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#228B22]/30"
+                  className="h-6 px-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px] font-mono font-medium text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#228B22]/30"
                 >
                   {years.map((y) => (
                     <option key={y} value={y}>
@@ -411,18 +396,18 @@ export function DatePicker({
                 type="button"
                 aria-label="Next month"
                 onClick={goNextMonth}
-                className="h-7 w-7 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                className="h-6 w-6 inline-flex items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
-                <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                <ChevronRight className="w-3 h-3" aria-hidden="true" />
               </button>
             </div>
 
             {/* Weekday labels */}
-            <div className="grid grid-cols-7 gap-1 mb-1">
+            <div className="grid grid-cols-7 gap-0.5 mb-0.5">
               {WEEKDAYS.map((wd) => (
                 <div
                   key={wd}
-                  className="h-6 flex items-center justify-center text-[10px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500"
+                  className="h-5 flex items-center justify-center text-[10px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500"
                 >
                   {wd}
                 </div>
@@ -430,7 +415,7 @@ export function DatePicker({
             </div>
 
             {/* Day grid */}
-            <div className="grid grid-cols-7 gap-1">
+            <div className="grid grid-cols-7 gap-0.5">
               {calendarCells.map((cell) => {
                 const isSelected = value === cell.iso;
                 const isToday = todayIso === cell.iso;
@@ -440,7 +425,7 @@ export function DatePicker({
                     type="button"
                     disabled={cell.isDisabled}
                     onClick={() => handleSelectDay(cell.iso)}
-                    className={`h-8 rounded-lg text-xs font-mono transition-colors flex items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed ${
+                    className={`h-7 rounded-md text-[11px] font-mono transition-colors flex items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed ${
                       isSelected
                         ? 'bg-[#228B22] text-white font-semibold hover:bg-[#1B6E1B]'
                         : isToday
@@ -457,16 +442,16 @@ export function DatePicker({
             </div>
 
             {/* Footer */}
-            <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+            <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
               <button
                 type="button"
                 disabled={todayDisabled}
                 onClick={() => handleSelectDay(todayIso)}
-                className="text-xs font-medium text-[#1B6E1B] dark:text-emerald-400 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
+                className="text-[11px] font-medium text-[#1B6E1B] dark:text-emerald-400 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 Today
               </button>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2.5">
                 {canClear && value && (
                   <button
                     type="button"
@@ -474,7 +459,7 @@ export function DatePicker({
                       onChange('');
                       setOpen(false);
                     }}
-                    className="text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                    className="text-[11px] font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
                   >
                     Clear
                   </button>
@@ -482,7 +467,7 @@ export function DatePicker({
                 <button
                   type="button"
                   onClick={() => setOpen(false)}
-                  className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                  className="text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
                 >
                   Close
                 </button>

@@ -6,6 +6,9 @@ import {
   ChevronDown,
   GitBranch,
   Layers,
+  PauseCircle,
+  PowerOff,
+  RotateCcw,
   Shield,
   ShieldCheck,
   ShieldPlus,
@@ -31,7 +34,9 @@ import {
 } from '../components/AddUserModal.tsx';
 import { AppShell } from '../components/AppShell.tsx';
 import { AssignMemberRolesModal } from '../components/AssignMemberRolesModal.tsx';
+import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef, type ExportFormat } from '../components/DataTable.tsx';
+import { ICON_ACTION_CLASSES, IconActionButton } from '../components/IconActionButton.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { UserAvatar } from '../components/UserAvatar.tsx';
@@ -178,6 +183,11 @@ export function UsersPage({
   const [addUserOpen, setAddUserOpen] = useState(false);
   const [detailUserId, setDetailUserId] = useState<string | null>(initialUserId);
   const [detailMode, setDetailMode] = useState<'view' | 'edit'>(initialUserMode);
+  const [statusTarget, setStatusTarget] = useState<{
+    user: PlatformUserSummary;
+    nextStatus: RecordStatus;
+  } | null>(null);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
 
   useEffect(() => {
     if (initialUserId) {
@@ -334,6 +344,32 @@ export function UsersPage({
     await Promise.all(tasks);
   };
 
+  const handleConfirmUserStatus = async () => {
+    if (!statusTarget) return;
+    setUpdatingStatus(true);
+    try {
+      const { user: targetUser, nextStatus } = statusTarget;
+      await apiFetch(`/users/${targetUser.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      setStatusTarget(null);
+      await refreshAll();
+      notify(
+        'success',
+        nextStatus === 'SUSPENDED'
+          ? `${targetUser.fullName} suspended.`
+          : nextStatus === 'INACTIVE'
+            ? `${targetUser.fullName} deactivated.`
+            : `${targetUser.fullName} activated.`
+      );
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to update user status.');
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
+
   // ---------------- Derived state ----------------
   const hasActiveUserFilters =
     Boolean(search.trim()) ||
@@ -381,6 +417,8 @@ export function UsersPage({
       return (
         u.fullName.toLowerCase().includes(q) ||
         u.email.toLowerCase().includes(q) ||
+        (u.userCode ?? '').toLowerCase().includes(q) ||
+        u.id.toLowerCase().includes(q) ||
         orgs.includes(q) ||
         schs.includes(q) ||
         roleNames.includes(q)
@@ -455,7 +493,7 @@ export function UsersPage({
           title: 'Platform administrators',
           description:
             'Global administrators with unrestricted access across all organizations and schools.',
-          searchPlaceholder: 'Search administrators by name or email...',
+          searchPlaceholder: 'Search administrators by User ID, name, or email...',
           countLabel: 'admins',
         };
       case 'ORG_ADMIN':
@@ -463,7 +501,7 @@ export function UsersPage({
           title: 'Organization administrators',
           description:
             'Users managing organizations, schools, branches, and members within their assigned tenant.',
-          searchPlaceholder: 'Search name, email, or organization...',
+          searchPlaceholder: 'Search User ID, name, email, or organization...',
           countLabel: 'org admins',
         };
       case 'SCHOOL_MEMBER':
@@ -471,7 +509,7 @@ export function UsersPage({
           title: 'School members',
           description:
             'Staff and members assigned to specific schools or branches with scoped RBAC roles.',
-          searchPlaceholder: 'Search name, email, school, or role...',
+          searchPlaceholder: 'Search User ID, name, email, school, or role...',
           countLabel: 'members',
         };
       case 'UNASSIGNED':
@@ -479,7 +517,7 @@ export function UsersPage({
           title: 'Unassigned accounts',
           description:
             'Accounts without an active organization or school membership yet. Click Assign role to grant access.',
-          searchPlaceholder: 'Search name or email...',
+          searchPlaceholder: 'Search User ID, name, or email...',
           countLabel: 'users',
         };
       default:
@@ -487,7 +525,7 @@ export function UsersPage({
           title: isPlatformAdmin ? 'All user accounts' : 'User accounts',
           description:
             'Click any row to view or edit profile details, memberships, and account security.',
-          searchPlaceholder: 'Search name, email, org, school, or role...',
+          searchPlaceholder: 'Search User ID, name, email, org, school, or role...',
           countLabel: 'users',
         };
     }
@@ -504,7 +542,8 @@ export function UsersPage({
     sticky: true,
     sortable: true,
     sortValue: (u) => u.fullName,
-    exportValue: (u) => `${u.fullName} (${u.email})${u.emailVerified ? '' : ' [Unverified]'}`,
+    exportValue: (u) =>
+      `${u.userCode ? `[${u.userCode}] ` : ''}${u.fullName} (${u.email})${u.emailVerified ? '' : ' [Unverified]'}`,
     className: 'min-w-[230px] max-w-[300px]',
     render: (u) => (
       <div className="flex items-center gap-3 min-w-0">
@@ -516,9 +555,16 @@ export function UsersPage({
           textClass="text-[11px]"
         />
         <div className="min-w-0">
-          <p className="text-[13px] font-medium text-slate-900 dark:text-slate-100 truncate leading-tight">
-            {u.fullName}
-          </p>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <p className="text-[13px] font-medium text-slate-900 dark:text-slate-100 truncate leading-tight">
+              {u.fullName}
+            </p>
+            {u.userCode && (
+              <span className="font-mono text-[11px] font-normal text-slate-400 dark:text-slate-500 shrink-0 tabular-nums">
+                {u.userCode}
+              </span>
+            )}
+          </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5 flex items-center gap-1 min-w-0">
             <span className="truncate">{u.email}</span>
             {u.emailVerified ? (
@@ -587,9 +633,9 @@ export function UsersPage({
 
   const userActionColumn: ColumnDef<PlatformUserSummary> = {
     key: 'actions',
-    header: 'Action',
+    header: 'Actions',
     align: 'right',
-    className: 'text-right whitespace-nowrap min-w-[126px]',
+    className: 'text-right whitespace-nowrap min-w-[190px]',
     render: (u) => {
       const preferredMembership =
         u.schoolMemberships.find(
@@ -598,39 +644,85 @@ export function UsersPage({
             (activeContext?.schoolId && sm.schoolId === activeContext.schoolId)
         ) ?? u.schoolMemberships[0] ?? null;
 
-      if (!canManageRoles && !preferredMembership) {
+      const isSelf = currentUser?.id === u.id;
+      const blockedPlatformAdmin = !isPlatformAdmin && u.isPlatformAdmin;
+      const canManageStatus = canAddUsers && !blockedPlatformAdmin;
+      const disableReason = isSelf
+        ? 'You cannot suspend or deactivate your own account'
+        : undefined;
+
+      const showRoleBtn = canManageRoles || Boolean(preferredMembership);
+
+      if (!canManageStatus && !showRoleBtn) {
         return <span className="text-xs text-slate-400">—</span>;
       }
 
-      return canManageRoles ? (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            if (preferredMembership) {
-              setAssignRoleMembership(preferredMembership);
-            } else {
-              openUserModal(u.id, 'edit');
-            }
-          }}
-          className="h-8 px-3 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+      return (
+        <div
+          className="inline-flex items-center justify-end gap-1 whitespace-nowrap"
+          onClick={(e) => e.stopPropagation()}
         >
-          <ShieldPlus className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Assign role</span>
-        </button>
-      ) : (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            if (preferredMembership) {
-              setAssignRoleMembership(preferredMembership);
-            }
-          }}
-          className="h-8 px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-        >
-          <span>View roles</span>
-        </button>
+          {canManageStatus && u.status !== 'ACTIVE' && (
+            <IconActionButton
+              tooltip="Activate"
+              ariaLabel={`Activate ${u.fullName}`}
+              onClick={() => setStatusTarget({ user: u, nextStatus: 'ACTIVE' })}
+              className={ICON_ACTION_CLASSES.activate}
+            >
+              <RotateCcw className="w-[15px] h-[15px]" />
+            </IconActionButton>
+          )}
+          {canManageStatus && u.status !== 'SUSPENDED' && (
+            <IconActionButton
+              tooltip={disableReason ?? 'Suspend'}
+              ariaLabel={`Suspend ${u.fullName}`}
+              disabled={isSelf}
+              onClick={() => setStatusTarget({ user: u, nextStatus: 'SUSPENDED' })}
+              className={ICON_ACTION_CLASSES.suspend}
+            >
+              <PauseCircle className="w-[15px] h-[15px]" />
+            </IconActionButton>
+          )}
+          {canManageStatus && u.status !== 'INACTIVE' && (
+            <IconActionButton
+              tooltip={disableReason ?? 'Deactivate'}
+              ariaLabel={`Deactivate ${u.fullName}`}
+              disabled={isSelf}
+              onClick={() => setStatusTarget({ user: u, nextStatus: 'INACTIVE' })}
+              className={ICON_ACTION_CLASSES.deactivate}
+            >
+              <PowerOff className="w-[15px] h-[15px]" />
+            </IconActionButton>
+          )}
+          {canManageRoles ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (preferredMembership) {
+                  setAssignRoleMembership(preferredMembership);
+                } else {
+                  openUserModal(u.id, 'edit');
+                }
+              }}
+              className="h-8 px-3 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+            >
+              <ShieldPlus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Assign role</span>
+            </button>
+          ) : preferredMembership ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setAssignRoleMembership(preferredMembership);
+              }}
+              className="h-8 px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <span>View roles</span>
+            </button>
+          ) : null}
+        </div>
       );
     },
   };
@@ -657,6 +749,7 @@ export function UsersPage({
         },
         userStatusSecurityColumn,
         userJoinedColumn,
+        userActionColumn,
       ];
     }
 
@@ -976,7 +1069,15 @@ export function UsersPage({
       userJoinedColumn,
       userActionColumn,
     ];
-  }, [effectiveViewMode, canManageRoles, selectedSchoolId, activeContext?.schoolId]);
+  }, [
+    effectiveViewMode,
+    canManageRoles,
+    canAddUsers,
+    isPlatformAdmin,
+    currentUser?.id,
+    selectedSchoolId,
+    activeContext?.schoolId,
+  ]);
 
   const showSchoolColInMemberships =
     isPlatformAllMode && (!selectedSchoolId || selectedSchoolId === 'ALL');
@@ -1001,9 +1102,16 @@ export function UsersPage({
               textClass="text-[11px]"
             />
             <div className="min-w-0">
-              <p className="text-[13px] font-medium text-slate-900 dark:text-slate-100 truncate leading-tight">
-                {m.userFullName}
-              </p>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <p className="text-[13px] font-medium text-slate-900 dark:text-slate-100 truncate leading-tight">
+                  {m.userFullName}
+                </p>
+                {matchedUser?.userCode && (
+                  <span className="font-mono text-[11px] font-normal text-slate-400 dark:text-slate-500 shrink-0 tabular-nums">
+                    {matchedUser.userCode}
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5">
                 {m.userEmail}
               </p>
@@ -1521,7 +1629,26 @@ export function UsersPage({
               defaultSortKey="user"
               defaultSortDirection="asc"
               searchable
-              searchPlaceholder="Search members by name, email, school, or role..."
+              searchPlaceholder="Search members by User ID, name, email, school, or role..."
+              searchFilter={(m, rawQuery) => {
+                const q = rawQuery.trim().toLowerCase();
+                if (!q) return true;
+                const matchedUser = usersById.get(m.userId);
+                const pm = m as PlatformMembershipSummary;
+                const branches = m.campuses.map((c) => c.name).join(' ').toLowerCase();
+                const roleNames = m.roles.map((r) => r.name).join(' ').toLowerCase();
+                return (
+                  m.userFullName.toLowerCase().includes(q) ||
+                  m.userEmail.toLowerCase().includes(q) ||
+                  (matchedUser?.userCode ?? '').toLowerCase().includes(q) ||
+                  m.userId.toLowerCase().includes(q) ||
+                  (pm.schoolName ?? '').toLowerCase().includes(q) ||
+                  (pm.schoolCode ?? '').toLowerCase().includes(q) ||
+                  (pm.tenantName ?? '').toLowerCase().includes(q) ||
+                  branches.includes(q) ||
+                  roleNames.includes(q)
+                );
+              }}
               onRefresh={() => void refreshAll()}
               refreshing={membershipsLoading}
               onRowClick={(m) => openUserModal(m.userId, 'view')}
@@ -1620,6 +1747,35 @@ export function UsersPage({
           await Promise.all([refreshAll(), refreshContexts()]);
         }}
         onViewPermissions={(roleId) => navigate(`/app/permissions?role=${roleId}`)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(statusTarget)}
+        title={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? `Suspend ${statusTarget.user.fullName}?`
+            : statusTarget?.nextStatus === 'INACTIVE'
+              ? `Deactivate ${statusTarget.user.fullName}?`
+              : `Activate ${statusTarget?.user.fullName ?? 'user'}?`
+        }
+        description={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'The user account will be marked as Suspended while keeping its memberships and audit history intact.'
+            : statusTarget?.nextStatus === 'INACTIVE'
+              ? 'The user account will be marked as Inactive while preserving history. You can reactivate it later.'
+              : 'The user account will be restored to Active status.'
+        }
+        confirmLabel={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'Suspend'
+            : statusTarget?.nextStatus === 'INACTIVE'
+              ? 'Deactivate'
+              : 'Activate'
+        }
+        destructive={statusTarget?.nextStatus === 'INACTIVE'}
+        busy={updatingStatus}
+        onCancel={() => setStatusTarget(null)}
+        onConfirm={handleConfirmUserStatus}
       />
     </AppShell>
   );

@@ -655,6 +655,7 @@ export class TenancyService {
     email?: string | null;
     emailVerifiedAt?: string | null;
     phoneVerifiedAt?: string | null;
+    status?: 'ACTIVE' | 'INACTIVE' | 'SUSPENDED';
     actorUserId: string;
     actorIsPlatformAdmin?: boolean;
     correlationId: string;
@@ -676,6 +677,18 @@ export class TenancyService {
         403,
         'PLATFORM_ADMIN_REQUIRED',
         'Only a platform administrator can allow multiple schools after an organization is created.'
+      );
+    }
+
+    if (
+      input.status !== undefined &&
+      input.status !== tenant.status &&
+      input.actorIsPlatformAdmin === false
+    ) {
+      throw new ApiError(
+        403,
+        'PLATFORM_ADMIN_REQUIRED',
+        'Only a platform administrator can change an organization status.'
       );
     }
 
@@ -750,6 +763,9 @@ export class TenancyService {
     } else if (input.emailVerifiedAt !== undefined && tenant.email) {
       patch.emailVerifiedAt = input.emailVerifiedAt;
     }
+    if (input.status !== undefined) {
+      patch.status = input.status;
+    }
 
     const updated = this.db.updateTenant(tenant.id, patch);
     if (!updated) {
@@ -769,6 +785,7 @@ export class TenancyService {
       ...(patch.poAddress !== undefined ? { hasAddress: Boolean(patch.poAddress) } : {}),
       ...(patch.phoneNumber !== undefined ? { hasPhone: Boolean(patch.phoneNumber) } : {}),
       ...(patch.email !== undefined ? { hasEmail: Boolean(patch.email) } : {}),
+      ...(patch.status !== undefined ? { previousStatus: tenant.status, status: patch.status } : {}),
       ...(input.actorIsPlatformAdmin ? { updatedByPlatformAdmin: true } : {}),
     };
 

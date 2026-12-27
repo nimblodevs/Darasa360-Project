@@ -347,7 +347,13 @@ export interface IsolationSuiteReport {
   }>;
 }
 
-export type StudentStatus = 'ACTIVE' | 'GRADUATED' | 'TRANSFERRED' | 'WITHDRAWN';
+export type StudentStatus =
+  | 'ACTIVE'
+  | 'SUSPENDED'
+  | 'INACTIVE'
+  | 'GRADUATED'
+  | 'TRANSFERRED'
+  | 'WITHDRAWN';
 export type Gender = 'FEMALE' | 'MALE' | 'OTHER';
 export type GuardianRelationship = 'MOTHER' | 'FATHER' | 'GUARDIAN' | 'SPONSOR' | 'OTHER';
 
@@ -398,7 +404,10 @@ export interface StudentSummaryStats {
   graduated: number;
   transferred: number;
   withdrawn: number;
+  inactive?: number;
+  suspended?: number;
   guardiansLinked: number;
+  archived?: number;
 }
 
 export type CurriculumCode = 'CBE' | 'IGCSE';
@@ -406,7 +415,7 @@ export type SubjectCurriculumScope = 'CBE' | 'IGCSE' | 'SHARED';
 export type AcademicStatus = 'PLANNED' | 'ACTIVE' | 'CLOSED';
 export type EnrollmentStatus = 'ENROLLED' | 'PROMOTED' | 'TRANSFERRED' | 'WITHDRAWN' | 'GRADUATED';
 export type EmploymentType = 'PERMANENT' | 'CONTRACT' | 'PART_TIME' | 'INTERN';
-export type StaffStatus = 'ACTIVE' | 'ON_LEAVE' | 'INACTIVE';
+export type StaffStatus = 'ACTIVE' | 'ON_LEAVE' | 'SUSPENDED' | 'INACTIVE';
 export type TeacherAssignmentRole = 'CLASS_TEACHER' | 'SUBJECT_TEACHER';
 
 export interface SchoolCurriculumRecord {

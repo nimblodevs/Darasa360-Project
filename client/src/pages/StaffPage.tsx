@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Briefcase, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { Briefcase, PauseCircle, Plus, PowerOff, RefreshCw, RotateCcw, Search, X } from 'lucide-react';
 import type {
   AcademicYearRecord,
   CampusRecord,
@@ -15,9 +15,13 @@ import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
+import { ICON_ACTION_CLASSES, IconActionButton } from '../components/IconActionButton.tsx';
 import { InfoCard } from '../components/InfoCard.tsx';
+import {
+  StaffDetailModal,
+  type StaffDetailRecord,
+} from '../components/StaffDetailModal.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
-import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
 import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
@@ -29,23 +33,26 @@ import {
 function staffStatusClass(status: StaffStatus): string {
   if (status === 'ACTIVE') return 'text-[#228B22] dark:text-[#4ade80] font-medium';
   if (status === 'ON_LEAVE') return 'text-[#FF6347] dark:text-[#FF8A75] font-medium';
-  return 'text-slate-500 dark:text-slate-400 font-medium';
+  if (status === 'SUSPENDED') return 'text-amber-700 dark:text-amber-400 font-medium';
+  return 'text-slate-400 dark:text-slate-500 font-medium';
 }
 
 const STATUS_LABEL: Record<StaffStatus, string> = {
   ACTIVE: 'Active',
   ON_LEAVE: 'On Leave',
+  SUSPENDED: 'Suspended',
   INACTIVE: 'Inactive',
 };
 
 export function StaffPage() {
-  const { user, activeContext, contexts, hasPermission } = useAuth();
+  const { user, activeContext, activeRoleKey, serverContext, contexts, hasPermission } = useAuth();
   const { notify } = useToast();
 
   const [schools, setSchools] = useState<SchoolRecord[]>([]);
   const [selectedSchoolId, setSelectedSchoolId] = useState('');
   const [campuses, setCampuses] = useState<CampusRecord[]>([]);
-  const [staffList, setStaffList] = useState<Array<StaffWithAssignments & { tenantName?: string; schoolName?: string }>>([]);
+  const [staffList, setStaffList] = useState<StaffDetailRecord[]>([]);
+  const [archivedCount, setArchivedCount] = useState(0);
   const [classes, setClasses] = useState<ClassRecord[]>([]);
   const [subjects, setSubjects] = useState<SubjectRecord[]>([]);
   const [academicYears, setAcademicYears] = useState<AcademicYearRecord[]>([]);
@@ -55,11 +62,19 @@ export function StaffPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | StaffStatus>('ALL');
   const [campusFilter, setCampusFilter] = useState('ALL');
+  const [archiveScope, setArchiveScope] = useState<'active' | 'archived' | 'all'>('active');
 
   const [addOpen, setAddOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [selectedStaff, setSelectedStaff] = useState<StaffWithAssignments | null>(null);
-  const [archiveTarget, setArchiveTarget] = useState<StaffWithAssignments | null>(null);
+  const [selectedStaff, setSelectedStaff] = useState<StaffDetailRecord | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<StaffDetailRecord | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<StaffDetailRecord | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const [statusTarget, setStatusTarget] = useState<{
+    staff: StaffDetailRecord;
+    nextStatus: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE';
+  } | null>(null);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
 
   const [createForm, setCreateForm] = useState({
     campusId: '',
@@ -104,16 +119,44 @@ export function StaffPage() {
     roleType: 'CLASS_TEACHER' as TeacherAssignmentRole,
   });
 
+  const activeTenantId = activeContext?.tenantId ?? null;
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
-  const isPlatformAllMode = isPlatformAdmin && !activeContext?.tenantId;
+  const isPlatformAllMode = isPlatformAdmin && !activeTenantId;
   const isAllSchools = isPlatformAllMode && (!selectedSchoolId || selectedSchoolId === 'ALL');
+  const isDevRoleOverride = Boolean(serverContext?.isDevRoleOverride);
+
+  const canViewArchived = useMemo(() => {
+    if (isPlatformAdmin) return true;
+    if (isDevRoleOverride) {
+      return (
+        activeContext?.scope === 'TENANT' &&
+        (activeRoleKey === 'tenant_admin' ||
+          activeContext.roleKeys.includes('tenant_admin') ||
+          Boolean(serverContext?.roleKeys.includes('tenant_admin')))
+      );
+    }
+    if (!activeTenantId) return false;
+    return contexts.some(
+      (c) =>
+        c.tenantId === activeTenantId &&
+        c.scope === 'TENANT' &&
+        c.roleKeys.includes('tenant_admin')
+    );
+  }, [isPlatformAdmin, isDevRoleOverride, activeContext, activeRoleKey, serverContext, activeTenantId, contexts]);
+
+  useEffect(() => {
+    if (!canViewArchived && archiveScope !== 'active') {
+      setArchiveScope('active');
+    }
+  }, [canViewArchived, archiveScope]);
+
   const canManage = isPlatformAdmin || !activeContext || hasPermission('staff.manage');
   const editPhoneOtp = useContactOtpVerification({
     kind: 'phone',
     value: editForm.phone,
     contextLabel: editForm.fullName.trim() || selectedStaff?.fullName || undefined,
     checkUnique: false,
-    enabled: Boolean(selectedStaff) && canManage,
+    enabled: Boolean(selectedStaff) && !selectedStaff?.deletedAt && canManage,
     onNotify: notify,
   });
   const originalStaffPhoneNorm = (selectedStaff?.phone ?? '').trim().replace(/\s+/g, '');
@@ -192,16 +235,20 @@ export function StaffPage() {
   const isStandalone = selectedSchool?.operatingModel === 'STANDALONE';
 
   const loadData = useCallback(async () => {
+    const effectiveArchiveScope = canViewArchived ? archiveScope : 'active';
     if (isPlatformAllMode && (!selectedSchoolId || selectedSchoolId === 'ALL')) {
       setLoading(true);
       try {
         const params = new URLSearchParams();
         if (search.trim()) params.set('search', search.trim());
         if (statusFilter !== 'ALL') params.set('status', statusFilter);
+        if (effectiveArchiveScope !== 'active') params.set('archiveScope', effectiveArchiveScope);
         const staffRes = await apiFetch<{
-          staff: Array<StaffWithAssignments & { tenantName?: string; schoolName?: string }>;
+          staff: StaffDetailRecord[];
+          archivedCount?: number;
         }>(`/platform/staff?${params.toString()}`);
         setStaffList(staffRes.staff);
+        setArchivedCount(staffRes.archivedCount ?? 0);
         setCampuses([]);
         setClasses([]);
         setSubjects([]);
@@ -221,9 +268,12 @@ export function StaffPage() {
       if (search.trim()) params.set('search', search.trim());
       if (statusFilter !== 'ALL') params.set('status', statusFilter);
       if (campusFilter !== 'ALL') params.set('campusId', campusFilter);
+      if (effectiveArchiveScope !== 'active') params.set('archiveScope', effectiveArchiveScope);
 
       const [staffRes, campusRes, acadRes] = await Promise.all([
-        apiFetch<{ staff: StaffWithAssignments[] }>(`/schools/${selectedSchoolId}/staff?${params.toString()}`),
+        apiFetch<{ staff: StaffDetailRecord[]; archivedCount?: number }>(
+          `/schools/${selectedSchoolId}/staff?${params.toString()}`
+        ),
         apiFetch<{ campuses: CampusRecord[] }>(`/schools/${selectedSchoolId}/campuses`),
         apiFetch<{ classes: ClassRecord[]; subjects: SubjectRecord[]; academicYears: AcademicYearRecord[] }>(
           `/schools/${selectedSchoolId}/academics`
@@ -231,6 +281,7 @@ export function StaffPage() {
       ]);
 
       setStaffList(staffRes.staff);
+      setArchivedCount(staffRes.archivedCount ?? 0);
       setCampuses(campusRes.campuses.filter((c) => c.status === 'ACTIVE'));
       setClasses(acadRes.classes);
       setSubjects(acadRes.subjects);
@@ -241,30 +292,33 @@ export function StaffPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedSchoolId, search, statusFilter, campusFilter, notify, isPlatformAllMode]);
+  }, [selectedSchoolId, search, statusFilter, campusFilter, notify, isPlatformAllMode, canViewArchived, archiveScope]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
   const stats = useMemo(() => {
+    let total = 0;
     let active = 0;
     let totalAssignments = 0;
     const classTeacherIds = new Set<string>();
     for (const s of staffList) {
+      if (s.deletedAt && archiveScope === 'all') continue;
+      total += 1;
       if (s.status === 'ACTIVE') active += 1;
       totalAssignments += s.assignments.length;
       if (s.assignments.some((a) => a.roleType === 'CLASS_TEACHER')) classTeacherIds.add(s.id);
     }
     return {
-      total: staffList.length,
+      total,
       active,
       classTeachers: classTeacherIds.size,
       totalAssignments,
     };
-  }, [staffList]);
+  }, [staffList, archiveScope]);
 
-  const openDrawer = (member: StaffWithAssignments) => {
+  const openDrawer = (member: StaffDetailRecord) => {
     setSelectedStaff(member);
     editPhoneOtp.reset();
     setEditForm({
@@ -361,9 +415,9 @@ export function StaffPage() {
     }
   };
 
-  const handleUpdateStaff = async (e: React.FormEvent) => {
+  const handleUpdateStaff = async (e: React.FormEvent): Promise<boolean> => {
     e.preventDefault();
-    if (!selectedStaff) return;
+    if (!selectedStaff || selectedStaff.deletedAt) return false;
     if (
       verificationPolicy.requirePhone &&
       editForm.phone.trim() &&
@@ -371,7 +425,7 @@ export function StaffPage() {
       !editPhoneOtp.verified
     ) {
       notify('error', 'Please verify the updated phone number before saving.');
-      return;
+      return false;
     }
     setSubmitting(true);
     try {
@@ -389,12 +443,18 @@ export function StaffPage() {
             : {}),
         }),
       });
-      setSelectedStaff(res.staff);
+      setSelectedStaff((prev) => ({
+        ...res.staff,
+        tenantName: prev?.tenantName,
+        schoolName: prev?.schoolName,
+      }));
       editPhoneOtp.reset();
       await loadData();
       notify('success', 'Staff profile updated.');
+      return true;
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to update staff profile.');
+      return false;
     } finally {
       setSubmitting(false);
     }
@@ -457,15 +517,73 @@ export function StaffPage() {
     }
   };
 
-  const columns = useMemo<
-    ColumnDef<StaffWithAssignments & { tenantName?: string; schoolName?: string }>[]
-  >(() => {
-    const cols: ColumnDef<StaffWithAssignments & { tenantName?: string; schoolName?: string }>[] = [
+  const handleRestoreStaff = async () => {
+    if (!restoreTarget) return;
+    setRestoring(true);
+    try {
+      const res = await apiFetch<{ staff: StaffWithAssignments }>(
+        `/staff/${restoreTarget.id}/restore`,
+        { method: 'POST' }
+      );
+      setRestoreTarget(null);
+      if (selectedStaff?.id === restoreTarget.id) {
+        if (archiveScope === 'archived') {
+          setSelectedStaff(null);
+        } else {
+          setSelectedStaff((prev) => ({
+            ...res.staff,
+            tenantName: prev?.tenantName,
+            schoolName: prev?.schoolName,
+          }));
+        }
+      }
+      await loadData();
+      notify('success', `${restoreTarget.fullName} reactivated.`);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to reactivate staff profile.');
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const handleConfirmStaffStatus = async () => {
+    if (!statusTarget) return;
+    setUpdatingStatus(true);
+    try {
+      const { staff, nextStatus } = statusTarget;
+      const res = await apiFetch<{ staff: StaffWithAssignments }>(`/staff/${staff.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      setStatusTarget(null);
+      if (selectedStaff?.id === staff.id) {
+        setSelectedStaff((prev) =>
+          prev ? { ...res.staff, tenantName: prev.tenantName, schoolName: prev.schoolName } : prev
+        );
+      }
+      await loadData();
+      notify(
+        'success',
+        nextStatus === 'SUSPENDED'
+          ? `${staff.fullName} suspended.`
+          : nextStatus === 'INACTIVE'
+            ? `${staff.fullName} deactivated.`
+            : `${staff.fullName} activated.`
+      );
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to update staff status.');
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
+
+  const columns = useMemo<ColumnDef<StaffDetailRecord>[]>(() => {
+    const cols: ColumnDef<StaffDetailRecord>[] = [
       {
         key: 'name',
         header: 'Staff Member',
         render: (row) => (
-          <div>
+          <div className={row.deletedAt ? 'opacity-75' : ''}>
             <p className="font-medium text-slate-900 dark:text-slate-100">{row.fullName}</p>
             <p className="text-xs font-mono text-slate-500 dark:text-slate-400">{row.staffNumber}</p>
           </div>
@@ -475,7 +593,7 @@ export function StaffPage() {
         key: 'role',
         header: 'Designation',
         render: (row) => (
-          <div>
+          <div className={row.deletedAt ? 'opacity-75' : ''}>
             <p className="text-slate-900 dark:text-slate-100">{row.designation}</p>
             <p className="text-xs text-slate-500 dark:text-slate-400">{row.department ?? 'General'}</p>
           </div>
@@ -513,11 +631,77 @@ export function StaffPage() {
       {
         key: 'status',
         header: 'Status',
-        render: (row) => <span className={`text-xs ${staffStatusClass(row.status)}`}>{STATUS_LABEL[row.status]}</span>,
+        render: (row) => (
+          <span className="text-xs whitespace-nowrap">
+            <span className={staffStatusClass(row.status)}>{STATUS_LABEL[row.status]}</span>
+            {row.deletedAt && (
+              <span className="text-slate-500 dark:text-slate-400"> · Archived</span>
+            )}
+          </span>
+        ),
       }
     );
+    if (canManage || canViewArchived) {
+      cols.push({
+        key: 'actions',
+        header: 'Actions',
+        align: 'right',
+        render: (row) => (
+          <div
+            className="inline-flex items-center justify-end gap-1 whitespace-nowrap"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {row.deletedAt ? (
+              canViewArchived ? (
+                <IconActionButton
+                  tooltip="Reactivate"
+                  ariaLabel={`Reactivate ${row.fullName}`}
+                  onClick={() => setRestoreTarget(row)}
+                  className={ICON_ACTION_CLASSES.activate}
+                >
+                  <RotateCcw className="w-[15px] h-[15px]" />
+                </IconActionButton>
+              ) : null
+            ) : canManage ? (
+              <>
+                {row.status !== 'ACTIVE' && row.status !== 'ON_LEAVE' && (
+                  <IconActionButton
+                    tooltip="Activate"
+                    ariaLabel={`Activate ${row.fullName}`}
+                    onClick={() => setStatusTarget({ staff: row, nextStatus: 'ACTIVE' })}
+                    className={ICON_ACTION_CLASSES.activate}
+                  >
+                    <RotateCcw className="w-[15px] h-[15px]" />
+                  </IconActionButton>
+                )}
+                {row.status !== 'SUSPENDED' && (
+                  <IconActionButton
+                    tooltip="Suspend"
+                    ariaLabel={`Suspend ${row.fullName}`}
+                    onClick={() => setStatusTarget({ staff: row, nextStatus: 'SUSPENDED' })}
+                    className={ICON_ACTION_CLASSES.suspend}
+                  >
+                    <PauseCircle className="w-[15px] h-[15px]" />
+                  </IconActionButton>
+                )}
+                {row.status !== 'INACTIVE' && (
+                  <IconActionButton
+                    tooltip="Deactivate"
+                    ariaLabel={`Deactivate ${row.fullName}`}
+                    onClick={() => setStatusTarget({ staff: row, nextStatus: 'INACTIVE' })}
+                    className={ICON_ACTION_CLASSES.deactivate}
+                  >
+                    <PowerOff className="w-[15px] h-[15px]" />
+                  </IconActionButton>
+                )}
+              </>
+            ) : null}
+          </div>
+        ),
+      });
+    }
     return cols;
-  }, [isStandalone, isAllSchools]);
+  }, [isStandalone, isAllSchools, canManage, canViewArchived]);
 
   return (
     <AppShell
@@ -588,6 +772,41 @@ export function StaffPage() {
               />
             </div>
 
+            {canViewArchived && (
+              <div
+                className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5"
+                role="group"
+                aria-label="Filter by archive state"
+              >
+                {(
+                  [
+                    { value: 'active', label: 'Active' },
+                    {
+                      value: 'archived',
+                      label: archivedCount > 0 ? `Archived (${archivedCount})` : 'Archived',
+                    },
+                    { value: 'all', label: 'All' },
+                  ] as const
+                ).map((opt) => {
+                  const active = archiveScope === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setArchiveScope(opt.value)}
+                      className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap tabular-nums ${
+                        active
+                          ? 'bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             <select
               aria-label="Filter by status"
               value={statusFilter}
@@ -597,6 +816,7 @@ export function StaffPage() {
               <option value="ALL">All statuses</option>
               <option value="ACTIVE">Active</option>
               <option value="ON_LEAVE">On Leave</option>
+              <option value="SUSPENDED">Suspended</option>
               <option value="INACTIVE">Inactive</option>
             </select>
 
@@ -624,14 +844,20 @@ export function StaffPage() {
               rowKey={(r) => r.id}
               loading={loading}
               onRowClick={openDrawer}
-              emptyTitle="No staff profiles yet"
+              emptyTitle={
+                archiveScope === 'archived'
+                  ? 'No archived staff profiles'
+                  : 'No staff profiles yet'
+              }
               emptyDescription={
-                isAllSchools
-                  ? 'No staff records exist across organizations yet. Select a specific school to add faculty or administrative staff.'
-                  : 'Add faculty and administrative staff or load realistic sample records.'
+                archiveScope === 'archived'
+                  ? 'Archived staff profiles will appear here for read-only review.'
+                  : isAllSchools
+                    ? 'No staff records exist across organizations yet. Select a specific school to add faculty or administrative staff.'
+                    : 'Add faculty and administrative staff or load realistic sample records.'
               }
               emptyAction={
-                canManage && !isAllSchools ? (
+                archiveScope === 'active' && canManage && !isAllSchools ? (
                   <button
                     type="button"
                     onClick={handleSeedSample}
@@ -854,355 +1080,36 @@ export function StaffPage() {
         </div>
       )}
 
-      {/* Slide-over Detail & Assignments Drawer */}
+      {/* Staff Detail & Assignments Centered Modal */}
       {selectedStaff && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/40 backdrop-blur-[1px]">
-          <div
-            className="flex-1"
-            onClick={() => {
-              setSelectedStaff(null);
-              editPhoneOtp.reset();
-            }}
-            aria-hidden="true"
-          />
-          <div className="w-full max-w-5xl h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden">
-            <div className="px-6 py-3.5 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex items-start justify-between gap-4 shrink-0">
-              <div className="min-w-0">
-                <p className="font-mono text-xs text-emerald-100 tabular-nums">{selectedStaff.staffNumber}</p>
-                <h2 className="font-display text-lg font-semibold text-white truncate">
-                  {selectedStaff.fullName}
-                </h2>
-                <p className="text-xs text-emerald-100/90 flex flex-wrap items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1">
-                    <span>{selectedStaff.email}</span>
-                    {selectedStaff.emailVerifiedAt && (
-                      <VerifiedBadgeIcon
-                        label="Verified email address"
-                        verifiedAt={selectedStaff.emailVerifiedAt}
-                        className="w-3.5 h-3.5 text-emerald-200"
-                      />
-                    )}
-                  </span>
-                  {!isStandalone && selectedStaff.campusName ? ` · ${selectedStaff.campusName}` : ''}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedStaff(null);
-                  editPhoneOtp.reset();
-                }}
-                aria-label="Close drawer"
-                className="w-8 h-8 -mr-1 inline-flex items-center justify-center rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition-colors focus-visible:outline-2 focus-visible:outline-white shrink-0"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 lg:divide-x divide-slate-200 dark:divide-slate-800">
-              {/* Left Column: Profile Edit */}
-              <div className="lg:col-span-7 p-6 flex flex-col justify-between gap-6">
-                <form onSubmit={handleUpdateStaff} className="space-y-4">
-                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Profile details
-                  </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    <div>
-                      <FormFieldLabel htmlFor="staff-edit-name" label="Full Name" required={canManage} tone="muted" />
-                      <input
-                        id="staff-edit-name"
-                        type="text"
-                        required={canManage}
-                        aria-required={canManage || undefined}
-                        disabled={!canManage}
-                        value={editForm.fullName}
-                        onChange={(e) => setEditForm((f) => ({ ...f, fullName: e.target.value }))}
-                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                      />
-                    </div>
-                    {canManage ? (
-                      <VerifiedContactField
-                        id="staff-edit-phone"
-                        label="Phone"
-                        type="tel"
-                        value={editForm.phone}
-                        placeholder="+254 712 345 678"
-                        maxLength={32}
-                        required={false}
-                        showVerify={
-                          verificationPolicy.requirePhone &&
-                          Boolean(editForm.phone.trim()) &&
-                          !editPhoneAlreadyVerified
-                        }
-                        canVerify={editPhoneOtp.canVerify}
-                        verified={editPhoneAlreadyVerified || editPhoneOtp.verified}
-                        checking={editPhoneOtp.checking}
-                        otpSent={editPhoneOtp.otpSent}
-                        otp={editPhoneOtp.otp}
-                        otpSending={editPhoneOtp.otpSending}
-                        otpVerifying={editPhoneOtp.otpVerifying}
-                        otpError={editPhoneOtp.otpError}
-                        otpPreview={editPhoneOtp.otpPreview}
-                        previewHint="Enter the 6-digit SMS code sent to this phone."
-                        cooldownRemaining={editPhoneOtp.cooldownRemaining}
-                        inputClassName="font-mono tabular-nums"
-                        otpAriaLabel="Updated staff phone verification code"
-                        verifiedLabel="Verified phone number"
-                        onChange={(val) => {
-                          editPhoneOtp.handleValueChange(val);
-                          setEditForm((f) => ({ ...f, phone: val }));
-                        }}
-                        onSendOtp={editPhoneOtp.sendOtp}
-                        onOtpChange={editPhoneOtp.setOtp}
-                        onConfirmOtp={editPhoneOtp.confirmOtp}
-                      />
-                    ) : (
-                      <div>
-                        <FormFieldLabel htmlFor="staff-edit-phone" label="Phone" tone="muted" />
-                        <div className="w-full h-9.5 px-3 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-                          <span className="truncate">{editForm.phone || '—'}</span>
-                          {selectedStaff.phoneVerifiedAt && editForm.phone && (
-                            <VerifiedBadgeIcon
-                              label="Verified phone number"
-                              verifiedAt={selectedStaff.phoneVerifiedAt}
-                              className="w-3.5 h-3.5"
-                            />
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    <div>
-                      <FormFieldLabel htmlFor="staff-edit-designation" label="Designation" required={canManage} tone="muted" />
-                      <input
-                        id="staff-edit-designation"
-                        type="text"
-                        required={canManage}
-                        aria-required={canManage || undefined}
-                        disabled={!canManage}
-                        value={editForm.designation}
-                        onChange={(e) => setEditForm((f) => ({ ...f, designation: e.target.value }))}
-                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                      />
-                    </div>
-                    <div>
-                      <FormFieldLabel htmlFor="staff-edit-department" label="Department" optional={canManage} tone="muted" />
-                      <input
-                        id="staff-edit-department"
-                        type="text"
-                        disabled={!canManage}
-                        value={editForm.department}
-                        onChange={(e) => setEditForm((f) => ({ ...f, department: e.target.value }))}
-                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    <div>
-                      <FormFieldLabel htmlFor="staff-edit-contract" label="Contract" required={canManage} tone="muted" />
-                      <select
-                        id="staff-edit-contract"
-                        required={canManage}
-                        aria-required={canManage || undefined}
-                        disabled={!canManage}
-                        value={editForm.employmentType}
-                        onChange={(e) => setEditForm((f) => ({ ...f, employmentType: e.target.value as EmploymentType }))}
-                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                      >
-                        <option value="PERMANENT">Permanent</option>
-                        <option value="CONTRACT">Contract</option>
-                        <option value="PART_TIME">Part-Time</option>
-                        <option value="INTERN">Intern</option>
-                      </select>
-                    </div>
-                    <div>
-                      <FormFieldLabel htmlFor="staff-edit-status" label="Status" required={canManage} tone="muted" />
-                      <select
-                        id="staff-edit-status"
-                        required={canManage}
-                        aria-required={canManage || undefined}
-                        disabled={!canManage}
-                        value={editForm.status}
-                        onChange={(e) => setEditForm((f) => ({ ...f, status: e.target.value as StaffStatus }))}
-                        className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                      >
-                        <option value="ACTIVE">Active</option>
-                        <option value="ON_LEAVE">On Leave</option>
-                        <option value="INACTIVE">Inactive</option>
-                      </select>
-                    </div>
-                  </div>
-                  {canManage && (
-                    <div className="pt-2 flex items-center justify-end">
-                      <button
-                        type="submit"
-                        disabled={
-                          submitting ||
-                          (verificationPolicy.requirePhone &&
-                            Boolean(editForm.phone.trim()) &&
-                            !editPhoneAlreadyVerified &&
-                            !editPhoneOtp.verified)
-                        }
-                        className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
-                      >
-                        Save changes
-                      </button>
-                    </div>
-                  )}
-                </form>
-
-                {canManage && (
-                  <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-                    <div>
-                      <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                        Archive staff record
-                      </h4>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        Ends active assignments while preserving audit history.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setArchiveTarget(selectedStaff)}
-                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Archive staff</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Right Column: Teacher Assignments */}
-              <div className="lg:col-span-5 p-6 border-t lg:border-t-0 border-slate-200 dark:border-slate-800 space-y-4">
-                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Class &amp; subject assignments
-                </h3>
-
-                {selectedStaff.assignments.length === 0 ? (
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    No active teaching assignments linked yet.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-b border-slate-200 dark:border-slate-800">
-                    {selectedStaff.assignments.map((a) => (
-                      <div key={a.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
-                        <div>
-                          <p className="font-medium text-slate-900 dark:text-slate-100">
-                            {a.className ?? 'Class'}
-                            {a.subjectName ? ` · ${a.subjectName}` : ''}
-                          </p>
-                          <p className="text-slate-500 dark:text-slate-400">
-                            {a.roleType === 'CLASS_TEACHER' ? 'Class Teacher' : 'Subject Teacher'} · {a.academicYearName}
-                          </p>
-                        </div>
-                        {canManage && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveAssignment(a.id)}
-                            className="text-slate-400 hover:text-[#FF6347] p-1 shrink-0"
-                            aria-label="Remove assignment"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {canManage && classes.some((c) => c.campusId === selectedStaff.campusId) && academicYears.length > 0 && (
-                  <form onSubmit={handleAssignTeacher} className="space-y-3 pt-2">
-                    <h4 className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                      Add assignment
-                    </h4>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <div>
-                        <FormFieldLabel htmlFor="assign-academic-year" label="Academic Year" required tone="muted" />
-                        <select
-                          id="assign-academic-year"
-                          required
-                          aria-required="true"
-                          value={assignForm.academicYearId}
-                          onChange={(e) => setAssignForm((f) => ({ ...f, academicYearId: e.target.value }))}
-                          className="w-full h-9 px-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                        >
-                          {academicYears.map((y) => (
-                            <option key={y.id} value={y.id}>
-                              {y.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <FormFieldLabel htmlFor="assign-role-type" label="Role Type" required tone="muted" />
-                        <select
-                          id="assign-role-type"
-                          required
-                          aria-required="true"
-                          value={assignForm.roleType}
-                          onChange={(e) => setAssignForm((f) => ({ ...f, roleType: e.target.value as TeacherAssignmentRole }))}
-                          className="w-full h-9 px-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                        >
-                          <option value="CLASS_TEACHER">Class Teacher</option>
-                          <option value="SUBJECT_TEACHER">Subject Teacher</option>
-                        </select>
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <div>
-                        <FormFieldLabel htmlFor="assign-class" label="Class" required tone="muted" />
-                        <select
-                          id="assign-class"
-                          required
-                          aria-required="true"
-                          value={assignForm.classId}
-                          onChange={(e) => setAssignForm((f) => ({ ...f, classId: e.target.value }))}
-                          className="w-full h-9 px-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                        >
-                          {classes
-                            .filter((c) => c.campusId === selectedStaff.campusId)
-                            .map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.name}
-                              </option>
-                            ))}
-                        </select>
-                      </div>
-                      {assignForm.roleType === 'SUBJECT_TEACHER' && (
-                        <div>
-                          <FormFieldLabel htmlFor="assign-subject" label="Subject" required tone="muted" />
-                          <select
-                            id="assign-subject"
-                            required
-                            aria-required="true"
-                            value={assignForm.subjectId}
-                            onChange={(e) => setAssignForm((f) => ({ ...f, subjectId: e.target.value }))}
-                            className="w-full h-9 px-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                          >
-                            {subjects.map((sub) => (
-                              <option key={sub.id} value={sub.id}>
-                                {sub.name} ({sub.curriculumCode})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={submitting}
-                      className="px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-[#228B22]/50 text-[#228B22] dark:text-[#4ade80] hover:bg-[#228B22]/5 whitespace-nowrap shrink-0"
-                    >
-                      Assign teacher
-                    </button>
-                  </form>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
+        <StaffDetailModal
+          staff={selectedStaff}
+          isStandalone={isStandalone}
+          isAllSchools={isAllSchools}
+          canManage={canManage}
+          canRestore={canViewArchived}
+          suppressEscape={Boolean(archiveTarget || restoreTarget)}
+          classes={classes}
+          subjects={subjects}
+          academicYears={academicYears}
+          submitting={submitting}
+          editForm={editForm}
+          setEditForm={setEditForm}
+          assignForm={assignForm}
+          setAssignForm={setAssignForm}
+          verificationPolicy={verificationPolicy}
+          editPhoneOtp={editPhoneOtp}
+          editPhoneAlreadyVerified={editPhoneAlreadyVerified}
+          onUpdateStaff={handleUpdateStaff}
+          onAssignTeacher={handleAssignTeacher}
+          onRemoveAssignment={handleRemoveAssignment}
+          onArchiveClick={(s) => setArchiveTarget(s)}
+          onRestoreClick={(s) => setRestoreTarget(s)}
+          onClose={() => {
+            setSelectedStaff(null);
+            editPhoneOtp.reset();
+          }}
+        />
       )}
 
       <ConfirmDialog
@@ -1214,6 +1121,45 @@ export function StaffPage() {
         busy={submitting}
         onCancel={() => setArchiveTarget(null)}
         onConfirm={handleArchiveStaff}
+      />
+
+      <ConfirmDialog
+        open={Boolean(restoreTarget)}
+        title={`Reactivate ${restoreTarget?.fullName ?? 'staff member'}?`}
+        description="This restores the staff profile to active directories with status set to Active. Previous class and subject assignments remain ended and can be reassigned."
+        confirmLabel="Reactivate staff"
+        busy={restoring}
+        onCancel={() => setRestoreTarget(null)}
+        onConfirm={handleRestoreStaff}
+      />
+
+      <ConfirmDialog
+        open={Boolean(statusTarget)}
+        title={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? `Suspend ${statusTarget.staff.fullName}?`
+            : statusTarget?.nextStatus === 'INACTIVE'
+              ? `Deactivate ${statusTarget.staff.fullName}?`
+              : `Activate ${statusTarget?.staff.fullName ?? 'staff member'}?`
+        }
+        description={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'The staff member will be marked as Suspended while keeping their profile and assignment history intact.'
+            : statusTarget?.nextStatus === 'INACTIVE'
+              ? 'The staff member will be marked as Inactive while keeping their profile and history intact. You can reactivate them later.'
+              : 'The staff member will be restored to Active status.'
+        }
+        confirmLabel={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'Suspend'
+            : statusTarget?.nextStatus === 'INACTIVE'
+              ? 'Deactivate'
+              : 'Activate'
+        }
+        destructive={statusTarget?.nextStatus === 'INACTIVE'}
+        busy={updatingStatus}
+        onCancel={() => setStatusTarget(null)}
+        onConfirm={handleConfirmStaffStatus}
       />
     </AppShell>
   );
