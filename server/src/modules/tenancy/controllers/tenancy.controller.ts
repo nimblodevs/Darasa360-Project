@@ -170,6 +170,11 @@ export class TenancyController {
         motto: body.motto,
         vision: body.vision,
         mission: body.mission,
+        county: body.county,
+        subCounty: body.subCounty,
+        poAddress: body.poAddress,
+        phoneNumber: body.phoneNumber,
+        email: body.email,
         actorUserId: ctx.userId,
         correlationId: req.correlationId,
         ip: ctx.ip,
@@ -299,6 +304,36 @@ export class TenancyController {
       );
       return { tenants };
     }
+    if (ctx.isDevRoleOverride) {
+      if (!ctx.tenantId) return { tenants: [] };
+      const tenant = this.tenancy.getTenantById(ctx.tenantId);
+      if (!tenant) return { tenants: [] };
+      const schools = this.tenancy.listSchoolsByTenant(tenant.id);
+      const visibleSchools =
+        ctx.scope === 'TENANT'
+          ? schools
+          : schools.filter((s) => s.id === ctx.schoolId || ctx.authorizedSchoolIds.includes(s.id));
+      const campusCount = visibleSchools.reduce((sum, s) => {
+        const allowedCampusIds =
+          ctx.scope === 'TENANT' || (ctx.scope === 'SCHOOL' && ctx.schoolId === s.id)
+            ? null
+            : ctx.campusId
+              ? [ctx.campusId]
+              : [];
+        return sum + this.tenancy.listCampusesBySchool(tenant.id, s.id, allowedCampusIds).length;
+      }, 0);
+      return {
+        tenants: [
+          {
+            ...tenant,
+            schoolStructure: tenant.schoolStructure ?? 'MULTIPLE',
+            schoolCount: visibleSchools.length,
+            campusCount,
+            canEdit: ctx.scope === 'TENANT',
+          },
+        ],
+      };
+    }
     const userContexts = this.memberships.getAuthorizedContextsForUser(ctx.userId);
     const tenantScopeMap = new Map<string, { hasTenantScope: boolean }>();
     for (const c of userContexts) {
@@ -402,6 +437,11 @@ export class TenancyController {
         motto: body.motto,
         vision: body.vision,
         mission: body.mission,
+        county: body.county,
+        subCounty: body.subCounty,
+        poAddress: body.poAddress,
+        phoneNumber: body.phoneNumber,
+        email: body.email,
         actorUserId: ctx.userId,
         actorIsPlatformAdmin: isPlatformAdmin,
         correlationId: req.correlationId,
@@ -422,7 +462,7 @@ export class TenancyController {
   ) {
     const ctx = getAuthContext(req);
     this.authz.assertTenantAccess(ctx, tenantId);
-    if (ctx.isDevRoleOverride) {
+    if (ctx.isPlatformAdmin || ctx.isDevRoleOverride) {
       if (!ctx.permissions.includes('school.create')) {
         throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'Missing required permission: school.create');
       }
@@ -766,7 +806,7 @@ export class TenancyController {
   ) {
     const ctx = getAuthContext(req);
     const { tenantId } = this.authz.assertSchoolAccess(ctx, schoolId);
-    if (ctx.isDevRoleOverride) {
+    if (ctx.isPlatformAdmin || ctx.isDevRoleOverride) {
       if (!ctx.isPlatformAdmin && !ctx.permissions.includes('campus.create') && ctx.scope !== 'TENANT') {
         throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'Missing required permission: campus.create');
       }
@@ -808,7 +848,7 @@ export class TenancyController {
   listCampuses(@Param('schoolId') schoolId: string, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
     const { tenantId } = this.authz.assertSchoolAccess(ctx, schoolId);
-    if (ctx.isDevRoleOverride) {
+    if (ctx.isPlatformAdmin || ctx.isDevRoleOverride) {
       const hasSchoolWide = Boolean(
         ctx.isPlatformAdmin || ctx.scope === 'TENANT' || (ctx.scope === 'SCHOOL' && ctx.schoolId === schoolId)
       );
@@ -840,7 +880,7 @@ export class TenancyController {
   ) {
     const ctx = getAuthContext(req);
     const { tenantId, schoolId } = this.authz.assertCampusAccess(ctx, campusId);
-    if (ctx.isDevRoleOverride) {
+    if (ctx.isPlatformAdmin || ctx.isDevRoleOverride) {
       if (!ctx.permissions.includes('campus.update')) {
         throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'Missing required permission: campus.update');
       }
@@ -883,7 +923,7 @@ export class TenancyController {
   deactivateCampus(@Param('campusId') campusId: string, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
     const { tenantId, schoolId } = this.authz.assertCampusAccess(ctx, campusId);
-    if (ctx.isDevRoleOverride) {
+    if (ctx.isPlatformAdmin || ctx.isDevRoleOverride) {
       if (!ctx.permissions.includes('campus.deactivate')) {
         throw new ApiError(
           403,

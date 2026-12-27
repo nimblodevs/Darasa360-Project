@@ -526,15 +526,91 @@ export function buildSignInAlertTemplate(input: {
   };
 }
 
+export function buildTwoFactorEmailOtpTemplate(input: {
+  fullName: string;
+  email: string;
+  otp: string;
+  expiresInMinutes: number;
+  purpose: 'setup' | 'login';
+}): RenderedEmail {
+  const firstName = getFirstName(input.fullName);
+  const safeOtp = escapeHtml(input.otp.trim());
+  const spacedDigits = safeOtp
+    .split('')
+    .map(
+      (d) =>
+        `<td align="center" style="width:44px;height:52px;background-color:#ffffff;border:1.5px solid #cbd5e1;border-radius:10px;font-family:'JetBrains Mono','SFMono-Regular',Menlo,Monaco,Consolas,monospace;font-size:24px;font-weight:700;color:${BRAND.pine};line-height:52px;">${d}</td>`
+    )
+    .join('<td style="width:8px;font-size:0;line-height:0;">&nbsp;</td>');
+
+  const isSetup = input.purpose === 'setup';
+  const subject = isSetup
+    ? `${input.otp} is your Darasa360 2FA setup code`
+    : `${input.otp} is your Darasa360 sign-in code`;
+
+  const bodyHtml = `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="dm-box" style="width:100%;border-collapse:collapse;background-color:${BRAND.surface};border:1px solid ${BRAND.border};border-radius:14px;margin:8px 0 24px 0;">
+      <tr>
+        <td align="center" style="padding:26px 20px;">
+          <p class="dm-muted" style="margin:0 0 14px 0;font-size:11px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:${BRAND.muted};">
+            ${isSetup ? '2FA setup code' : 'One-time sign-in code'}
+          </p>
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin:0 auto;">
+            <tr>
+              ${spacedDigits}
+            </tr>
+          </table>
+          <p class="dm-muted" style="margin:16px 0 0 0;font-size:12px;color:${BRAND.muted};">
+            Expires in <strong style="color:${BRAND.ink};">${input.expiresInMinutes} minutes</strong> &nbsp;&middot;&nbsp; Do not share this code
+          </p>
+        </td>
+      </tr>
+    </table>
+  `;
+
+  const html = renderEmailShell({
+    preheader: isSetup
+      ? `Your Darasa360 two-factor setup code is ${input.otp}.`
+      : `Your Darasa360 sign-in code is ${input.otp}.`,
+    eyebrow: 'Two-factor authentication',
+    heading: isSetup ? 'Verify your email for 2FA' : 'Confirm your sign-in',
+    lead: isSetup
+      ? `Hello ${firstName}, enter the 6-digit code below on your Darasa360 Account page to enable email-based two-factor authentication.`
+      : `Hello ${firstName}, enter the 6-digit code below to finish signing in to your Darasa360 account.`,
+    bodyHtml,
+    secondaryNoteHtml: `<p class="dm-muted" style="margin:0;font-size:12px;line-height:1.6;color:${BRAND.muted};">If you didn&rsquo;t request this code, you can safely ignore this email and consider updating your password.</p>`,
+    recipientEmail: input.email,
+  });
+
+  const text = [
+    `Hello ${firstName},`,
+    '',
+    isSetup
+      ? `Enter this 6-digit code to enable two-factor authentication via email:`
+      : `Enter this 6-digit code to finish signing in to Darasa360:`,
+    '',
+    input.otp,
+    '',
+    `This code expires in ${input.expiresInMinutes} minutes. Do not share it with anyone.`,
+  ].join('\n');
+
+  return { subject, html, text };
+}
+
 export function buildTwoFactorChangedTemplate(input: {
   fullName: string;
   email: string;
   enabled: boolean;
+  method?: 'TOTP' | 'EMAIL_OTP';
   timestampIso: string;
   accountUrl: string;
 }): RenderedEmail {
   const firstName = getFirstName(input.fullName);
   const formattedTime = new Date(input.timestampIso).toUTCString();
+  const methodNote =
+    input.method === 'EMAIL_OTP'
+      ? 'Future sign-ins will require a 6-digit code sent to your registered email address or one of your saved recovery codes. Store your recovery codes somewhere safe offline.'
+      : 'Future sign-ins will require a 6-digit code from your authenticator app or one of your saved recovery codes. Store your recovery codes somewhere safe offline.';
 
   const bodyHtml = `
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="dm-box" style="width:100%;border-collapse:collapse;background-color:${BRAND.surface};border:1px solid ${BRAND.border};border-radius:10px;">
@@ -543,7 +619,7 @@ export function buildTwoFactorChangedTemplate(input: {
           <p class="dm-text" style="margin:0;font-size:14px;line-height:1.6;color:${BRAND.slate};">
             ${
               input.enabled
-                ? 'Future sign-ins will require a 6-digit code from your authenticator app or one of your saved recovery codes. Store your recovery codes somewhere safe offline.'
+                ? methodNote
                 : 'Future sign-ins will only require your email and password until you re-enable two-factor authentication.'
             }
           </p>

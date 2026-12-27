@@ -349,10 +349,6 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
               </button>
             </div>
           </form>
-
-          <p className="mt-6 text-xs text-slate-500 dark:text-slate-400 text-center leading-relaxed">
-            Protected with encrypted sessions, rotating tokens, and optional two-factor sign-in.
-          </p>
         </div>
       </main>
 

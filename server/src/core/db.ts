@@ -39,7 +39,10 @@ export interface DbUserRow {
   emailVerificationTokenHash: string | null;
   emailVerificationExpiresAt: string | null;
   twoFactorEnabled: boolean;
+  twoFactorMethod?: 'TOTP' | 'EMAIL_OTP' | null;
   twoFactorSecretEncrypted: string | null;
+  twoFactorEmailOtpHash?: string | null;
+  twoFactorEmailOtpExpiresAt?: string | null;
   twoFactorRecoveryCodesHash: string[];
   createdAt: string;
   updatedAt: string;
@@ -267,7 +270,10 @@ export class DarasaDatabase {
           emailVerificationTokenHash: u.emailVerificationTokenHash ?? null,
           emailVerificationExpiresAt: u.emailVerificationExpiresAt ?? null,
           twoFactorEnabled: Boolean(u.twoFactorEnabled),
+          twoFactorMethod: u.twoFactorMethod ?? (u.twoFactorEnabled ? 'TOTP' : null),
           twoFactorSecretEncrypted: u.twoFactorSecretEncrypted ?? null,
+          twoFactorEmailOtpHash: u.twoFactorEmailOtpHash ?? null,
+          twoFactorEmailOtpExpiresAt: u.twoFactorEmailOtpExpiresAt ?? null,
           twoFactorRecoveryCodesHash: Array.isArray(u.twoFactorRecoveryCodesHash)
             ? u.twoFactorRecoveryCodesHash
             : [],
@@ -380,7 +386,10 @@ export class DarasaDatabase {
       emailVerificationTokenHash: null,
       emailVerificationExpiresAt: null,
       twoFactorEnabled: false,
+      twoFactorMethod: null,
       twoFactorSecretEncrypted: null,
+      twoFactorEmailOtpHash: null,
+      twoFactorEmailOtpExpiresAt: null,
       twoFactorRecoveryCodesHash: [],
       createdAt: now,
       updatedAt: now,

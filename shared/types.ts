@@ -13,6 +13,8 @@ export interface ErrorEnvelope {
   };
 }
 
+export type TwoFactorMethod = 'TOTP' | 'EMAIL_OTP';
+
 export interface SafeUser {
   id: string;
   email: string;
@@ -21,7 +23,9 @@ export interface SafeUser {
   emailVerified: boolean;
   emailVerifiedAt: string | null;
   twoFactorEnabled: boolean;
+  twoFactorMethod?: TwoFactorMethod | null;
   isPlatformAdmin?: boolean;
+  isPlatformAdminAccount?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -45,6 +49,11 @@ export interface TenantRecord {
   motto?: string | null;
   vision?: string | null;
   mission?: string | null;
+  county?: string | null;
+  subCounty?: string | null;
+  poAddress?: string | null;
+  phoneNumber?: string | null;
+  email?: string | null;
   status: RecordStatus;
   createdAt: string;
   updatedAt: string;
@@ -226,6 +235,7 @@ export interface RequestAuthContext {
   fullName: string;
   twoFactorEnabled: boolean;
   isPlatformAdmin?: boolean;
+  isPlatformAdminAccount?: boolean;
   isDevRoleOverride?: boolean;
   tenantId: string | null;
   schoolId: string | null;

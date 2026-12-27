@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Check, ChevronDown, ChevronUp, Copy, Loader2, ShieldCheck } from 'lucide-react';
-import type { SafeUser, UserSessionInfo } from '../../../shared/types.ts';
+import { Loader2, Mail, QrCode, ShieldCheck } from 'lucide-react';
+import type { SafeUser, TwoFactorMethod, UserSessionInfo } from '../../../shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { DataTable } from '../components/DataTable.tsx';
 import { useAuth } from '../lib/authContext.tsx';
@@ -9,9 +9,16 @@ import { apiFetch } from '../lib/api.ts';
 import { useToast } from '../components/ToastProvider.tsx';
 
 interface EnrollResponse {
-  secret: string;
   otpauthUri: string;
   issuer: string;
+}
+
+interface EmailOtpEnrollResponse {
+  sent: true;
+  email: string;
+  expiresInMinutes: number;
+  emailDeliveryConfigured: boolean;
+  previewOtp?: string;
 }
 
 export function AccountPage() {
@@ -24,15 +31,15 @@ export function AccountPage() {
   const [loadingSessions, setLoadingSessions] = useState(false);
 
   // 2FA state
+  const [selectedMethod, setSelectedMethod] = useState<TwoFactorMethod | null>(null);
   const [enrollData, setEnrollData] = useState<EnrollResponse | null>(null);
+  const [emailOtpState, setEmailOtpState] = useState<EmailOtpEnrollResponse | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
-  const [showManualKey, setShowManualKey] = useState(false);
   const [verifyCode, setVerifyCode] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [disablePassword, setDisablePassword] = useState('');
   const [twoFactorBusy, setTwoFactorBusy] = useState(false);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const loadSessions = useCallback(async () => {
     setLoadingSessions(true);
@@ -57,8 +64,6 @@ export function AccountPage() {
   const handleCopy = async (label: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedKey(label);
-      window.setTimeout(() => setCopiedKey(null), 2000);
       notify('success', `${label} copied.`);
     } catch {
       notify('error', 'Unable to copy to clipboard.');
@@ -105,8 +110,7 @@ export function AccountPage() {
       .catch(() => {
         if (!cancelled) {
           setQrDataUrl(null);
-          setQrError('Unable to generate QR code. Use the manual setup key below.');
-          setShowManualKey(true);
+          setQrError('Unable to generate QR code. You can use Email OTP instead.');
         }
       });
     return () => {
@@ -114,14 +118,24 @@ export function AccountPage() {
     };
   }, [enrollData?.otpauthUri]);
 
-  const handleStart2FA = async () => {
+  const handleResetTwoFactorSetup = () => {
+    setSelectedMethod(null);
+    setEnrollData(null);
+    setEmailOtpState(null);
+    setQrDataUrl(null);
+    setQrError(null);
+    setVerifyCode('');
+  };
+
+  const handleStartTotp2FA = async () => {
     setTwoFactorBusy(true);
     setRecoveryCodes(null);
-    setShowManualKey(false);
+    setEmailOtpState(null);
     setQrDataUrl(null);
     setQrError(null);
     try {
       const res = await apiFetch<EnrollResponse>('/auth/2fa/enroll', { method: 'POST' });
+      setSelectedMethod('TOTP');
       setEnrollData(res);
       setVerifyCode('');
     } catch (err) {
@@ -131,20 +145,44 @@ export function AccountPage() {
     }
   };
 
+  const handleSendEmailOtp2FA = async (isResend = false) => {
+    setTwoFactorBusy(true);
+    setRecoveryCodes(null);
+    setEnrollData(null);
+    setQrDataUrl(null);
+    setQrError(null);
+    try {
+      const res = await apiFetch<EmailOtpEnrollResponse>('/auth/2fa/enroll/email-otp', {
+        method: 'POST',
+      });
+      setSelectedMethod('EMAIL_OTP');
+      setEmailOtpState(res);
+      setVerifyCode('');
+      notify(
+        'success',
+        isResend
+          ? `A new 6-digit code was sent to ${res.email}.`
+          : `6-digit verification code sent to ${res.email}.`
+      );
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to send verification code.');
+    } finally {
+      setTwoFactorBusy(false);
+    }
+  };
+
   const handleVerify2FA = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedMethod) return;
     setTwoFactorBusy(true);
     try {
       const res = await apiFetch<{ user: SafeUser; recoveryCodes: string[] }>('/auth/2fa/verify', {
         method: 'POST',
-        body: JSON.stringify({ code: verifyCode.trim() }),
+        body: JSON.stringify({ code: verifyCode.trim(), method: selectedMethod }),
       });
       updateUserLocal(res.user);
       setRecoveryCodes(res.recoveryCodes);
-      setEnrollData(null);
-      setQrDataUrl(null);
-      setShowManualKey(false);
-      setVerifyCode('');
+      handleResetTwoFactorSetup();
       notify('success', 'Two-factor authentication (2FA) enabled.');
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Invalid verification code.');
@@ -246,7 +284,7 @@ export function AccountPage() {
                 Two-Factor Authentication (2FA)
               </h2>
               <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                Optional extra sign-in protection using an authenticator app and one-time recovery codes.
+                Optional extra sign-in protection using an authenticator QR code or an email OTP sent to your registered email.
               </p>
             </div>
             <span
@@ -257,24 +295,53 @@ export function AccountPage() {
               }`}
             >
               {user?.twoFactorEnabled && <ShieldCheck className="w-3.5 h-3.5" />}
-              {user?.twoFactorEnabled ? 'Enabled' : 'Off'}
+              {user?.twoFactorEnabled
+                ? user.twoFactorMethod === 'EMAIL_OTP'
+                  ? 'Enabled · Email OTP'
+                  : 'Enabled · Authenticator'
+                : 'Off'}
             </span>
           </div>
 
-          {!user?.twoFactorEnabled && !enrollData && (
-            <div className="mt-5">
+          {!user?.twoFactorEnabled && !selectedMethod && (
+            <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
                 type="button"
                 disabled={twoFactorBusy}
-                onClick={handleStart2FA}
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors disabled:opacity-60"
+                onClick={handleStartTotp2FA}
+                className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-[#228B22] dark:hover:border-[#4ade80] hover:bg-slate-50/70 dark:hover:bg-slate-800/40 text-left transition-colors disabled:opacity-60"
               >
-                {twoFactorBusy ? 'Preparing…' : 'Enable 2FA'}
+                <div className="w-9 h-9 rounded-lg bg-[#228B22]/10 text-[#228B22] dark:text-[#4ade80] flex items-center justify-center">
+                  <QrCode className="w-4 h-4" />
+                </div>
+                <p className="mt-3 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Use QR code
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Scan with Google Authenticator, Authy, 1Password, or Microsoft Authenticator.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                disabled={twoFactorBusy}
+                onClick={() => void handleSendEmailOtp2FA(false)}
+                className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-[#228B22] dark:hover:border-[#4ade80] hover:bg-slate-50/70 dark:hover:bg-slate-800/40 text-left transition-colors disabled:opacity-60"
+              >
+                <div className="w-9 h-9 rounded-lg bg-[#228B22]/10 text-[#228B22] dark:text-[#4ade80] flex items-center justify-center">
+                  <Mail className="w-4 h-4" />
+                </div>
+                <p className="mt-3 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Send OTP to email
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed break-all">
+                  Send a 6-digit code to {user?.email ?? 'your registered email'}.
+                </p>
               </button>
             </div>
           )}
 
-          {enrollData && (
+          {selectedMethod === 'TOTP' && enrollData && (
             <div className="mt-5 pt-5 border-t border-slate-200 dark:border-slate-800 space-y-5">
               <div>
                 <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
@@ -311,50 +378,14 @@ export function AccountPage() {
                     </p>
                     <button
                       type="button"
-                      onClick={() => setShowManualKey((v) => !v)}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline whitespace-nowrap"
+                      disabled={twoFactorBusy}
+                      onClick={() => void handleSendEmailOtp2FA(false)}
+                      className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline whitespace-nowrap"
                     >
-                      <span>Can&apos;t scan? Use setup key</span>
-                      {showManualKey ? (
-                        <ChevronUp className="w-3.5 h-3.5" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      )}
+                      Prefer email OTP instead?
                     </button>
                   </div>
                 </div>
-
-                {showManualKey && (
-                  <div className="mt-4 pt-3.5 border-t border-slate-100 dark:border-slate-800 space-y-2">
-                    <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
-                      Manual setup key
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <code className="flex-1 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-slate-100 break-all">
-                        {enrollData.secret}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopy('Setup key', enrollData.secret)}
-                        className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
-                        aria-label="Copy setup key"
-                      >
-                        {copiedKey === 'Setup key' ? (
-                          <Check className="w-4 h-4 text-[#228B22]" />
-                        ) : (
-                          <Copy className="w-4 h-4 text-slate-500" />
-                        )}
-                      </button>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy('otpauth URI', enrollData.otpauthUri)}
-                      className="text-xs text-[#00A8A8] hover:underline"
-                    >
-                      Copy otpauth:// link
-                    </button>
-                  </div>
-                )}
               </div>
 
               <form onSubmit={handleVerify2FA} className="space-y-3">
@@ -388,11 +419,90 @@ export function AccountPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setEnrollData(null);
-                      setQrDataUrl(null);
-                      setShowManualKey(false);
-                    }}
+                    onClick={handleResetTwoFactorSetup}
+                    className="px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {selectedMethod === 'EMAIL_OTP' && emailOtpState && (
+            <div className="mt-5 pt-5 border-t border-slate-200 dark:border-slate-800 space-y-5">
+              <div>
+                <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                  1. Check your registered email
+                </p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  We sent a 6-digit verification code to{' '}
+                  <span className="font-medium text-slate-900 dark:text-slate-100">
+                    {emailOtpState.email}
+                  </span>
+                  . It expires in {emailOtpState.expiresInMinutes} minutes.
+                </p>
+                {emailOtpState.previewOtp && (
+                  <p className="mt-3 px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
+                    Email delivery is not configured in this preview. Use code{' '}
+                    <span className="font-mono font-semibold tracking-widest">
+                      {emailOtpState.previewOtp}
+                    </span>
+                    .
+                  </p>
+                )}
+                <div className="mt-3 flex flex-wrap items-center gap-4">
+                  <button
+                    type="button"
+                    disabled={twoFactorBusy}
+                    onClick={() => void handleSendEmailOtp2FA(true)}
+                    className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline whitespace-nowrap"
+                  >
+                    Resend code
+                  </button>
+                  <button
+                    type="button"
+                    disabled={twoFactorBusy}
+                    onClick={handleStartTotp2FA}
+                    className="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:underline whitespace-nowrap"
+                  >
+                    Use QR code instead
+                  </button>
+                </div>
+              </div>
+
+              <form onSubmit={handleVerify2FA} className="space-y-3">
+                <div>
+                  <label
+                    htmlFor="twofa-email-verify-code"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  >
+                    2. Enter the 6-digit code sent to your email
+                  </label>
+                  <input
+                    id="twofa-email-verify-code"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    required
+                    maxLength={6}
+                    value={verifyCode}
+                    onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="123456"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono tabular-nums tracking-widest focus:outline-none focus:ring-2 focus:ring-[#228B22]/40 focus:border-[#228B22]"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="submit"
+                    disabled={twoFactorBusy || verifyCode.length !== 6}
+                    className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60 whitespace-nowrap"
+                  >
+                    {twoFactorBusy ? 'Verifying…' : 'Verify and enable 2FA'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetTwoFactorSetup}
                     className="px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap"
                   >
                     Cancel
@@ -417,7 +527,7 @@ export function AccountPage() {
                 </button>
               </div>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Each code works once if you lose access to your authenticator app. Store them safely now — they will not be shown again.
+                Each code works once if you lose access to your 2FA method. Store them safely now — they will not be shown again.
               </p>
               <div className="mt-3 grid grid-cols-2 gap-2 p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-xs text-slate-800 dark:text-slate-200">
                 {recoveryCodes.map((code) => (

@@ -35,6 +35,12 @@ export class TenancyService {
     );
   }
 
+  public listActiveTenants(): TenantRecord[] {
+    return this.db.tables.tenants
+      .filter((t) => t.deletedAt === null)
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   public createTenant(input: {
     name: string;
     slug?: string;
@@ -43,6 +49,11 @@ export class TenancyService {
     motto?: string | null;
     vision?: string | null;
     mission?: string | null;
+    county?: string | null;
+    subCounty?: string | null;
+    poAddress?: string | null;
+    phoneNumber?: string | null;
+    email?: string | null;
     actorUserId: string;
     correlationId: string;
     ip?: string | null;
@@ -59,6 +70,11 @@ export class TenancyService {
     const motto = input.motto?.trim() || null;
     const vision = input.vision?.trim() || null;
     const mission = input.mission?.trim() || null;
+    const county = input.county?.trim() || null;
+    const subCounty = input.subCounty?.trim() || null;
+    const poAddress = input.poAddress?.trim() || null;
+    const phoneNumber = input.phoneNumber?.trim() || null;
+    const email = input.email?.trim().toLowerCase() || null;
 
     const tenant = this.db.insertTenant({
       id: generateUuid(),
@@ -69,6 +85,11 @@ export class TenancyService {
       motto,
       vision,
       mission,
+      county,
+      subCounty,
+      poAddress,
+      phoneNumber,
+      email,
       status: 'ACTIVE',
       createdAt: now,
       updatedAt: now,
@@ -89,6 +110,8 @@ export class TenancyService {
         schoolStructure: tenant.schoolStructure,
         hasLogo: Boolean(logoUrl),
         motto: tenant.motto,
+        ...(county ? { county } : {}),
+        ...(subCounty ? { subCounty } : {}),
       },
       correlationId: input.correlationId,
       ip: input.ip,
@@ -117,6 +140,11 @@ export class TenancyService {
     motto?: string | null;
     vision?: string | null;
     mission?: string | null;
+    county?: string | null;
+    subCounty?: string | null;
+    poAddress?: string | null;
+    phoneNumber?: string | null;
+    email?: string | null;
     actorUserId: string;
     actorIsPlatformAdmin?: boolean;
     correlationId: string;
@@ -159,6 +187,11 @@ export class TenancyService {
     if (input.motto !== undefined) patch.motto = input.motto?.trim() || null;
     if (input.vision !== undefined) patch.vision = input.vision?.trim() || null;
     if (input.mission !== undefined) patch.mission = input.mission?.trim() || null;
+    if (input.county !== undefined) patch.county = input.county?.trim() || null;
+    if (input.subCounty !== undefined) patch.subCounty = input.subCounty?.trim() || null;
+    if (input.poAddress !== undefined) patch.poAddress = input.poAddress?.trim() || null;
+    if (input.phoneNumber !== undefined) patch.phoneNumber = input.phoneNumber?.trim() || null;
+    if (input.email !== undefined) patch.email = input.email?.trim().toLowerCase() || null;
 
     const updated = this.db.updateTenant(tenant.id, patch);
     if (!updated) {
@@ -172,6 +205,11 @@ export class TenancyService {
       ...(patch.motto !== undefined ? { motto: patch.motto } : {}),
       ...(patch.vision !== undefined ? { hasVision: Boolean(patch.vision) } : {}),
       ...(patch.mission !== undefined ? { hasMission: Boolean(patch.mission) } : {}),
+      ...(patch.county !== undefined ? { county: patch.county } : {}),
+      ...(patch.subCounty !== undefined ? { subCounty: patch.subCounty } : {}),
+      ...(patch.poAddress !== undefined ? { hasAddress: Boolean(patch.poAddress) } : {}),
+      ...(patch.phoneNumber !== undefined ? { hasPhone: Boolean(patch.phoneNumber) } : {}),
+      ...(patch.email !== undefined ? { hasEmail: Boolean(patch.email) } : {}),
       ...(input.actorIsPlatformAdmin ? { updatedByPlatformAdmin: true } : {}),
     };
 

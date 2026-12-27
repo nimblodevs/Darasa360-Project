@@ -51,7 +51,7 @@ function statusTextClass(status: string): string {
 }
 
 export function AcademicsPage() {
-  const { activeContext, contexts, hasPermission } = useAuth();
+  const { user, activeContext, contexts, hasPermission } = useAuth();
   const { notify } = useToast();
 
   const [schools, setSchools] = useState<SchoolRecord[]>([]);
@@ -132,12 +132,30 @@ export function AcademicsPage() {
     notes: '',
   });
 
-  const canManage = !activeContext || hasPermission('academic.manage');
+  const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
+  const isPlatformAllMode = isPlatformAdmin && !activeContext?.tenantId;
+  const canManage = isPlatformAdmin || !activeContext || hasPermission('academic.manage');
 
-  // Load schools for active tenant
+  // Load schools for active tenant (or all schools for platform admin global view)
   useEffect(() => {
     let cancelled = false;
     async function loadSchools() {
+      if (isPlatformAllMode) {
+        try {
+          const res = await apiFetch<{ schools: SchoolRecord[] }>('/platform/schools');
+          if (cancelled) return;
+          setSchools(res.schools);
+          setSelectedSchoolId((prev) => {
+            if (prev && res.schools.some((s) => s.id === prev)) return prev;
+            return res.schools[0]?.id ?? '';
+          });
+        } catch (err) {
+          if (!cancelled) {
+            notify('error', err instanceof Error ? err.message : 'Unable to load schools.');
+          }
+        }
+        return;
+      }
       const tenantId = activeContext?.tenantId;
       if (!tenantId) {
         setSchools([]);
@@ -149,10 +167,10 @@ export function AcademicsPage() {
         if (cancelled) return;
         setSchools(res.schools);
         setSelectedSchoolId((prev) => {
-          if (prev && res.schools.some((s) => s.id === prev)) return prev;
           if (activeContext.schoolId && res.schools.some((s) => s.id === activeContext.schoolId)) {
             return activeContext.schoolId;
           }
+          if (prev && res.schools.some((s) => s.id === prev)) return prev;
           return res.schools[0]?.id ?? '';
         });
       } catch {
@@ -180,7 +198,7 @@ export function AcademicsPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeContext?.tenantId, activeContext?.schoolId, contexts]);
+  }, [activeContext?.tenantId, activeContext?.schoolId, contexts, isPlatformAllMode, notify]);
 
   const selectedSchool = useMemo(
     () => schools.find((s) => s.id === selectedSchoolId) ?? null,

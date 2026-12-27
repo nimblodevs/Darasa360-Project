@@ -90,25 +90,57 @@ export function CreateSchoolPage() {
 
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
 
+  const [platformTenants, setPlatformTenants] = useState<Array<{ tenantId: string; tenantName: string }>>([]);
+
+  useEffect(() => {
+    if (!isPlatformAdmin) return;
+    let cancelled = false;
+    apiFetch<{ tenants: TenantRecord[] }>('/platform/tenants')
+      .then((res) => {
+        if (cancelled) return;
+        setPlatformTenants(
+          res.tenants.map((t) => ({ tenantId: t.id, tenantName: t.name }))
+        );
+      })
+      .catch(() => {
+        // leave empty; fallback to contexts
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isPlatformAdmin]);
+
   const tenantContexts = useMemo(() => {
-    const map = new Map<string, (typeof contexts)[number]>();
+    const map = new Map<string, { tenantId: string; tenantName: string }>();
     for (const c of contexts) {
       if (!map.has(c.tenantId) || c.scope === 'TENANT') {
-        map.set(c.tenantId, c);
+        map.set(c.tenantId, { tenantId: c.tenantId, tenantName: c.tenantName });
+      }
+    }
+    if (isPlatformAdmin) {
+      for (const t of platformTenants) {
+        if (!map.has(t.tenantId)) {
+          map.set(t.tenantId, t);
+        }
       }
     }
     return Array.from(map.values());
-  }, [contexts]);
+  }, [contexts, isPlatformAdmin, platformTenants]);
 
   const [selectedTenantId, setSelectedTenantId] = useState<string>(
     activeContext?.tenantId ?? contexts[0]?.tenantId ?? ''
   );
 
   useEffect(() => {
-    if (!selectedTenantId && (activeContext?.tenantId || contexts[0]?.tenantId)) {
-      setSelectedTenantId(activeContext?.tenantId ?? contexts[0]?.tenantId ?? '');
+    if (activeContext?.tenantId) {
+      setSelectedTenantId(activeContext.tenantId);
+      return;
     }
-  }, [activeContext?.tenantId, contexts, selectedTenantId]);
+    if (!selectedTenantId) {
+      const fallback = tenantContexts[0]?.tenantId ?? '';
+      if (fallback) setSelectedTenantId(fallback);
+    }
+  }, [activeContext?.tenantId, tenantContexts, selectedTenantId]);
 
   const [tenantDetails, setTenantDetails] = useState<TenantRecord | null>(null);
   const [existingSchools, setExistingSchools] = useState<SchoolWithCount[]>([]);

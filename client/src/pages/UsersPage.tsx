@@ -1,8 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Building2,
   CheckCircle2,
+  GitBranch,
+  Layers,
   Plus,
   Shield,
   Trash2,
@@ -11,10 +13,14 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  CampusRecord,
+  MembershipSummary,
   PlatformMembershipSummary,
   PlatformRoleItem,
   PlatformUserSummary,
   RecordStatus,
+  RoleRecord,
+  SchoolRecord,
 } from '../../../shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
@@ -23,6 +29,9 @@ import { InfoCardStrip } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
+
+type RoleWithPerms = RoleRecord & { permissions: string[] };
+type ActiveTab = 'users' | 'memberships';
 
 interface TenantRef {
   id: string;
@@ -74,11 +83,41 @@ function formatDateShort(iso: string): string {
   return `${day}/${month}/${d.getFullYear()}`;
 }
 
-export function UsersPage() {
-  const { user: currentUser } = useAuth();
+export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
+  const { user: currentUser, activeContext, contexts } = useAuth();
   const { notify } = useToast();
   const queryClient = useQueryClient();
 
+  const isPlatformAdmin = Boolean(currentUser?.isPlatformAdmin);
+  const tenantId = isPlatformAdmin
+    ? activeContext?.tenantId ?? null
+    : activeContext?.tenantId ?? contexts[0]?.tenantId ?? null;
+  const isPlatformAllMode = isPlatformAdmin && !tenantId;
+  const isTenantAdmin = isPlatformAdmin || activeContext?.scope === 'TENANT';
+
+  const [tab, setTab] = useState<ActiveTab>(() => {
+    if (!isPlatformAdmin) return 'memberships';
+    if (initialTab) return initialTab;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('tab') === 'memberships' ? 'memberships' : 'users';
+  });
+
+  useEffect(() => {
+    if (!isPlatformAdmin) {
+      setTab('memberships');
+      return;
+    }
+    if (initialTab) {
+      setTab(initialTab);
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('tab') === 'memberships') {
+      setTab('memberships');
+    }
+  }, [isPlatformAdmin, initialTab]);
+
+  // ---------------- Platform Users state ----------------
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | RecordStatus>('ALL');
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
@@ -103,8 +142,6 @@ export function UsersPage() {
     | null
   >(null);
 
-  const isPlatformAdmin = Boolean(currentUser?.isPlatformAdmin);
-
   const usersQuery = useQuery({
     queryKey: ['platform-users'],
     enabled: isPlatformAdmin,
@@ -113,10 +150,121 @@ export function UsersPage() {
 
   const users = usersQuery.data?.users ?? [];
   const tenants = usersQuery.data?.tenants ?? [];
-  const schools = usersQuery.data?.schools ?? [];
-  const campuses = usersQuery.data?.campuses ?? [];
-  const roles = usersQuery.data?.roles ?? [];
+  const platformSchools = usersQuery.data?.schools ?? [];
+  const platformCampuses = usersQuery.data?.campuses ?? [];
+  const platformRoles = usersQuery.data?.roles ?? [];
 
+  // ---------------- School Memberships state ----------------
+  const [schools, setSchools] = useState<SchoolRecord[]>([]);
+  const [selectedSchoolId, setSelectedSchoolId] = useState<string>('');
+  const [campuses, setCampuses] = useState<CampusRecord[]>([]);
+  const [memberships, setMemberships] = useState<MembershipSummary[]>([]);
+  const [roles, setRoles] = useState<RoleWithPerms[]>([]);
+  const [membershipsLoading, setMembershipsLoading] = useState(false);
+
+  const [memberEmail, setMemberEmail] = useState('');
+  const [memberFullName, setMemberFullName] = useState('');
+  const [memberScope, setMemberScope] = useState<'SCHOOL' | 'CAMPUS'>('SCHOOL');
+  const [memberRoleKey, setMemberRoleKey] = useState('teacher');
+  const [memberCampusId, setMemberCampusId] = useState('');
+  const [submittingMember, setSubmittingMember] = useState(false);
+
+  const loadMembershipsBase = useCallback(async () => {
+    try {
+      const roleRes = await apiFetch<{ roles: RoleWithPerms[] }>(
+        isPlatformAdmin ? '/platform/roles' : '/rbac/roles'
+      );
+      setRoles(roleRes.roles);
+    } catch {
+      // ignore if unauthorized
+    }
+    if (isPlatformAllMode) {
+      try {
+        const schRes = await apiFetch<{ schools: SchoolRecord[] }>('/platform/schools');
+        setSchools(schRes.schools);
+        setSelectedSchoolId((prev) => {
+          if (prev && (prev === 'ALL' || schRes.schools.some((s) => s.id === prev))) return prev;
+          return 'ALL';
+        });
+      } catch (err) {
+        notify('error', err instanceof Error ? err.message : 'Unable to load schools.');
+      }
+      return;
+    }
+    if (!tenantId) return;
+    try {
+      const schRes = await apiFetch<{ schools: SchoolRecord[] }>(`/tenants/${tenantId}/schools`);
+      setSchools(schRes.schools);
+      setSelectedSchoolId((prev) => {
+        if (activeContext?.schoolId && schRes.schools.some((s) => s.id === activeContext.schoolId)) {
+          return activeContext.schoolId;
+        }
+        if (prev && schRes.schools.some((s) => s.id === prev)) return prev;
+        return schRes.schools[0]?.id ?? '';
+      });
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to load schools.');
+    }
+  }, [tenantId, activeContext?.schoolId, notify, isPlatformAdmin, isPlatformAllMode]);
+
+  const loadSchoolData = useCallback(async () => {
+    if (isPlatformAllMode && (!selectedSchoolId || selectedSchoolId === 'ALL')) {
+      setMembershipsLoading(true);
+      try {
+        const mRes = await apiFetch<{ memberships: MembershipSummary[] }>('/platform/memberships');
+        setMemberships(mRes.memberships);
+        setCampuses([]);
+      } catch (err) {
+        notify('error', err instanceof Error ? err.message : 'Unable to load memberships.');
+        setMemberships([]);
+      } finally {
+        setMembershipsLoading(false);
+      }
+      return;
+    }
+    if (!selectedSchoolId) {
+      setMemberships([]);
+      setCampuses([]);
+      return;
+    }
+    setMembershipsLoading(true);
+    try {
+      const [mRes, cRes] = await Promise.all([
+        apiFetch<{ memberships: MembershipSummary[] }>(`/schools/${selectedSchoolId}/memberships`),
+        apiFetch<{ campuses: CampusRecord[] }>(`/schools/${selectedSchoolId}/campuses`),
+      ]);
+      setMemberships(mRes.memberships);
+      setCampuses(cRes.campuses);
+      setMemberCampusId(cRes.campuses[0]?.id ?? '');
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to load memberships for this school.');
+      setMemberships([]);
+    } finally {
+      setMembershipsLoading(false);
+    }
+  }, [selectedSchoolId, notify, isPlatformAllMode]);
+
+  useEffect(() => {
+    void loadMembershipsBase();
+  }, [loadMembershipsBase]);
+
+  useEffect(() => {
+    void loadSchoolData();
+  }, [loadSchoolData]);
+
+  const refreshAll = async () => {
+    const tasks: Array<Promise<unknown>> = [loadSchoolData()];
+    if (isPlatformAdmin) {
+      tasks.push(
+        queryClient.invalidateQueries({ queryKey: ['platform-users'] }),
+        queryClient.invalidateQueries({ queryKey: ['platform-memberships'] }),
+        queryClient.invalidateQueries({ queryKey: ['platform-overview'] })
+      );
+    }
+    await Promise.all(tasks);
+  };
+
+  // ---------------- Derived state ----------------
   const selectedUser = useMemo(
     () => users.find((u) => u.id === selectedUserId) ?? null,
     [users, selectedUserId]
@@ -138,7 +286,7 @@ export function UsersPage() {
     });
   }, [users, search, statusFilter]);
 
-  const stats = useMemo(() => {
+  const userStats = useMemo(() => {
     const active = users.filter((u) => u.status === 'ACTIVE').length;
     const admins = users.filter((u) => u.isPlatformAdmin).length;
     const withMemberships = users.filter(
@@ -147,12 +295,52 @@ export function UsersPage() {
     return { total: users.length, active, admins, withMemberships };
   }, [users]);
 
-  const refresh = async () => {
-    await queryClient.invalidateQueries({ queryKey: ['platform-users'] });
-    await queryClient.invalidateQueries({ queryKey: ['platform-memberships'] });
-    await queryClient.invalidateQueries({ queryKey: ['platform-overview'] });
-  };
+  const membershipStats = useMemo(() => {
+    const schoolWide = memberships.filter((m) => m.scope === 'SCHOOL').length;
+    const branchScoped = memberships.filter((m) => m.scope === 'CAMPUS').length;
+    const totalRolesAssigned = memberships.reduce((sum, m) => sum + m.roles.length, 0);
+    return { total: memberships.length, schoolWide, branchScoped, totalRolesAssigned };
+  }, [memberships]);
 
+  const selectedSchool = schools.find((s) => s.id === selectedSchoolId) ?? null;
+
+  const newSchoolCampuses = useMemo(
+    () => platformCampuses.filter((c) => c.schoolId === newSchoolId),
+    [platformCampuses, newSchoolId]
+  );
+
+  const editSchoolObj = useMemo(
+    () => platformSchools.find((s) => s.id === editSchoolId) ?? null,
+    [platformSchools, editSchoolId]
+  );
+
+  const editSchoolCampuses = useMemo(
+    () => platformCampuses.filter((c) => c.schoolId === editSchoolId),
+    [platformCampuses, editSchoolId]
+  );
+
+  const editAvailableRoles = useMemo(
+    () =>
+      platformRoles.filter(
+        (r) => !r.tenantId || (editSchoolObj && r.tenantId === editSchoolObj.tenantId)
+      ),
+    [platformRoles, editSchoolObj]
+  );
+
+  const newSchoolObj = useMemo(
+    () => platformSchools.find((s) => s.id === newSchoolId) ?? null,
+    [platformSchools, newSchoolId]
+  );
+
+  const newAvailableRoles = useMemo(
+    () =>
+      platformRoles.filter(
+        (r) => !r.tenantId || (newSchoolObj && r.tenantId === newSchoolObj.tenantId)
+      ),
+    [platformRoles, newSchoolObj]
+  );
+
+  // ---------------- Platform User handlers ----------------
   const openManageModal = (target: PlatformUserSummary) => {
     setSelectedUserId(target.id);
     setEditingMembership(null);
@@ -160,11 +348,13 @@ export function UsersPage() {
       (t) => !target.tenantMemberships.some((m) => m.tenantId === t.id)
     );
     setNewTenantId(availableTenant?.id ?? tenants[0]?.id ?? '');
-    const defaultSchool = schools[0]?.id ?? '';
+    const defaultSchool = platformSchools[0]?.id ?? '';
     setNewSchoolId(defaultSchool);
     setNewSchoolScope('SCHOOL');
-    setNewSchoolCampusId(campuses.find((c) => c.schoolId === defaultSchool)?.id ?? '');
-    setNewSchoolRoleKey(roles.find((r) => r.key === 'teacher')?.key ?? roles[0]?.key ?? 'teacher');
+    setNewSchoolCampusId(platformCampuses.find((c) => c.schoolId === defaultSchool)?.id ?? '');
+    setNewSchoolRoleKey(
+      platformRoles.find((r) => r.key === 'teacher')?.key ?? platformRoles[0]?.key ?? 'teacher'
+    );
   };
 
   const startEditMembership = (m: PlatformMembershipSummary) => {
@@ -183,7 +373,7 @@ export function UsersPage() {
         method: 'PATCH',
         body: JSON.stringify({ status }),
       });
-      await refresh();
+      await refreshAll();
       notify('success', `User status updated to ${statusLabel(status)}.`);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to update user status.');
@@ -201,7 +391,7 @@ export function UsersPage() {
         method: 'POST',
         body: JSON.stringify({ tenantId: newTenantId }),
       });
-      await refresh();
+      await refreshAll();
       notify('success', 'Organization membership added.');
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to add organization membership.');
@@ -221,7 +411,7 @@ export function UsersPage() {
         method: 'PATCH',
         body: JSON.stringify({ status }),
       });
-      await refresh();
+      await refreshAll();
       notify('success', 'Organization membership updated.');
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to update membership.');
@@ -230,7 +420,7 @@ export function UsersPage() {
     }
   };
 
-  const handleAddSchoolMembership = async (e: React.FormEvent) => {
+  const handleAddSchoolMembershipForUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedUser || !newSchoolId) return;
     setBusyKey('add-school');
@@ -244,7 +434,7 @@ export function UsersPage() {
           campusIds: newSchoolScope === 'CAMPUS' && newSchoolCampusId ? [newSchoolCampusId] : undefined,
         }),
       });
-      await refresh();
+      await refreshAll();
       notify('success', 'School membership and role assigned.');
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to assign school membership.');
@@ -268,7 +458,7 @@ export function UsersPage() {
           roleIds: editRoleIds,
         }),
       });
-      await refresh();
+      await refreshAll();
       setEditingMembership(null);
       notify('success', 'Membership updated and audited.');
     } catch (err) {
@@ -293,7 +483,7 @@ export function UsersPage() {
           setEditingMembership(null);
         }
       }
-      await refresh();
+      await refreshAll();
       setRemoveTarget(null);
       notify('success', 'Membership removed.');
     } catch (err) {
@@ -303,7 +493,51 @@ export function UsersPage() {
     }
   };
 
-  const columns: ColumnDef<PlatformUserSummary>[] = [
+  // ---------------- School Memberships handlers ----------------
+  const handleAddMembershipByEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedSchoolId || selectedSchoolId === 'ALL') return;
+    setSubmittingMember(true);
+    try {
+      await apiFetch(`/schools/${selectedSchoolId}/memberships`, {
+        method: 'POST',
+        body: JSON.stringify({
+          email: memberEmail.trim(),
+          fullName: memberFullName.trim() || undefined,
+          scope: memberScope,
+          roleKey: memberRoleKey,
+          campusIds: memberScope === 'CAMPUS' && memberCampusId ? [memberCampusId] : undefined,
+        }),
+      });
+      setMemberEmail('');
+      setMemberFullName('');
+      await refreshAll();
+      notify('success', 'Membership and role assignment recorded.');
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to add membership.');
+    } finally {
+      setSubmittingMember(false);
+    }
+  };
+
+  const handleRemoveRole = async (membershipId: string, roleId: string) => {
+    try {
+      await apiFetch(`/memberships/${membershipId}/roles/${roleId}`, { method: 'DELETE' });
+      await refreshAll();
+      notify('success', 'Role removed and audited.');
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to remove role.');
+    }
+  };
+
+  const handleTabChange = (nextTab: ActiveTab) => {
+    setTab(nextTab);
+    const nextUrl = nextTab === 'memberships' ? '/app/users?tab=memberships' : '/app/users';
+    window.history.replaceState(null, '', nextUrl);
+  };
+
+  // ---------------- Columns ----------------
+  const userColumns: ColumnDef<PlatformUserSummary>[] = [
     {
       key: 'user',
       header: 'User',
@@ -348,7 +582,11 @@ export function UsersPage() {
                   {sm.schoolName}
                 </span>
                 <span className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
-                <span>{sm.scope === 'SCHOOL' ? 'All branches' : sm.campuses.map((c) => c.name).join(', ') || 'Branch'}</span>
+                <span>
+                  {sm.scope === 'SCHOOL'
+                    ? 'All branches'
+                    : sm.campuses.map((c) => c.name).join(', ') || 'Branch'}
+                </span>
                 {sm.roles.length > 0 && (
                   <>
                     <span className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
@@ -371,7 +609,9 @@ export function UsersPage() {
     {
       key: 'status',
       header: 'Status',
-      render: (u) => <span className={`text-xs ${statusTextClass(u.status)}`}>{statusLabel(u.status)}</span>,
+      render: (u) => (
+        <span className={`text-xs ${statusTextClass(u.status)}`}>{statusLabel(u.status)}</span>
+      ),
     },
     {
       key: 'createdAt',
@@ -392,65 +632,96 @@ export function UsersPage() {
           }}
           className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
         >
-          Manage memberships
+          Manage access
         </button>
       ),
     },
   ];
 
-  const newSchoolCampuses = useMemo(
-    () => campuses.filter((c) => c.schoolId === newSchoolId),
-    [campuses, newSchoolId]
-  );
-
-  const editSchoolObj = useMemo(
-    () => schools.find((s) => s.id === editSchoolId) ?? null,
-    [schools, editSchoolId]
-  );
-
-  const editSchoolCampuses = useMemo(
-    () => campuses.filter((c) => c.schoolId === editSchoolId),
-    [campuses, editSchoolId]
-  );
-
-  const editAvailableRoles = useMemo(
-    () =>
-      roles.filter(
-        (r) => !r.tenantId || (editSchoolObj && r.tenantId === editSchoolObj.tenantId)
-      ),
-    [roles, editSchoolObj]
-  );
-
-  const newSchoolObj = useMemo(
-    () => schools.find((s) => s.id === newSchoolId) ?? null,
-    [schools, newSchoolId]
-  );
-
-  const newAvailableRoles = useMemo(
-    () =>
-      roles.filter(
-        (r) => !r.tenantId || (newSchoolObj && r.tenantId === newSchoolObj.tenantId)
-      ),
-    [roles, newSchoolObj]
-  );
-
-  if (!isPlatformAdmin) {
-    return (
-      <AppShell title="Users" breadcrumb="Platform">
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center">
-          <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-            Platform Administrator access required
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Only platform administrators can view all users and manage cross-organization memberships.
-          </p>
+  const membershipColumns: ColumnDef<MembershipSummary>[] = [
+    {
+      key: 'user',
+      header: 'User',
+      render: (m) => (
+        <div>
+          <p className="font-medium text-slate-900 dark:text-slate-100">{m.userFullName}</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">{m.userEmail}</p>
         </div>
-      </AppShell>
-    );
-  }
+      ),
+    },
+    ...(isPlatformAllMode && (!selectedSchoolId || selectedSchoolId === 'ALL')
+      ? [
+          {
+            key: 'school',
+            header: 'School',
+            render: (m: MembershipSummary) => {
+              const pm = m as PlatformMembershipSummary;
+              return (
+                <div>
+                  <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                    {pm.schoolName || '—'}
+                  </p>
+                  {pm.tenantName && (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">{pm.tenantName}</p>
+                  )}
+                </div>
+              );
+            },
+          },
+        ]
+      : []),
+    {
+      key: 'scope',
+      header: 'Scope',
+      render: (m) => (
+        <span className="font-mono text-xs text-slate-600 dark:text-slate-400">{m.scope}</span>
+      ),
+    },
+    {
+      key: 'campuses',
+      header: 'Assigned Branches',
+      render: (m) => (
+        <span className="text-xs text-slate-600 dark:text-slate-400">
+          {m.scope === 'SCHOOL'
+            ? 'All campuses'
+            : m.campuses.map((c) => c.name).join(', ') || 'Default'}
+        </span>
+      ),
+    },
+    {
+      key: 'roles',
+      header: 'Roles',
+      render: (m) => (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {m.roles.length === 0 ? (
+            <span className="text-xs text-slate-400">None</span>
+          ) : (
+            m.roles.map((r) => (
+              <span key={r.id} className="inline-flex items-center gap-1.5 text-xs">
+                <span className="text-slate-800 dark:text-slate-200">{r.name}</span>
+                <button
+                  type="button"
+                  onClick={() => handleRemoveRole(m.id, r.id)}
+                  className="text-slate-400 hover:text-red-600 dark:hover:text-red-400"
+                  aria-label={`Remove ${r.name} role`}
+                >
+                  ×
+                </button>
+              </span>
+            ))
+          )}
+        </div>
+      ),
+    },
+  ];
+
+  const showUsersTab = isPlatformAdmin && tab === 'users';
 
   return (
-    <AppShell title="Users" breadcrumb="Platform">
+    <AppShell
+      title="Users & Memberships"
+      breadcrumb={isPlatformAdmin ? 'Platform' : undefined}
+    >
       <div className="space-y-6">
         <section className="rounded-xl bg-[#1B6E1B] dark:bg-[#143d1d] px-5 py-5 sm:px-6 sm:py-6 text-white">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -460,77 +731,297 @@ export function UsersPage() {
               </div>
               <div className="min-w-0">
                 <h2 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-white">
-                  Platform Users &amp; Memberships
+                  Users &amp; Memberships
                 </h2>
                 <p className="text-xs sm:text-sm text-white/80 mt-0.5">
-                  View all accounts across Darasa360, update statuses, and change organization, school, or branch memberships.
+                  {isPlatformAdmin
+                    ? 'Manage user accounts, organization access, school and branch memberships, and RBAC roles.'
+                    : 'Assign school-wide or campus-scoped memberships and granular RBAC roles.'}
                 </p>
               </div>
             </div>
           </div>
         </section>
 
-        <InfoCardStrip
-          columns={4}
-          loading={usersQuery.isLoading}
-          items={[
-            {
-              label: 'Total users',
-              value: stats.total,
-              icon: Users,
-              iconTone: 'slate',
-            },
-            {
-              label: 'Active',
-              value: stats.active,
-              icon: CheckCircle2,
-              iconTone: 'emerald',
-            },
-            {
-              label: 'Platform admins',
-              value: stats.admins,
-              icon: Shield,
-              iconTone: 'emerald',
-            },
-            {
-              label: 'With memberships',
-              value: stats.withMemberships,
-              icon: Building2,
-              iconTone: 'amber',
-            },
-          ]}
-        />
-
-        <DataTable
-          loading={usersQuery.isLoading}
-          rows={filteredUsers}
-          rowKey={(u) => u.id}
-          columns={columns}
-          searchValue={search}
-          onSearchChange={setSearch}
-          searchPlaceholder="Search by name, email, organization, or school..."
-          onRefresh={() => void refresh()}
-          refreshing={usersQuery.isFetching && !usersQuery.isLoading}
-          onRowClick={(u) => openManageModal(u)}
-          emptyTitle="No users found"
-          emptyDescription="Adjust your search or status filter to view matching accounts."
-          filters={
-            <select
-              aria-label="Filter users by status"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as 'ALL' | RecordStatus)}
-              className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+        {isPlatformAdmin && (
+          <div
+            role="tablist"
+            aria-label="Users and memberships view"
+            className="flex items-center gap-6 border-b border-slate-200 dark:border-slate-800"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'users'}
+              onClick={() => handleTabChange('users')}
+              className={`pb-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
+                tab === 'users'
+                  ? 'border-[#1B6E1B] text-[#1B6E1B] dark:border-[#4ade80] dark:text-[#4ade80]'
+                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
             >
-              <option value="ALL">All statuses</option>
-              <option value="ACTIVE">Active</option>
-              <option value="SUSPENDED">Suspended</option>
-              <option value="INACTIVE">Inactive</option>
-            </select>
-          }
-        />
+              All Users
+              <span className="ml-2 font-mono text-xs tabular-nums text-slate-400 dark:text-slate-500">
+                {userStats.total}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'memberships'}
+              onClick={() => handleTabChange('memberships')}
+              className={`pb-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
+                tab === 'memberships'
+                  ? 'border-[#1B6E1B] text-[#1B6E1B] dark:border-[#4ade80] dark:text-[#4ade80]'
+                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
+            >
+              School Memberships
+              <span className="ml-2 font-mono text-xs tabular-nums text-slate-400 dark:text-slate-500">
+                {membershipStats.total}
+              </span>
+            </button>
+          </div>
+        )}
+
+        {showUsersTab ? (
+          <>
+            <InfoCardStrip
+              loading={usersQuery.isLoading}
+              items={[
+                {
+                  label: 'Total users',
+                  value: userStats.total,
+                  icon: Users,
+                  tone: 'default',
+                },
+                {
+                  label: 'Active',
+                  value: userStats.active,
+                  icon: CheckCircle2,
+                  tone: 'positive',
+                },
+                {
+                  label: 'Platform admins',
+                  value: userStats.admins,
+                  icon: Shield,
+                  tone: 'positive',
+                },
+                {
+                  label: 'With memberships',
+                  value: userStats.withMemberships,
+                  icon: Building2,
+                  tone: 'warning',
+                },
+              ]}
+            />
+
+            <DataTable
+              loading={usersQuery.isLoading}
+              rows={filteredUsers}
+              rowKey={(u) => u.id}
+              columns={userColumns}
+              searchable
+              searchValue={search}
+              onSearchChange={setSearch}
+              searchPlaceholder="Search by name, email, organization, or school..."
+              onRefresh={() => void refreshAll()}
+              refreshing={usersQuery.isFetching && !usersQuery.isLoading}
+              onRowClick={(u) => openManageModal(u)}
+              emptyTitle="No users found"
+              emptyDescription="Adjust your search or status filter to view matching accounts."
+              toolbar={
+                <select
+                  aria-label="Filter users by status"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as 'ALL' | RecordStatus)}
+                  className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                >
+                  <option value="ALL">All statuses</option>
+                  <option value="ACTIVE">Active</option>
+                  <option value="SUSPENDED">Suspended</option>
+                  <option value="INACTIVE">Inactive</option>
+                </select>
+              }
+            />
+          </>
+        ) : (
+          <>
+            <InfoCardStrip
+              loading={membershipsLoading}
+              items={[
+                {
+                  label: 'Memberships',
+                  value: membershipStats.total,
+                  icon: Users,
+                  tone: 'default',
+                },
+                {
+                  label: 'School-wide',
+                  value: membershipStats.schoolWide,
+                  icon: Layers,
+                  tone: 'positive',
+                },
+                {
+                  label: 'Branch-scoped',
+                  value: membershipStats.branchScoped,
+                  icon: GitBranch,
+                  tone: 'warning',
+                },
+                {
+                  label: 'Assigned roles',
+                  value: membershipStats.totalRolesAssigned,
+                  icon: Shield,
+                  tone: 'positive',
+                },
+              ]}
+            />
+
+            <DataTable
+              loading={membershipsLoading}
+              rows={memberships}
+              rowKey={(m) => m.id}
+              columns={membershipColumns}
+              searchable
+              searchPlaceholder="Search members by name, email, or role..."
+              onRefresh={() => void refreshAll()}
+              refreshing={membershipsLoading}
+              emptyTitle="No memberships yet"
+              emptyDescription="Select a school and add a user membership below."
+              toolbar={
+                schools.length > 0 ? (
+                  <select
+                    aria-label="Select school"
+                    value={selectedSchoolId}
+                    onChange={(e) => setSelectedSchoolId(e.target.value)}
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                  >
+                    {isPlatformAllMode && <option value="ALL">All schools (all organizations)</option>}
+                    {schools.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.code})
+                      </option>
+                    ))}
+                  </select>
+                ) : undefined
+              }
+            />
+
+            {selectedSchoolId && selectedSchoolId !== 'ALL' && (
+              <form
+                onSubmit={handleAddMembershipByEmail}
+                className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-5"
+              >
+                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 mb-3">
+                  Add membership to {selectedSchool?.name ?? 'school'}
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  <input
+                    type="email"
+                    required
+                    value={memberEmail}
+                    onChange={(e) => setMemberEmail(e.target.value)}
+                    placeholder="user@school.ac.ke"
+                    className="h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-[#228B22]/40 focus:border-[#228B22]"
+                  />
+                  <input
+                    type="text"
+                    value={memberFullName}
+                    onChange={(e) => setMemberFullName(e.target.value)}
+                    placeholder="Full name (optional)"
+                    className="h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-[#228B22]/40 focus:border-[#228B22]"
+                  />
+                  <select
+                    aria-label="Membership scope"
+                    value={memberScope}
+                    onChange={(e) => setMemberScope(e.target.value as 'SCHOOL' | 'CAMPUS')}
+                    className="h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                  >
+                    <option value="SCHOOL">School-wide</option>
+                    <option value="CAMPUS">Campus-scoped</option>
+                  </select>
+                  <select
+                    aria-label="Initial role"
+                    value={memberRoleKey}
+                    onChange={(e) => setMemberRoleKey(e.target.value)}
+                    className="h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                  >
+                    {roles
+                      .filter((r) => r.key !== 'platform_admin' && (isTenantAdmin || r.key !== 'tenant_admin'))
+                      .map((r) => (
+                        <option key={r.id} value={r.key}>
+                          {r.name}
+                        </option>
+                      ))}
+                  </select>
+                  {memberScope === 'CAMPUS' && selectedSchool?.operatingModel === 'MULTI_CAMPUS' ? (
+                    <select
+                      aria-label="Assigned campus"
+                      value={memberCampusId}
+                      onChange={(e) => setMemberCampusId(e.target.value)}
+                      className="h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                    >
+                      {campuses.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={submittingMember}
+                      className="h-10 px-4 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white text-xs font-semibold whitespace-nowrap disabled:opacity-60"
+                    >
+                      {submittingMember ? 'Saving…' : 'Add member'}
+                    </button>
+                  )}
+                </div>
+                {memberScope === 'CAMPUS' && selectedSchool?.operatingModel === 'MULTI_CAMPUS' && (
+                  <div className="mt-3 flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={submittingMember}
+                      className="h-9 px-4 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white text-xs font-semibold whitespace-nowrap disabled:opacity-60"
+                    >
+                      {submittingMember ? 'Saving…' : 'Add member'}
+                    </button>
+                  </div>
+                )}
+              </form>
+            )}
+
+            <section className="pt-4 border-t border-slate-200 dark:border-slate-800">
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100 mb-3">
+                System Role &amp; Permission Matrix
+              </h2>
+              <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
+                {roles.map((r) => (
+                  <div
+                    key={r.id}
+                    className="px-4 py-3 flex flex-col sm:flex-row sm:items-baseline gap-2 sm:gap-6"
+                  >
+                    <div className="sm:w-52 shrink-0">
+                      <span className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                        {r.name}
+                      </span>
+                      <span className="ml-2 text-xs font-mono text-slate-500 dark:text-slate-400">
+                        {r.scopeDefault}
+                      </span>
+                    </div>
+                    <p className="text-xs font-mono text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {r.permissions.join('  ·  ')}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </>
+        )}
       </div>
 
-      {selectedUser && (
+      {/* Platform Admin: Manage User Access Modal */}
+      {isPlatformAdmin && selectedUser && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50"
           role="dialog"
@@ -559,7 +1050,10 @@ export function UsersPage() {
               <div className="flex items-center gap-3 shrink-0">
                 <select
                   aria-label="Account status"
-                  disabled={busyKey === `user-status:${selectedUser.id}` || selectedUser.id === currentUser?.id}
+                  disabled={
+                    busyKey === `user-status:${selectedUser.id}` ||
+                    selectedUser.id === currentUser?.id
+                  }
                   value={selectedUser.status}
                   onChange={(e) =>
                     void handleUpdateUserStatus(selectedUser.id, e.target.value as RecordStatus)
@@ -587,15 +1081,13 @@ export function UsersPage() {
             <div className="flex-1 overflow-y-auto p-6 space-y-8">
               {/* Organization memberships */}
               <section className="space-y-3">
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Organization Memberships
-                    </h4>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Organization-wide administrator access across all schools in a tenant.
-                    </p>
-                  </div>
+                <div>
+                  <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Organization Memberships
+                  </h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Organization-wide administrator access across all schools in a tenant.
+                  </p>
                 </div>
 
                 <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg">
@@ -772,12 +1264,14 @@ export function UsersPage() {
                                   onChange={(e) => {
                                     const nextId = e.target.value;
                                     setEditSchoolId(nextId);
-                                    const firstCampus = campuses.find((c) => c.schoolId === nextId);
+                                    const firstCampus = platformCampuses.find(
+                                      (c) => c.schoolId === nextId
+                                    );
                                     setEditCampusIds(firstCampus ? [firstCampus.id] : []);
                                   }}
                                   className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                                 >
-                                  {schools.map((s) => {
+                                  {platformSchools.map((s) => {
                                     const t = tenants.find((item) => item.id === s.tenantId);
                                     return (
                                       <option key={s.id} value={s.id}>
@@ -918,9 +1412,9 @@ export function UsersPage() {
                   )}
                 </div>
 
-                {schools.length > 0 && (
+                {platformSchools.length > 0 && (
                   <form
-                    onSubmit={handleAddSchoolMembership}
+                    onSubmit={handleAddSchoolMembershipForUser}
                     className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2"
                   >
                     <select
@@ -930,12 +1424,12 @@ export function UsersPage() {
                         const nextId = e.target.value;
                         setNewSchoolId(nextId);
                         setNewSchoolCampusId(
-                          campuses.find((c) => c.schoolId === nextId)?.id ?? ''
+                          platformCampuses.find((c) => c.schoolId === nextId)?.id ?? ''
                         );
                       }}
                       className="sm:col-span-4 h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                     >
-                      {schools.map((s) => {
+                      {platformSchools.map((s) => {
                         const t = tenants.find((item) => item.id === s.tenantId);
                         return (
                           <option key={s.id} value={s.id}>

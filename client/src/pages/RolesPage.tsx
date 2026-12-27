@@ -66,8 +66,10 @@ export function RolesPage() {
     keyEdited: false,
   });
 
-  const tenantId = activeContext?.tenantId ?? contexts[0]?.tenantId ?? null;
   const isPlatformAdmin = Boolean(serverContext?.isPlatformAdmin ?? user?.isPlatformAdmin);
+  const tenantId = isPlatformAdmin
+    ? activeContext?.tenantId ?? null
+    : activeContext?.tenantId ?? contexts[0]?.tenantId ?? null;
   const isTenantAdmin = isPlatformAdmin || (serverContext?.scope ?? activeContext?.scope) === 'TENANT';
   const canManageRoles = isPlatformAdmin || hasPermission('membership.role.assign');
 
@@ -107,10 +109,10 @@ export function RolesPage() {
       const res = await apiFetch<{ schools: SchoolRecord[] }>(`/tenants/${tenantId}/schools`);
       setSchools(res.schools);
       setSelectedSchoolId((prev) => {
-        if (prev && res.schools.some((s) => s.id === prev)) return prev;
         if (activeContext?.schoolId && res.schools.some((s) => s.id === activeContext.schoolId)) {
           return activeContext.schoolId;
         }
+        if (prev && res.schools.some((s) => s.id === prev)) return prev;
         return res.schools[0]?.id ?? '';
       });
     } catch (err) {
@@ -662,14 +664,14 @@ export function RolesPage() {
             rowKey={(m) => m.id}
             loading={loading}
             emptyTitle="No school members found"
-            emptyDescription="Add members in Memberships first, then assign or combine roles here."
+            emptyDescription="Add members in Users & Memberships first, then assign or combine roles here."
             emptyAction={
               <button
                 type="button"
-                onClick={() => navigate('/app/memberships')}
+                onClick={() => navigate('/app/users?tab=memberships')}
                 className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white"
               >
-                Go to Memberships
+                Go to Users &amp; Memberships
               </button>
             }
           />

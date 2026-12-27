@@ -351,7 +351,7 @@ export class RbacService {
       );
     }
 
-    if (role.key === 'tenant_admin' && !input.actorIsTenantScope) {
+    if (role.key === 'tenant_admin' && !input.actorIsTenantScope && !input.actorIsPlatformAdmin) {
       throw new ApiError(
         403,
         'FORBIDDEN_SCOPE',
@@ -454,7 +454,7 @@ export class RbacService {
         'Only platform administrators can reset Platform Administrator permissions.'
       );
     }
-    if (role.key === 'tenant_admin' && !input.actorIsTenantScope) {
+    if (role.key === 'tenant_admin' && !input.actorIsTenantScope && !input.actorIsPlatformAdmin) {
       throw new ApiError(
         403,
         'FORBIDDEN_SCOPE',

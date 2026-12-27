@@ -12,7 +12,6 @@ import { SchoolsPage } from './pages/SchoolsPage.tsx';
 import { BranchesPage } from './pages/BranchesPage.tsx';
 import { CreateSchoolPage } from './pages/CreateSchoolPage.tsx';
 import { CreateOrganizationPage } from './pages/CreateOrganizationPage.tsx';
-import { MembershipsPage } from './pages/MembershipsPage.tsx';
 import { RolesPage } from './pages/RolesPage.tsx';
 import { PermissionsPage } from './pages/PermissionsPage.tsx';
 import { StudentsPage } from './pages/StudentsPage.tsx';
@@ -45,7 +44,7 @@ function AppRoutes() {
 
     if (user && contextsLoaded) {
       const hasOrg = contexts.length > 0;
-      if (!hasOrg && !user.isPlatformAdmin) {
+      if (!hasOrg && !activeContext && !user.isPlatformAdmin) {
         if (path !== '/app/organizations/new' && path !== '/app/account') {
           navigate('/app/organizations/new', true);
         }
@@ -58,10 +57,13 @@ function AppRoutes() {
         navigate(canViewBranches ? '/app/branches' : '/app/dashboard', true);
       } else if (path === '/app/branches' && !canViewBranches) {
         navigate('/app/dashboard', true);
+      } else if (path === '/app/memberships') {
+        navigate('/app/users?tab=memberships', true);
       }
     }
   }, [
     user,
+    activeContext,
     contexts.length,
     contextsLoaded,
     isAuthRoute,
@@ -103,7 +105,7 @@ function AppRoutes() {
     case '/app/organizations/new':
       return <CreateOrganizationPage />;
     case '/app/memberships':
-      return <MembershipsPage />;
+      return <UsersPage initialTab="memberships" />;
     case '/app/users':
       return <UsersPage />;
     case '/app/roles':
@@ -126,7 +128,7 @@ function AppRoutes() {
       return <AccountPage />;
     case '/app/dashboard':
     default:
-      return contextsLoaded && contexts.length === 0 && !user.isPlatformAdmin ? (
+      return contextsLoaded && contexts.length === 0 && !activeContext && !user.isPlatformAdmin ? (
         <CreateOrganizationPage />
       ) : (
         <DashboardPage />

@@ -540,7 +540,7 @@ export function DashboardPage() {
             label: 'Access contexts',
             value: String(contexts.length),
             hint: 'Tenant, school, or campus roles',
-            path: '/app/memberships',
+            path: '/app/users?tab=memberships',
           },
           {
             label: 'Permissions',

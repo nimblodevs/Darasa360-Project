@@ -84,14 +84,14 @@ export interface DataTableProps<T> {
   stickyHeader?: boolean;
   /** Optional client-side pagination */
   pageSize?: number;
-  /** Choices for rows-per-page dropdown (defaults to [50, 100, 150, 200, 250, 300]) */
+  /** Choices for rows-per-page dropdown (defaults to [25, 50, 100, 150, 200, 250, 300]) */
   pageSizeOptions?: number[];
   /** Show pagination controls bar on non-grouped tables (defaults to true) */
   showPagination?: boolean;
   className?: string;
 }
 
-const DEFAULT_PAGE_SIZE_OPTIONS = [50, 100, 150, 200, 250, 300];
+const DEFAULT_PAGE_SIZE_OPTIONS = [25, 50, 100, 150, 200, 250, 300];
 
 type SortDirection = 'asc' | 'desc';
 
@@ -258,7 +258,7 @@ export function DataTable<T>({
   const [sortDir, setSortDir] = useState<SortDirection>(defaultSortDirection);
   const [page, setPage] = useState(1);
   const [selectedPageSize, setSelectedPageSize] = useState<number>(() =>
-    pageSize > 0 ? pageSize : resolvedPageSizeOptions[0] ?? 50
+    pageSize > 0 ? pageSize : resolvedPageSizeOptions[0] ?? 25
   );
 
   useEffect(() => {
@@ -311,7 +311,7 @@ export function DataTable<T>({
     ? groups.reduce((sum, g) => sum + g.rows.length, 0)
     : sortedRows.length;
 
-  const effectivePageSize = selectedPageSize > 0 ? selectedPageSize : resolvedPageSizeOptions[0] ?? 50;
+  const effectivePageSize = selectedPageSize > 0 ? selectedPageSize : resolvedPageSizeOptions[0] ?? 25;
   const paginationEnabled = !groups && (showPagination || (pageSize > 0 && totalRows > effectivePageSize));
   const totalPages = paginationEnabled ? Math.max(1, Math.ceil(totalRows / effectivePageSize)) : 1;
   const currentPage = Math.min(page, totalPages);

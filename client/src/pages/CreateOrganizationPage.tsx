@@ -202,6 +202,11 @@ export function CreateOrganizationPage() {
   const [motto, setMotto] = useState('');
   const [vision, setVision] = useState('');
   const [mission, setMission] = useState('');
+  const [county, setCounty] = useState('');
+  const [subCounty, setSubCounty] = useState('');
+  const [poAddress, setPoAddress] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [orgEmail, setOrgEmail] = useState('');
   const [structure, setStructure] = useState<OrganizationSchoolStructure>('SINGLE');
   const [setupSchoolsNow, setSetupSchoolsNow] = useState(true);
   const [draftSchools, setDraftSchools] = useState<DraftSchool[]>([makeDraftSchool()]);
@@ -257,6 +262,11 @@ export function CreateOrganizationPage() {
     setMotto('');
     setVision('');
     setMission('');
+    setCounty('');
+    setSubCounty('');
+    setPoAddress('');
+    setPhoneNumber('');
+    setOrgEmail('');
     setStructure('SINGLE');
     setSetupSchoolsNow(true);
     setDraftSchools([makeDraftSchool()]);
@@ -270,7 +280,11 @@ export function CreateOrganizationPage() {
   const effectiveSlug = slug.trim();
   const slugValid =
     effectiveSlug.length === 0 || (effectiveSlug.length >= 2 && SLUG_REGEX.test(effectiveSlug));
-  const step1Valid = orgName.trim().length >= 2 && slugValid;
+  const orgEmailTrimmed = orgEmail.trim();
+  const orgEmailValid =
+    orgEmailTrimmed.length === 0 || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(orgEmailTrimmed);
+  const orgSubCounties = useMemo(() => getSubCountiesForCounty(county), [county]);
+  const step1Valid = orgName.trim().length >= 2 && slugValid && orgEmailValid;
 
   const duplicateCodes = useMemo(() => {
     const counts = new Map<string, number>();
@@ -446,6 +460,10 @@ export function CreateOrganizationPage() {
       setStepError('Slug must be at least 2 characters and use lowercase letters, numbers, and hyphens.');
       return;
     }
+    if (!orgEmailValid) {
+      setStepError('Enter a valid organization email address.');
+      return;
+    }
     setStepError(null);
     setStep(2);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -524,6 +542,11 @@ export function CreateOrganizationPage() {
           ...(motto.trim() ? { motto: motto.trim() } : {}),
           ...(vision.trim() ? { vision: vision.trim() } : {}),
           ...(mission.trim() ? { mission: mission.trim() } : {}),
+          ...(county.trim() ? { county: county.trim() } : {}),
+          ...(subCounty.trim() ? { subCounty: subCounty.trim() } : {}),
+          ...(poAddress.trim() ? { poAddress: poAddress.trim() } : {}),
+          ...(phoneNumber.trim() ? { phoneNumber: phoneNumber.trim() } : {}),
+          ...(orgEmailTrimmed ? { email: orgEmailTrimmed.toLowerCase() } : {}),
           initialSchools: schoolsPayload,
         }),
       });
@@ -870,6 +893,152 @@ export function CreateOrganizationPage() {
                         placeholder="How your schools deliver quality education every day."
                         className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 resize-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
                       />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Location & Contact */}
+                <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
+                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    Location &amp; contact
+                    <span className="ml-1.5 font-normal text-slate-500 dark:text-slate-400">
+                      (optional)
+                    </span>
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label
+                        htmlFor="create-org-county"
+                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                      >
+                        County
+                      </label>
+                      <div className="relative">
+                        <select
+                          id="create-org-county"
+                          value={county}
+                          onChange={(e) => {
+                            const nextCounty = e.target.value;
+                            setCounty(nextCounty);
+                            const validSubs = getSubCountiesForCounty(nextCounty);
+                            if (!validSubs.includes(subCounty)) {
+                              setSubCounty('');
+                            }
+                          }}
+                          className="w-full h-10 pl-3 pr-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 appearance-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        >
+                          <option value="">Select county</option>
+                          {KENYA_COUNTIES.map((c) => (
+                            <option key={c.code} value={c.name}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="create-org-sub-county"
+                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                      >
+                        Sub-county
+                      </label>
+                      <div className="relative">
+                        <select
+                          id="create-org-sub-county"
+                          value={subCounty}
+                          disabled={!county}
+                          onChange={(e) => setSubCounty(e.target.value)}
+                          className="w-full h-10 pl-3 pr-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 appearance-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] disabled:bg-slate-100/80 dark:disabled:bg-slate-900/60 disabled:text-slate-400 dark:disabled:text-slate-500 disabled:cursor-not-allowed"
+                        >
+                          <option value="">
+                            {county ? 'Select sub-county' : 'Select a county first'}
+                          </option>
+                          {orgSubCounties.map((sub) => (
+                            <option key={sub} value={sub}>
+                              {sub}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="create-org-address"
+                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      Address
+                    </label>
+                    <input
+                      id="create-org-address"
+                      type="text"
+                      maxLength={160}
+                      value={poAddress}
+                      onChange={(e) => setPoAddress(e.target.value)}
+                      placeholder="e.g. P.O. Box 12345-00100, Nairobi"
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label
+                        htmlFor="create-org-phone"
+                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                      >
+                        Phone number
+                      </label>
+                      <input
+                        id="create-org-phone"
+                        type="tel"
+                        maxLength={40}
+                        value={phoneNumber}
+                        onChange={(e) => setPhoneNumber(e.target.value)}
+                        placeholder="+254 712 345 678"
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="create-org-email"
+                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                      >
+                        Email address
+                      </label>
+                      <input
+                        id="create-org-email"
+                        type="email"
+                        maxLength={255}
+                        value={orgEmail}
+                        onChange={(e) => {
+                          setOrgEmail(e.target.value);
+                          if (stepError) setStepError(null);
+                        }}
+                        placeholder="info@organization.ac.ke"
+                        className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
+                          !orgEmailValid
+                            ? 'border-red-400 dark:border-red-500'
+                            : 'border-slate-300 dark:border-slate-700'
+                        }`}
+                      />
+                      {!orgEmailValid && (
+                        <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                          Enter a valid email address.
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1844,6 +2013,28 @@ export function CreateOrganizationPage() {
                     {mission.trim()}
                   </p>
                 </div>
+              )}
+            </div>
+          )}
+
+          {(county.trim() || subCounty.trim() || poAddress.trim() || phoneNumber.trim() || orgEmailTrimmed) && (
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2 text-xs text-slate-600 dark:text-slate-400">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Location &amp; contact
+              </p>
+              {(county.trim() || subCounty.trim()) && (
+                <p className="text-slate-700 dark:text-slate-300">
+                  {[subCounty.trim(), county.trim()].filter(Boolean).join(', ')}
+                </p>
+              )}
+              {poAddress.trim() && (
+                <p className="text-slate-700 dark:text-slate-300">{poAddress.trim()}</p>
+              )}
+              {phoneNumber.trim() && (
+                <p className="font-mono text-[11px] tabular-nums">{phoneNumber.trim()}</p>
+              )}
+              {orgEmailTrimmed && (
+                <p className="truncate">{orgEmailTrimmed}</p>
               )}
             </div>
           )}

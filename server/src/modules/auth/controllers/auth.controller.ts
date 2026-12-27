@@ -17,6 +17,7 @@ import {
   resendVerificationSchema,
   twoFactorChallengeSchema,
   twoFactorDisableSchema,
+  twoFactorLoginResendSchema,
   twoFactorVerifySchema,
   verifyEmailSchema,
 } from '../../../../../shared/schemas.ts';
@@ -159,6 +160,25 @@ export class AuthController {
     });
   }
 
+  @Post('login/2fa/send-otp')
+  @HttpCode(200)
+  sendTwoFactorLoginOtp(
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply
+  ) {
+    applyRateLimit(this.authIpLimiter, `login-2fa-otp-ip:${getClientIp(req)}`, reply);
+    const body = twoFactorLoginResendSchema.parse(rawBody);
+    const { userId } = this.auth.verifyTwoFactorChallengeTokenOnly(body.challengeToken);
+    applyRateLimit(this.loginAccountLimiter, `login-2fa-otp-acct:${userId}`, reply);
+    return this.auth.sendLoginTwoFactorEmailOtp({
+      challengeToken: body.challengeToken,
+      correlationId: req.correlationId,
+      ip: getClientIp(req),
+      userAgent: getHeader(req, 'user-agent') ?? null,
+    });
+  }
+
   @Post('refresh')
   @HttpCode(200)
   refresh(
@@ -199,6 +219,24 @@ export class AuthController {
     return this.auth.beginTwoFactorEnroll(ctx.userId);
   }
 
+  @Post('2fa/enroll/email-otp')
+  @HttpCode(200)
+  @UseGuards(JwtAuthGuard)
+  enrollTwoFactorEmailOtp(
+    @Req() req: AuthFastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply
+  ) {
+    const ctx = getAuthContext(req);
+    applyRateLimit(this.authIpLimiter, `2fa-email-otp-ip:${getClientIp(req)}`, reply);
+    applyRateLimit(this.loginAccountLimiter, `2fa-email-otp-acct:${ctx.userId}`, reply);
+    return this.auth.beginTwoFactorEmailOtpEnroll({
+      userId: ctx.userId,
+      correlationId: req.correlationId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+  }
+
   @Post('2fa/verify')
   @HttpCode(200)
   @UseGuards(JwtAuthGuard)
@@ -208,6 +246,7 @@ export class AuthController {
     return this.auth.confirmTwoFactorEnroll({
       userId: ctx.userId,
       code: body.code,
+      method: body.method,
       correlationId: req.correlationId,
       ip: ctx.ip,
       userAgent: ctx.userAgent,

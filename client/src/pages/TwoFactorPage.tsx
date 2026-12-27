@@ -5,6 +5,7 @@ import {
   ArrowRight,
   KeyRound,
   Loader2,
+  Mail,
   Moon,
   ShieldCheck,
   Sun,
@@ -27,6 +28,7 @@ export function TwoFactorPage() {
   const {
     pendingTwoFactor,
     verifyTwoFactorLogin,
+    resendTwoFactorLoginOtp,
     clearPendingTwoFactor,
     loading,
     theme,
@@ -39,11 +41,13 @@ export function TwoFactorPage() {
   const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
   const [recoveryCode, setRecoveryCode] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
   const [heroFailed, setHeroFailed] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState<number>(() =>
     pendingTwoFactor ? Math.max(0, Math.ceil((pendingTwoFactor.expiresAt - Date.now()) / 1000)) : 0
   );
 
+  const isEmailOtp = pendingTwoFactor?.method === 'EMAIL_OTP';
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
 
   // Redirect to login if user reached /2fa directly without completing password step
@@ -164,6 +168,20 @@ export function TwoFactorPage() {
     }
   };
 
+  const handleResendEmailOtp = async () => {
+    if (!pendingTwoFactor || resending) return;
+    setResending(true);
+    setError(null);
+    try {
+      await resendTwoFactorLoginOtp();
+      notify('success', `A new 6-digit code was sent to ${pendingTwoFactor.email}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to resend code.');
+    } finally {
+      setResending(false);
+    }
+  };
+
   const handleBackToLogin = () => {
     clearPendingTwoFactor();
     navigate('/login', true);
@@ -217,7 +235,13 @@ export function TwoFactorPage() {
       <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 sm:px-6 py-8 sm:py-12">
         <div className="w-full max-w-[440px] rounded-2xl bg-white/95 dark:bg-slate-950/92 backdrop-blur-md shadow-2xl border border-white/30 dark:border-slate-800/90 p-6 sm:p-9">
           <div className="mb-5 h-12 w-12 rounded-xl bg-[#228B22]/12 dark:bg-[#228B22]/20 text-[#228B22] dark:text-[#4ade80] inline-flex items-center justify-center">
-            {useRecovery ? <KeyRound className="w-6 h-6" /> : <ShieldCheck className="w-6 h-6" />}
+            {useRecovery ? (
+              <KeyRound className="w-6 h-6" />
+            ) : isEmailOtp ? (
+              <Mail className="w-6 h-6" />
+            ) : (
+              <ShieldCheck className="w-6 h-6" />
+            )}
           </div>
 
           <h1 className="font-display text-2xl sm:text-[1.7rem] font-bold tracking-tight text-slate-900 dark:text-slate-100 [text-wrap:balance]">
@@ -227,6 +251,14 @@ export function TwoFactorPage() {
             {useRecovery ? (
               <>
                 Enter a saved recovery code for{' '}
+                <span className="font-medium text-slate-900 dark:text-slate-100">
+                  {pendingTwoFactor.email}
+                </span>
+                .
+              </>
+            ) : isEmailOtp ? (
+              <>
+                Enter the 6-digit code sent to{' '}
                 <span className="font-medium text-slate-900 dark:text-slate-100">
                   {pendingTwoFactor.email}
                 </span>
@@ -242,6 +274,15 @@ export function TwoFactorPage() {
               </>
             )}
           </p>
+          {!useRecovery && isEmailOtp && pendingTwoFactor.previewOtp && (
+            <p className="mt-3 px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
+              Email delivery is not configured in this preview. Use code{' '}
+              <span className="font-mono font-semibold tracking-widest">
+                {pendingTwoFactor.previewOtp}
+              </span>
+              .
+            </p>
+          )}
 
           <p className="mt-3 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
             {isExpired ? (
@@ -278,7 +319,7 @@ export function TwoFactorPage() {
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
               }`}
             >
-              Authenticator app
+              {isEmailOtp ? 'Email code' : 'Authenticator app'}
             </button>
             <button
               type="button"
@@ -337,7 +378,7 @@ export function TwoFactorPage() {
                   htmlFor="twofa-digit-0"
                   className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2"
                 >
-                  6-digit authentication code
+                  {isEmailOtp ? '6-digit email code' : '6-digit authentication code'}
                 </label>
                 <div className="grid grid-cols-6 gap-2 sm:gap-2.5">
                   {digits.map((digit, index) => (
@@ -361,6 +402,18 @@ export function TwoFactorPage() {
                     />
                   ))}
                 </div>
+                {isEmailOtp && (
+                  <div className="mt-3 flex justify-end">
+                    <button
+                      type="button"
+                      disabled={resending || isExpired}
+                      onClick={() => void handleResendEmailOtp()}
+                      className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline disabled:opacity-50"
+                    >
+                      {resending ? 'Sending…' : 'Resend email code'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 

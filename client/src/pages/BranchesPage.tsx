@@ -138,8 +138,10 @@ export function BranchesPage() {
   const [statusAction, setStatusAction] = useState<BranchStatusAction | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
 
-  const tenantId = activeContext?.tenantId ?? contexts[0]?.tenantId ?? null;
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
+  const tenantId = isPlatformAdmin
+    ? activeContext?.tenantId ?? null
+    : activeContext?.tenantId ?? contexts[0]?.tenantId ?? null;
   const isPlatformAllMode = isPlatformAdmin && !tenantId;
 
   const tenantContexts = useMemo(() => {

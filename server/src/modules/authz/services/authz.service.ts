@@ -45,11 +45,12 @@ export class AuthzService {
   }): RequestAuthContext {
     const user = this.identity.getSafeUser(input.userId);
     const isDevMode = this.config?.get().nodeEnv === 'development';
-    const normalizedRequestedRole =
-      isDevMode && input.requestedRoleKey ? input.requestedRoleKey.trim().toLowerCase() : null;
-    const isPlatformAdmin =
+    const rawRequestedRole = input.requestedRoleKey?.trim().toLowerCase() || null;
+    const isPlatformAdminAccount =
       this.isPlatformAdminUser(user.email, user.emailVerified) ||
       Boolean(user.isPlatformAdmin && user.emailVerified);
+    const normalizedRequestedRole =
+      isDevMode || isPlatformAdminAccount ? rawRequestedRole : null;
     const contexts = this.memberships.getAuthorizedContextsForUser(input.userId);
 
     const authorizedSchoolIds = Array.from(
@@ -68,37 +69,68 @@ export class AuthzService {
     );
 
     const applyDevRoleOverride = (base: RequestAuthContext): RequestAuthContext => {
-      if (!isDevMode || !normalizedRequestedRole) return base;
+      if (!normalizedRequestedRole) {
+        return { ...base, isPlatformAdminAccount };
+      }
 
-      if (normalizedRequestedRole === 'platform_admin') {
+      if (normalizedRequestedRole === 'platform_admin' && (isDevMode || isPlatformAdminAccount)) {
         const tenantId = base.tenantId ?? input.requestedTenantId ?? contexts[0]?.tenantId ?? null;
+        const perms = this.rbac.getPermissionsForRoleKeys(['platform_admin'], tenantId);
         return {
           ...base,
           tenantId,
           scope: tenantId ? 'TENANT' : null,
           isPlatformAdmin: true,
-          isDevRoleOverride: true,
+          isPlatformAdminAccount,
+          isDevRoleOverride: !isPlatformAdminAccount && isDevMode,
           roleKeys: ['platform_admin'],
-          permissions: this.rbac.getPermissionsForRoleKeys(['platform_admin'], tenantId),
+          permissions: Array.from(new Set([...base.permissions, ...perms])).sort(),
         };
       }
 
-      const role = this.rbac.getRoleByKey(normalizedRequestedRole, base.tenantId);
-      if (!role) return base;
+      if (!isDevMode && !isPlatformAdminAccount) {
+        return { ...base, isPlatformAdminAccount };
+      }
 
-      const tenantId = base.tenantId ?? contexts[0]?.tenantId ?? null;
+      const tenantId =
+        base.tenantId ??
+        input.requestedTenantId ??
+        contexts[0]?.tenantId ??
+        (isPlatformAdminAccount ? this.tenancy.listActiveTenants()[0]?.id ?? null : null);
+
+      const role = this.rbac.getRoleByKey(normalizedRequestedRole, tenantId);
+      if (!role) return { ...base, isPlatformAdminAccount };
+
       const scope = role.scopeDefault;
-      let schoolId = base.schoolId;
-      let campusId = base.campusId;
+      let schoolId: string | null = null;
+      let campusId: string | null = null;
 
       if (tenantId) {
         if (scope === 'SCHOOL') {
-          schoolId = schoolId ?? this.tenancy.listSchoolsByTenant(tenantId)[0]?.id ?? null;
+          schoolId =
+            (input.requestedSchoolId && this.tenancy.getSchoolScoped(tenantId, input.requestedSchoolId)?.id) ??
+            (base.schoolId && this.tenancy.getSchoolScoped(tenantId, base.schoolId)?.id) ??
+            this.tenancy.listSchoolsByTenant(tenantId)[0]?.id ??
+            null;
           campusId = null;
         } else if (scope === 'CAMPUS') {
-          schoolId = schoolId ?? this.tenancy.listSchoolsByTenant(tenantId)[0]?.id ?? null;
+          schoolId =
+            (input.requestedSchoolId && this.tenancy.getSchoolScoped(tenantId, input.requestedSchoolId)?.id) ??
+            (base.schoolId && this.tenancy.getSchoolScoped(tenantId, base.schoolId)?.id) ??
+            this.tenancy.listSchoolsByTenant(tenantId)[0]?.id ??
+            null;
           if (schoolId) {
-            campusId = campusId ?? this.tenancy.listCampusesBySchool(tenantId, schoolId)[0]?.id ?? null;
+            const reqCampus = input.requestedCampusId ? this.tenancy.getCampusById(input.requestedCampusId) : null;
+            const baseCampus = base.campusId ? this.tenancy.getCampusById(base.campusId) : null;
+            campusId =
+              (reqCampus && reqCampus.tenantId === tenantId && reqCampus.schoolId === schoolId
+                ? reqCampus.id
+                : null) ??
+              (baseCampus && baseCampus.tenantId === tenantId && baseCampus.schoolId === schoolId
+                ? baseCampus.id
+                : null) ??
+              this.tenancy.listCampusesBySchool(tenantId, schoolId)[0]?.id ??
+              null;
           }
         }
       }
@@ -111,6 +143,7 @@ export class AuthzService {
         campusId,
         scope,
         isPlatformAdmin: false,
+        isPlatformAdminAccount,
         isDevRoleOverride: true,
         roleKeys: [role.key],
         permissions,
@@ -118,41 +151,34 @@ export class AuthzService {
           scope === 'TENANT'
             ? tenantId
               ? this.tenancy.listSchoolsByTenant(tenantId).map((s) => s.id)
-              : base.authorizedSchoolIds
+              : []
             : schoolId
               ? [schoolId]
-              : base.authorizedSchoolIds,
-        authorizedCampusIds:
-          scope === 'CAMPUS' && campusId ? [campusId] : base.authorizedCampusIds,
+              : [],
+        authorizedCampusIds: scope === 'CAMPUS' && campusId ? [campusId] : [],
       };
     };
 
     if (!input.requestedTenantId) {
       const first = contexts[0];
-      const baseRoles = first?.roleKeys ?? [];
-      const basePerms = first?.permissions ?? [];
-      const roleKeys = isPlatformAdmin
-        ? Array.from(new Set(['platform_admin', ...baseRoles]))
-        : baseRoles;
-      const permissions = isPlatformAdmin
-        ? Array.from(
-            new Set([
-              ...basePerms,
-              ...this.rbac.getPermissionsForRoleKeys(['platform_admin'], first?.tenantId ?? null),
-            ])
-          ).sort()
-        : basePerms;
+      const roleKeys = isPlatformAdminAccount
+        ? ['platform_admin']
+        : first?.roleKeys ?? [];
+      const permissions = isPlatformAdminAccount
+        ? this.rbac.getPermissionsForRoleKeys(['platform_admin'], first?.tenantId ?? null)
+        : first?.permissions ?? [];
       return applyDevRoleOverride({
         userId: user.id,
         sessionId: input.sessionId,
         email: user.email,
         fullName: user.fullName,
         twoFactorEnabled: user.twoFactorEnabled,
-        isPlatformAdmin,
+        isPlatformAdmin: isPlatformAdminAccount,
+        isPlatformAdminAccount,
         tenantId: first?.tenantId ?? null,
         schoolId: first?.schoolId ?? null,
         campusId: first?.campusId ?? null,
-        scope: first?.scope ?? null,
+        scope: isPlatformAdminAccount ? (first?.tenantId ? 'TENANT' : null) : first?.scope ?? null,
         roleKeys,
         permissions,
         authorizedCampusIds,
@@ -171,8 +197,8 @@ export class AuthzService {
     );
 
     if (!matched) {
-      // Verified Platform Admins (and dev-mode overrides) can inspect any valid tenant/school/campus.
-      if (isPlatformAdmin || (isDevMode && normalizedRequestedRole === 'platform_admin')) {
+      // Verified Platform Admins (and dev-mode overrides) can inspect and administer any valid tenant/school/campus.
+      if (isPlatformAdminAccount || (isDevMode && normalizedRequestedRole === 'platform_admin')) {
         const tenant = this.tenancy.getTenantById(input.requestedTenantId);
         if (tenant) {
           const requestedSchool = input.requestedSchoolId
@@ -195,7 +221,8 @@ export class AuthzService {
             fullName: user.fullName,
             twoFactorEnabled: user.twoFactorEnabled,
             isPlatformAdmin: true,
-            isDevRoleOverride: !isPlatformAdmin && isDevMode && normalizedRequestedRole === 'platform_admin',
+            isPlatformAdminAccount,
+            isDevRoleOverride: !isPlatformAdminAccount && isDevMode && normalizedRequestedRole === 'platform_admin',
             tenantId: tenant.id,
             schoolId: requestedSchool?.id ?? null,
             campusId: validCampus?.id ?? null,
@@ -217,16 +244,11 @@ export class AuthzService {
       );
     }
 
-    const roleKeys = isPlatformAdmin
-      ? Array.from(new Set(['platform_admin', ...matched.roleKeys]))
+    const roleKeys = isPlatformAdminAccount
+      ? ['platform_admin']
       : matched.roleKeys;
-    const permissions = isPlatformAdmin
-      ? Array.from(
-          new Set([
-            ...matched.permissions,
-            ...this.rbac.getPermissionsForRoleKeys(['platform_admin'], matched.tenantId),
-          ])
-        ).sort()
+    const permissions = isPlatformAdminAccount
+      ? this.rbac.getPermissionsForRoleKeys(['platform_admin'], matched.tenantId)
       : matched.permissions;
 
     return applyDevRoleOverride({
@@ -235,11 +257,12 @@ export class AuthzService {
       email: user.email,
       fullName: user.fullName,
       twoFactorEnabled: user.twoFactorEnabled,
-      isPlatformAdmin,
+      isPlatformAdmin: isPlatformAdminAccount,
+      isPlatformAdminAccount,
       tenantId: matched.tenantId,
       schoolId: matched.schoolId,
       campusId: matched.campusId,
-      scope: matched.scope,
+      scope: isPlatformAdminAccount ? 'TENANT' : matched.scope,
       roleKeys,
       permissions,
       authorizedCampusIds,
@@ -331,6 +354,10 @@ export class AuthzService {
 
   public assertTenantAccess(ctx: RequestAuthContext, tenantId: string): void {
     if (ctx.isPlatformAdmin) return;
+    if (ctx.isDevRoleOverride) {
+      if (ctx.tenantId && ctx.tenantId === tenantId) return;
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Cross-tenant access denied.');
+    }
     const contexts = this.memberships.getAuthorizedContextsForUser(ctx.userId);
     const allowed = contexts.some((c) => c.tenantId === tenantId);
     if (!allowed) {
@@ -344,6 +371,17 @@ export class AuthzService {
       throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'School not found.');
     }
     if (ctx.isPlatformAdmin) {
+      return { tenantId: school.tenantId };
+    }
+    if (ctx.isDevRoleOverride) {
+      const allowed =
+        ctx.tenantId === school.tenantId &&
+        (ctx.scope === 'TENANT' ||
+          ctx.schoolId === school.id ||
+          ctx.authorizedSchoolIds.includes(school.id));
+      if (!allowed) {
+        throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Cross-school access denied.');
+      }
       return { tenantId: school.tenantId };
     }
     const contexts = this.memberships.getAuthorizedContextsForUser(ctx.userId);
@@ -367,6 +405,17 @@ export class AuthzService {
       throw new ApiError(404, 'CAMPUS_NOT_FOUND', 'Campus not found.');
     }
     if (ctx.isPlatformAdmin) {
+      return { tenantId: campus.tenantId, schoolId: campus.schoolId };
+    }
+    if (ctx.isDevRoleOverride) {
+      const allowed =
+        ctx.tenantId === campus.tenantId &&
+        (ctx.scope === 'TENANT' ||
+          (ctx.scope === 'SCHOOL' && ctx.schoolId === campus.schoolId) ||
+          (ctx.scope === 'CAMPUS' && ctx.campusId === campus.id));
+      if (!allowed) {
+        throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Cross-campus access denied.');
+      }
       return { tenantId: campus.tenantId, schoolId: campus.schoolId };
     }
     const contexts = this.memberships.getAuthorizedContextsForUser(ctx.userId);

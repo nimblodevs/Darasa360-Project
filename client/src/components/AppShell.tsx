@@ -7,6 +7,7 @@ import {
   ChevronDown,
   FileCode2,
   GitBranch,
+  Globe,
   GraduationCap,
   KeyRound,
   Landmark,
@@ -14,6 +15,7 @@ import {
   LogOut,
   Menu,
   ScrollText,
+  Search,
   Shield,
   ShieldCheck,
   UserCircle2,
@@ -43,8 +45,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Organization', path: '/app/organization', icon: Landmark },
   { label: 'Schools', path: '/app/schools', icon: Building2 },
   { label: 'Branches', path: '/app/branches', icon: GitBranch },
-  { label: 'Users', path: '/app/users', icon: UserCircle2, platformAdminOnly: true },
-  { label: 'Memberships', path: '/app/memberships', icon: Users },
+  { label: 'Users & Memberships', path: '/app/users', icon: Users },
   { label: 'Roles', path: '/app/roles', icon: Shield },
   { label: 'Permissions', path: '/app/permissions', icon: KeyRound },
   { label: 'Audit Logs', path: '/app/audit', icon: ScrollText, permission: 'audit.read' },
@@ -107,6 +108,7 @@ export function AppShell({
   const { notify } = useToast();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
+  const [schoolMenuOpen, setSchoolMenuOpen] = useState(false);
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const switchersRef = useRef<HTMLDivElement | null>(null);
@@ -122,6 +124,7 @@ export function AppShell({
     const onPointerDown = (e: MouseEvent) => {
       if (switchersRef.current && !switchersRef.current.contains(e.target as Node)) {
         setContextMenuOpen(false);
+        setSchoolMenuOpen(false);
         setRoleMenuOpen(false);
         setProfileMenuOpen(false);
       }
@@ -129,6 +132,7 @@ export function AppShell({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setContextMenuOpen(false);
+        setSchoolMenuOpen(false);
         setRoleMenuOpen(false);
         setProfileMenuOpen(false);
       }
@@ -154,17 +158,41 @@ export function AppShell({
   const [platformTenants, setPlatformTenants] = useState<
     Array<{ id: string; name: string; slug: string }>
   >([]);
+  const [platformSchools, setPlatformSchools] = useState<
+    Array<{
+      id: string;
+      tenantId: string;
+      name: string;
+      code: string;
+      operatingModel: AuthorizedContext['operatingModel'];
+      tenantName: string;
+    }>
+  >([]);
+  const [contextSearch, setContextSearch] = useState('');
+  const [schoolSearch, setSchoolSearch] = useState('');
 
   useEffect(() => {
     if (!user?.isPlatformAdmin) {
       setPlatformTenants([]);
+      setPlatformSchools([]);
       return;
     }
     let cancelled = false;
-    apiFetch<{ tenants: Array<{ id: string; name: string; slug: string }> }>('/platform/tenants')
+    apiFetch<{
+      tenants: Array<{ id: string; name: string; slug: string }>;
+      schools: Array<{
+        id: string;
+        tenantId: string;
+        name: string;
+        code: string;
+        operatingModel: AuthorizedContext['operatingModel'];
+        tenantName: string;
+      }>;
+    }>('/platform/schools')
       .then((res) => {
-        if (!cancelled && Array.isArray(res.tenants)) {
-          setPlatformTenants(res.tenants);
+        if (!cancelled) {
+          setPlatformTenants(Array.isArray(res.tenants) ? res.tenants : []);
+          setPlatformSchools(Array.isArray(res.schools) ? res.schools : []);
         }
       })
       .catch(() => {
@@ -173,7 +201,9 @@ export function AppShell({
     return () => {
       cancelled = true;
     };
-  }, [user?.isPlatformAdmin, activeContext?.tenantId]);
+  }, [user?.isPlatformAdmin, activeContext?.tenantId, activeContext?.schoolId]);
+
+  const isPlatformAdminAccount = Boolean(user?.isPlatformAdminAccount ?? user?.isPlatformAdmin);
 
   useEffect(() => {
     if (!user) return;
@@ -192,7 +222,7 @@ export function AppShell({
     return () => {
       cancelled = true;
     };
-  }, [user, activeContext?.tenantId]);
+  }, [user?.id, user?.isPlatformAdmin, activeContext?.tenantId]);
 
   const currentRoleKey =
     activeRoleKey ?? activeContext?.roleKeys[0] ?? (user?.isPlatformAdmin ? 'platform_admin' : null);
@@ -207,7 +237,7 @@ export function AppShell({
       isActive: boolean;
     }> = [];
 
-    if (user?.isPlatformAdmin) {
+    if (isPlatformAdminAccount) {
       entries.push({
         id: 'assigned:platform_admin',
         roleKey: 'platform_admin',
@@ -216,11 +246,24 @@ export function AppShell({
         ctx: null,
         isActive: currentRoleKey === 'platform_admin',
       });
+      entries.push({
+        id: 'assigned:platform_org_admin',
+        roleKey: 'tenant_admin',
+        label: 'Organization Admin',
+        subtitle: activeContext?.tenantName
+          ? `${activeContext.tenantName} · Organization`
+          : 'All organizations · Organization',
+        ctx: null,
+        isActive: currentRoleKey === 'tenant_admin',
+      });
     }
 
     for (const ctx of contexts) {
       const roles = ctx.roleKeys.length > 0 ? ctx.roleKeys : ['member'];
       for (const roleKey of roles) {
+        if (isPlatformAdminAccount && roleKey === 'tenant_admin' && ctx.key === activeContext?.key) {
+          continue;
+        }
         entries.push({
           id: `${ctx.key}:${roleKey}`,
           roleKey,
@@ -232,7 +275,7 @@ export function AppShell({
       }
     }
     return entries;
-  }, [contexts, activeContext, currentRoleKey, user?.isPlatformAdmin]);
+  }, [contexts, activeContext, currentRoleKey, isPlatformAdminAccount]);
 
   const allRoleOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -254,15 +297,24 @@ export function AppShell({
       if (seen.has(roleKey)) return;
       seen.add(roleKey);
       const isPlatform = roleKey === 'platform_admin';
+      const isOrgAdmin = roleKey === 'tenant_admin';
       const matchingCtx = isPlatform
         ? null
-        : contexts.find((c) => c.roleKeys.includes(roleKey)) ?? null;
-      const isAssigned = isPlatform ? Boolean(user?.isPlatformAdmin) : Boolean(matchingCtx);
+        : isOrgAdmin && isPlatformAdminAccount
+          ? null
+          : contexts.find((c) => c.roleKeys.includes(roleKey)) ?? null;
+      const isAssigned = isPlatform
+        ? isPlatformAdminAccount
+        : isOrgAdmin && isPlatformAdminAccount
+          ? true
+          : Boolean(matchingCtx);
       const isActive = isPlatform
         ? currentRoleKey === 'platform_admin'
-        : matchingCtx
-          ? activeContext?.key === matchingCtx.key && currentRoleKey === roleKey
-          : currentRoleKey === roleKey;
+        : isOrgAdmin && isPlatformAdminAccount
+          ? currentRoleKey === 'tenant_admin'
+          : matchingCtx
+            ? activeContext?.key === matchingCtx.key && currentRoleKey === roleKey
+            : currentRoleKey === roleKey;
 
       options.push({
         id: `all:${roleKey}`,
@@ -284,7 +336,7 @@ export function AppShell({
       );
     }
     return options;
-  }, [availableRoles, contexts, activeContext, currentRoleKey, user?.isPlatformAdmin]);
+  }, [availableRoles, contexts, activeContext, currentRoleKey, isPlatformAdminAccount]);
 
   const currentRoleLabel = formatRoleLabel(currentRoleKey);
 
@@ -306,40 +358,155 @@ export function AppShell({
     return hasPermission(item.permission);
   });
 
-  const switcherContexts = useMemo<AuthorizedContext[]>(() => {
-    if (!user?.isPlatformAdmin || platformTenants.length === 0) return contexts;
-    const seenTenants = new Set(contexts.map((c) => c.tenantId));
-    const extras: AuthorizedContext[] = platformTenants
-      .filter((t) => !seenTenants.has(t.id))
-      .map((t) => ({
-        key: `TENANT:${t.id}`,
-        scope: 'TENANT',
-        tenantId: t.id,
-        tenantName: t.name,
-        schoolId: null,
-        schoolName: null,
-        schoolCode: null,
-        operatingModel: null,
-        campusId: null,
-        campusName: null,
-        campusCode: null,
-        isDefaultCampus: false,
-        roleKeys: ['platform_admin'],
-        permissions: [],
-      }));
-    return [...contexts, ...extras];
-  }, [user?.isPlatformAdmin, platformTenants, contexts]);
+  const platformGroups = useMemo(() => {
+    if (!user?.isPlatformAdmin) return [];
+    const q = contextSearch.trim().toLowerCase();
+    const schoolsByTenant = new Map<string, typeof platformSchools>();
+    for (const s of platformSchools) {
+      const list = schoolsByTenant.get(s.tenantId) ?? [];
+      list.push(s);
+      schoolsByTenant.set(s.tenantId, list);
+    }
 
-  const handleSwitch = async (ctx: AuthorizedContext, nextRoleKey?: string) => {
+    return platformTenants
+      .map((t) => {
+        const tenantSchools = schoolsByTenant.get(t.id) ?? [];
+        const tenantMatches = !q || t.name.toLowerCase().includes(q) || t.slug.toLowerCase().includes(q);
+        const matchingSchools = tenantMatches
+          ? tenantSchools
+          : tenantSchools.filter(
+              (s) => s.name.toLowerCase().includes(q) || s.code.toLowerCase().includes(q)
+            );
+        if (!tenantMatches && matchingSchools.length === 0) return null;
+
+        const tenantCtx: AuthorizedContext = {
+          key: `TENANT:${t.id}`,
+          scope: 'TENANT',
+          tenantId: t.id,
+          tenantName: t.name,
+          schoolId: null,
+          schoolName: null,
+          schoolCode: null,
+          operatingModel: null,
+          campusId: null,
+          campusName: null,
+          campusCode: null,
+          isDefaultCampus: false,
+          roleKeys: ['platform_admin', 'tenant_admin'],
+          permissions: [],
+        };
+
+        const schoolContexts: AuthorizedContext[] = matchingSchools.map((s) => ({
+          key: `SCHOOL:${t.id}:${s.id}`,
+          scope: 'SCHOOL',
+          tenantId: t.id,
+          tenantName: t.name,
+          schoolId: s.id,
+          schoolName: s.name,
+          schoolCode: s.code,
+          operatingModel: s.operatingModel,
+          campusId: null,
+          campusName: null,
+          campusCode: null,
+          isDefaultCampus: false,
+          roleKeys: ['platform_admin', 'tenant_admin'],
+          permissions: [],
+        }));
+
+        return { tenant: t, tenantCtx, schools: schoolContexts };
+      })
+      .filter((g): g is NonNullable<typeof g> => g !== null);
+  }, [user?.isPlatformAdmin, platformTenants, platformSchools, contextSearch]);
+
+  const showContextSearch = Boolean(user?.isPlatformAdmin) && platformTenants.length >= 5;
+
+  const platformSchoolCountByTenant = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of platformSchools) {
+      counts.set(s.tenantId, (counts.get(s.tenantId) ?? 0) + 1);
+    }
+    return counts;
+  }, [platformSchools]);
+
+  const scopedPlatformSchools = useMemo(() => {
+    if (!user?.isPlatformAdmin) return [];
+    const base = activeContext?.tenantId
+      ? platformSchools.filter((s) => s.tenantId === activeContext.tenantId)
+      : platformSchools;
+    const q = schoolSearch.trim().toLowerCase();
+    const filtered = q
+      ? base.filter(
+          (s) =>
+            s.name.toLowerCase().includes(q) ||
+            s.code.toLowerCase().includes(q) ||
+            s.tenantName.toLowerCase().includes(q)
+        )
+      : base;
+    return filtered.map((s): AuthorizedContext => ({
+      key: `SCHOOL:${s.tenantId}:${s.id}`,
+      scope: 'SCHOOL',
+      tenantId: s.tenantId,
+      tenantName: s.tenantName,
+      schoolId: s.id,
+      schoolName: s.name,
+      schoolCode: s.code,
+      operatingModel: s.operatingModel,
+      campusId: null,
+      campusName: null,
+      campusCode: null,
+      isDefaultCampus: false,
+      roleKeys: ['platform_admin', 'tenant_admin'],
+      permissions: [],
+    }));
+  }, [user?.isPlatformAdmin, platformSchools, activeContext?.tenantId, schoolSearch]);
+
+  const totalScopedSchoolCount = useMemo(() => {
+    if (!user?.isPlatformAdmin) return 0;
+    return activeContext?.tenantId
+      ? platformSchools.filter((s) => s.tenantId === activeContext.tenantId).length
+      : platformSchools.length;
+  }, [user?.isPlatformAdmin, platformSchools, activeContext?.tenantId]);
+
+  const showSchoolSearch = Boolean(user?.isPlatformAdmin) && totalScopedSchoolCount >= 5;
+
+  const activeTenantContext = useMemo<AuthorizedContext | null>(() => {
+    if (!user?.isPlatformAdmin || !activeContext?.tenantId) return null;
+    return {
+      key: `TENANT:${activeContext.tenantId}`,
+      scope: 'TENANT',
+      tenantId: activeContext.tenantId,
+      tenantName: activeContext.tenantName,
+      schoolId: null,
+      schoolName: null,
+      schoolCode: null,
+      operatingModel: null,
+      campusId: null,
+      campusName: null,
+      campusCode: null,
+      isDefaultCampus: false,
+      roleKeys: ['platform_admin', 'tenant_admin'],
+      permissions: [],
+    };
+  }, [user?.isPlatformAdmin, activeContext?.tenantId, activeContext?.tenantName]);
+
+  const handleSwitch = async (ctx: AuthorizedContext | null, nextRoleKey?: string) => {
     setContextMenuOpen(false);
+    setSchoolMenuOpen(false);
     setRoleMenuOpen(false);
+    setContextSearch('');
+    setSchoolSearch('');
     try {
-      if (nextRoleKey) {
+      if (ctx && nextRoleKey) {
         await switchRole(nextRoleKey, ctx);
         notify('success', `Switched to ${formatRoleLabel(nextRoleKey)} · ${formatContextLabel(ctx)}.`);
       } else {
         await switchContext(ctx);
-        notify('success', `Switched context to ${formatContextLabel(ctx)}.`);
+        notify(
+          'success',
+          ctx
+            ? `Switched context to ${formatContextLabel(ctx)}.`
+            : 'Switched to All Organizations (Platform view).'
+        );
       }
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to switch context.');
@@ -397,7 +564,8 @@ export function AppShell({
             path === item.path ||
             (item.path === '/app/organization' && path === '/app/organizations/new') ||
             (item.path === '/app/schools' &&
-              (path.startsWith('/app/schools/') || path === '/app/tenancy'));
+              (path.startsWith('/app/schools/') || path === '/app/tenancy')) ||
+            (item.path === '/app/users' && path === '/app/memberships');
           return (
             <button
               key={item.path}
@@ -491,41 +659,131 @@ export function AppShell({
           </div>
           <div className="flex items-center gap-2 shrink-0 min-w-0">
             <div ref={switchersRef} className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              {/* Context Switcher */}
+              {/* Organization / Workspace Switcher */}
               <div className="relative">
                 <button
                   type="button"
                   onClick={() => {
                     setContextMenuOpen((v) => !v);
+                    setSchoolMenuOpen(false);
                     setRoleMenuOpen(false);
                     setProfileMenuOpen(false);
                   }}
                   aria-haspopup="listbox"
                   aria-expanded={contextMenuOpen}
-                  aria-label="Switch workspace"
-                  className="h-9 max-w-[180px] sm:max-w-[200px] px-2 sm:px-2.5 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                  aria-label={user?.isPlatformAdmin ? 'Switch organization' : 'Switch workspace'}
+                  className="h-9 max-w-[170px] sm:max-w-[190px] px-2 sm:px-2.5 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 >
-                  <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  {user?.isPlatformAdmin ? (
+                    <Landmark className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  ) : (
+                    <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  )}
                   <span className="hidden sm:inline truncate">
-                    {activeContext
-                      ? activeContext.schoolName ?? activeContext.tenantName
-                      : 'No workspace'}
+                    {user?.isPlatformAdmin
+                      ? activeContext?.tenantName ?? 'All Organizations'
+                      : activeContext
+                        ? activeContext.schoolName ?? activeContext.tenantName
+                        : 'No workspace'}
                   </span>
                   <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 </button>
 
                 {contextMenuOpen && (
-                  <div className="absolute right-0 top-full mt-1.5 w-72 z-50 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg overflow-hidden">
+                  <div className="absolute right-0 top-full mt-1.5 w-72 sm:w-80 z-50 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg overflow-hidden">
                     <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                      Switch workspace
+                      {user?.isPlatformAdmin ? 'Switch organization' : 'Switch workspace'}
                     </div>
-                    <div className="max-h-64 overflow-y-auto">
-                      {switcherContexts.length === 0 ? (
+                    {showContextSearch && (
+                      <div className="p-2 border-b border-slate-100 dark:border-slate-800">
+                        <div className="relative">
+                          <Search
+                            className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                            aria-hidden="true"
+                          />
+                          <input
+                            type="text"
+                            value={contextSearch}
+                            onChange={(e) => setContextSearch(e.target.value)}
+                            placeholder="Filter organizations..."
+                            aria-label="Filter organizations"
+                            className="w-full h-8 pl-8 pr-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22]"
+                          />
+                        </div>
+                      </div>
+                    )}
+                    <div className="max-h-72 overflow-y-auto">
+                      {user?.isPlatformAdmin ? (
+                        <>
+                          {!contextSearch.trim() && (
+                            <button
+                              type="button"
+                              onClick={() => void handleSwitch(null)}
+                              className={`w-full px-3 py-2.5 text-left transition-colors border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 ${
+                                !activeContext
+                                  ? 'bg-[#228B22]/8 text-slate-900 dark:text-slate-100'
+                                  : 'hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Globe className="w-3.5 h-3.5 text-[#228B22] dark:text-[#4ade80] shrink-0" />
+                                <div className="min-w-0">
+                                  <p className="text-xs font-medium truncate">All Organizations</p>
+                                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                    Platform-wide view
+                                  </p>
+                                </div>
+                              </div>
+                              {!activeContext && (
+                                <Check className="w-3.5 h-3.5 text-[#228B22] dark:text-[#4ade80] shrink-0" />
+                              )}
+                            </button>
+                          )}
+
+                          {platformGroups.length === 0 ? (
+                            <div className="p-3 text-xs text-slate-500 dark:text-slate-400">
+                              {contextSearch.trim()
+                                ? 'No matching organizations.'
+                                : 'No organizations created yet.'}
+                            </div>
+                          ) : (
+                            platformGroups.map(({ tenant, tenantCtx }) => {
+                              const isTenantSelected = activeContext?.tenantId === tenant.id;
+                              const totalSchools = platformSchoolCountByTenant.get(tenant.id) ?? 0;
+                              return (
+                                <button
+                                  key={tenant.id}
+                                  type="button"
+                                  onClick={() => void handleSwitch(tenantCtx)}
+                                  className={`w-full px-3 py-2.5 text-left transition-colors border-b last:border-b-0 border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 ${
+                                    isTenantSelected
+                                      ? 'bg-[#228B22]/8 text-slate-900 dark:text-slate-100'
+                                      : 'hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <Landmark className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-semibold truncate">{tenant.name}</p>
+                                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                        {totalSchools} {totalSchools === 1 ? 'school' : 'schools'}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  {isTenantSelected && (
+                                    <Check className="w-3.5 h-3.5 text-[#228B22] dark:text-[#4ade80] shrink-0" />
+                                  )}
+                                </button>
+                              );
+                            })
+                          )}
+                        </>
+                      ) : (contexts.length === 0 && !activeContext) ? (
                         <div className="p-3 text-xs text-slate-500 dark:text-slate-400">
                           No authorized contexts yet.
                         </div>
                       ) : (
-                        switcherContexts.map((ctx) => {
+                        (contexts.length > 0 ? contexts : activeContext ? [activeContext] : []).map((ctx) => {
                           const isSelected = activeContext?.key === ctx.key;
                           return (
                             <button
@@ -557,7 +815,7 @@ export function AppShell({
                     </div>
                     <div
                       className={`border-t border-slate-100 dark:border-slate-800 ${
-                        canViewSchools || canViewBranches
+                        !user?.isPlatformAdmin && (canViewSchools || canViewBranches)
                           ? 'grid grid-cols-2 divide-x divide-slate-100 dark:divide-slate-800'
                           : 'grid grid-cols-1'
                       }`}
@@ -570,9 +828,9 @@ export function AppShell({
                         }}
                         className="px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-center"
                       >
-                        Organizations
+                        {user?.isPlatformAdmin ? 'Manage organizations' : 'Organizations'}
                       </button>
-                      {(canViewSchools || canViewBranches) && (
+                      {!user?.isPlatformAdmin && (canViewSchools || canViewBranches) && (
                         <button
                           type="button"
                           onClick={() => {
@@ -589,6 +847,147 @@ export function AppShell({
                 )}
               </div>
 
+              {/* Schools Switcher (Platform Admin) */}
+              {user?.isPlatformAdmin && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSchoolMenuOpen((v) => !v);
+                      setContextMenuOpen(false);
+                      setRoleMenuOpen(false);
+                      setProfileMenuOpen(false);
+                    }}
+                    aria-haspopup="listbox"
+                    aria-expanded={schoolMenuOpen}
+                    aria-label="Switch school"
+                    className="h-9 max-w-[170px] sm:max-w-[190px] px-2 sm:px-2.5 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                  >
+                    <GraduationCap className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span className="hidden sm:inline truncate">
+                      {activeContext?.schoolName ?? 'All Schools'}
+                    </span>
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  </button>
+
+                  {schoolMenuOpen && (
+                    <div className="absolute right-0 top-full mt-1.5 w-72 sm:w-80 z-50 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg overflow-hidden">
+                      <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                        {activeContext?.tenantName
+                          ? `Schools in ${activeContext.tenantName}`
+                          : 'Switch school (all organizations)'}
+                      </div>
+                      {showSchoolSearch && (
+                        <div className="p-2 border-b border-slate-100 dark:border-slate-800">
+                          <div className="relative">
+                            <Search
+                              className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                              aria-hidden="true"
+                            />
+                            <input
+                              type="text"
+                              value={schoolSearch}
+                              onChange={(e) => setSchoolSearch(e.target.value)}
+                              placeholder="Filter schools..."
+                              aria-label="Filter schools"
+                              className="w-full h-8 pl-8 pr-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22]"
+                            />
+                          </div>
+                        </div>
+                      )}
+                      <div className="max-h-72 overflow-y-auto">
+                        {!schoolSearch.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => void handleSwitch(activeTenantContext)}
+                            className={`w-full px-3 py-2.5 text-left transition-colors border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 ${
+                              !activeContext?.schoolId
+                                ? 'bg-[#228B22]/8 text-slate-900 dark:text-slate-100'
+                                : 'hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <GraduationCap className="w-3.5 h-3.5 text-[#228B22] dark:text-[#4ade80] shrink-0" />
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium truncate">All Schools</p>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                  {activeContext?.tenantName
+                                    ? `Every school in ${activeContext.tenantName}`
+                                    : 'Across all organizations'}
+                                </p>
+                              </div>
+                            </div>
+                            {!activeContext?.schoolId && (
+                              <Check className="w-3.5 h-3.5 text-[#228B22] dark:text-[#4ade80] shrink-0" />
+                            )}
+                          </button>
+                        )}
+
+                        {scopedPlatformSchools.length === 0 ? (
+                          <div className="p-3 text-xs text-slate-500 dark:text-slate-400">
+                            {schoolSearch.trim()
+                              ? 'No matching schools.'
+                              : activeContext?.tenantName
+                                ? 'No schools in this organization yet.'
+                                : 'No schools created yet.'}
+                          </div>
+                        ) : (
+                          scopedPlatformSchools.map((sCtx) => {
+                            const isSelected = activeContext?.schoolId === sCtx.schoolId;
+                            return (
+                              <button
+                                key={sCtx.key}
+                                type="button"
+                                onClick={() => void handleSwitch(sCtx)}
+                                className={`w-full px-3 py-2 text-left transition-colors border-b last:border-b-0 border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 ${
+                                  isSelected
+                                    ? 'bg-[#228B22]/8 text-slate-900 dark:text-slate-100'
+                                    : 'hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-medium truncate">
+                                      {sCtx.schoolName}
+                                      {sCtx.schoolCode && (
+                                        <span className="ml-1.5 font-mono text-[10px] text-slate-400">
+                                          {sCtx.schoolCode}
+                                        </span>
+                                      )}
+                                    </p>
+                                    {!activeContext?.tenantId && (
+                                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                        {sCtx.tenantName}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                                {isSelected && (
+                                  <Check className="w-3.5 h-3.5 text-[#228B22] dark:text-[#4ade80] shrink-0" />
+                                )}
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                      <div className="border-t border-slate-100 dark:border-slate-800 grid grid-cols-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSchoolMenuOpen(false);
+                            navigate('/app/schools');
+                          }}
+                          className="px-3 py-2 text-xs font-medium text-[#228B22] dark:text-[#4ade80] hover:bg-slate-50 dark:hover:bg-slate-800 text-center"
+                        >
+                          Manage schools
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Role Switcher */}
               <div className="relative">
                 <button
@@ -596,6 +995,7 @@ export function AppShell({
                   onClick={() => {
                     setRoleMenuOpen((v) => !v);
                     setContextMenuOpen(false);
+                    setSchoolMenuOpen(false);
                     setProfileMenuOpen(false);
                   }}
                   aria-haspopup="listbox"
@@ -689,6 +1089,7 @@ export function AppShell({
                   onClick={() => {
                     setProfileMenuOpen((v) => !v);
                     setContextMenuOpen(false);
+                    setSchoolMenuOpen(false);
                     setRoleMenuOpen(false);
                   }}
                   aria-haspopup="menu"

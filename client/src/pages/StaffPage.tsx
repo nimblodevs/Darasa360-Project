@@ -116,10 +116,10 @@ export function StaffPage() {
         if (cancelled) return;
         setSchools(res.schools);
         setSelectedSchoolId((prev) => {
-          if (prev && res.schools.some((s) => s.id === prev)) return prev;
           if (activeContext.schoolId && res.schools.some((s) => s.id === activeContext.schoolId)) {
             return activeContext.schoolId;
           }
+          if (prev && res.schools.some((s) => s.id === prev)) return prev;
           return res.schools[0]?.id ?? '';
         });
       } catch {

@@ -1,5 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import type { AuthorizedContext, RequestAuthContext, SafeUser } from '../../../shared/types.ts';
+import type {
+  AuthorizedContext,
+  RequestAuthContext,
+  SafeUser,
+  TwoFactorMethod,
+} from '../../../shared/types.ts';
 import {
   apiFetch,
   clearAuthTokens,
@@ -19,7 +24,10 @@ export interface PendingVerification {
 export interface PendingTwoFactor {
   challengeToken: string;
   email: string;
+  method: TwoFactorMethod;
   expiresAt: number;
+  emailDeliveryConfigured?: boolean;
+  previewOtp?: string;
 }
 
 export type LoginOutcome =
@@ -47,6 +55,11 @@ interface AuthContextValue {
   toggleTheme: () => void;
   login: (email: string, password: string, twoFactorCode?: string) => Promise<LoginOutcome>;
   verifyTwoFactorLogin: (code: string) => Promise<{ hasOrganization: boolean; isPlatformAdmin: boolean }>;
+  resendTwoFactorLoginOtp: () => Promise<{
+    emailDeliveryConfigured: boolean;
+    expiresInMinutes: number;
+    previewOtp?: string;
+  }>;
   register: (input: {
     email: string;
     password: string;
@@ -60,7 +73,7 @@ interface AuthContextValue {
   ) => Promise<{ sent: true; emailDeliveryConfigured: boolean; expiresInMinutes?: number }>;
   logout: () => Promise<void>;
   refreshContexts: (preferredKey?: string) => Promise<AuthorizedContext[]>;
-  switchContext: (ctx: AuthorizedContext) => Promise<void>;
+  switchContext: (ctx: AuthorizedContext | null) => Promise<void>;
   updateUserLocal: (user: SafeUser) => void;
   hasPermission: (permission: string) => boolean;
 }
@@ -182,7 +195,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAuthTokens(tokens.accessToken, tokens.refreshToken);
       const ctxRes = await apiFetch<{ contexts: AuthorizedContext[] }>('/me/contexts');
       const first = ctxRes.contexts[0] ?? null;
-      applyContext(first);
+      if (tokens.user.isPlatformAdmin) {
+        setActiveRoleHeader('platform_admin');
+        setActiveRoleKey('platform_admin');
+        applyContext(first, true);
+      } else {
+        applyContext(first);
+      }
       const me = await apiFetch<{ user: SafeUser; activeContext: RequestAuthContext }>('/users/me');
       setContexts(ctxRes.contexts);
       setContextsLoaded(true);
@@ -206,6 +225,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const chosen =
         (preferredKey ? data.contexts.find((c) => c.key === preferredKey) : null) ??
         (activeContext ? data.contexts.find((c) => c.key === activeContext.key) : null) ??
+        (!preferredKey && activeContext && (user?.isPlatformAdmin || serverContext?.isDevRoleOverride)
+          ? activeContext
+          : null) ??
         data.contexts[0] ??
         null;
       applyContext(chosen, Boolean(activeRoleKey));
@@ -215,7 +237,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setServerContext(me.activeContext);
       return data.contexts;
     },
-    [activeContext, activeRoleKey, applyContext]
+    [activeContext, activeRoleKey, applyContext, serverContext?.isDevRoleOverride, user?.isPlatformAdmin]
   );
 
   const login = useCallback(
@@ -225,9 +247,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const res = await apiFetch<
           | {
               twoFactorRequired: true;
+              method?: TwoFactorMethod;
               challengeToken: string;
               expiresInSeconds: number;
               email: string;
+              emailDeliveryConfigured?: boolean;
+              previewOtp?: string;
             }
           | {
               accessToken: string;
@@ -248,7 +273,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setPendingTwoFactor({
             challengeToken: res.challengeToken,
             email: res.email,
+            method: res.method ?? 'TOTP',
             expiresAt: Date.now() + res.expiresInSeconds * 1000,
+            emailDeliveryConfigured: res.emailDeliveryConfigured,
+            previewOtp: res.previewOtp,
           });
           return { status: 'two_factor_required', email: res.email };
         }
@@ -288,6 +316,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     },
     [hydrateAuthenticatedSession, pendingTwoFactor]
   );
+
+  const resendTwoFactorLoginOtp = useCallback(async () => {
+    if (!pendingTwoFactor) {
+      throw new Error('Your verification session expired. Please sign in again.');
+    }
+    const res = await apiFetch<{
+      sent: true;
+      email: string;
+      expiresInMinutes: number;
+      emailDeliveryConfigured: boolean;
+      previewOtp?: string;
+    }>('/auth/login/2fa/send-otp', {
+      method: 'POST',
+      skipAuth: true,
+      body: JSON.stringify({ challengeToken: pendingTwoFactor.challengeToken }),
+    });
+    setPendingTwoFactor((prev) =>
+      prev
+        ? {
+            ...prev,
+            emailDeliveryConfigured: res.emailDeliveryConfigured,
+            previewOtp: res.previewOtp,
+          }
+        : null
+    );
+    return {
+      emailDeliveryConfigured: res.emailDeliveryConfigured,
+      expiresInMinutes: res.expiresInMinutes,
+      previewOtp: res.previewOtp,
+    };
+  }, [pendingTwoFactor]);
 
   const setPendingVerificationEmail = useCallback((email: string) => {
     const normalized = email.trim().toLowerCase();
@@ -395,9 +454,159 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [resetSession]);
 
+  const syncContextFromServer = useCallback(
+    async (
+      serverCtx: RequestAuthContext,
+      preferredCtx?: AuthorizedContext | null
+    ): Promise<AuthorizedContext | null> => {
+      if (!serverCtx.tenantId) return null;
+
+      if (
+        preferredCtx &&
+        preferredCtx.tenantId === serverCtx.tenantId &&
+        preferredCtx.schoolId === serverCtx.schoolId &&
+        preferredCtx.campusId === serverCtx.campusId
+      ) {
+        return {
+          ...preferredCtx,
+          scope: serverCtx.scope ?? preferredCtx.scope,
+          roleKeys: serverCtx.roleKeys.length > 0 ? serverCtx.roleKeys : preferredCtx.roleKeys,
+          permissions: serverCtx.permissions,
+        };
+      }
+
+      const existing = contexts.find(
+        (c) =>
+          c.tenantId === serverCtx.tenantId &&
+          c.schoolId === serverCtx.schoolId &&
+          c.campusId === serverCtx.campusId &&
+          (!serverCtx.scope || c.scope === serverCtx.scope)
+      );
+      if (existing) {
+        return {
+          ...existing,
+          scope: serverCtx.scope ?? existing.scope,
+          roleKeys: serverCtx.roleKeys.length > 0 ? serverCtx.roleKeys : existing.roleKeys,
+          permissions: serverCtx.permissions,
+        };
+      }
+
+      let tenantName =
+        activeContext?.tenantId === serverCtx.tenantId ? activeContext.tenantName : 'Organization';
+      let schoolName: string | null =
+        activeContext?.schoolId === serverCtx.schoolId ? activeContext.schoolName : null;
+      let schoolCode: string | null =
+        activeContext?.schoolId === serverCtx.schoolId ? activeContext.schoolCode : null;
+      let operatingModel: AuthorizedContext['operatingModel'] =
+        activeContext?.schoolId === serverCtx.schoolId ? activeContext.operatingModel : null;
+      let campusName: string | null =
+        activeContext?.campusId === serverCtx.campusId ? activeContext.campusName : null;
+      let campusCode: string | null =
+        activeContext?.campusId === serverCtx.campusId ? activeContext.campusCode : null;
+      let isDefaultCampus =
+        activeContext?.campusId === serverCtx.campusId ? activeContext.isDefaultCampus : false;
+
+      try {
+        const tenantRes = await apiFetch<{ tenant: { name: string } }>(
+          `/tenants/${serverCtx.tenantId}`
+        );
+        tenantName = tenantRes.tenant.name;
+      } catch {
+        // Keep fallback name
+      }
+
+      if (serverCtx.schoolId) {
+        try {
+          const schoolsRes = await apiFetch<{
+            schools: Array<{
+              id: string;
+              name: string;
+              code: string;
+              operatingModel: AuthorizedContext['operatingModel'];
+            }>;
+          }>(`/tenants/${serverCtx.tenantId}/schools`);
+          const found = schoolsRes.schools.find((s) => s.id === serverCtx.schoolId);
+          if (found) {
+            schoolName = found.name;
+            schoolCode = found.code;
+            operatingModel = found.operatingModel;
+          }
+        } catch {
+          // Keep fallback values
+        }
+      }
+
+      if (serverCtx.schoolId && serverCtx.campusId) {
+        try {
+          const campusesRes = await apiFetch<{
+            campuses: Array<{
+              id: string;
+              name: string;
+              code: string;
+              isDefault: boolean;
+            }>;
+          }>(`/schools/${serverCtx.schoolId}/campuses`);
+          const found = campusesRes.campuses.find((c) => c.id === serverCtx.campusId);
+          if (found) {
+            campusName = found.name;
+            campusCode = found.code;
+            isDefaultCampus = found.isDefault;
+          }
+        } catch {
+          // Keep fallback values
+        }
+      }
+
+      const scope = serverCtx.scope ?? 'TENANT';
+      const key =
+        scope === 'TENANT'
+          ? `TENANT:${serverCtx.tenantId}`
+          : scope === 'SCHOOL'
+            ? `SCHOOL:${serverCtx.tenantId}:${serverCtx.schoolId ?? ''}`
+            : `CAMPUS:${serverCtx.tenantId}:${serverCtx.schoolId ?? ''}:${serverCtx.campusId ?? ''}`;
+
+      return {
+        key,
+        scope,
+        tenantId: serverCtx.tenantId,
+        tenantName,
+        schoolId: serverCtx.schoolId,
+        schoolName,
+        schoolCode,
+        operatingModel,
+        campusId: serverCtx.campusId,
+        campusName,
+        campusCode,
+        isDefaultCampus,
+        roleKeys: serverCtx.roleKeys,
+        permissions: serverCtx.permissions,
+      };
+    },
+    [activeContext, contexts]
+  );
+
   const switchContext = useCallback(
-    async (ctx: AuthorizedContext) => {
-      setActiveRoleHeader(null);
+    async (ctx: AuthorizedContext | null) => {
+      if (!ctx) {
+        setActiveContextHeader(null, null, null);
+        setActiveContext(null);
+        const nextRole =
+          user?.isPlatformAdmin || user?.isPlatformAdminAccount ? 'platform_admin' : null;
+        setActiveRoleHeader(nextRole);
+        setActiveRoleKey(nextRole);
+        const me = await apiFetch<{ user: SafeUser; activeContext: RequestAuthContext }>('/users/me');
+        setUser(me.user);
+        setServerContext(me.activeContext);
+        return;
+      }
+      const keepSwitchedRole =
+        Boolean(user?.isPlatformAdminAccount) &&
+        Boolean(activeRoleKey) &&
+        activeRoleKey !== 'platform_admin';
+      const preservePlatformAdmin = Boolean(user?.isPlatformAdmin) && !keepSwitchedRole;
+      setActiveRoleHeader(
+        keepSwitchedRole ? activeRoleKey : preservePlatformAdmin ? 'platform_admin' : null
+      );
       const res = await apiFetch<{ activeContext: RequestAuthContext }>('/me/contexts/switch', {
         method: 'POST',
         body: JSON.stringify({
@@ -406,36 +615,63 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           campusId: ctx.campusId,
         }),
       });
-      applyContext(ctx, false);
+      const resolvedCtx: AuthorizedContext = {
+        ...ctx,
+        scope: res.activeContext.scope ?? ctx.scope,
+        roleKeys: res.activeContext.roleKeys.length > 0 ? res.activeContext.roleKeys : ctx.roleKeys,
+        permissions: res.activeContext.permissions,
+      };
+      applyContext(resolvedCtx, keepSwitchedRole || preservePlatformAdmin);
       setServerContext(res.activeContext);
     },
-    [applyContext]
+    [activeRoleKey, applyContext, user?.isPlatformAdmin, user?.isPlatformAdminAccount]
   );
 
   const switchRole = useCallback(
     async (roleKey: string, ctx?: AuthorizedContext | null) => {
       const normalized = roleKey.trim().toLowerCase();
+      const prevRole = activeRoleKey;
       setActiveRoleHeader(normalized);
-      setActiveRoleKey(normalized);
 
-      if (ctx && ctx.key !== activeContext?.key) {
-        const res = await apiFetch<{ activeContext: RequestAuthContext }>('/me/contexts/switch', {
-          method: 'POST',
-          body: JSON.stringify({
-            tenantId: ctx.tenantId,
-            schoolId: ctx.schoolId,
-            campusId: ctx.campusId,
-          }),
-        });
-        applyContext(ctx, true);
-        setServerContext(res.activeContext);
+      try {
+        let me: { user: SafeUser; activeContext: RequestAuthContext };
+        if (ctx && ctx.key !== activeContext?.key) {
+          await apiFetch<{ activeContext: RequestAuthContext }>('/me/contexts/switch', {
+            method: 'POST',
+            body: JSON.stringify({
+              tenantId: ctx.tenantId,
+              schoolId: ctx.schoolId,
+              campusId: ctx.campusId,
+            }),
+          });
+          me = await apiFetch<{ user: SafeUser; activeContext: RequestAuthContext }>('/users/me');
+        } else {
+          me = await apiFetch<{ user: SafeUser; activeContext: RequestAuthContext }>('/users/me');
+        }
+
+        const resolvedCtx =
+          normalized === 'platform_admin' && !ctx && !activeContext
+            ? null
+            : await syncContextFromServer(
+                me.activeContext,
+                ctx ?? (normalized === 'platform_admin' ? activeContext : null)
+              );
+
+        setActiveContextHeader(
+          resolvedCtx?.tenantId ?? null,
+          resolvedCtx?.schoolId ?? null,
+          resolvedCtx?.campusId ?? null
+        );
+        setActiveContext(resolvedCtx);
+        setActiveRoleKey(normalized);
+        setUser(me.user);
+        setServerContext(me.activeContext);
+      } catch (err) {
+        setActiveRoleHeader(prevRole);
+        throw err;
       }
-
-      const me = await apiFetch<{ user: SafeUser; activeContext: RequestAuthContext }>('/users/me');
-      setUser(me.user);
-      setServerContext(me.activeContext);
     },
-    [activeContext?.key, applyContext]
+    [activeContext, activeRoleKey, syncContextFromServer]
   );
 
   const updateUserLocal = useCallback((updated: SafeUser) => {
@@ -472,6 +708,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       toggleTheme,
       login,
       verifyTwoFactorLogin,
+      resendTwoFactorLoginOtp,
       register,
       verifyEmail,
       resendVerification,
@@ -501,6 +738,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       toggleTheme,
       login,
       verifyTwoFactorLogin,
+      resendTwoFactorLoginOtp,
       register,
       verifyEmail,
       resendVerification,

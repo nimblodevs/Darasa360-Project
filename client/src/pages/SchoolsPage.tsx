@@ -1,15 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
+  CheckCircle2,
   GitBranch,
   GraduationCap,
   MapPin,
   Plus,
-  Search,
 } from 'lucide-react';
 import type {
   OperatingModel,
   OrganizationSchoolStructure,
+  SchoolRecord,
   SchoolType,
   TenantRecord,
 } from '../../../shared/types.ts';
@@ -17,6 +18,10 @@ import { AppShell } from '../components/AppShell.tsx';
 import { DataTable } from '../components/DataTable.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
 import { AddBranchModal, type SchoolOption } from '../components/AddBranchModal.tsx';
+import {
+  SchoolDetailModal,
+  type SchoolDetailRecord,
+} from '../components/SchoolDetailModal.tsx';
 import { getSchoolsBranchAccess, useAuth } from '../lib/authContext.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useRouter } from '../lib/router.tsx';
@@ -27,10 +32,36 @@ type TypeFilter = 'ALL' | SchoolType;
 
 function getEntityInitials(name: string): string {
   const cleaned = name.trim();
-  if (!cleaned) return 'OR';
+  if (!cleaned) return 'SC';
   const parts = cleaned.split(/[\s&.,/()-]+/).filter(Boolean);
   if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
   return cleaned.slice(0, 2).toUpperCase();
+}
+
+function SchoolLogoThumb({ logoUrl, name }: { logoUrl?: string | null; name: string }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [logoUrl]);
+
+  return (
+    <div className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 flex items-center justify-center shrink-0 overflow-hidden">
+      {logoUrl && !failed ? (
+        <img
+          src={logoUrl}
+          alt={`${name} logo`}
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        <span className="font-display text-[11px] font-semibold text-[#1B6E1B] dark:text-[#4ade80]">
+          {getEntityInitials(name)}
+        </span>
+      )}
+    </div>
+  );
 }
 
 export function SchoolsPage() {
@@ -46,8 +77,9 @@ export function SchoolsPage() {
   );
 
   const [tenantDetails, setTenantDetails] = useState<TenantRecord | null>(null);
-  const [schools, setSchools] = useState<SchoolOption[]>([]);
+  const [schools, setSchools] = useState<SchoolDetailRecord[]>([]);
   const [loadingSchools, setLoadingSchools] = useState(false);
+  const [refreshingSchools, setRefreshingSchools] = useState(false);
 
   const [schoolSearch, setSchoolSearch] = useState('');
   const [modelFilter, setModelFilter] = useState<ModelFilter>('ALL');
@@ -55,13 +87,19 @@ export function SchoolsPage() {
 
   const [addBranchOpen, setAddBranchOpen] = useState(false);
   const [addBranchSchoolId, setAddBranchSchoolId] = useState<string | null>(null);
+  const [selectedSchool, setSelectedSchool] = useState<SchoolDetailRecord | null>(null);
+  const [detailMode, setDetailMode] = useState<'view' | 'edit'>('view');
   const [updatingStructure, setUpdatingStructure] = useState(false);
 
-  const [platformTenants, setPlatformTenants] = useState<Array<{ id: string; name: string; slug: string }>>([]);
+  const [platformTenants, setPlatformTenants] = useState<
+    Array<{ id: string; name: string; slug: string }>
+  >([]);
   const [orgFilter, setOrgFilter] = useState<string>('ALL');
 
-  const tenantId = activeContext?.tenantId ?? contexts[0]?.tenantId ?? null;
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
+  const tenantId = isPlatformAdmin
+    ? activeContext?.tenantId ?? null
+    : activeContext?.tenantId ?? contexts[0]?.tenantId ?? null;
   const isPlatformAllMode = isPlatformAdmin && !tenantId;
 
   const tenantContexts = useMemo(() => {
@@ -74,48 +112,75 @@ export function SchoolsPage() {
     return Array.from(map.values());
   }, [contexts]);
 
-  const loadTenantAndSchools = useCallback(async () => {
-    if (isPlatformAllMode) {
-      setLoadingSchools(true);
+  const canEditSchool = useCallback(
+    (school: SchoolDetailRecord) => {
+      if (isPlatformAdmin) return true;
+      if (
+        activeContext?.tenantId === school.tenantId &&
+        activeContext.permissions.includes('school.update') &&
+        (activeContext.scope === 'TENANT' || activeContext.schoolId === school.id)
+      ) {
+        return true;
+      }
+      return contexts.some(
+        (c) =>
+          c.tenantId === school.tenantId &&
+          (c.scope === 'TENANT' || c.schoolId === school.id) &&
+          c.permissions.includes('school.update')
+      );
+    },
+    [isPlatformAdmin, activeContext, contexts]
+  );
+
+  const loadTenantAndSchools = useCallback(
+    async (isRefresh = false) => {
+      if (isRefresh) {
+        setRefreshingSchools(true);
+      } else {
+        setLoadingSchools(true);
+      }
       try {
-        const res = await apiFetch<{
-          schools: Array<SchoolOption & { tenantName?: string }>;
-          tenants: Array<{ id: string; name: string; slug: string }>;
-        }>('/platform/schools');
-        setTenantDetails(null);
-        setSchools(res.schools);
-        setPlatformTenants(res.tenants);
+        if (isPlatformAllMode) {
+          const res = await apiFetch<{
+            schools: Array<SchoolOption & { tenantName?: string }>;
+            tenants: Array<{ id: string; name: string; slug: string }>;
+          }>('/platform/schools');
+          setTenantDetails(null);
+          setSchools(res.schools);
+          setPlatformTenants(res.tenants);
+          return;
+        }
+        if (!tenantId) {
+          setTenantDetails(null);
+          setSchools([]);
+          return;
+        }
+        const [tenantRes, schoolRes] = await Promise.all([
+          apiFetch<{ tenant: TenantRecord; schoolCount: number }>(`/tenants/${tenantId}`).catch(
+            () => null
+          ),
+          apiFetch<{ schools: SchoolOption[] }>(`/tenants/${tenantId}/schools`),
+        ]);
+        const t = tenantRes?.tenant ?? null;
+        setTenantDetails(t);
+        setSchools(
+          schoolRes.schools.map((s) => ({
+            ...s,
+            tenantName: t?.name ?? activeContext?.tenantName,
+          }))
+        );
       } catch (err) {
         notify('error', err instanceof Error ? err.message : 'Unable to load schools.');
       } finally {
         setLoadingSchools(false);
+        setRefreshingSchools(false);
       }
-      return;
-    }
-    if (!tenantId) {
-      setTenantDetails(null);
-      setSchools([]);
-      return;
-    }
-    setLoadingSchools(true);
-    try {
-      const [tenantRes, schoolRes] = await Promise.all([
-        apiFetch<{ tenant: TenantRecord; schoolCount: number }>(`/tenants/${tenantId}`).catch(
-          () => null
-        ),
-        apiFetch<{ schools: SchoolOption[] }>(`/tenants/${tenantId}/schools`),
-      ]);
-      setTenantDetails(tenantRes?.tenant ?? null);
-      setSchools(schoolRes.schools);
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to load schools.');
-    } finally {
-      setLoadingSchools(false);
-    }
-  }, [tenantId, isPlatformAllMode, notify]);
+    },
+    [tenantId, isPlatformAllMode, activeContext?.tenantName, notify]
+  );
 
   useEffect(() => {
-    void loadTenantAndSchools();
+    void loadTenantAndSchools(false);
   }, [loadTenantAndSchools]);
 
   const filteredSchools = useMemo(() => {
@@ -126,7 +191,15 @@ export function SchoolsPage() {
       const effectiveType: SchoolType = s.schoolType ?? 'PRIVATE';
       if (typeFilter !== 'ALL' && effectiveType !== typeFilter) return false;
       if (!q) return true;
-      return s.name.toLowerCase().includes(q) || s.code.toLowerCase().includes(q);
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.code.toLowerCase().includes(q) ||
+        (s.tenantName ?? '').toLowerCase().includes(q) ||
+        (s.county ?? '').toLowerCase().includes(q) ||
+        (s.subCounty ?? '').toLowerCase().includes(q) ||
+        (s.email ?? '').toLowerCase().includes(q) ||
+        (s.phoneNumber ?? '').toLowerCase().includes(q)
+      );
     });
   }, [schools, schoolSearch, modelFilter, typeFilter, isPlatformAllMode, orgFilter]);
 
@@ -146,6 +219,11 @@ export function SchoolsPage() {
   const openAddBranchModal = (schoolId?: string) => {
     setAddBranchSchoolId(schoolId ?? schools[0]?.id ?? null);
     setAddBranchOpen(true);
+  };
+
+  const openSchoolModal = (school: SchoolDetailRecord, mode: 'view' | 'edit') => {
+    setDetailMode(mode);
+    setSelectedSchool(school);
   };
 
   const handleToggleOrgStructure = async (target: OrganizationSchoolStructure) => {
@@ -170,40 +248,50 @@ export function SchoolsPage() {
     }
   };
 
+  const handleSchoolUpdated = async (updated: SchoolRecord) => {
+    setSchools((prev) =>
+      prev.map((row) => (row.id === updated.id ? { ...row, ...updated } : row))
+    );
+    setSelectedSchool((prev) => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev));
+    await Promise.all([loadTenantAndSchools(true), refreshContexts()]);
+  };
+
   const orgDisplayName = isPlatformAllMode
     ? 'All organizations'
     : tenantDetails?.name ?? activeContext?.tenantName ?? 'Active organization';
 
-  const pageActions = tenantId ? (
+  const tableActions = (
     <>
-      {canViewBranches && schools.length > 0 && (
+      {tenantId && canViewBranches && schools.length > 0 && (
         <button
           type="button"
           onClick={() => openAddBranchModal()}
-          className="h-9 px-3.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          className="h-9 px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
         >
           <GitBranch className="w-3.5 h-3.5" />
           <span>Add branch</span>
         </button>
       )}
-      <button
-        type="button"
-        onClick={() => navigate('/app/schools/new')}
-        className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-      >
-        <Plus className="w-3.5 h-3.5" />
-        <span>Add school</span>
-      </button>
+      {tenantId || isPlatformAllMode ? (
+        <button
+          type="button"
+          onClick={() => navigate('/app/schools/new')}
+          className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>Add school</span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => navigate('/app/organizations/new')}
+          className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>Create organization</span>
+        </button>
+      )}
     </>
-  ) : (
-    <button
-      type="button"
-      onClick={() => navigate('/app/organizations/new')}
-      className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-    >
-      <Plus className="w-3.5 h-3.5" />
-      <span>Create organization</span>
-    </button>
   );
 
   return (
@@ -251,11 +339,11 @@ export function SchoolsPage() {
         </section>
       ) : (
         <div className="space-y-6">
-          {/* Organization Context Bar + Metrics */}
+          {/* Organization Header & KPI Strip */}
           <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
-            <div className="px-5 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+            <div className="px-5 sm:px-6 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-10 h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 flex items-center justify-center shrink-0 overflow-hidden">
+                <div className="w-11 h-11 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden">
                   {tenantDetails?.logoUrl ? (
                     <img
                       src={tenantDetails.logoUrl}
@@ -264,41 +352,21 @@ export function SchoolsPage() {
                       className="w-full h-full object-cover"
                     />
                   ) : (
-                    <span className="font-display text-xs font-semibold text-[#1B6E1B] dark:text-[#4ade80]">
+                    <span className="font-display text-sm font-bold text-[#1B6E1B] dark:text-[#4ade80]">
                       {getEntityInitials(orgDisplayName)}
                     </span>
                   )}
                 </div>
                 <div className="min-w-0">
-                  <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100 truncate">
+                  <h2 className="font-display text-lg font-bold tracking-tight text-white truncate">
                     {orgDisplayName}
                   </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {isPlatformAllMode ? (
-                      <span className="text-[#1B6E1B] dark:text-[#4ade80] font-medium">
-                        Schools across all organizations
-                      </span>
-                    ) : (
-                      <>
-                        <span
-                          className={
-                            activeStructure === 'MULTIPLE'
-                              ? 'text-[#1B6E1B] dark:text-[#4ade80] font-medium'
-                              : 'text-[#D94E35] dark:text-[#FF8A75] font-medium'
-                          }
-                        >
-                          {activeStructure === 'MULTIPLE'
-                            ? 'Multiple schools allowed'
-                            : 'Single-school organization'}
-                        </span>
-                        {tenantDetails?.slug && (
-                          <>
-                            <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
-                            <span className="font-mono">/{tenantDetails.slug}</span>
-                          </>
-                        )}
-                      </>
-                    )}
+                  <p className="mt-0.5 text-xs text-emerald-100/90">
+                    {isPlatformAllMode
+                      ? 'Manage schools across all organizations, registrations, and contacts'
+                      : activeStructure === 'MULTIPLE'
+                        ? `Multiple schools allowed${tenantDetails?.slug ? ` · /${tenantDetails.slug}` : ''}`
+                        : `Single-school organization${tenantDetails?.slug ? ` · /${tenantDetails.slug}` : ''}`}
                   </p>
                 </div>
               </div>
@@ -312,10 +380,10 @@ export function SchoolsPage() {
                       const target = tenantContexts.find((c) => c.tenantId === e.target.value);
                       if (target) void switchContext(target);
                     }}
-                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                    className="h-9 px-3 rounded-lg border border-white/25 bg-white/15 hover:bg-white/20 text-xs font-medium text-white transition-colors focus:outline-none focus:ring-2 focus:ring-white/40"
                   >
                     {tenantContexts.map((c) => (
-                      <option key={c.tenantId} value={c.tenantId}>
+                      <option key={c.tenantId} value={c.tenantId} className="text-slate-900 bg-white">
                         {c.tenantName}
                       </option>
                     ))}
@@ -324,26 +392,49 @@ export function SchoolsPage() {
                 <button
                   type="button"
                   onClick={() => navigate('/app/organization')}
-                  className="h-9 px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                  className="h-9 px-3.5 text-xs font-medium rounded-lg border border-white/30 bg-white/10 hover:bg-white/20 text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-white"
                 >
-                  All organizations
+                  <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>All organizations</span>
                 </button>
               </div>
             </div>
 
             <InfoCardStrip
               embedded
+              loading={loadingSchools && schools.length === 0}
               items={[
-                { label: 'Schools', value: stats.total },
-                { label: 'Active', value: stats.active, tone: 'positive' },
-                { label: 'Multi-campus', value: stats.multiCampus },
-                { label: 'Total branches', value: stats.totalCampuses },
+                {
+                  label: 'Total schools',
+                  value: stats.total,
+                  icon: GraduationCap,
+                },
+                {
+                  label: 'Active',
+                  value: stats.active,
+                  tone: 'positive',
+                  icon: CheckCircle2,
+                  hint:
+                    stats.total > 0
+                      ? `${Math.round((stats.active / stats.total) * 100)}% of total`
+                      : undefined,
+                },
+                {
+                  label: 'Multi-campus',
+                  value: stats.multiCampus,
+                  icon: GitBranch,
+                },
+                {
+                  label: 'Total branches',
+                  value: stats.totalCampuses,
+                  icon: MapPin,
+                },
               ]}
             />
           </section>
 
           {singleSchoolLimitReached && (
-            <div className="border border-[#FF6347]/35 rounded-xl bg-[#FF6347]/5 px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="border border-amber-300/60 dark:border-amber-700/50 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
                 <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
                   Single-school organization limit reached
@@ -367,92 +458,85 @@ export function SchoolsPage() {
             </div>
           )}
 
-          {/* Schools Toolbar + Actions */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
-              <div className="relative flex-1 sm:max-w-sm">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="search"
-                  value={schoolSearch}
-                  onChange={(e) => setSchoolSearch(e.target.value)}
-                  placeholder="Search schools by name or code…"
-                  aria-label="Search schools"
-                  className="h-9 w-full pl-8 pr-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                />
-              </div>
-
-              <div
-                role="tablist"
-                aria-label="Filter by operating model"
-                className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg self-start sm:self-auto"
-              >
-                {([
-                  { value: 'ALL' as ModelFilter, label: 'All' },
-                  { value: 'STANDALONE' as ModelFilter, label: 'Standalone' },
-                  { value: 'MULTI_CAMPUS' as ModelFilter, label: 'Multi-campus' },
-                ]).map((tab) => {
-                  const active = modelFilter === tab.value;
-                  return (
-                    <button
-                      key={tab.value}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setModelFilter(tab.value)}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                        active
-                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {isPlatformAllMode && platformTenants.length > 0 && (
-                <select
-                  aria-label="Filter by organization"
-                  value={orgFilter}
-                  onChange={(e) => setOrgFilter(e.target.value)}
-                  className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                >
-                  <option value="ALL">All organizations</option>
-                  {platformTenants.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-
-              <select
-                aria-label="Filter by school type"
-                value={typeFilter}
-                onChange={(e) => setTypeFilter(e.target.value as TypeFilter)}
-                className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-              >
-                <option value="ALL">All types</option>
-                <option value="PRIVATE">Private</option>
-                <option value="PUBLIC">Public</option>
-              </select>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">{pageActions}</div>
-          </div>
-
           {/* Schools List Table */}
           <DataTable
-            loading={loadingSchools}
+            countLabel="schools"
+            totalUnfilteredCount={schools.length}
+            loading={loadingSchools && schools.length === 0}
+            refreshing={refreshingSchools}
+            onRefresh={() => void loadTenantAndSchools(true)}
+            searchable
+            searchPlaceholder="Search school, code, county, email, phone…"
+            searchValue={schoolSearch}
+            onSearchChange={setSchoolSearch}
+            toolbar={
+              <>
+                {isPlatformAllMode && platformTenants.length > 0 && (
+                  <select
+                    aria-label="Filter by organization"
+                    value={orgFilter}
+                    onChange={(e) => setOrgFilter(e.target.value)}
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                  >
+                    <option value="ALL">All organizations</option>
+                    {platformTenants.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <select
+                  aria-label="Filter by school type"
+                  value={typeFilter}
+                  onChange={(e) => setTypeFilter(e.target.value as TypeFilter)}
+                  className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                >
+                  <option value="ALL">All types</option>
+                  <option value="PRIVATE">Private</option>
+                  <option value="PUBLIC">Public</option>
+                </select>
+
+                <div
+                  role="tablist"
+                  aria-label="Filter by operating model"
+                  className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg"
+                >
+                  {([
+                    { value: 'ALL' as ModelFilter, label: 'All' },
+                    { value: 'STANDALONE' as ModelFilter, label: 'Standalone' },
+                    { value: 'MULTI_CAMPUS' as ModelFilter, label: 'Multi-campus' },
+                  ]).map((tab) => {
+                    const active = modelFilter === tab.value;
+                    return (
+                      <button
+                        key={tab.value}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setModelFilter(tab.value)}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            }
+            actions={tableActions}
             rows={filteredSchools}
             rowKey={(s) => s.id}
             emptyTitle={schools.length === 0 ? 'No schools yet' : 'No matching schools'}
             emptyDescription={
               schools.length === 0
                 ? 'Create your first school to start organizing branches, academics, and student enrollment.'
-                : 'Try clearing your search or switching the operating model filter.'
+                : 'Try adjusting your search or filter criteria.'
             }
             emptyAction={
               schools.length === 0 ? (
@@ -466,40 +550,81 @@ export function SchoolsPage() {
                 </button>
               ) : undefined
             }
-            onRowClick={
-              canViewBranches ? (s) => navigate(`/app/branches?schoolId=${s.id}`) : undefined
-            }
+            onRowClick={(s) => openSchoolModal(s, 'view')}
             columns={[
               {
                 key: 'name',
                 header: 'School',
+                render: (s) => (
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <SchoolLogoThumb logoUrl={tenantDetails?.logoUrl} name={s.name} />
+                    <div className="min-w-0">
+                      <p className="font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                        {s.name}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">
+                        <span className="font-mono tabular-nums">{s.code}</span>
+                        {isPlatformAllMode && s.tenantName && (
+                          <>
+                            <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
+                            <span>{s.tenantName}</span>
+                          </>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                key: 'location',
+                header: 'County & Location',
                 render: (s) => {
-                  const isMulti = s.operatingModel === 'MULTI_CAMPUS';
+                  if (!s.county && !s.subCounty && !s.location) {
+                    return <span className="text-xs text-slate-400">—</span>;
+                  }
+                  const primary = s.county ?? s.location ?? s.subCounty;
+                  const secondary = s.county
+                    ? s.subCounty ?? s.location
+                    : s.subCounty && s.location
+                      ? s.subCounty
+                      : null;
                   return (
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div
-                        className={`w-9 h-9 rounded-lg inline-flex items-center justify-center shrink-0 ${
-                          isMulti
-                            ? 'bg-[#228B22]/12 text-[#1B6E1B] dark:text-[#4ade80]'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
-                        }`}
-                      >
-                        {isMulti ? <GitBranch className="w-4 h-4" /> : <MapPin className="w-4 h-4" />}
+                    <div className="min-w-0 whitespace-nowrap">
+                      <div className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                        {primary}
                       </div>
-                      <div className="min-w-0">
-                        <p className="font-medium text-slate-900 dark:text-slate-100 truncate">
-                          {s.name}
-                        </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          <span className="font-mono">{s.code}</span>
-                          {isPlatformAllMode && 'tenantName' in s && typeof (s as { tenantName?: unknown }).tenantName === 'string' && (
-                            <>
-                              <span className="mx-1 text-slate-300 dark:text-slate-700">·</span>
-                              <span>{(s as { tenantName: string }).tenantName}</span>
-                            </>
-                          )}
-                        </p>
-                      </div>
+                      {secondary && (
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          {secondary}
+                        </div>
+                      )}
+                    </div>
+                  );
+                },
+              },
+              {
+                key: 'contact',
+                header: 'Contact',
+                render: (s) => {
+                  if (!s.phoneNumber && !s.email) {
+                    return <span className="text-xs text-slate-400">—</span>;
+                  }
+                  return (
+                    <div className="min-w-0 whitespace-nowrap">
+                      {s.phoneNumber && (
+                        <div className="font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">
+                          {s.phoneNumber}
+                        </div>
+                      )}
+                      {s.email && (
+                        <div
+                          className={`text-[11px] text-slate-500 dark:text-slate-400 ${
+                            s.phoneNumber ? 'mt-0.5' : ''
+                          }`}
+                        >
+                          {s.email}
+                        </div>
+                      )}
                     </div>
                   );
                 },
@@ -556,13 +681,19 @@ export function SchoolsPage() {
                 header: 'Status',
                 render: (s) => (
                   <span
-                    className={`text-xs font-medium ${
+                    className={`text-xs font-medium whitespace-nowrap ${
                       s.status === 'ACTIVE'
                         ? 'text-[#1B6E1B] dark:text-[#4ade80]'
-                        : 'text-slate-500 dark:text-slate-400'
+                        : s.status === 'SUSPENDED'
+                          ? 'text-amber-700 dark:text-amber-400'
+                          : 'text-slate-400 dark:text-slate-500'
                     }`}
                   >
-                    {s.status === 'ACTIVE' ? 'Active' : s.status}
+                    {s.status === 'ACTIVE'
+                      ? 'Active'
+                      : s.status === 'SUSPENDED'
+                        ? 'Suspended'
+                        : 'Inactive'}
                   </span>
                 ),
               },
@@ -572,27 +703,18 @@ export function SchoolsPage() {
                 align: 'right',
                 render: (s) => (
                   <div
-                    className="inline-flex items-center justify-end gap-2"
+                    className="inline-flex items-center justify-end gap-1 whitespace-nowrap"
                     onClick={(e) => e.stopPropagation()}
                   >
                     {canViewBranches && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/app/branches?schoolId=${s.id}`)}
-                          className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
-                        >
-                          Branches
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openAddBranchModal(s.id)}
-                          className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#228B22]/40 text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/6 transition-colors inline-flex items-center gap-1 whitespace-nowrap"
-                        >
-                          <Plus className="w-3 h-3" />
-                          <span>Add branch</span>
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/app/branches?schoolId=${s.id}`)}
+                        aria-label={`View branches for ${s.name}`}
+                        className="h-7 px-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22] whitespace-nowrap shrink-0"
+                      >
+                        View branches
+                      </button>
                     )}
                   </div>
                 ),
@@ -608,8 +730,21 @@ export function SchoolsPage() {
         initialSchoolId={addBranchSchoolId}
         onClose={() => setAddBranchOpen(false)}
         onCreated={async () => {
-          await Promise.all([loadTenantAndSchools(), refreshContexts()]);
+          await Promise.all([loadTenantAndSchools(true), refreshContexts()]);
         }}
+      />
+
+      <SchoolDetailModal
+        school={selectedSchool}
+        initialMode={detailMode}
+        canEdit={selectedSchool ? canEditSchool(selectedSchool) : false}
+        canViewBranches={canViewBranches}
+        onOpenBranches={(schoolId) => {
+          setSelectedSchool(null);
+          navigate(`/app/branches?schoolId=${schoolId}`);
+        }}
+        onClose={() => setSelectedSchool(null)}
+        onUpdated={handleSchoolUpdated}
       />
     </AppShell>
   );

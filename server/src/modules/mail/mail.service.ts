@@ -4,6 +4,7 @@ import {
   buildOrganizationReadyTemplate,
   buildSignInAlertTemplate,
   buildTwoFactorChangedTemplate,
+  buildTwoFactorEmailOtpTemplate,
   buildVerifyEmailTemplate,
   buildWelcomeOnboardingTemplate,
   type RenderedEmail,
@@ -170,10 +171,28 @@ export class MailService {
     return this.send(input.to, rendered);
   }
 
+  public sendTwoFactorOtpEmail(input: {
+    to: string;
+    fullName: string;
+    otp: string;
+    expiresInMinutes: number;
+    purpose: 'setup' | 'login';
+  }): Promise<MailSendResult> {
+    const rendered = buildTwoFactorEmailOtpTemplate({
+      fullName: input.fullName,
+      email: input.to,
+      otp: input.otp,
+      expiresInMinutes: input.expiresInMinutes,
+      purpose: input.purpose,
+    });
+    return this.send(input.to, rendered);
+  }
+
   public sendTwoFactorChangedEmail(input: {
     to: string;
     fullName: string;
     enabled: boolean;
+    method?: 'TOTP' | 'EMAIL_OTP';
     baseUrl?: string | null;
   }): Promise<MailSendResult> {
     const origin = this.getBaseUrl(input.baseUrl);
@@ -182,6 +201,7 @@ export class MailService {
       fullName: input.fullName,
       email: input.to,
       enabled: input.enabled,
+      method: input.method,
       timestampIso: new Date().toISOString(),
       accountUrl,
     });

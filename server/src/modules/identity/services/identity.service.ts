@@ -1,9 +1,10 @@
-import type { SafeUser, UserSessionInfo } from '../../../../../shared/types.ts';
+import type { SafeUser, TwoFactorMethod, UserSessionInfo } from '../../../../../shared/types.ts';
 import type { DarasaDatabase, DbRefreshTokenRow, DbSessionRow, DbUserRow } from '../../../core/db.ts';
 import { generateUuid, hashPassword, verifyPassword } from '../../../core/crypto.ts';
 import { ApiError } from '../../../core/errors.ts';
 
 function toSafeUser(row: DbUserRow): SafeUser {
+  const twoFactorEnabled = Boolean(row.twoFactorEnabled);
   return {
     id: row.id,
     email: row.email,
@@ -12,7 +13,8 @@ function toSafeUser(row: DbUserRow): SafeUser {
     isPlatformAdmin: Boolean(row.isPlatformAdmin),
     emailVerified: Boolean(row.emailVerified),
     emailVerifiedAt: row.emailVerifiedAt ?? null,
-    twoFactorEnabled: Boolean(row.twoFactorEnabled),
+    twoFactorEnabled,
+    twoFactorMethod: twoFactorEnabled ? (row.twoFactorMethod ?? 'TOTP') : null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -67,7 +69,10 @@ export class IdentityService {
       emailVerificationTokenHash: input.emailVerificationTokenHash ?? null,
       emailVerificationExpiresAt: input.emailVerificationExpiresAt ?? null,
       twoFactorEnabled: false,
+      twoFactorMethod: null,
       twoFactorSecretEncrypted: null,
+      twoFactorEmailOtpHash: null,
+      twoFactorEmailOtpExpiresAt: null,
       twoFactorRecoveryCodesHash: [],
       createdAt: now,
       updatedAt: now,
@@ -217,9 +222,41 @@ export class IdentityService {
     }
   }
 
-  public enableTwoFactor(userId: string, recoveryCodesHash: string[]): SafeUser {
+  public setPendingTwoFactorEmailOtp(
+    userId: string,
+    otpHash: string,
+    expiresAt: string
+  ): void {
+    const updated = this.db.updateUser(userId, {
+      twoFactorEmailOtpHash: otpHash,
+      twoFactorEmailOtpExpiresAt: expiresAt,
+    });
+    if (!updated) {
+      throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+    }
+  }
+
+  public clearTwoFactorEmailOtp(userId: string): void {
+    const updated = this.db.updateUser(userId, {
+      twoFactorEmailOtpHash: null,
+      twoFactorEmailOtpExpiresAt: null,
+    });
+    if (!updated) {
+      throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+    }
+  }
+
+  public enableTwoFactor(
+    userId: string,
+    recoveryCodesHash: string[],
+    method: TwoFactorMethod = 'TOTP'
+  ): SafeUser {
     const updated = this.db.updateUser(userId, {
       twoFactorEnabled: true,
+      twoFactorMethod: method,
+      ...(method === 'EMAIL_OTP' ? { twoFactorSecretEncrypted: null } : {}),
+      twoFactorEmailOtpHash: null,
+      twoFactorEmailOtpExpiresAt: null,
       twoFactorRecoveryCodesHash: recoveryCodesHash,
     });
     if (!updated) {
@@ -231,7 +268,10 @@ export class IdentityService {
   public disableTwoFactor(userId: string): SafeUser {
     const updated = this.db.updateUser(userId, {
       twoFactorEnabled: false,
+      twoFactorMethod: null,
       twoFactorSecretEncrypted: null,
+      twoFactorEmailOtpHash: null,
+      twoFactorEmailOtpExpiresAt: null,
       twoFactorRecoveryCodesHash: [],
     });
     if (!updated) {

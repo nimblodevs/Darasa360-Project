@@ -207,12 +207,12 @@ export function StudentsPage() {
       );
       setSchools(data.schools);
       if (data.schools.length > 0) {
-        const preferred =
-          (activeContext?.schoolId &&
-            data.schools.find((s) => s.id === activeContext.schoolId)?.id) ||
-          data.schools[0].id;
+        const matchedSchoolId =
+          activeContext?.schoolId &&
+          data.schools.find((s) => s.id === activeContext.schoolId)?.id;
         setSelectedSchoolId((prev) =>
-          prev && data.schools.some((s) => s.id === prev) ? prev : preferred
+          matchedSchoolId ||
+          (prev && data.schools.some((s) => s.id === prev) ? prev : data.schools[0].id)
         );
       } else {
         setSelectedSchoolId('');

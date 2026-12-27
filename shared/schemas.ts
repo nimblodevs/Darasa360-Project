@@ -42,7 +42,8 @@ export const twoFactorVerifySchema = z.object({
   code: z
     .string()
     .trim()
-    .regex(/^\d{6}$/, 'Enter the 6-digit code from your authenticator app'),
+    .regex(/^\d{6}$/, 'Enter the 6-digit verification code'),
+  method: z.enum(['TOTP', 'EMAIL_OTP']).optional().default('TOTP'),
 });
 
 export const twoFactorDisableSchema = z.object({
@@ -52,6 +53,10 @@ export const twoFactorDisableSchema = z.object({
 export const twoFactorChallengeSchema = z.object({
   challengeToken: z.string().min(16, '2FA challenge session is missing or invalid').max(1024),
   code: z.string().trim().min(6, 'Enter your 6-digit code or recovery code').max(20),
+});
+
+export const twoFactorLoginResendSchema = z.object({
+  challengeToken: z.string().min(16, '2FA challenge session is missing or invalid').max(1024),
 });
 
 export const refreshSchema = z.object({
@@ -194,6 +199,11 @@ export const createTenantSchema = z
     motto: z.string().trim().max(160, 'Motto must be 160 characters or fewer').nullable().optional(),
     vision: z.string().trim().max(500, 'Vision must be 500 characters or fewer').nullable().optional(),
     mission: z.string().trim().max(500, 'Mission must be 500 characters or fewer').nullable().optional(),
+    county: z.string().trim().max(80, 'County must be 80 characters or fewer').nullable().optional(),
+    subCounty: z.string().trim().max(80, 'Sub-county must be 80 characters or fewer').nullable().optional(),
+    poAddress: z.string().trim().max(160, 'Address must be 160 characters or fewer').nullable().optional(),
+    phoneNumber: z.string().trim().max(40, 'Phone number must be 40 characters or fewer').nullable().optional(),
+    email: z.string().trim().email('Enter a valid organization email').max(255).toLowerCase().nullable().optional().or(z.literal('')),
     initialSchools: z.array(createSchoolSchema).max(20).optional(),
   })
   .superRefine((val, ctx) => {
@@ -226,6 +236,11 @@ export const updateTenantSchema = z.object({
   motto: z.string().trim().max(160, 'Motto must be 160 characters or fewer').nullable().optional(),
   vision: z.string().trim().max(500, 'Vision must be 500 characters or fewer').nullable().optional(),
   mission: z.string().trim().max(500, 'Mission must be 500 characters or fewer').nullable().optional(),
+  county: z.string().trim().max(80, 'County must be 80 characters or fewer').nullable().optional(),
+  subCounty: z.string().trim().max(80, 'Sub-county must be 80 characters or fewer').nullable().optional(),
+  poAddress: z.string().trim().max(160, 'Address must be 160 characters or fewer').nullable().optional(),
+  phoneNumber: z.string().trim().max(40, 'Phone number must be 40 characters or fewer').nullable().optional(),
+  email: z.string().trim().email('Enter a valid organization email').max(255).toLowerCase().nullable().optional().or(z.literal('')),
 });
 
 export const updateSchoolSchema = z.object({

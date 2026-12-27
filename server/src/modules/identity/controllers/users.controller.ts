@@ -44,6 +44,7 @@ export class UsersController {
     const user = {
       ...this.identity.getSafeUser(ctx.userId),
       isPlatformAdmin: Boolean(ctx.isPlatformAdmin),
+      isPlatformAdminAccount: Boolean(ctx.isPlatformAdminAccount || ctx.isPlatformAdmin),
     };
     return { user, activeContext: ctx };
   }
