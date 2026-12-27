@@ -177,8 +177,15 @@ export class SettingsController {
     const ctx = getAuthContext(req);
     const store = this.ensureStore();
     const tenantSettings = ctx.tenantId ? store.tenants[ctx.tenantId] : undefined;
+    const platformSettings = store.platform;
     return {
       defaultExportFormat: tenantSettings?.defaultExportFormat ?? DEFAULT_TENANT_SETTINGS.defaultExportFormat,
+      requireSchoolEmailVerification:
+        platformSettings?.requireSchoolEmailVerification ??
+        DEFAULT_PLATFORM_SETTINGS.requireSchoolEmailVerification,
+      requireSchoolPhoneVerification:
+        platformSettings?.requireSchoolPhoneVerification ??
+        DEFAULT_PLATFORM_SETTINGS.requireSchoolPhoneVerification,
     };
   }
 

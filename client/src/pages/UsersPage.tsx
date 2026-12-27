@@ -25,6 +25,7 @@ import type {
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
+import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
@@ -912,61 +913,87 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                 onSubmit={handleAddMembershipByEmail}
                 className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-5"
               >
-                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 mb-3">
-                  Add membership to {selectedSchool?.name ?? 'school'}
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                  <input
-                    type="email"
-                    required
-                    value={memberEmail}
-                    onChange={(e) => setMemberEmail(e.target.value)}
-                    placeholder="user@school.ac.ke"
-                    className="h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-[#228B22]/40 focus:border-[#228B22]"
-                  />
-                  <input
-                    type="text"
-                    value={memberFullName}
-                    onChange={(e) => setMemberFullName(e.target.value)}
-                    placeholder="Full name (optional)"
-                    className="h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-[#228B22]/40 focus:border-[#228B22]"
-                  />
-                  <select
-                    aria-label="Membership scope"
-                    value={memberScope}
-                    onChange={(e) => setMemberScope(e.target.value as 'SCHOOL' | 'CAMPUS')}
-                    className="h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-                  >
-                    <option value="SCHOOL">School-wide</option>
-                    <option value="CAMPUS">Campus-scoped</option>
-                  </select>
-                  <select
-                    aria-label="Initial role"
-                    value={memberRoleKey}
-                    onChange={(e) => setMemberRoleKey(e.target.value)}
-                    className="h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-                  >
-                    {roles
-                      .filter((r) => r.key !== 'platform_admin' && (isTenantAdmin || r.key !== 'tenant_admin'))
-                      .map((r) => (
-                        <option key={r.id} value={r.key}>
-                          {r.name}
-                        </option>
-                      ))}
-                  </select>
-                  {memberScope === 'CAMPUS' && selectedSchool?.operatingModel === 'MULTI_CAMPUS' ? (
+                <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Add membership to {selectedSchool?.name ?? 'school'}
+                  </h3>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+                  <div>
+                    <FormFieldLabel htmlFor="member-email" label="Email" required />
+                    <input
+                      id="member-email"
+                      type="email"
+                      required
+                      aria-required="true"
+                      value={memberEmail}
+                      onChange={(e) => setMemberEmail(e.target.value)}
+                      placeholder="user@school.ac.ke"
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-[#228B22]/40 focus:border-[#228B22]"
+                    />
+                  </div>
+                  <div>
+                    <FormFieldLabel htmlFor="member-full-name" label="Full name" optional />
+                    <input
+                      id="member-full-name"
+                      type="text"
+                      value={memberFullName}
+                      onChange={(e) => setMemberFullName(e.target.value)}
+                      placeholder="e.g. Jane Doe"
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-[#228B22]/40 focus:border-[#228B22]"
+                    />
+                  </div>
+                  <div>
+                    <FormFieldLabel htmlFor="member-scope" label="Scope" required />
                     <select
-                      aria-label="Assigned campus"
-                      value={memberCampusId}
-                      onChange={(e) => setMemberCampusId(e.target.value)}
-                      className="h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                      id="member-scope"
+                      required
+                      aria-required="true"
+                      value={memberScope}
+                      onChange={(e) => setMemberScope(e.target.value as 'SCHOOL' | 'CAMPUS')}
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus-visible:outline-2 focus-visible:outline-[#228B22]"
                     >
-                      {campuses.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
+                      <option value="SCHOOL">School-wide</option>
+                      <option value="CAMPUS">Campus-scoped</option>
                     </select>
+                  </div>
+                  <div>
+                    <FormFieldLabel htmlFor="member-role" label="Initial role" required />
+                    <select
+                      id="member-role"
+                      required
+                      aria-required="true"
+                      value={memberRoleKey}
+                      onChange={(e) => setMemberRoleKey(e.target.value)}
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                    >
+                      {roles
+                        .filter((r) => r.key !== 'platform_admin' && (isTenantAdmin || r.key !== 'tenant_admin'))
+                        .map((r) => (
+                          <option key={r.id} value={r.key}>
+                            {r.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  {memberScope === 'CAMPUS' && selectedSchool?.operatingModel === 'MULTI_CAMPUS' ? (
+                    <div>
+                      <FormFieldLabel htmlFor="member-campus" label="Assigned campus" required />
+                      <select
+                        id="member-campus"
+                        required
+                        aria-required="true"
+                        value={memberCampusId}
+                        onChange={(e) => setMemberCampusId(e.target.value)}
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      >
+                        {campuses.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   ) : (
                     <button
                       type="submit"
@@ -1151,20 +1178,26 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                 {tenants.length > 0 && (
                   <form
                     onSubmit={handleAddTenantMembership}
-                    className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1"
+                    className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2 pt-1"
                   >
-                    <select
-                      aria-label="Select organization to add"
-                      value={newTenantId}
-                      onChange={(e) => setNewTenantId(e.target.value)}
-                      className="flex-1 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-200"
-                    >
-                      {tenants.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="flex-1">
+                      <FormFieldLabel htmlFor="add-org-select" label="Organization" required />
+                      <select
+                        id="add-org-select"
+                        required
+                        aria-required="true"
+                        aria-label="Select organization to add"
+                        value={newTenantId}
+                        onChange={(e) => setNewTenantId(e.target.value)}
+                        className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-200 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      >
+                        {tenants.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                     <button
                       type="submit"
                       disabled={busyKey === 'add-tenant' || !newTenantId}
@@ -1255,11 +1288,12 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                             className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-4"
                           >
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                              <label className="block space-y-1">
-                                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                                  School
-                                </span>
+                              <div>
+                                <FormFieldLabel htmlFor={`edit-sm-school-${sm.id}`} label="School" required />
                                 <select
+                                  id={`edit-sm-school-${sm.id}`}
+                                  required
+                                  aria-required="true"
                                   value={editSchoolId}
                                   onChange={(e) => {
                                     const nextId = e.target.value;
@@ -1269,7 +1303,7 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                                     );
                                     setEditCampusIds(firstCampus ? [firstCampus.id] : []);
                                   }}
-                                  className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                                  className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus-visible:outline-2 focus-visible:outline-[#228B22]"
                                 >
                                   {platformSchools.map((s) => {
                                     const t = tenants.find((item) => item.id === s.tenantId);
@@ -1280,13 +1314,14 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                                     );
                                   })}
                                 </select>
-                              </label>
+                              </div>
 
-                              <label className="block space-y-1">
-                                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                                  Scope
-                                </span>
+                              <div>
+                                <FormFieldLabel htmlFor={`edit-sm-scope-${sm.id}`} label="Scope" required />
                                 <select
+                                  id={`edit-sm-scope-${sm.id}`}
+                                  required
+                                  aria-required="true"
                                   value={editScope}
                                   onChange={(e) => {
                                     const nextScope = e.target.value as 'SCHOOL' | 'CAMPUS';
@@ -1296,34 +1331,33 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                                       if (def) setEditCampusIds([def.id]);
                                     }
                                   }}
-                                  className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                                  className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus-visible:outline-2 focus-visible:outline-[#228B22]"
                                 >
                                   <option value="SCHOOL">School-wide</option>
                                   <option value="CAMPUS">Branch-scoped</option>
                                 </select>
-                              </label>
+                              </div>
 
-                              <label className="block space-y-1">
-                                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                                  Status
-                                </span>
+                              <div>
+                                <FormFieldLabel htmlFor={`edit-sm-status-${sm.id}`} label="Status" required />
                                 <select
+                                  id={`edit-sm-status-${sm.id}`}
+                                  required
+                                  aria-required="true"
                                   value={editStatus}
                                   onChange={(e) => setEditStatus(e.target.value as RecordStatus)}
-                                  className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                                  className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus-visible:outline-2 focus-visible:outline-[#228B22]"
                                 >
                                   <option value="ACTIVE">Active</option>
                                   <option value="SUSPENDED">Suspended</option>
                                   <option value="INACTIVE">Inactive</option>
                                 </select>
-                              </label>
+                              </div>
                             </div>
 
                             {editScope === 'CAMPUS' && (
                               <div className="space-y-1.5">
-                                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                                  Assigned Branches
-                                </span>
+                                <FormFieldLabel label="Assigned Branches" required className="mb-0" />
                                 <div className="flex flex-wrap gap-3">
                                   {editSchoolCampuses.length === 0 ? (
                                     <span className="text-xs text-slate-400">
@@ -1359,9 +1393,7 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                             )}
 
                             <div className="space-y-1.5">
-                              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                                Assigned Roles
-                              </span>
+                              <FormFieldLabel label="Assigned Roles" required className="mb-0" />
                               <div className="flex flex-wrap gap-x-4 gap-y-2">
                                 {editAvailableRoles.map((r) => {
                                   const checked = editRoleIds.includes(r.id);
@@ -1415,76 +1447,102 @@ export function UsersPage({ initialTab }: { initialTab?: ActiveTab } = {}) {
                 {platformSchools.length > 0 && (
                   <form
                     onSubmit={handleAddSchoolMembershipForUser}
-                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2"
+                    className="pt-2 space-y-2.5"
                   >
-                    <select
-                      aria-label="Select school to assign"
-                      value={newSchoolId}
-                      onChange={(e) => {
-                        const nextId = e.target.value;
-                        setNewSchoolId(nextId);
-                        setNewSchoolCampusId(
-                          platformCampuses.find((c) => c.schoolId === nextId)?.id ?? ''
-                        );
-                      }}
-                      className="sm:col-span-4 h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                    >
-                      {platformSchools.map((s) => {
-                        const t = tenants.find((item) => item.id === s.tenantId);
-                        return (
-                          <option key={s.id} value={s.id}>
-                            {s.name} ({t?.name ?? 'Org'})
-                          </option>
-                        );
-                      })}
-                    </select>
-                    <select
-                      aria-label="Scope for new membership"
-                      value={newSchoolScope}
-                      onChange={(e) => setNewSchoolScope(e.target.value as 'SCHOOL' | 'CAMPUS')}
-                      className="sm:col-span-2 h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                    >
-                      <option value="SCHOOL">School-wide</option>
-                      <option value="CAMPUS">Branch</option>
-                    </select>
-                    {newSchoolScope === 'CAMPUS' ? (
-                      <select
-                        aria-label="Branch for new membership"
-                        value={newSchoolCampusId}
-                        onChange={(e) => setNewSchoolCampusId(e.target.value)}
-                        className="sm:col-span-2 h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                      >
-                        {newSchoolCampuses.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <div className="hidden sm:flex sm:col-span-2 items-center px-2 text-xs text-slate-400">
-                        All branches
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                      <div className="sm:col-span-4">
+                        <FormFieldLabel htmlFor="new-school-id" label="School" required />
+                        <select
+                          id="new-school-id"
+                          required
+                          aria-required="true"
+                          aria-label="Select school to assign"
+                          value={newSchoolId}
+                          onChange={(e) => {
+                            const nextId = e.target.value;
+                            setNewSchoolId(nextId);
+                            setNewSchoolCampusId(
+                              platformCampuses.find((c) => c.schoolId === nextId)?.id ?? ''
+                            );
+                          }}
+                          className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                        >
+                          {platformSchools.map((s) => {
+                            const t = tenants.find((item) => item.id === s.tenantId);
+                            return (
+                              <option key={s.id} value={s.id}>
+                                {s.name} ({t?.name ?? 'Org'})
+                              </option>
+                            );
+                          })}
+                        </select>
                       </div>
-                    )}
-                    <select
-                      aria-label="Role for new membership"
-                      value={newSchoolRoleKey}
-                      onChange={(e) => setNewSchoolRoleKey(e.target.value)}
-                      className="sm:col-span-2 h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                    >
-                      {newAvailableRoles.map((r) => (
-                        <option key={r.id} value={r.key}>
-                          {r.name}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="submit"
-                      disabled={busyKey === 'add-school' || !newSchoolId}
-                      className="sm:col-span-2 h-9 px-3 rounded-lg bg-[#1B6E1B] hover:bg-[#155715] text-white text-xs font-medium inline-flex items-center justify-center gap-1 disabled:opacity-50 whitespace-nowrap"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      Assign
-                    </button>
+                      <div className="sm:col-span-2">
+                        <FormFieldLabel htmlFor="new-school-scope" label="Scope" required />
+                        <select
+                          id="new-school-scope"
+                          required
+                          aria-required="true"
+                          aria-label="Scope for new membership"
+                          value={newSchoolScope}
+                          onChange={(e) => setNewSchoolScope(e.target.value as 'SCHOOL' | 'CAMPUS')}
+                          className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                        >
+                          <option value="SCHOOL">School-wide</option>
+                          <option value="CAMPUS">Branch</option>
+                        </select>
+                      </div>
+                      {newSchoolScope === 'CAMPUS' ? (
+                        <div className="sm:col-span-2">
+                          <FormFieldLabel htmlFor="new-school-branch" label="Branch" required />
+                          <select
+                            id="new-school-branch"
+                            required
+                            aria-required="true"
+                            aria-label="Branch for new membership"
+                            value={newSchoolCampusId}
+                            onChange={(e) => setNewSchoolCampusId(e.target.value)}
+                            className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                          >
+                            {newSchoolCampuses.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      ) : (
+                        <div className="hidden sm:flex sm:col-span-2 h-9 items-center px-2 text-xs text-slate-400">
+                          All branches
+                        </div>
+                      )}
+                      <div className="sm:col-span-2">
+                        <FormFieldLabel htmlFor="new-school-role" label="Role" required />
+                        <select
+                          id="new-school-role"
+                          required
+                          aria-required="true"
+                          aria-label="Role for new membership"
+                          value={newSchoolRoleKey}
+                          onChange={(e) => setNewSchoolRoleKey(e.target.value)}
+                          className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                        >
+                          {newAvailableRoles.map((r) => (
+                            <option key={r.id} value={r.key}>
+                              {r.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={busyKey === 'add-school' || !newSchoolId}
+                        className="sm:col-span-2 h-9 px-3 rounded-lg bg-[#1B6E1B] hover:bg-[#155715] text-white text-xs font-medium inline-flex items-center justify-center gap-1 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Assign
+                      </button>
+                    </div>
                   </form>
                 )}
               </section>

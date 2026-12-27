@@ -3,6 +3,7 @@ import { Crosshair, Loader2, X } from 'lucide-react';
 import type { CampusRecord, SchoolRecord } from '../../../shared/types.ts';
 import { KENYA_COUNTIES, getSubCountiesForCounty } from '../../../shared/kenyaLocations.ts';
 import { apiFetch } from '../lib/api.ts';
+import { FormFieldLabel } from './FormFieldLabel.tsx';
 import { useToast } from './ToastProvider.tsx';
 
 export type SchoolOption = SchoolRecord & { campusCount: number };
@@ -47,7 +48,8 @@ export function AddBranchModal({
   const [branchName, setBranchName] = useState('');
   const [branchCode, setBranchCode] = useState('');
   const [codeTouched, setCodeTouched] = useState(false);
-  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [latInput, setLatInput] = useState('');
+  const [lngInput, setLngInput] = useState('');
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [county, setCounty] = useState('');
@@ -70,7 +72,8 @@ export function AddBranchModal({
     setBranchName('');
     setBranchCode('');
     setCodeTouched(false);
-    setCoords(null);
+    setLatInput('');
+    setLngInput('');
     setLocating(false);
     setLocationError(null);
     setCounty('');
@@ -176,7 +179,8 @@ export function AddBranchModal({
       (position) => {
         const lat = Number(position.coords.latitude.toFixed(6));
         const lng = Number(position.coords.longitude.toFixed(6));
-        setCoords({ lat, lng });
+        setLatInput(lat.toFixed(6));
+        setLngInput(lng.toFixed(6));
         setLocating(false);
       },
       (err) => {
@@ -208,6 +212,23 @@ export function AddBranchModal({
       notify('error', 'Enter a valid email address.');
       return;
     }
+    const latRaw = latInput.trim();
+    const lngRaw = lngInput.trim();
+    const latNum = latRaw ? Number(latRaw) : NaN;
+    const lngNum = lngRaw ? Number(lngRaw) : NaN;
+    if (!latRaw || !Number.isFinite(latNum) || latNum < -90 || latNum > 90) {
+      setLocationError('Latitude is required (between -90 and 90).');
+      notify('error', 'Enter a valid latitude between -90 and 90.');
+      return;
+    }
+    if (!lngRaw || !Number.isFinite(lngNum) || lngNum < -180 || lngNum > 180) {
+      setLocationError('Longitude is required (between -180 and 180).');
+      notify('error', 'Enter a valid longitude between -180 and 180.');
+      return;
+    }
+    setLocationError(null);
+    const latitude = Number(latNum.toFixed(6));
+    const longitude = Number(lngNum.toFixed(6));
     setSubmitting(true);
     let upgradedApplied = false;
     try {
@@ -225,13 +246,9 @@ export function AddBranchModal({
           code: trimmedCode,
           ...(county.trim() ? { county: county.trim() } : {}),
           ...(subCounty.trim() ? { subCounty: subCounty.trim() } : {}),
-          ...(coords
-            ? {
-                latitude: coords.lat,
-                longitude: coords.lng,
-                location: `${coords.lat.toFixed(6)}, ${coords.lng.toFixed(6)}`,
-              }
-            : {}),
+          latitude,
+          longitude,
+          location: `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`,
           ...(landmark.trim() ? { nearestLandmark: landmark.trim() } : {}),
           ...(trimmedEmail ? { email: trimmedEmail } : {}),
           ...(phone.trim() ? { phoneNumber: phone.trim() } : {}),
@@ -308,14 +325,15 @@ export function AddBranchModal({
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
               {schools.length > 1 && (
                 <div className="md:col-span-5">
-                  <label
+                  <FormFieldLabel
                     htmlFor="campus-school-select"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    School *
-                  </label>
+                    label="School"
+                    required
+                  />
                   <select
                     id="campus-school-select"
+                    required
+                    aria-required="true"
                     value={targetSchool.id}
                     onChange={(e) => setSchoolId(e.target.value)}
                     className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
@@ -329,16 +347,16 @@ export function AddBranchModal({
                 </div>
               )}
               <div className={schools.length > 1 ? 'md:col-span-5' : 'md:col-span-9'}>
-                <label
+                <FormFieldLabel
                   htmlFor="campus-name-input"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                >
-                  Branch *
-                </label>
+                  label="Branch name"
+                  required
+                />
                 <input
                   id="campus-name-input"
                   type="text"
                   required
+                  aria-required="true"
                   autoFocus
                   maxLength={100}
                   value={branchName}
@@ -354,16 +372,16 @@ export function AddBranchModal({
                 />
               </div>
               <div className={schools.length > 1 ? 'md:col-span-2' : 'md:col-span-3'}>
-                <label
+                <FormFieldLabel
                   htmlFor="campus-code-input"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                >
-                  Code *
-                </label>
+                  label="Branch code"
+                  required
+                />
                 <input
                   id="campus-code-input"
                   type="text"
                   required
+                  aria-required="true"
                   maxLength={24}
                   value={branchCode}
                   onChange={(e) => {
@@ -465,16 +483,17 @@ export function AddBranchModal({
                         ) : (
                           <>
                             <Crosshair className="w-3.5 h-3.5" />
-                            <span>{coords ? 'Refresh' : 'Use location'}</span>
+                            <span>{latInput.trim() && lngInput.trim() ? 'Refresh' : 'Use location'}</span>
                           </>
                         )}
                       </button>
-                      {coords && !locating && (
+                      {(latInput.trim() || lngInput.trim()) && !locating && (
                         <button
                           type="button"
                           aria-label="Clear coordinates"
                           onClick={() => {
-                            setCoords(null);
+                            setLatInput('');
+                            setLngInput('');
                             setLocationError(null);
                           }}
                           className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shrink-0"
@@ -486,35 +505,45 @@ export function AddBranchModal({
                   </div>
                   <div className="grid grid-cols-2 gap-3.5">
                     <div>
-                      <label
+                      <FormFieldLabel
                         htmlFor="campus-latitude-input"
-                        className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
-                      >
-                        Latitude
-                      </label>
+                        label="Latitude"
+                        required
+                      />
                       <input
                         id="campus-latitude-input"
                         type="text"
-                        readOnly
-                        value={coords ? coords.lat.toFixed(6) : ''}
-                        placeholder="Not captured"
-                        className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-mono tabular-nums text-slate-700 dark:text-slate-300 placeholder:text-slate-400 placeholder:font-sans focus:outline-none cursor-default"
+                        inputMode="decimal"
+                        required
+                        aria-required="true"
+                        value={latInput}
+                        onChange={(e) => {
+                          setLatInput(e.target.value);
+                          setLocationError(null);
+                        }}
+                        placeholder="e.g. -1.286389"
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
                       />
                     </div>
                     <div>
-                      <label
+                      <FormFieldLabel
                         htmlFor="campus-longitude-input"
-                        className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
-                      >
-                        Longitude
-                      </label>
+                        label="Longitude"
+                        required
+                      />
                       <input
                         id="campus-longitude-input"
                         type="text"
-                        readOnly
-                        value={coords ? coords.lng.toFixed(6) : ''}
-                        placeholder="Not captured"
-                        className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-mono tabular-nums text-slate-700 dark:text-slate-300 placeholder:text-slate-400 placeholder:font-sans focus:outline-none cursor-default"
+                        inputMode="decimal"
+                        required
+                        aria-required="true"
+                        value={lngInput}
+                        onChange={(e) => {
+                          setLngInput(e.target.value);
+                          setLocationError(null);
+                        }}
+                        placeholder="e.g. 36.817223"
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
                       />
                     </div>
                   </div>

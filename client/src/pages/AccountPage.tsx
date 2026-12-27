@@ -1,12 +1,69 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { Loader2, Mail, QrCode, ShieldCheck } from 'lucide-react';
+import { ImagePlus, Loader2, Mail, QrCode, ShieldCheck, Trash2 } from 'lucide-react';
 import type { SafeUser, TwoFactorMethod, UserSessionInfo } from '../../../shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { DataTable } from '../components/DataTable.tsx';
+import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
+import { UserAvatar } from '../components/UserAvatar.tsx';
 import { useAuth } from '../lib/authContext.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useToast } from '../components/ToastProvider.tsx';
+
+const ALLOWED_AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+const MAX_AVATAR_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_AVATAR_DIMENSION = 256;
+
+function readAndNormalizeAvatar(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!ALLOWED_AVATAR_TYPES.includes(file.type)) {
+      reject(new Error('Upload a PNG, JPG, or WebP image file.'));
+      return;
+    }
+    if (file.size > MAX_AVATAR_FILE_BYTES) {
+      reject(new Error('Profile picture must be 2 MB or smaller.'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Unable to read image file.'));
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) {
+        reject(new Error('Unable to read image file.'));
+        return;
+      }
+      const img = new Image();
+      img.onerror = () => reject(new Error('The selected file is not a valid image.'));
+      img.onload = () => {
+        const largest = Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height);
+        if (largest <= MAX_AVATAR_DIMENSION && dataUrl.length <= 240_000) {
+          resolve(dataUrl);
+          return;
+        }
+        const scale = Math.min(1, MAX_AVATAR_DIMENSION / Math.max(1, largest));
+        const targetW = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
+        const targetH = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        const outputType = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+        const optimized =
+          outputType === 'image/jpeg'
+            ? canvas.toDataURL('image/jpeg', 0.88)
+            : canvas.toDataURL('image/png');
+        resolve(optimized);
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 interface EnrollResponse {
   otpauthUri: string;
@@ -25,7 +82,10 @@ export function AccountPage() {
   const { user, updateUserLocal } = useAuth();
   const { notify } = useToast();
 
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const [fullName, setFullName] = useState(user?.fullName ?? '');
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [sessions, setSessions] = useState<UserSessionInfo[]>([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
@@ -84,6 +144,46 @@ export function AccountPage() {
       notify('error', err instanceof Error ? err.message : 'Unable to update profile.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleAvatarUpload = async (file: File | undefined) => {
+    if (!file) return;
+    setAvatarError(null);
+    setAvatarBusy(true);
+    try {
+      const normalized = await readAndNormalizeAvatar(file);
+      if (normalized.length > 1_500_000) {
+        throw new Error('Processed image is still too large. Please choose a smaller photo.');
+      }
+      const res = await apiFetch<{ user: SafeUser }>('/users/me', {
+        method: 'PATCH',
+        body: JSON.stringify({ avatarUrl: normalized }),
+      });
+      updateUserLocal(res.user);
+      notify('success', 'Profile picture updated.');
+    } catch (err) {
+      setAvatarError(err instanceof Error ? err.message : 'Unable to upload profile picture.');
+    } finally {
+      setAvatarBusy(false);
+      if (avatarInputRef.current) avatarInputRef.current.value = '';
+    }
+  };
+
+  const handleAvatarRemove = async () => {
+    setAvatarError(null);
+    setAvatarBusy(true);
+    try {
+      const res = await apiFetch<{ user: SafeUser }>('/users/me', {
+        method: 'PATCH',
+        body: JSON.stringify({ avatarUrl: null }),
+      });
+      updateUserLocal(res.user);
+      notify('success', 'Profile picture removed. Using your initials instead.');
+    } catch (err) {
+      setAvatarError(err instanceof Error ? err.message : 'Unable to remove profile picture.');
+    } finally {
+      setAvatarBusy(false);
     }
   };
 
@@ -232,14 +332,68 @@ export function AccountPage() {
             This profile applies across every school and campus linked to your email address.
           </p>
 
+          <div className="mt-5 pb-5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-4">
+            <UserAvatar
+              avatarUrl={user?.avatarUrl}
+              fullName={fullName || user?.fullName}
+              email={user?.email}
+              sizeClass="w-16 h-16"
+              textClass="text-lg"
+              roundedClass="rounded-full"
+            />
+            <div className="min-w-0 flex-1 space-y-2">
+              <div>
+                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Profile picture
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Upload a PNG, JPG, or WebP photo (max 2 MB), or leave empty to show your initials.
+                </p>
+              </div>
+              <input
+                ref={avatarInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="sr-only"
+                onChange={(e) => {
+                  void handleAvatarUpload(e.target.files?.[0]);
+                }}
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={avatarBusy}
+                  onClick={() => avatarInputRef.current?.click()}
+                  className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
+                >
+                  {avatarBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <ImagePlus className="w-3.5 h-3.5" />
+                  )}
+                  <span>{user?.avatarUrl ? 'Change photo' : 'Upload photo'}</span>
+                </button>
+                {user?.avatarUrl && (
+                  <button
+                    type="button"
+                    disabled={avatarBusy}
+                    onClick={() => void handleAvatarRemove()}
+                    className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Remove</span>
+                  </button>
+                )}
+              </div>
+              {avatarError && (
+                <p className="text-xs text-red-600 dark:text-red-400">{avatarError}</p>
+              )}
+            </div>
+          </div>
+
           <form onSubmit={handleSaveProfile} className="mt-5 space-y-4">
             <div>
-              <label
-                htmlFor="acct-email"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-              >
-                Email
-              </label>
+              <FormFieldLabel htmlFor="acct-email" label="Email" tone="muted" />
               <input
                 id="acct-email"
                 type="email"
@@ -249,16 +403,12 @@ export function AccountPage() {
               />
             </div>
             <div>
-              <label
-                htmlFor="acct-name"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-              >
-                Full name
-              </label>
+              <FormFieldLabel htmlFor="acct-name" label="Full name" required />
               <input
                 id="acct-name"
                 type="text"
                 required
+                aria-required="true"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-[#228B22]/40 focus:border-[#228B22]"
@@ -390,18 +540,18 @@ export function AccountPage() {
 
               <form onSubmit={handleVerify2FA} className="space-y-3">
                 <div>
-                  <label
+                  <FormFieldLabel
                     htmlFor="twofa-verify-code"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    2. Enter the 6-digit code shown in your app
-                  </label>
+                    label="2. Enter the 6-digit code shown in your app"
+                    required
+                  />
                   <input
                     id="twofa-verify-code"
                     type="text"
                     inputMode="numeric"
                     autoComplete="one-time-code"
                     required
+                    aria-required="true"
                     maxLength={6}
                     value={verifyCode}
                     onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
@@ -473,18 +623,18 @@ export function AccountPage() {
 
               <form onSubmit={handleVerify2FA} className="space-y-3">
                 <div>
-                  <label
+                  <FormFieldLabel
                     htmlFor="twofa-email-verify-code"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    2. Enter the 6-digit code sent to your email
-                  </label>
+                    label="2. Enter the 6-digit code sent to your email"
+                    required
+                  />
                   <input
                     id="twofa-email-verify-code"
                     type="text"
                     inputMode="numeric"
                     autoComplete="one-time-code"
                     required
+                    aria-required="true"
                     maxLength={6}
                     value={verifyCode}
                     onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
@@ -542,17 +692,17 @@ export function AccountPage() {
               onSubmit={handleDisable2FA}
               className="mt-5 pt-5 border-t border-slate-200 dark:border-slate-800 space-y-3"
             >
-              <label
+              <FormFieldLabel
                 htmlFor="twofa-disable-pwd"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-              >
-                Confirm your current password to turn off 2FA
-              </label>
+                label="Confirm your current password to turn off 2FA"
+                required
+              />
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   id="twofa-disable-pwd"
                   type="password"
                   required
+                  aria-required="true"
                   value={disablePassword}
                   onChange={(e) => setDisablePassword(e.target.value)}
                   placeholder="Current password"

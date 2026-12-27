@@ -54,7 +54,10 @@ export class UsersController {
     const ctx = getAuthContext(req);
     const body = updateProfileSchema.parse(rawBody);
     const user = this.db.transaction(() => {
-      const updated = this.identity.updateProfile(ctx.userId, body.fullName);
+      const updated = this.identity.updateProfile(ctx.userId, {
+        fullName: body.fullName,
+        avatarUrl: body.avatarUrl,
+      });
       this.audit.record({
         tenantId: ctx.tenantId,
         schoolId: ctx.schoolId,
@@ -63,7 +66,10 @@ export class UsersController {
         action: 'user.profile.updated',
         entityType: 'user',
         entityId: ctx.userId,
-        metadata: { fullName: updated.fullName },
+        metadata: {
+          fullName: updated.fullName,
+          ...(body.avatarUrl !== undefined ? { hasAvatar: Boolean(updated.avatarUrl) } : {}),
+        },
         correlationId: req.correlationId,
         ip: ctx.ip,
         userAgent: ctx.userAgent,

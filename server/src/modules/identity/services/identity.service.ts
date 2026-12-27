@@ -9,6 +9,7 @@ function toSafeUser(row: DbUserRow): SafeUser {
     id: row.id,
     email: row.email,
     fullName: row.fullName,
+    avatarUrl: row.avatarUrl ?? null,
     status: row.status,
     isPlatformAdmin: Boolean(row.isPlatformAdmin),
     emailVerified: Boolean(row.emailVerified),
@@ -124,8 +125,18 @@ export class IdentityService {
     return toSafeUser(user);
   }
 
-  public updateProfile(userId: string, fullName: string): SafeUser {
-    const updated = this.db.updateUser(userId, { fullName: fullName.trim() });
+  public updateProfile(
+    userId: string,
+    patch: { fullName?: string; avatarUrl?: string | null }
+  ): SafeUser {
+    const dbPatch: Partial<DbUserRow> = {};
+    if (patch.fullName !== undefined) {
+      dbPatch.fullName = patch.fullName.trim();
+    }
+    if (patch.avatarUrl !== undefined) {
+      dbPatch.avatarUrl = patch.avatarUrl?.trim() || null;
+    }
+    const updated = this.db.updateUser(userId, dbPatch);
     if (!updated) {
       throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
     }

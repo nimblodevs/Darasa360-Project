@@ -26,6 +26,7 @@ import {
 import { getSchoolsBranchAccess, useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
+import { UserAvatar } from './UserAvatar.tsx';
 import { useToast } from './ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { SYSTEM_ROLES, type AuthorizedContext, type ScopeLevel } from '../../../shared/types.ts';
@@ -115,13 +116,6 @@ export function AppShell({
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const switchersRef = useRef<HTMLDivElement | null>(null);
-
-  const profileInitials = useMemo(() => {
-    const raw = (user?.fullName || user?.email || 'U').trim();
-    const parts = raw.split(/\s+/).filter(Boolean);
-    if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-    return raw.slice(0, 2).toUpperCase();
-  }, [user?.fullName, user?.email]);
 
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
@@ -1513,9 +1507,14 @@ export function AppShell({
                   aria-label="Open profile menu"
                   className="h-9 px-2 inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 >
-                  <span className="w-6 h-6 rounded-md bg-[#228B22]/15 text-[#1B6E1B] dark:text-[#4ade80] font-display text-[11px] font-semibold inline-flex items-center justify-center shrink-0">
-                    {profileInitials}
-                  </span>
+                  <UserAvatar
+                    avatarUrl={user?.avatarUrl}
+                    fullName={user?.fullName}
+                    email={user?.email}
+                    sizeClass="w-6 h-6"
+                    textClass="text-[11px]"
+                    roundedClass="rounded-md"
+                  />
                   <span className="hidden md:inline max-w-[110px] truncate">
                     {user?.fullName?.split(/\s+/)[0] ?? 'Profile'}
                   </span>
@@ -1527,16 +1526,26 @@ export function AppShell({
                     role="menu"
                     className="absolute right-0 top-full mt-1.5 w-60 z-50 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg overflow-hidden"
                   >
-                    <div className="px-3.5 py-3 border-b border-slate-100 dark:border-slate-800">
-                      <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        {user?.fullName ?? 'Account'}
-                      </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                        {user?.email}
-                      </p>
-                      <p className="text-[11px] text-[#1B6E1B] dark:text-[#4ade80] font-medium mt-1">
-                        {currentRoleLabel}
-                      </p>
+                    <div className="px-3.5 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center gap-3">
+                      <UserAvatar
+                        avatarUrl={user?.avatarUrl}
+                        fullName={user?.fullName}
+                        email={user?.email}
+                        sizeClass="w-9 h-9"
+                        textClass="text-xs"
+                        roundedClass="rounded-full"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {user?.fullName ?? 'Account'}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                          {user?.email}
+                        </p>
+                        <p className="text-[11px] text-[#1B6E1B] dark:text-[#4ade80] font-medium mt-0.5">
+                          {currentRoleLabel}
+                        </p>
+                      </div>
                     </div>
                     <div className="p-1.5 space-y-0.5">
                       <button

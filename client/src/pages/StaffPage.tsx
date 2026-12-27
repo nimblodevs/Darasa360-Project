@@ -14,6 +14,7 @@ import type {
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
+import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { InfoCard } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
@@ -594,23 +595,28 @@ export function StaffPage() {
             <form onSubmit={handleCreateStaff} className="p-5 space-y-4">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">Staff Number</label>
+                  <FormFieldLabel htmlFor="staff-create-number" label="Staff Number" required />
                   <input
+                    id="staff-create-number"
                     type="text"
                     required
+                    aria-required="true"
                     placeholder="STF-006"
                     value={createForm.staffNumber}
                     onChange={(e) => setCreateForm((f) => ({ ...f, staffNumber: e.target.value.toUpperCase() }))}
-                    className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                   />
                 </div>
                 {!isStandalone && (
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">Campus</label>
+                    <FormFieldLabel htmlFor="staff-create-campus" label="Campus" required />
                     <select
+                      id="staff-create-campus"
+                      required
+                      aria-required="true"
                       value={createForm.campusId}
                       onChange={(e) => setCreateForm((f) => ({ ...f, campusId: e.target.value }))}
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                     >
                       {campuses.map((c) => (
                         <option key={c.id} value={c.id}>
@@ -622,65 +628,76 @@ export function StaffPage() {
                 )}
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">Full Name</label>
+                <FormFieldLabel htmlFor="staff-create-name" label="Full Name" required />
                 <input
+                  id="staff-create-name"
                   type="text"
                   required
+                  aria-required="true"
                   value={createForm.fullName}
                   onChange={(e) => setCreateForm((f) => ({ ...f, fullName: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">Email</label>
+                  <FormFieldLabel htmlFor="staff-create-email" label="Email" required />
                   <input
+                    id="staff-create-email"
                     type="email"
                     required
+                    aria-required="true"
                     value={createForm.email}
                     onChange={(e) => setCreateForm((f) => ({ ...f, email: e.target.value }))}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">Phone</label>
+                  <FormFieldLabel htmlFor="staff-create-phone" label="Phone" optional />
                   <input
+                    id="staff-create-phone"
                     type="text"
                     placeholder="+254 7.."
                     value={createForm.phone}
                     onChange={(e) => setCreateForm((f) => ({ ...f, phone: e.target.value }))}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                   />
                 </div>
               </div>
               <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">Designation</label>
+                  <FormFieldLabel htmlFor="staff-create-designation" label="Designation" required />
                   <input
+                    id="staff-create-designation"
                     type="text"
                     required
+                    aria-required="true"
                     placeholder="Teacher"
                     value={createForm.designation}
                     onChange={(e) => setCreateForm((f) => ({ ...f, designation: e.target.value }))}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">Department</label>
+                  <FormFieldLabel htmlFor="staff-create-department" label="Department" optional />
                   <input
+                    id="staff-create-department"
                     type="text"
                     placeholder="Sciences"
                     value={createForm.department}
                     onChange={(e) => setCreateForm((f) => ({ ...f, department: e.target.value }))}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">Contract</label>
+                  <FormFieldLabel htmlFor="staff-create-contract" label="Contract" required />
                   <select
+                    id="staff-create-contract"
+                    required
+                    aria-required="true"
                     value={createForm.employmentType}
                     onChange={(e) => setCreateForm((f) => ({ ...f, employmentType: e.target.value as EmploymentType }))}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                   >
                     <option value="PERMANENT">Permanent</option>
                     <option value="CONTRACT">Contract</option>
@@ -738,61 +755,74 @@ export function StaffPage() {
             <div className="flex-1 overflow-y-auto p-6 space-y-6">
               {/* Profile Edit */}
               <form onSubmit={handleUpdateStaff} className="space-y-3">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Profile Details
-                </h3>
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Profile Details
+                  </h3>
+                </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs text-slate-500 mb-1">Full Name</label>
+                    <FormFieldLabel htmlFor="staff-edit-name" label="Full Name" required={canManage} tone="muted" />
                     <input
+                      id="staff-edit-name"
                       type="text"
+                      required={canManage}
+                      aria-required={canManage || undefined}
                       disabled={!canManage}
                       value={editForm.fullName}
                       onChange={(e) => setEditForm((f) => ({ ...f, fullName: e.target.value }))}
-                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-slate-500 mb-1">Phone</label>
+                    <FormFieldLabel htmlFor="staff-edit-phone" label="Phone" optional={canManage} tone="muted" />
                     <input
+                      id="staff-edit-phone"
                       type="text"
                       disabled={!canManage}
                       value={editForm.phone}
                       onChange={(e) => setEditForm((f) => ({ ...f, phone: e.target.value }))}
-                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                     />
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs text-slate-500 mb-1">Designation</label>
+                    <FormFieldLabel htmlFor="staff-edit-designation" label="Designation" required={canManage} tone="muted" />
                     <input
+                      id="staff-edit-designation"
                       type="text"
+                      required={canManage}
+                      aria-required={canManage || undefined}
                       disabled={!canManage}
                       value={editForm.designation}
                       onChange={(e) => setEditForm((f) => ({ ...f, designation: e.target.value }))}
-                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-slate-500 mb-1">Department</label>
+                    <FormFieldLabel htmlFor="staff-edit-department" label="Department" optional={canManage} tone="muted" />
                     <input
+                      id="staff-edit-department"
                       type="text"
                       disabled={!canManage}
                       value={editForm.department}
                       onChange={(e) => setEditForm((f) => ({ ...f, department: e.target.value }))}
-                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                     />
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs text-slate-500 mb-1">Contract</label>
+                    <FormFieldLabel htmlFor="staff-edit-contract" label="Contract" required={canManage} tone="muted" />
                     <select
+                      id="staff-edit-contract"
+                      required={canManage}
+                      aria-required={canManage || undefined}
                       disabled={!canManage}
                       value={editForm.employmentType}
                       onChange={(e) => setEditForm((f) => ({ ...f, employmentType: e.target.value as EmploymentType }))}
-                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                     >
                       <option value="PERMANENT">Permanent</option>
                       <option value="CONTRACT">Contract</option>
@@ -801,12 +831,15 @@ export function StaffPage() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs text-slate-500 mb-1">Status</label>
+                    <FormFieldLabel htmlFor="staff-edit-status" label="Status" required={canManage} tone="muted" />
                     <select
+                      id="staff-edit-status"
+                      required={canManage}
+                      aria-required={canManage || undefined}
                       disabled={!canManage}
                       value={editForm.status}
                       onChange={(e) => setEditForm((f) => ({ ...f, status: e.target.value as StaffStatus }))}
-                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                     >
                       <option value="ACTIVE">Active</option>
                       <option value="ON_LEAVE">On Leave</option>
@@ -876,52 +909,76 @@ export function StaffPage() {
                 {canManage && classes.some((c) => c.campusId === selectedStaff.campusId) && academicYears.length > 0 && (
                   <form onSubmit={handleAssignTeacher} className="space-y-3 pt-2">
                     <div className="grid grid-cols-2 gap-2.5">
-                      <select
-                        value={assignForm.academicYearId}
-                        onChange={(e) => setAssignForm((f) => ({ ...f, academicYearId: e.target.value }))}
-                        className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                      >
-                        {academicYears.map((y) => (
-                          <option key={y.id} value={y.id}>
-                            {y.name}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        value={assignForm.roleType}
-                        onChange={(e) => setAssignForm((f) => ({ ...f, roleType: e.target.value as TeacherAssignmentRole }))}
-                        className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                      >
-                        <option value="CLASS_TEACHER">Class Teacher</option>
-                        <option value="SUBJECT_TEACHER">Subject Teacher</option>
-                      </select>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <select
-                        value={assignForm.classId}
-                        onChange={(e) => setAssignForm((f) => ({ ...f, classId: e.target.value }))}
-                        className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                      >
-                        {classes
-                          .filter((c) => c.campusId === selectedStaff.campusId)
-                          .map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                      </select>
-                      {assignForm.roleType === 'SUBJECT_TEACHER' && (
+                      <div>
+                        <FormFieldLabel htmlFor="assign-academic-year" label="Academic Year" required tone="muted" />
                         <select
-                          value={assignForm.subjectId}
-                          onChange={(e) => setAssignForm((f) => ({ ...f, subjectId: e.target.value }))}
-                          className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                          id="assign-academic-year"
+                          required
+                          aria-required="true"
+                          value={assignForm.academicYearId}
+                          onChange={(e) => setAssignForm((f) => ({ ...f, academicYearId: e.target.value }))}
+                          className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                         >
-                          {subjects.map((sub) => (
-                            <option key={sub.id} value={sub.id}>
-                              {sub.name} ({sub.curriculumCode})
+                          {academicYears.map((y) => (
+                            <option key={y.id} value={y.id}>
+                              {y.name}
                             </option>
                           ))}
                         </select>
+                      </div>
+                      <div>
+                        <FormFieldLabel htmlFor="assign-role-type" label="Role Type" required tone="muted" />
+                        <select
+                          id="assign-role-type"
+                          required
+                          aria-required="true"
+                          value={assignForm.roleType}
+                          onChange={(e) => setAssignForm((f) => ({ ...f, roleType: e.target.value as TeacherAssignmentRole }))}
+                          className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                        >
+                          <option value="CLASS_TEACHER">Class Teacher</option>
+                          <option value="SUBJECT_TEACHER">Subject Teacher</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <FormFieldLabel htmlFor="assign-class" label="Class" required tone="muted" />
+                        <select
+                          id="assign-class"
+                          required
+                          aria-required="true"
+                          value={assignForm.classId}
+                          onChange={(e) => setAssignForm((f) => ({ ...f, classId: e.target.value }))}
+                          className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                        >
+                          {classes
+                            .filter((c) => c.campusId === selectedStaff.campusId)
+                            .map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                      {assignForm.roleType === 'SUBJECT_TEACHER' && (
+                        <div>
+                          <FormFieldLabel htmlFor="assign-subject" label="Subject" required tone="muted" />
+                          <select
+                            id="assign-subject"
+                            required
+                            aria-required="true"
+                            value={assignForm.subjectId}
+                            onChange={(e) => setAssignForm((f) => ({ ...f, subjectId: e.target.value }))}
+                            className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                          >
+                            {subjects.map((sub) => (
+                              <option key={sub.id} value={sub.id}>
+                                {sub.name} ({sub.curriculumCode})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                       )}
                     </div>
                     <button

@@ -13,6 +13,7 @@ import {
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { BrandLogo } from '../components/BrandLogo.tsx';
+import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { ApiClientError } from '../lib/api.ts';
 
@@ -352,15 +353,17 @@ export function TwoFactorPage() {
           <form onSubmit={handleSubmit} className="space-y-5">
             {useRecovery ? (
               <div>
-                <label
+                <FormFieldLabel
                   htmlFor="twofa-recovery-input"
-                  className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                >
-                  Recovery code
-                </label>
+                  label="Recovery code"
+                  size="md"
+                  required
+                />
                 <input
                   id="twofa-recovery-input"
                   type="text"
+                  required
+                  aria-required="true"
                   autoFocus
                   autoComplete="one-time-code"
                   value={recoveryCode}
@@ -374,12 +377,13 @@ export function TwoFactorPage() {
               </div>
             ) : (
               <div>
-                <label
+                <FormFieldLabel
                   htmlFor="twofa-digit-0"
-                  className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2"
-                >
-                  {isEmailOtp ? '6-digit email code' : '6-digit authentication code'}
-                </label>
+                  label={isEmailOtp ? '6-digit email code' : '6-digit authentication code'}
+                  size="md"
+                  required
+                  className="mb-2"
+                />
                 <div className="grid grid-cols-6 gap-2 sm:gap-2.5">
                   {digits.map((digit, index) => (
                     <input
@@ -390,6 +394,8 @@ export function TwoFactorPage() {
                       }}
                       type="text"
                       inputMode="numeric"
+                      required
+                      aria-required="true"
                       autoComplete={index === 0 ? 'one-time-code' : 'off'}
                       autoFocus={index === 0}
                       maxLength={6}

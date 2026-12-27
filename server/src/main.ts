@@ -59,7 +59,7 @@ export async function createDarasaNestApp(): Promise<NestFastifyApplication> {
   const isProd = cfg.nodeEnv === 'production';
 
   const adapter = new FastifyAdapter({
-    bodyLimit: 2 * 1024 * 1024,
+    bodyLimit: 24 * 1024 * 1024,
     trustProxy: true,
     logger: false,
     disableRequestLogging: true,

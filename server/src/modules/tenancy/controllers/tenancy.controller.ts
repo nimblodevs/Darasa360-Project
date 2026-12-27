@@ -13,6 +13,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
+import crypto from 'node:crypto';
 import {
   branchExportQuerySchema,
   createCampusSchema,
@@ -20,9 +21,13 @@ import {
   createTenantSchema,
   organizationExportQuerySchema,
   schoolExportQuerySchema,
+  sendSchoolEmailOtpSchema,
+  sendSchoolPhoneOtpSchema,
   updateCampusSchema,
   updateSchoolSchema,
   updateTenantSchema,
+  verifySchoolEmailOtpSchema,
+  verifySchoolPhoneOtpSchema,
 } from '../../../../../shared/schemas.ts';
 import {
   buildCsvBuffer,
@@ -32,7 +37,15 @@ import {
   sanitizeExportFilename,
   type ExportColumnDef,
 } from '../../../common/utils/export.helpers.ts';
-import type { CampusRecord, OrganizationSchoolStructure, SchoolRecord, TenantRecord } from '../../../../../shared/types.ts';
+import {
+  DEFAULT_PLATFORM_SETTINGS,
+  type CampusRecord,
+  type OrganizationSchoolStructure,
+  type SchoolRecord,
+  type TenantRecord,
+} from '../../../../../shared/types.ts';
+import type { ConfigService } from '../../../config/config.service.ts';
+import { generateNumericOtp, hashEmailOtp, timingSafeHexEqual } from '../../../core/crypto.ts';
 import type { DarasaDatabase } from '../../../core/db.ts';
 import { ApiError } from '../../../core/errors.ts';
 import type { AuthzService } from '../../authz/public.ts';
@@ -48,10 +61,146 @@ import {
 } from '../../../common/utils/http.helpers.ts';
 import { TOKENS } from '../../../common/constants/tokens.ts';
 
+const SCHOOL_EMAIL_OTP_TTL_MINUTES = 10;
+const SCHOOL_EMAIL_OTP_TTL_MS = SCHOOL_EMAIL_OTP_TTL_MINUTES * 60 * 1000;
+const SCHOOL_EMAIL_OTP_MAX_ATTEMPTS = 5;
+const SCHOOL_EMAIL_RESEND_COOLDOWN_MS = 30_000;
+const SCHOOL_EMAIL_PROOF_TTL_SECONDS = 2 * 60 * 60;
+
+interface PendingSchoolEmailOtp {
+  hash: string;
+  expiresAtMs: number;
+  lastSentAtMs: number;
+  attempts: number;
+}
+
+function signSchoolEmailProof(
+  userId: string,
+  email: string,
+  secret: string
+): string {
+  const payload = {
+    sub: userId,
+    email: email.trim().toLowerCase(),
+    purpose: 'school_email_verified',
+    exp: Math.floor(Date.now() / 1000) + SCHOOL_EMAIL_PROOF_TTL_SECONDS,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', secret)
+    .update(`school-email-proof:${encoded}`)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifySchoolEmailProof(
+  token: string | undefined,
+  userId: string,
+  email: string,
+  secret: string
+): boolean {
+  if (!token) return false;
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [encoded, sig] = parts;
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(`school-email-proof:${encoded}`)
+    .digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+  try {
+    const decoded = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as {
+      sub?: string;
+      email?: string;
+      purpose?: string;
+      exp?: number;
+    };
+    const now = Math.floor(Date.now() / 1000);
+    return (
+      decoded.purpose === 'school_email_verified' &&
+      decoded.sub === userId &&
+      decoded.email === email.trim().toLowerCase() &&
+      typeof decoded.exp === 'number' &&
+      decoded.exp > now
+    );
+  } catch {
+    return false;
+  }
+}
+
+function normalizePhoneForOtp(raw: string): string {
+  const trimmed = raw.trim();
+  const hasPlus = trimmed.startsWith('+');
+  const digits = trimmed.replace(/\D/g, '');
+  return hasPlus ? `+${digits}` : digits;
+}
+
+function signSchoolPhoneProof(
+  userId: string,
+  phoneNumber: string,
+  secret: string
+): string {
+  const payload = {
+    sub: userId,
+    phoneNumber: normalizePhoneForOtp(phoneNumber),
+    purpose: 'school_phone_verified',
+    exp: Math.floor(Date.now() / 1000) + SCHOOL_EMAIL_PROOF_TTL_SECONDS,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', secret)
+    .update(`school-phone-proof:${encoded}`)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifySchoolPhoneProof(
+  token: string | undefined,
+  userId: string,
+  phoneNumber: string,
+  secret: string
+): boolean {
+  if (!token) return false;
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [encoded, sig] = parts;
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(`school-phone-proof:${encoded}`)
+    .digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+  try {
+    const decoded = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as {
+      sub?: string;
+      phoneNumber?: string;
+      purpose?: string;
+      exp?: number;
+    };
+    const now = Math.floor(Date.now() / 1000);
+    return (
+      decoded.purpose === 'school_phone_verified' &&
+      decoded.sub === userId &&
+      decoded.phoneNumber === normalizePhoneForOtp(phoneNumber) &&
+      typeof decoded.exp === 'number' &&
+      decoded.exp > now
+    );
+  } catch {
+    return false;
+  }
+}
+
 @Controller()
 @UseGuards(JwtAuthGuard)
 export class TenancyController {
+  private readonly pendingSchoolEmailOtps = new Map<string, PendingSchoolEmailOtp>();
+  private readonly pendingSchoolPhoneOtps = new Map<string, PendingSchoolEmailOtp>();
+
   constructor(
+    @Inject(TOKENS.CONFIG) private readonly config: ConfigService,
     @Inject(TOKENS.DB) private readonly db: DarasaDatabase,
     @Inject(TOKENS.TENANCY) private readonly tenancy: TenancyService,
     @Inject(TOKENS.MEMBERSHIPS) private readonly memberships: MembershipService,
@@ -59,6 +208,271 @@ export class TenancyController {
     @Inject(TOKENS.IDENTITY) private readonly identity: IdentityService,
     @Inject(TOKENS.MAIL) private readonly mail: MailService
   ) {}
+
+  private getVerificationPolicy() {
+    const platform = this.db.getSettingsStore().platform;
+    return {
+      requireEmail:
+        platform?.requireSchoolEmailVerification ??
+        DEFAULT_PLATFORM_SETTINGS.requireSchoolEmailVerification,
+      requirePhone:
+        platform?.requireSchoolPhoneVerification ??
+        DEFAULT_PLATFORM_SETTINGS.requireSchoolPhoneVerification,
+    };
+  }
+
+  @Post('schools/email-verification/send')
+  @HttpCode(200)
+  async sendSchoolEmailVerification(
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    if (!this.getVerificationPolicy().requireEmail) {
+      throw new ApiError(
+        403,
+        'SCHOOL_EMAIL_VERIFICATION_DISABLED',
+        'School email verification is currently disabled in Workspace settings.'
+      );
+    }
+    const ctx = getAuthContext(req);
+    const body = sendSchoolEmailOtpSchema.parse(rawBody);
+    const normalizedEmail = body.email.trim().toLowerCase();
+    const key = `${ctx.userId}:${normalizedEmail}`;
+    const now = Date.now();
+
+    const existing = this.pendingSchoolEmailOtps.get(key);
+    if (existing && now - existing.lastSentAtMs < SCHOOL_EMAIL_RESEND_COOLDOWN_MS) {
+      const waitSec = Math.ceil((SCHOOL_EMAIL_RESEND_COOLDOWN_MS - (now - existing.lastSentAtMs)) / 1000);
+      throw new ApiError(
+        429,
+        'SCHOOL_EMAIL_OTP_COOLDOWN',
+        `Please wait ${waitSec}s before requesting another code.`
+      );
+    }
+
+    const cfg = this.config.get();
+    const otp = generateNumericOtp(6);
+    const hash = hashEmailOtp(`school:${ctx.userId}:${normalizedEmail}`, otp, cfg.refreshTokenPepper);
+    this.pendingSchoolEmailOtps.set(key, {
+      hash,
+      expiresAtMs: now + SCHOOL_EMAIL_OTP_TTL_MS,
+      lastSentAtMs: now,
+      attempts: 0,
+    });
+
+    const emailDeliveryConfigured = this.mail.isConfigured();
+    if (emailDeliveryConfigured) {
+      const owner = this.identity.getSafeUser(ctx.userId);
+      const sendResult = await this.mail.sendSchoolEmailOtp({
+        to: normalizedEmail,
+        recipientName: owner.fullName,
+        schoolName: body.schoolName,
+        otp,
+        expiresInMinutes: SCHOOL_EMAIL_OTP_TTL_MINUTES,
+      });
+      if (!sendResult.sent) {
+        this.pendingSchoolEmailOtps.delete(key);
+        throw new ApiError(
+          502,
+          'SCHOOL_EMAIL_OTP_SEND_FAILED',
+          'Unable to send the verification code to this email address. Please try again.'
+        );
+      }
+    }
+
+    return {
+      sent: true,
+      email: normalizedEmail,
+      expiresInMinutes: SCHOOL_EMAIL_OTP_TTL_MINUTES,
+      resendCooldownSeconds: Math.round(SCHOOL_EMAIL_RESEND_COOLDOWN_MS / 1000),
+      emailDeliveryConfigured,
+      ...(cfg.nodeEnv !== 'production' && !emailDeliveryConfigured
+        ? { previewOtp: otp }
+        : {}),
+    };
+  }
+
+  @Post('schools/email-verification/confirm')
+  @HttpCode(200)
+  confirmSchoolEmailVerification(
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const body = verifySchoolEmailOtpSchema.parse(rawBody);
+    const normalizedEmail = body.email.trim().toLowerCase();
+    const key = `${ctx.userId}:${normalizedEmail}`;
+    const record = this.pendingSchoolEmailOtps.get(key);
+
+    if (!record) {
+      throw new ApiError(
+        400,
+        'SCHOOL_EMAIL_OTP_NOT_FOUND',
+        'No active verification code found. Click Verify to request a new code.'
+      );
+    }
+
+    if (Date.now() > record.expiresAtMs) {
+      this.pendingSchoolEmailOtps.delete(key);
+      throw new ApiError(
+        400,
+        'SCHOOL_EMAIL_OTP_EXPIRED',
+        'This verification code has expired. Click Resend for a new code.'
+      );
+    }
+
+    const cfg = this.config.get();
+    const candidateHash = hashEmailOtp(
+      `school:${ctx.userId}:${normalizedEmail}`,
+      body.otp,
+      cfg.refreshTokenPepper
+    );
+
+    if (!timingSafeHexEqual(candidateHash, record.hash)) {
+      const nextAttempts = record.attempts + 1;
+      if (nextAttempts >= SCHOOL_EMAIL_OTP_MAX_ATTEMPTS) {
+        this.pendingSchoolEmailOtps.delete(key);
+        throw new ApiError(
+          429,
+          'SCHOOL_EMAIL_OTP_LOCKED',
+          'Too many incorrect attempts. Click Resend to request a new code.'
+        );
+      }
+      record.attempts = nextAttempts;
+      const remaining = SCHOOL_EMAIL_OTP_MAX_ATTEMPTS - nextAttempts;
+      throw new ApiError(
+        400,
+        'SCHOOL_EMAIL_OTP_INVALID',
+        `Incorrect verification code. ${remaining} ${remaining === 1 ? 'attempt' : 'attempts'} remaining.`
+      );
+    }
+
+    this.pendingSchoolEmailOtps.delete(key);
+    const verificationToken = signSchoolEmailProof(ctx.userId, normalizedEmail, cfg.jwtAccessSecret);
+    return {
+      verified: true,
+      email: normalizedEmail,
+      verifiedAt: new Date().toISOString(),
+      verificationToken,
+    };
+  }
+
+  @Post('schools/phone-verification/send')
+  @HttpCode(200)
+  sendSchoolPhoneVerification(
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    if (!this.getVerificationPolicy().requirePhone) {
+      throw new ApiError(
+        403,
+        'SCHOOL_PHONE_VERIFICATION_DISABLED',
+        'School phone verification is currently disabled in Workspace settings.'
+      );
+    }
+    const ctx = getAuthContext(req);
+    const body = sendSchoolPhoneOtpSchema.parse(rawBody);
+    const normalizedPhone = normalizePhoneForOtp(body.phoneNumber);
+    const key = `${ctx.userId}:${normalizedPhone}`;
+    const now = Date.now();
+
+    const existing = this.pendingSchoolPhoneOtps.get(key);
+    if (existing && now - existing.lastSentAtMs < SCHOOL_EMAIL_RESEND_COOLDOWN_MS) {
+      const waitSec = Math.ceil((SCHOOL_EMAIL_RESEND_COOLDOWN_MS - (now - existing.lastSentAtMs)) / 1000);
+      throw new ApiError(
+        429,
+        'SCHOOL_PHONE_OTP_COOLDOWN',
+        `Please wait ${waitSec}s before requesting another code.`
+      );
+    }
+
+    const cfg = this.config.get();
+    const otp = generateNumericOtp(6);
+    const hash = hashEmailOtp(`school-phone:${ctx.userId}:${normalizedPhone}`, otp, cfg.refreshTokenPepper);
+    this.pendingSchoolPhoneOtps.set(key, {
+      hash,
+      expiresAtMs: now + SCHOOL_EMAIL_OTP_TTL_MS,
+      lastSentAtMs: now,
+      attempts: 0,
+    });
+
+    const smsDeliveryConfigured = false;
+    return {
+      sent: true,
+      phoneNumber: body.phoneNumber.trim(),
+      expiresInMinutes: SCHOOL_EMAIL_OTP_TTL_MINUTES,
+      resendCooldownSeconds: Math.round(SCHOOL_EMAIL_RESEND_COOLDOWN_MS / 1000),
+      smsDeliveryConfigured,
+      ...(cfg.nodeEnv !== 'production' && !smsDeliveryConfigured
+        ? { previewOtp: otp }
+        : {}),
+    };
+  }
+
+  @Post('schools/phone-verification/confirm')
+  @HttpCode(200)
+  confirmSchoolPhoneVerification(
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const body = verifySchoolPhoneOtpSchema.parse(rawBody);
+    const normalizedPhone = normalizePhoneForOtp(body.phoneNumber);
+    const key = `${ctx.userId}:${normalizedPhone}`;
+    const record = this.pendingSchoolPhoneOtps.get(key);
+
+    if (!record) {
+      throw new ApiError(
+        400,
+        'SCHOOL_PHONE_OTP_NOT_FOUND',
+        'No active verification code found. Click Verify to request a new code.'
+      );
+    }
+
+    if (Date.now() > record.expiresAtMs) {
+      this.pendingSchoolPhoneOtps.delete(key);
+      throw new ApiError(
+        400,
+        'SCHOOL_PHONE_OTP_EXPIRED',
+        'This verification code has expired. Click Resend for a new code.'
+      );
+    }
+
+    const cfg = this.config.get();
+    const candidateHash = hashEmailOtp(
+      `school-phone:${ctx.userId}:${normalizedPhone}`,
+      body.otp,
+      cfg.refreshTokenPepper
+    );
+
+    if (!timingSafeHexEqual(candidateHash, record.hash)) {
+      const nextAttempts = record.attempts + 1;
+      if (nextAttempts >= SCHOOL_EMAIL_OTP_MAX_ATTEMPTS) {
+        this.pendingSchoolPhoneOtps.delete(key);
+        throw new ApiError(
+          429,
+          'SCHOOL_PHONE_OTP_LOCKED',
+          'Too many incorrect attempts. Click Resend to request a new code.'
+        );
+      }
+      record.attempts = nextAttempts;
+      const remaining = SCHOOL_EMAIL_OTP_MAX_ATTEMPTS - nextAttempts;
+      throw new ApiError(
+        400,
+        'SCHOOL_PHONE_OTP_INVALID',
+        `Incorrect verification code. ${remaining} ${remaining === 1 ? 'attempt' : 'attempts'} remaining.`
+      );
+    }
+
+    this.pendingSchoolPhoneOtps.delete(key);
+    const verificationToken = signSchoolPhoneProof(ctx.userId, body.phoneNumber, cfg.jwtAccessSecret);
+    return {
+      verified: true,
+      phoneNumber: body.phoneNumber.trim(),
+      verifiedAt: new Date().toISOString(),
+      verificationToken,
+    };
+  }
 
   @Post('onboarding/seed-sample')
   @HttpCode(201)
@@ -163,9 +577,34 @@ export class TenancyController {
   createTenant(@Body() rawBody: unknown, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
     const body = createTenantSchema.parse(rawBody);
+    const jwtSecret = this.config.get().jwtAccessSecret;
+    const verificationPolicy = this.getVerificationPolicy();
+    for (const schoolInput of body.initialSchools ?? []) {
+      if (verificationPolicy.requireEmail) {
+        const email = (schoolInput.email ?? '').trim().toLowerCase();
+        if (!verifySchoolEmailProof(schoolInput.emailVerificationToken, ctx.userId, email, jwtSecret)) {
+          throw new ApiError(
+            400,
+            'SCHOOL_EMAIL_NOT_VERIFIED',
+            `Verify the school email "${email || schoolInput.name}" with an OTP code before creating the organization.`
+          );
+        }
+      }
+      if (verificationPolicy.requirePhone) {
+        const phone = (schoolInput.phoneNumber ?? '').trim();
+        if (!verifySchoolPhoneProof(schoolInput.phoneVerificationToken, ctx.userId, phone, jwtSecret)) {
+          throw new ApiError(
+            400,
+            'SCHOOL_PHONE_NOT_VERIFIED',
+            `Verify the phone number "${phone || schoolInput.name}" with an OTP code before creating the organization.`
+          );
+        }
+      }
+    }
     const result = this.db.transaction(() => {
       const tenant = this.tenancy.createTenant({
         name: body.name,
+        code: body.code,
         slug: body.slug,
         schoolStructure: body.schoolStructure,
         logoUrl: body.logoUrl,
@@ -215,6 +654,7 @@ export class TenancyController {
           latitude: schoolInput.latitude,
           longitude: schoolInput.longitude,
           nearestLandmark: schoolInput.nearestLandmark,
+          documents: schoolInput.documents,
           actorUserId: ctx.userId,
           correlationId: req.correlationId,
           ip: ctx.ip,
@@ -602,6 +1042,7 @@ export class TenancyController {
       this.tenancy.updateTenant({
         tenantId: id,
         name: body.name,
+        code: body.code,
         schoolStructure: body.schoolStructure,
         logoUrl: body.logoUrl,
         motto: body.motto,
@@ -646,6 +1087,28 @@ export class TenancyController {
     }
 
     const body = createSchoolSchema.parse(rawBody);
+    const jwtSecret = this.config.get().jwtAccessSecret;
+    const verificationPolicy = this.getVerificationPolicy();
+    if (verificationPolicy.requireEmail) {
+      const schoolEmail = (body.email ?? '').trim().toLowerCase();
+      if (!verifySchoolEmailProof(body.emailVerificationToken, ctx.userId, schoolEmail, jwtSecret)) {
+        throw new ApiError(
+          400,
+          'SCHOOL_EMAIL_NOT_VERIFIED',
+          `Verify the school email "${schoolEmail || body.name}" with an OTP code before creating the school.`
+        );
+      }
+    }
+    if (verificationPolicy.requirePhone) {
+      const schoolPhone = (body.phoneNumber ?? '').trim();
+      if (!verifySchoolPhoneProof(body.phoneVerificationToken, ctx.userId, schoolPhone, jwtSecret)) {
+        throw new ApiError(
+          400,
+          'SCHOOL_PHONE_NOT_VERIFIED',
+          `Verify the phone number "${schoolPhone || body.name}" with an OTP code before creating the school.`
+        );
+      }
+    }
     return this.db.transaction(() => {
       const out = this.tenancy.createSchool({
         tenantId,
@@ -668,6 +1131,7 @@ export class TenancyController {
         latitude: body.latitude,
         longitude: body.longitude,
         nearestLandmark: body.nearestLandmark,
+        documents: body.documents,
         actorUserId: ctx.userId,
         correlationId: req.correlationId,
         ip: ctx.ip,

@@ -13,6 +13,7 @@ import {
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { BrandLogo } from '../components/BrandLogo.tsx';
+import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { ApiClientError } from '../lib/api.ts';
 
@@ -239,16 +240,17 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
           <form onSubmit={handleSubmit} className="space-y-4">
             {isRegister && (
               <div>
-                <label
+                <FormFieldLabel
                   htmlFor="auth-full-name"
-                  className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                >
-                  Full name
-                </label>
+                  label="Full name"
+                  size="md"
+                  required
+                />
                 <input
                   id="auth-full-name"
                   type="text"
                   required
+                  aria-required="true"
                   autoComplete="name"
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
@@ -259,16 +261,17 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
             )}
 
             <div>
-              <label
+              <FormFieldLabel
                 htmlFor="auth-email"
-                className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-              >
-                {isRegister ? 'Email address' : 'Email'}
-              </label>
+                label={isRegister ? 'Email address' : 'Email'}
+                size="md"
+                required
+              />
               <input
                 id="auth-email"
                 type={isRegister ? 'email' : 'text'}
                 required
+                aria-required="true"
                 autoComplete={isRegister ? 'email' : 'username'}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -278,17 +281,18 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
             </div>
 
             <div>
-              <label
+              <FormFieldLabel
                 htmlFor="auth-password"
-                className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-              >
-                Password
-              </label>
+                label="Password"
+                size="md"
+                required
+              />
               <div className="relative">
                 <input
                   id="auth-password"
                   type={showPassword ? 'text' : 'password'}
                   required
+                  aria-required="true"
                   autoComplete={isRegister ? 'new-password' : 'current-password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}

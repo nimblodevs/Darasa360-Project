@@ -20,6 +20,7 @@ import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
 import { DatePicker } from '../components/DatePicker.tsx';
+import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { InfoCard } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
@@ -848,11 +849,11 @@ export function StudentsPage() {
             <form onSubmit={handleEnroll} className="p-6 space-y-4 overflow-y-auto flex-1">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Admission Number *
-                  </label>
+                  <FormFieldLabel htmlFor="enroll-admission-number" label="Admission Number" required />
                   <input
+                    id="enroll-admission-number"
                     required
+                    aria-required="true"
                     value={enrollForm.admissionNumber}
                     onChange={(e) =>
                       setEnrollForm((p) => ({ ...p, admissionNumber: e.target.value }))
@@ -862,10 +863,9 @@ export function StudentsPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    NEMIS UPI (optional)
-                  </label>
+                  <FormFieldLabel htmlFor="enroll-nemis-upi" label="NEMIS UPI" optional />
                   <input
+                    id="enroll-nemis-upi"
                     value={enrollForm.nationalNemisUpi}
                     onChange={(e) =>
                       setEnrollForm((p) => ({ ...p, nationalNemisUpi: e.target.value }))
@@ -878,32 +878,31 @@ export function StudentsPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    First Name *
-                  </label>
+                  <FormFieldLabel htmlFor="enroll-first-name" label="First Name" required />
                   <input
+                    id="enroll-first-name"
                     required
+                    aria-required="true"
                     value={enrollForm.firstName}
                     onChange={(e) => setEnrollForm((p) => ({ ...p, firstName: e.target.value }))}
                     className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Middle Name
-                  </label>
+                  <FormFieldLabel htmlFor="enroll-middle-name" label="Middle Name" optional />
                   <input
+                    id="enroll-middle-name"
                     value={enrollForm.middleName}
                     onChange={(e) => setEnrollForm((p) => ({ ...p, middleName: e.target.value }))}
                     className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Last Name *
-                  </label>
+                  <FormFieldLabel htmlFor="enroll-last-name" label="Last Name" required />
                   <input
+                    id="enroll-last-name"
                     required
+                    aria-required="true"
                     value={enrollForm.lastName}
                     onChange={(e) => setEnrollForm((p) => ({ ...p, lastName: e.target.value }))}
                     className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
@@ -913,9 +912,7 @@ export function StudentsPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Date of Birth *
-                  </label>
+                  <FormFieldLabel label="Date of Birth" required />
                   <DatePicker
                     required
                     value={enrollForm.dateOfBirth}
@@ -926,10 +923,11 @@ export function StudentsPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Gender *
-                  </label>
+                  <FormFieldLabel htmlFor="enroll-gender" label="Gender" required />
                   <select
+                    id="enroll-gender"
+                    required
+                    aria-required="true"
                     value={enrollForm.gender}
                     onChange={(e) =>
                       setEnrollForm((p) => ({ ...p, gender: e.target.value as Gender }))
@@ -945,11 +943,11 @@ export function StudentsPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Grade Level *
-                  </label>
+                  <FormFieldLabel htmlFor="enroll-grade-level" label="Grade Level" required />
                   <input
+                    id="enroll-grade-level"
                     required
+                    aria-required="true"
                     value={enrollForm.gradeLevel}
                     onChange={(e) => setEnrollForm((p) => ({ ...p, gradeLevel: e.target.value }))}
                     placeholder="e.g. Grade 4, Form 2, PP2"
@@ -957,11 +955,11 @@ export function StudentsPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Stream *
-                  </label>
+                  <FormFieldLabel htmlFor="enroll-stream" label="Stream" required />
                   <input
+                    id="enroll-stream"
                     required
+                    aria-required="true"
                     value={enrollForm.stream}
                     onChange={(e) => setEnrollForm((p) => ({ ...p, stream: e.target.value }))}
                     placeholder="e.g. East, Blue"
@@ -972,11 +970,11 @@ export function StudentsPage() {
 
               {isMultiCampus && campuses.length > 0 && (
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Campus *
-                  </label>
+                  <FormFieldLabel htmlFor="enroll-campus" label="Campus" required />
                   <select
+                    id="enroll-campus"
                     required
+                    aria-required="true"
                     value={enrollForm.campusId}
                     onChange={(e) => setEnrollForm((p) => ({ ...p, campusId: e.target.value }))}
                     className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
@@ -991,10 +989,9 @@ export function StudentsPage() {
               )}
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Medical Notes (optional)
-                </label>
+                <FormFieldLabel htmlFor="enroll-medical-notes" label="Medical Notes" optional />
                 <textarea
+                  id="enroll-medical-notes"
                   rows={2}
                   value={enrollForm.medicalNotes}
                   onChange={(e) => setEnrollForm((p) => ({ ...p, medicalNotes: e.target.value }))}
@@ -1061,7 +1058,7 @@ export function StudentsPage() {
             <div className="p-6 space-y-8 flex-1">
               {/* Profile edit form */}
               <form onSubmit={handleSaveEdit} className="space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-3">
                   <h4 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
                     Student Profile
                   </h4>
@@ -1072,10 +1069,11 @@ export function StudentsPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      First Name
-                    </label>
+                    <FormFieldLabel htmlFor="edit-first-name" label="First Name" required={canUpdate} tone="muted" />
                     <input
+                      id="edit-first-name"
+                      required={canUpdate}
+                      aria-required={canUpdate || undefined}
                       disabled={!canUpdate}
                       value={editForm.firstName}
                       onChange={(e) => setEditForm((p) => ({ ...p, firstName: e.target.value }))}
@@ -1083,10 +1081,9 @@ export function StudentsPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      Middle Name
-                    </label>
+                    <FormFieldLabel htmlFor="edit-middle-name" label="Middle Name" optional={canUpdate} tone="muted" />
                     <input
+                      id="edit-middle-name"
                       disabled={!canUpdate}
                       value={editForm.middleName}
                       onChange={(e) => setEditForm((p) => ({ ...p, middleName: e.target.value }))}
@@ -1094,10 +1091,11 @@ export function StudentsPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      Last Name
-                    </label>
+                    <FormFieldLabel htmlFor="edit-last-name" label="Last Name" required={canUpdate} tone="muted" />
                     <input
+                      id="edit-last-name"
+                      required={canUpdate}
+                      aria-required={canUpdate || undefined}
                       disabled={!canUpdate}
                       value={editForm.lastName}
                       onChange={(e) => setEditForm((p) => ({ ...p, lastName: e.target.value }))}
@@ -1108,10 +1106,11 @@ export function StudentsPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      Grade Level
-                    </label>
+                    <FormFieldLabel htmlFor="edit-grade-level" label="Grade Level" required={canUpdate} tone="muted" />
                     <input
+                      id="edit-grade-level"
+                      required={canUpdate}
+                      aria-required={canUpdate || undefined}
                       disabled={!canUpdate}
                       value={editForm.gradeLevel}
                       onChange={(e) => setEditForm((p) => ({ ...p, gradeLevel: e.target.value }))}
@@ -1119,11 +1118,11 @@ export function StudentsPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      Stream *
-                    </label>
+                    <FormFieldLabel htmlFor="edit-stream" label="Stream" required={canUpdate} tone="muted" />
                     <input
-                      required
+                      id="edit-stream"
+                      required={canUpdate}
+                      aria-required={canUpdate || undefined}
                       disabled={!canUpdate}
                       value={editForm.stream}
                       onChange={(e) => setEditForm((p) => ({ ...p, stream: e.target.value }))}
@@ -1134,10 +1133,11 @@ export function StudentsPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      Status
-                    </label>
+                    <FormFieldLabel htmlFor="edit-status" label="Status" required={canUpdate} tone="muted" />
                     <select
+                      id="edit-status"
+                      required={canUpdate}
+                      aria-required={canUpdate || undefined}
                       disabled={!canUpdate}
                       value={editForm.status}
                       onChange={(e) =>
@@ -1152,10 +1152,9 @@ export function StudentsPage() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      NEMIS UPI
-                    </label>
+                    <FormFieldLabel htmlFor="edit-nemis-upi" label="NEMIS UPI" optional={canUpdate} tone="muted" />
                     <input
+                      id="edit-nemis-upi"
                       disabled={!canUpdate}
                       value={editForm.nationalNemisUpi}
                       onChange={(e) =>
@@ -1168,11 +1167,10 @@ export function StudentsPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      Date of Birth
-                    </label>
+                    <FormFieldLabel label="Date of Birth" required={canUpdate} tone="muted" />
                     <DatePicker
                       size="sm"
+                      required={canUpdate}
                       disabled={!canUpdate}
                       value={editForm.dateOfBirth}
                       max={new Date().toISOString().slice(0, 10)}
@@ -1182,10 +1180,11 @@ export function StudentsPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      Gender
-                    </label>
+                    <FormFieldLabel htmlFor="edit-gender" label="Gender" required={canUpdate} tone="muted" />
                     <select
+                      id="edit-gender"
+                      required={canUpdate}
+                      aria-required={canUpdate || undefined}
                       disabled={!canUpdate}
                       value={editForm.gender}
                       onChange={(e) =>
@@ -1202,10 +1201,11 @@ export function StudentsPage() {
 
                 {isMultiCampus && campuses.length > 0 && (
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      Campus
-                    </label>
+                    <FormFieldLabel htmlFor="edit-campus" label="Campus" required={canUpdate} tone="muted" />
                     <select
+                      id="edit-campus"
+                      required={canUpdate}
+                      aria-required={canUpdate || undefined}
                       disabled={!canUpdate}
                       value={editForm.campusId}
                       onChange={(e) => setEditForm((p) => ({ ...p, campusId: e.target.value }))}
@@ -1221,10 +1221,9 @@ export function StudentsPage() {
                 )}
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                    Medical Notes
-                  </label>
+                  <FormFieldLabel htmlFor="edit-medical-notes" label="Medical Notes" optional={canUpdate} tone="muted" />
                   <textarea
+                    id="edit-medical-notes"
                     rows={2}
                     disabled={!canUpdate}
                     value={editForm.medicalNotes}
@@ -1277,40 +1276,41 @@ export function StudentsPage() {
                   >
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                          Full Name *
-                        </label>
+                        <FormFieldLabel htmlFor="guardian-full-name" label="Full Name" required />
                         <input
+                          id="guardian-full-name"
                           required
+                          aria-required="true"
                           value={guardianForm.fullName}
                           onChange={(e) =>
                             setGuardianForm((p) => ({ ...p, fullName: e.target.value }))
                           }
-                          className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                          className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                          Phone *
-                        </label>
+                        <FormFieldLabel htmlFor="guardian-phone" label="Phone" required />
                         <input
+                          id="guardian-phone"
                           required
+                          aria-required="true"
                           value={guardianForm.phone}
                           onChange={(e) =>
                             setGuardianForm((p) => ({ ...p, phone: e.target.value }))
                           }
                           placeholder="+254 712 345 678"
-                          className="w-full px-3 py-1.5 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                          className="w-full px-3 py-1.5 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                         />
                       </div>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                          Relationship
-                        </label>
+                        <FormFieldLabel htmlFor="guardian-relationship" label="Relationship" required />
                         <select
+                          id="guardian-relationship"
+                          required
+                          aria-required="true"
                           value={guardianForm.relationship}
                           onChange={(e) =>
                             setGuardianForm((p) => ({
@@ -1318,7 +1318,7 @@ export function StudentsPage() {
                               relationship: e.target.value as GuardianRelationship,
                             }))
                           }
-                          className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                          className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                         >
                           <option value="MOTHER">Mother</option>
                           <option value="FATHER">Father</option>
@@ -1328,28 +1328,26 @@ export function StudentsPage() {
                         </select>
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                          Email
-                        </label>
+                        <FormFieldLabel htmlFor="guardian-email" label="Email" optional />
                         <input
+                          id="guardian-email"
                           type="email"
                           value={guardianForm.email}
                           onChange={(e) =>
                             setGuardianForm((p) => ({ ...p, email: e.target.value }))
                           }
-                          className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                          className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                          Occupation
-                        </label>
+                        <FormFieldLabel htmlFor="guardian-occupation" label="Occupation" optional />
                         <input
+                          id="guardian-occupation"
                           value={guardianForm.occupation}
                           onChange={(e) =>
                             setGuardianForm((p) => ({ ...p, occupation: e.target.value }))
                           }
-                          className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                          className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                         />
                       </div>
                     </div>

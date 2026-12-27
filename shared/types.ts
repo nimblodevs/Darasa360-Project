@@ -19,6 +19,7 @@ export interface SafeUser {
   id: string;
   email: string;
   fullName: string;
+  avatarUrl?: string | null;
   status: RecordStatus;
   emailVerified: boolean;
   emailVerifiedAt: string | null;
@@ -43,6 +44,7 @@ export interface UserSessionInfo {
 export interface TenantRecord {
   id: string;
   name: string;
+  code?: string | null;
   slug: string;
   schoolStructure?: OrganizationSchoolStructure;
   logoUrl?: string | null;
@@ -58,6 +60,25 @@ export interface TenantRecord {
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
+}
+
+export type SchoolDocumentType =
+  | 'REGISTRATION_CERTIFICATE'
+  | 'TAX_COMPLIANCE'
+  | 'BUSINESS_REGISTRATION'
+  | 'ID_COPY'
+  | 'SAFETY_CERTIFICATE'
+  | 'OWNERSHIP_PROOF'
+  | 'OTHER';
+
+export interface SchoolDocumentRecord {
+  id: string;
+  type: SchoolDocumentType;
+  name: string;
+  mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+  sizeBytes: number;
+  dataUrl: string;
+  uploadedAt: string;
 }
 
 export interface SchoolRecord {
@@ -81,6 +102,7 @@ export interface SchoolRecord {
   latitude?: number | null;
   longitude?: number | null;
   nearestLandmark?: string | null;
+  documents?: SchoolDocumentRecord[];
   status: RecordStatus;
   createdAt: string;
   updatedAt: string;
@@ -704,6 +726,8 @@ export interface PlatformSettings {
   supportEmail: string;
   allowSelfRegistration: boolean;
   requireEmailVerification: boolean;
+  requireSchoolEmailVerification: boolean;
+  requireSchoolPhoneVerification: boolean;
   defaultMaxSchoolsPerTenant: number;
   defaultMaxCampusesPerSchool: number;
   exportTimezone: string;
@@ -818,6 +842,8 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   supportEmail: 'support@darasa360.ac.ke',
   allowSelfRegistration: true,
   requireEmailVerification: true,
+  requireSchoolEmailVerification: true,
+  requireSchoolPhoneVerification: true,
   defaultMaxSchoolsPerTenant: 25,
   defaultMaxCampusesPerSchool: 15,
   exportTimezone: 'Africa/Nairobi',

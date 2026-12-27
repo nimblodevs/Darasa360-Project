@@ -1,25 +1,53 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Building2,
+  Check,
+  Crosshair,
+  Eye,
+  FileText,
   GitBranch,
+  Loader2,
   MapPin,
   Plus,
   School,
   ShieldCheck,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type {
   OperatingModel,
   OrganizationSchoolStructure,
+  SchoolDocumentType,
   SchoolRecord,
   SchoolType,
   TenantRecord,
 } from '../../../shared/types.ts';
+import { KENYA_COUNTIES, getSubCountiesForCounty } from '../../../shared/kenyaLocations.ts';
 import { AppShell } from '../components/AppShell.tsx';
+import {
+  DocumentPreviewModal,
+  type DocumentPreviewItem,
+} from '../components/DocumentPreviewModal.tsx';
+import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
+import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { apiFetch } from '../lib/api.ts';
+import {
+  CODE_REGEX,
+  EMAIL_REGEX,
+  REG_CODE_REGEX,
+  REQUIRED_SCHOOL_DOC_TYPES,
+  SCHOOL_DOCUMENT_SLOTS,
+  formatBytes,
+  isValidPhoneNumber,
+  normalizePhoneForComparison,
+  readSchoolDocumentFile,
+  suggestCampusCode,
+  suggestSchoolCode,
+  type DraftSchoolDocument,
+} from '../lib/schoolFormUtils.ts';
 import { useToast } from '../components/ToastProvider.tsx';
 
 interface DraftBranch {
@@ -27,44 +55,20 @@ interface DraftBranch {
   name: string;
   code: string;
   codeTouched: boolean;
+  latitude: string;
+  longitude: string;
+  locating: boolean;
+  locationError: string | null;
 }
 
 type SchoolWithCount = SchoolRecord & { campusCount: number };
 
-const CODE_REGEX = /^[A-Za-z0-9_-]+$/;
-
-function suggestSchoolCode(name: string): string {
-  const words = name
-    .replace(/[^A-Za-z0-9\s]/g, ' ')
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (words.length === 0) return '';
-  if (words.length === 1) {
-    return `${words[0].slice(0, 4).toUpperCase()}-01`;
-  }
-  const initials = words
-    .slice(0, 4)
-    .map((w) => w[0])
-    .join('')
-    .toUpperCase();
-  return `${initials}-01`;
-}
-
-function suggestCampusCode(name: string): string {
-  const words = name
-    .replace(/[^A-Za-z0-9\s]/g, ' ')
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (words.length === 0) return '';
-  if (words.length === 1) return words[0].slice(0, 4).toUpperCase();
-  return words
-    .slice(0, 3)
-    .map((w) => w[0])
-    .join('')
-    .toUpperCase();
-}
+const INPUT_BASE =
+  'w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition-colors';
+const INPUT_NORMAL =
+  'border-slate-300 dark:border-slate-700 focus:border-[#228B22] focus:ring-[#228B22]/25';
+const INPUT_ERROR =
+  'border-red-400 dark:border-red-600 focus:border-red-500 focus:ring-red-500/20';
 
 function getEntityInitials(name: string): string {
   const cleaned = name.trim();
@@ -80,6 +84,10 @@ function makeDraftBranch(): DraftBranch {
     name: '',
     code: '',
     codeTouched: false,
+    latitude: '',
+    longitude: '',
+    locating: false,
+    locationError: null,
   };
 }
 
@@ -147,17 +155,106 @@ export function CreateSchoolPage() {
   const [loadingOrg, setLoadingOrg] = useState(false);
   const [updatingStructure, setUpdatingStructure] = useState(false);
 
-  // School Form State
+  // School identity & operating model
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [codeTouched, setCodeTouched] = useState(false);
   const [operatingModel, setOperatingModel] = useState<OperatingModel>('STANDALONE');
   const [schoolType, setSchoolType] = useState<SchoolType>('PRIVATE');
+
+  // Location & jurisdiction
+  const [county, setCounty] = useState('');
+  const [subCounty, setSubCounty] = useState('');
+  const [location, setLocation] = useState('');
+  const [nearestLandmark, setNearestLandmark] = useState('');
+  const [latitude, setLatitude] = useState('');
+  const [longitude, setLongitude] = useState('');
+  const [locating, setLocating] = useState(false);
+  const [locationError, setLocationError] = useState<string | null>(null);
+
+  // Contact & verification
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [phoneVerified, setPhoneVerified] = useState(false);
+  const [phoneVerificationToken, setPhoneVerificationToken] = useState<string | null>(null);
+  const [phoneOtpSent, setPhoneOtpSent] = useState(false);
+  const [phoneOtp, setPhoneOtp] = useState('');
+  const [phoneOtpSending, setPhoneOtpSending] = useState(false);
+  const [phoneOtpVerifying, setPhoneOtpVerifying] = useState(false);
+  const [phoneOtpError, setPhoneOtpError] = useState<string | null>(null);
+  const [phoneOtpResendAt, setPhoneOtpResendAt] = useState<number | null>(null);
+  const [phoneOtpPreview, setPhoneOtpPreview] = useState<string | null>(null);
+
+  const [email, setEmail] = useState('');
+  const [emailVerified, setEmailVerified] = useState(false);
+  const [emailVerificationToken, setEmailVerificationToken] = useState<string | null>(null);
+  const [emailOtpSent, setEmailOtpSent] = useState(false);
+  const [emailOtp, setEmailOtp] = useState('');
+  const [emailOtpSending, setEmailOtpSending] = useState(false);
+  const [emailOtpVerifying, setEmailOtpVerifying] = useState(false);
+  const [emailOtpError, setEmailOtpError] = useState<string | null>(null);
+  const [emailOtpResendAt, setEmailOtpResendAt] = useState<number | null>(null);
+  const [emailOtpPreview, setEmailOtpPreview] = useState<string | null>(null);
+
+  const [otpNow, setOtpNow] = useState(() => Date.now());
+  const [requireSchoolEmailVerification, setRequireSchoolEmailVerification] = useState(true);
+  const [requireSchoolPhoneVerification, setRequireSchoolPhoneVerification] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch<{
+      requireSchoolEmailVerification?: boolean;
+      requireSchoolPhoneVerification?: boolean;
+    }>('/settings/effective')
+      .then((res) => {
+        if (cancelled) return;
+        if (typeof res.requireSchoolEmailVerification === 'boolean') {
+          setRequireSchoolEmailVerification(res.requireSchoolEmailVerification);
+        }
+        if (typeof res.requireSchoolPhoneVerification === 'boolean') {
+          setRequireSchoolPhoneVerification(res.requireSchoolPhoneVerification);
+        }
+      })
+      .catch(() => {
+        // fail closed to defaults (true)
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const [poAddress, setPoAddress] = useState('');
+  const [website, setWebsite] = useState('');
+
+  // Registration & records
+  const [registrationNumber, setRegistrationNumber] = useState('');
+  const [nemisNumber, setNemisNumber] = useState('');
+  const [knecCentreNumber, setKnecCentreNumber] = useState('');
+  const [establishedYear, setEstablishedYear] = useState('');
+
+  // Documents
+  const [documents, setDocuments] = useState<Partial<Record<SchoolDocumentType, DraftSchoolDocument>>>({});
+  const [docErrors, setDocErrors] = useState<Partial<Record<SchoolDocumentType, string>>>({});
+  const [docProcessing, setDocProcessing] = useState<SchoolDocumentType | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<DocumentPreviewItem | null>(null);
+  const docInputRefs = useRef<Partial<Record<SchoolDocumentType, HTMLInputElement | null>>>({});
+
+  // Default campus & extra branches
   const [defaultCampusName, setDefaultCampusName] = useState('');
   const [branches, setBranches] = useState<DraftBranch[]>([]);
+
   const [showErrors, setShowErrors] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const hasActiveCooldown =
+    (typeof emailOtpResendAt === 'number' && emailOtpResendAt > otpNow) ||
+    (typeof phoneOtpResendAt === 'number' && phoneOtpResendAt > otpNow);
+
+  useEffect(() => {
+    if (!hasActiveCooldown) return;
+    const timer = window.setInterval(() => setOtpNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [hasActiveCooldown]);
 
   const loadOrganization = useCallback(async () => {
     if (!selectedTenantId) {
@@ -196,12 +293,37 @@ export function CreateSchoolPage() {
     [existingSchools]
   );
 
+  const subCountyOptions = useMemo(
+    () => (county ? getSubCountiesForCounty(county) : []),
+    [county]
+  );
+
   const trimmedName = name.trim();
   const normalizedCode = code.trim().toUpperCase();
   const trimmedDefaultCampus = defaultCampusName.trim();
 
   const schoolErrors = useMemo(() => {
-    const errs: { name?: string; code?: string; defaultCampus?: string } = {};
+    const errs: {
+      name?: string;
+      code?: string;
+      county?: string;
+      subCounty?: string;
+      location?: string;
+      nearestLandmark?: string;
+      latitude?: string;
+      longitude?: string;
+      phoneNumber?: string;
+      email?: string;
+      website?: string;
+      registrationNumber?: string;
+      nemisNumber?: string;
+      knecCentreNumber?: string;
+      establishedYear?: string;
+      defaultCampus?: string;
+    } = {};
+
+    const currentYear = new Date().getFullYear();
+
     if (trimmedName.length < 2) {
       errs.name = 'Enter at least 2 characters.';
     }
@@ -212,11 +334,97 @@ export function CreateSchoolPage() {
     } else if (existingCodes.has(normalizedCode)) {
       errs.code = `Code "${normalizedCode}" is already used in this organization.`;
     }
+    if (county.trim().length < 2) {
+      errs.county = 'Select a county.';
+    }
+    if (subCounty.trim().length < 2) {
+      errs.subCounty = 'Select a sub-county.';
+    }
+    if (location.trim().length < 2) {
+      errs.location = 'Enter the area or town.';
+    }
+    if (nearestLandmark.trim().length < 2) {
+      errs.nearestLandmark = 'Enter the nearest landmark.';
+    }
+    const latRaw = latitude.trim();
+    const lngRaw = longitude.trim();
+    const latNum = latRaw ? Number(latRaw) : NaN;
+    const lngNum = lngRaw ? Number(lngRaw) : NaN;
+    if (!latRaw) {
+      errs.latitude = 'Latitude is required.';
+    } else if (!Number.isFinite(latNum) || latNum < -90 || latNum > 90) {
+      errs.latitude = 'Enter a valid latitude (-90 to 90).';
+    }
+    if (!lngRaw) {
+      errs.longitude = 'Longitude is required.';
+    } else if (!Number.isFinite(lngNum) || lngNum < -180 || lngNum > 180) {
+      errs.longitude = 'Enter a valid longitude (-180 to 180).';
+    }
+    if (!isValidPhoneNumber(phoneNumber)) {
+      errs.phoneNumber = 'Enter a valid phone number (at least 7 digits).';
+    } else if (requireSchoolPhoneVerification && (!phoneVerified || !phoneVerificationToken)) {
+      errs.phoneNumber = 'Verify this phone number using the OTP code.';
+    }
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      errs.email = 'School email is required.';
+    } else if (!EMAIL_REGEX.test(trimmedEmail)) {
+      errs.email = 'Enter a valid email address.';
+    } else if (requireSchoolEmailVerification && (!emailVerified || !emailVerificationToken)) {
+      errs.email = 'Verify this school email using the OTP code.';
+    }
+    if (website.trim() && !/^https?:\/\/.+/i.test(website.trim())) {
+      errs.website = 'Start with http:// or https://';
+    }
+    if (registrationNumber.trim().length < 2) {
+      errs.registrationNumber = 'Registration / MoE number is required.';
+    }
+    if (nemisNumber.trim() && !REG_CODE_REGEX.test(nemisNumber.trim())) {
+      errs.nemisNumber = 'Use letters, numbers, slashes, or hyphens.';
+    }
+    if (knecCentreNumber.trim() && !REG_CODE_REGEX.test(knecCentreNumber.trim())) {
+      errs.knecCentreNumber = 'Use letters, numbers, slashes, or hyphens.';
+    }
+    if (establishedYear.trim()) {
+      const parsed = Number(establishedYear.trim());
+      if (!/^\d{4}$/.test(establishedYear.trim()) || parsed < 1800 || parsed > currentYear) {
+        errs.establishedYear = `Enter a year between 1800 and ${currentYear}.`;
+      }
+    }
     if (trimmedDefaultCampus.length === 1) {
       errs.defaultCampus = 'Enter at least 2 characters or leave blank.';
     }
     return errs;
-  }, [trimmedName, normalizedCode, existingCodes, trimmedDefaultCampus]);
+  }, [
+    trimmedName,
+    normalizedCode,
+    existingCodes,
+    county,
+    subCounty,
+    location,
+    nearestLandmark,
+    latitude,
+    longitude,
+    phoneNumber,
+    phoneVerified,
+    phoneVerificationToken,
+    requireSchoolPhoneVerification,
+    email,
+    emailVerified,
+    emailVerificationToken,
+    requireSchoolEmailVerification,
+    website,
+    registrationNumber,
+    nemisNumber,
+    knecCentreNumber,
+    establishedYear,
+    trimmedDefaultCampus,
+  ]);
+
+  const missingRequiredDocs = useMemo(
+    () => REQUIRED_SCHOOL_DOC_TYPES.filter((t) => !documents[t]),
+    [documents]
+  );
 
   const duplicateBranchCodes = useMemo(() => {
     const counts = new Map<string, number>();
@@ -233,7 +441,7 @@ export function CreateSchoolPage() {
   }, [branches]);
 
   const getBranchErrors = (branch: DraftBranch) => {
-    const errs: { name?: string; code?: string } = {};
+    const errs: { name?: string; code?: string; latitude?: string; longitude?: string } = {};
     const bName = branch.name.trim();
     const bCode = branch.code.trim().toUpperCase();
     if (bName.length < 2) errs.name = 'Enter at least 2 characters.';
@@ -246,7 +454,299 @@ export function CreateSchoolPage() {
     } else if (duplicateBranchCodes.has(bCode)) {
       errs.code = `Duplicate branch code "${bCode}".`;
     }
+    const latRaw = branch.latitude.trim();
+    const lngRaw = branch.longitude.trim();
+    const latNum = latRaw ? Number(latRaw) : NaN;
+    const lngNum = lngRaw ? Number(lngRaw) : NaN;
+    if (!latRaw) {
+      errs.latitude = 'Latitude is required.';
+    } else if (!Number.isFinite(latNum) || latNum < -90 || latNum > 90) {
+      errs.latitude = 'Valid range: -90 to 90.';
+    }
+    if (!lngRaw) {
+      errs.longitude = 'Longitude is required.';
+    } else if (!Number.isFinite(lngNum) || lngNum < -180 || lngNum > 180) {
+      errs.longitude = 'Valid range: -180 to 180.';
+    }
     return errs;
+  };
+
+  const handlePhoneChange = (nextVal: string) => {
+    if (normalizePhoneForComparison(nextVal) !== normalizePhoneForComparison(phoneNumber)) {
+      setPhoneVerified(false);
+      setPhoneVerificationToken(null);
+      setPhoneOtpSent(false);
+      setPhoneOtp('');
+      setPhoneOtpError(null);
+      setPhoneOtpResendAt(null);
+      setPhoneOtpPreview(null);
+    }
+    setPhoneNumber(nextVal);
+    if (formError) setFormError(null);
+  };
+
+  const handleEmailChange = (nextVal: string) => {
+    if (nextVal.trim().toLowerCase() !== email.trim().toLowerCase()) {
+      setEmailVerified(false);
+      setEmailVerificationToken(null);
+      setEmailOtpSent(false);
+      setEmailOtp('');
+      setEmailOtpError(null);
+      setEmailOtpResendAt(null);
+      setEmailOtpPreview(null);
+    }
+    setEmail(nextVal);
+    if (formError) setFormError(null);
+  };
+
+  const handleSendPhoneOtp = async () => {
+    if (phoneOtpSending) return;
+    if (!isValidPhoneNumber(phoneNumber)) {
+      setPhoneOtpError('Enter a valid phone number first.');
+      return;
+    }
+    setPhoneOtpSending(true);
+    setPhoneOtpError(null);
+    try {
+      const res = await apiFetch<{
+        sent: boolean;
+        phoneNumber: string;
+        resendCooldownSeconds: number;
+        smsDeliveryConfigured: boolean;
+        previewOtp?: string;
+      }>('/schools/phone-verification/send', {
+        method: 'POST',
+        body: JSON.stringify({
+          phoneNumber: phoneNumber.trim(),
+          ...(trimmedName ? { schoolName: trimmedName } : {}),
+        }),
+      });
+      setOtpNow(Date.now());
+      setPhoneOtpSent(true);
+      setPhoneOtp('');
+      setPhoneOtpResendAt(Date.now() + (res.resendCooldownSeconds || 30) * 1000);
+      setPhoneOtpPreview(res.previewOtp ?? null);
+      notify(
+        'success',
+        res.smsDeliveryConfigured
+          ? `Verification code sent to ${res.phoneNumber}.`
+          : 'Verification code generated. Enter it below to verify.'
+      );
+    } catch (err) {
+      setPhoneOtpError(
+        err instanceof Error ? err.message : 'Unable to send verification code.'
+      );
+    } finally {
+      setPhoneOtpSending(false);
+    }
+  };
+
+  const handleConfirmPhoneOtp = async () => {
+    if (phoneOtpVerifying) return;
+    const digits = phoneOtp.replace(/\D/g, '').slice(0, 6);
+    if (digits.length !== 6) {
+      setPhoneOtpError('Enter the 6-digit verification code.');
+      return;
+    }
+    setPhoneOtpVerifying(true);
+    setPhoneOtpError(null);
+    try {
+      const res = await apiFetch<{
+        verified: boolean;
+        phoneNumber: string;
+        verificationToken: string;
+      }>('/schools/phone-verification/confirm', {
+        method: 'POST',
+        body: JSON.stringify({
+          phoneNumber: phoneNumber.trim(),
+          otp: digits,
+        }),
+      });
+      setPhoneVerified(true);
+      setPhoneVerificationToken(res.verificationToken);
+      setPhoneOtpSent(false);
+      setPhoneOtp('');
+      setPhoneOtpResendAt(null);
+      setPhoneOtpPreview(null);
+      notify('success', `Phone number "${res.phoneNumber}" verified.`);
+    } catch (err) {
+      setPhoneOtpError(
+        err instanceof Error ? err.message : 'Unable to verify code. Please try again.'
+      );
+    } finally {
+      setPhoneOtpVerifying(false);
+    }
+  };
+
+  const handleSendEmailOtp = async () => {
+    if (emailOtpSending) return;
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail || !EMAIL_REGEX.test(normalizedEmail)) {
+      setEmailOtpError('Enter a valid school email address first.');
+      return;
+    }
+    setEmailOtpSending(true);
+    setEmailOtpError(null);
+    try {
+      const res = await apiFetch<{
+        sent: boolean;
+        email: string;
+        resendCooldownSeconds: number;
+        emailDeliveryConfigured: boolean;
+        previewOtp?: string;
+      }>('/schools/email-verification/send', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: normalizedEmail,
+          ...(trimmedName ? { schoolName: trimmedName } : {}),
+        }),
+      });
+      setOtpNow(Date.now());
+      setEmailOtpSent(true);
+      setEmailOtp('');
+      setEmailOtpResendAt(Date.now() + (res.resendCooldownSeconds || 30) * 1000);
+      setEmailOtpPreview(res.previewOtp ?? null);
+      notify(
+        'success',
+        res.emailDeliveryConfigured
+          ? `Verification code sent to ${res.email}.`
+          : 'Verification code generated. Enter it below to verify.'
+      );
+    } catch (err) {
+      setEmailOtpError(
+        err instanceof Error ? err.message : 'Unable to send verification code.'
+      );
+    } finally {
+      setEmailOtpSending(false);
+    }
+  };
+
+  const handleConfirmEmailOtp = async () => {
+    if (emailOtpVerifying) return;
+    const normalizedEmail = email.trim().toLowerCase();
+    const digits = emailOtp.replace(/\D/g, '').slice(0, 6);
+    if (digits.length !== 6) {
+      setEmailOtpError('Enter the 6-digit verification code.');
+      return;
+    }
+    setEmailOtpVerifying(true);
+    setEmailOtpError(null);
+    try {
+      const res = await apiFetch<{
+        verified: boolean;
+        email: string;
+        verificationToken: string;
+      }>('/schools/email-verification/confirm', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: normalizedEmail,
+          otp: digits,
+        }),
+      });
+      setEmailVerified(true);
+      setEmailVerificationToken(res.verificationToken);
+      setEmailOtpSent(false);
+      setEmailOtp('');
+      setEmailOtpResendAt(null);
+      setEmailOtpPreview(null);
+      notify('success', `School email "${res.email}" verified.`);
+    } catch (err) {
+      setEmailOtpError(
+        err instanceof Error ? err.message : 'Unable to verify code. Please try again.'
+      );
+    } finally {
+      setEmailOtpVerifying(false);
+    }
+  };
+
+  const handleCaptureLocation = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocationError('Geolocation is not available in this browser.');
+      return;
+    }
+    setLocating(true);
+    setLocationError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLatitude(pos.coords.latitude.toFixed(6));
+        setLongitude(pos.coords.longitude.toFixed(6));
+        setLocating(false);
+      },
+      (err) => {
+        setLocating(false);
+        setLocationError(
+          err.code === err.PERMISSION_DENIED
+            ? 'Location permission denied. Allow location access or enter coordinates manually.'
+            : 'Unable to fetch GPS coordinates. Enter them manually or try again.'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  };
+
+  const handleCaptureBranchLocation = (key: string) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      handleUpdateBranch(key, { locationError: 'Geolocation is not available in this browser.' });
+      return;
+    }
+    handleUpdateBranch(key, { locating: true, locationError: null });
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        handleUpdateBranch(key, {
+          latitude: pos.coords.latitude.toFixed(6),
+          longitude: pos.coords.longitude.toFixed(6),
+          locating: false,
+          locationError: null,
+        });
+      },
+      (err) => {
+        handleUpdateBranch(key, {
+          locating: false,
+          locationError:
+            err.code === err.PERMISSION_DENIED
+              ? 'Location permission denied.'
+              : 'Unable to fetch GPS coordinates.',
+        });
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  };
+
+  const handleDocFile = async (docType: SchoolDocumentType, file: File | undefined) => {
+    if (!file) return;
+    setDocErrors((prev) => {
+      const next = { ...prev };
+      delete next[docType];
+      return next;
+    });
+    setDocProcessing(docType);
+    try {
+      const doc = await readSchoolDocumentFile(file, docType);
+      setDocuments((prev) => ({ ...prev, [docType]: doc }));
+      if (formError) setFormError(null);
+    } catch (err) {
+      setDocErrors((prev) => ({
+        ...prev,
+        [docType]: err instanceof Error ? err.message : 'Unable to upload document.',
+      }));
+    } finally {
+      setDocProcessing(null);
+      const el = docInputRefs.current[docType];
+      if (el) el.value = '';
+    }
+  };
+
+  const handleRemoveDoc = (docType: SchoolDocumentType) => {
+    setDocuments((prev) => {
+      const next = { ...prev };
+      delete next[docType];
+      return next;
+    });
+    setDocErrors((prev) => {
+      const next = { ...prev };
+      delete next[docType];
+      return next;
+    });
   };
 
   const handleModelChange = (next: OperatingModel) => {
@@ -310,16 +810,18 @@ export function CreateSchoolPage() {
       return;
     }
 
-    if (schoolErrors.name || schoolErrors.code || schoolErrors.defaultCampus) {
+    if (Object.keys(schoolErrors).length > 0) {
       setFormError('Fix the highlighted fields before creating the school.');
       return;
     }
 
+    if (missingRequiredDocs.length > 0) {
+      setFormError('Upload all required school documents before creating the school.');
+      return;
+    }
+
     const activeBranches = operatingModel === 'MULTI_CAMPUS' ? branches : [];
-    const branchHasError = activeBranches.some((b) => {
-      const errs = getBranchErrors(b);
-      return Boolean(errs.name || errs.code);
-    });
+    const branchHasError = activeBranches.some((b) => Object.keys(getBranchErrors(b)).length > 0);
     if (branchHasError) {
       setFormError('Fix the highlighted branch details or remove incomplete rows.');
       return;
@@ -328,6 +830,9 @@ export function CreateSchoolPage() {
     setSubmitting(true);
     let createdSchoolId: string | null = null;
     try {
+      const docsPayload = Object.values(documents).filter(
+        (doc): doc is DraftSchoolDocument => Boolean(doc)
+      );
       const created = await apiFetch<{ school: SchoolRecord }>(
         `/tenants/${selectedTenantId}/schools`,
         {
@@ -338,6 +843,27 @@ export function CreateSchoolPage() {
             operatingModel,
             schoolType,
             ...(trimmedDefaultCampus ? { defaultCampusName: trimmedDefaultCampus } : {}),
+            county: county.trim(),
+            subCounty: subCounty.trim(),
+            location: location.trim(),
+            nearestLandmark: nearestLandmark.trim(),
+            latitude: Number(Number(latitude.trim()).toFixed(6)),
+            longitude: Number(Number(longitude.trim()).toFixed(6)),
+            phoneNumber: phoneNumber.trim(),
+            email: email.trim().toLowerCase(),
+            ...(poAddress.trim() ? { poAddress: poAddress.trim() } : {}),
+            ...(website.trim() ? { website: website.trim() } : {}),
+            registrationNumber: registrationNumber.trim(),
+            ...(nemisNumber.trim() ? { nemisNumber: nemisNumber.trim().toUpperCase() } : {}),
+            ...(knecCentreNumber.trim() ? { knecCentreNumber: knecCentreNumber.trim().toUpperCase() } : {}),
+            ...(establishedYear.trim() ? { establishedYear: Number(establishedYear.trim()) } : {}),
+            documents: docsPayload,
+            ...(requireSchoolEmailVerification && emailVerificationToken
+              ? { emailVerificationToken }
+              : {}),
+            ...(requireSchoolPhoneVerification && phoneVerificationToken
+              ? { phoneVerificationToken }
+              : {}),
           }),
         }
       );
@@ -352,6 +878,8 @@ export function CreateSchoolPage() {
             body: JSON.stringify({
               name: b.name.trim(),
               code: b.code.trim().toUpperCase(),
+              latitude: Number(Number(b.latitude.trim()).toFixed(6)),
+              longitude: Number(Number(b.longitude.trim()).toFixed(6)),
             }),
           });
           branchesAdded += 1;
@@ -406,6 +934,28 @@ export function CreateSchoolPage() {
       : 'Main Campus');
 
   const previewBranchCount = operatingModel === 'MULTI_CAMPUS' ? 1 + branches.length : 1;
+  const previewJurisdiction = [county.trim(), subCounty.trim()].filter(Boolean).join(', ');
+
+  const identityReady = !schoolErrors.name && !schoolErrors.code;
+  const locationReady =
+    !schoolErrors.county &&
+    !schoolErrors.subCounty &&
+    !schoolErrors.location &&
+    !schoolErrors.nearestLandmark &&
+    !schoolErrors.latitude &&
+    !schoolErrors.longitude;
+  const contactReady =
+    !schoolErrors.phoneNumber &&
+    !schoolErrors.email &&
+    !schoolErrors.website &&
+    (!requireSchoolPhoneVerification || phoneVerified) &&
+    (!requireSchoolEmailVerification || emailVerified);
+  const regulatoryReady =
+    !schoolErrors.registrationNumber &&
+    !schoolErrors.nemisNumber &&
+    !schoolErrors.knecCentreNumber &&
+    !schoolErrors.establishedYear;
+  const docsReady = missingRequiredDocs.length === 0;
 
   return (
     <AppShell
@@ -546,15 +1096,13 @@ export function CreateSchoolPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="sm:col-span-2">
-                  <label
-                    htmlFor="new-school-name"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    School name *
-                  </label>
+                  <FormFieldLabel htmlFor="new-school-name" label="School name" required />
                   <input
                     id="new-school-name"
                     type="text"
+                    required
+                    aria-required="true"
+                    aria-invalid={Boolean(showErrors && schoolErrors.name)}
                     autoFocus
                     value={name}
                     onChange={(e) => {
@@ -564,10 +1112,8 @@ export function CreateSchoolPage() {
                       if (formError) setFormError(null);
                     }}
                     placeholder="e.g. Kilimani Academy"
-                    className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
-                      showErrors && schoolErrors.name
-                        ? 'border-red-400 dark:border-red-600'
-                        : 'border-slate-300 dark:border-slate-700'
+                    className={`${INPUT_BASE} ${
+                      showErrors && schoolErrors.name ? INPUT_ERROR : INPUT_NORMAL
                     }`}
                   />
                   {showErrors && schoolErrors.name && (
@@ -578,15 +1124,13 @@ export function CreateSchoolPage() {
                 </div>
 
                 <div>
-                  <label
-                    htmlFor="new-school-code"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    School code *
-                  </label>
+                  <FormFieldLabel htmlFor="new-school-code" label="School code" required />
                   <input
                     id="new-school-code"
                     type="text"
+                    required
+                    aria-required="true"
+                    aria-invalid={Boolean(showErrors && schoolErrors.code)}
                     value={code}
                     onChange={(e) => {
                       setCodeTouched(true);
@@ -594,10 +1138,8 @@ export function CreateSchoolPage() {
                       if (formError) setFormError(null);
                     }}
                     placeholder="KA-01"
-                    className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm font-mono uppercase text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
-                      showErrors && schoolErrors.code
-                        ? 'border-red-400 dark:border-red-600'
-                        : 'border-slate-300 dark:border-slate-700'
+                    className={`${INPUT_BASE} font-mono uppercase ${
+                      showErrors && schoolErrors.code ? INPUT_ERROR : INPUT_NORMAL
                     }`}
                   />
                   {showErrors && schoolErrors.code && (
@@ -609,11 +1151,13 @@ export function CreateSchoolPage() {
               </div>
             </div>
 
-            {/* Section 2: Operating Model */}
+            {/* Section 2: Operating Model & Type */}
             <div className="p-6 space-y-4">
               <div>
                 <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
                   Operating model
+                  <span className="ml-0.5 text-red-600 dark:text-red-400 font-semibold" aria-hidden="true">*</span>
+                  <span className="sr-only"> (required)</span>
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                   Choose whether this school runs from a single location or multiple branches. You can upgrade a standalone school later anytime.
@@ -678,9 +1222,7 @@ export function CreateSchoolPage() {
               </div>
 
               <div className="pt-2">
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-2">
-                  School type
-                </label>
+                <FormFieldLabel label="School type" required className="mb-2" />
                 <div className="grid grid-cols-2 gap-3">
                   {([
                     {
@@ -728,7 +1270,589 @@ export function CreateSchoolPage() {
               </div>
             </div>
 
-            {/* Section 3: Default Campus & Optional Additional Branches */}
+            {/* Section 3: Location & Jurisdiction */}
+            <div className="p-6 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Location &amp; jurisdiction
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    County, sub-county, area, nearest landmark, and GPS coordinates.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={locating}
+                  onClick={handleCaptureLocation}
+                  className="h-8 px-3 rounded-lg border border-[#228B22]/40 text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/[0.06] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+                >
+                  {locating ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Crosshair className="w-3.5 h-3.5" />
+                  )}
+                  <span>{locating ? 'Locating…' : 'Use current location'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <FormFieldLabel htmlFor="new-school-county" label="County" required />
+                  <select
+                    id="new-school-county"
+                    required
+                    aria-required="true"
+                    aria-invalid={Boolean(showErrors && schoolErrors.county)}
+                    value={county}
+                    onChange={(e) => {
+                      const nextCounty = e.target.value;
+                      setCounty(nextCounty);
+                      const validSubs = getSubCountiesForCounty(nextCounty);
+                      if (!validSubs.includes(subCounty)) setSubCounty('');
+                      if (formError) setFormError(null);
+                    }}
+                    className={`${INPUT_BASE} ${
+                      showErrors && schoolErrors.county ? INPUT_ERROR : INPUT_NORMAL
+                    }`}
+                  >
+                    <option value="">Select county</option>
+                    {KENYA_COUNTIES.map((c) => (
+                      <option key={c.code} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                  {showErrors && schoolErrors.county && (
+                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                      {schoolErrors.county}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <FormFieldLabel htmlFor="new-school-subcounty" label="Sub-county" required />
+                  <select
+                    id="new-school-subcounty"
+                    required
+                    aria-required="true"
+                    disabled={!county}
+                    aria-invalid={Boolean(showErrors && schoolErrors.subCounty)}
+                    value={subCounty}
+                    onChange={(e) => {
+                      setSubCounty(e.target.value);
+                      if (formError) setFormError(null);
+                    }}
+                    className={`${INPUT_BASE} disabled:opacity-60 disabled:cursor-not-allowed ${
+                      showErrors && schoolErrors.subCounty ? INPUT_ERROR : INPUT_NORMAL
+                    }`}
+                  >
+                    <option value="">
+                      {county ? 'Select sub-county' : 'Select county first'}
+                    </option>
+                    {subCountyOptions.map((sc) => (
+                      <option key={sc} value={sc}>
+                        {sc}
+                      </option>
+                    ))}
+                  </select>
+                  {showErrors && schoolErrors.subCounty && (
+                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                      {schoolErrors.subCounty}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <FormFieldLabel htmlFor="new-school-location" label="Area / town" required />
+                  <input
+                    id="new-school-location"
+                    type="text"
+                    required
+                    aria-required="true"
+                    aria-invalid={Boolean(showErrors && schoolErrors.location)}
+                    maxLength={160}
+                    value={location}
+                    onChange={(e) => {
+                      setLocation(e.target.value);
+                      if (formError) setFormError(null);
+                    }}
+                    placeholder="e.g. Kilimani"
+                    className={`${INPUT_BASE} ${
+                      showErrors && schoolErrors.location ? INPUT_ERROR : INPUT_NORMAL
+                    }`}
+                  />
+                  {showErrors && schoolErrors.location && (
+                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                      {schoolErrors.location}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <FormFieldLabel htmlFor="new-school-landmark" label="Nearest landmark" required />
+                  <input
+                    id="new-school-landmark"
+                    type="text"
+                    required
+                    aria-required="true"
+                    aria-invalid={Boolean(showErrors && schoolErrors.nearestLandmark)}
+                    maxLength={160}
+                    value={nearestLandmark}
+                    onChange={(e) => {
+                      setNearestLandmark(e.target.value);
+                      if (formError) setFormError(null);
+                    }}
+                    placeholder="e.g. Opposite Yaya Centre"
+                    className={`${INPUT_BASE} ${
+                      showErrors && schoolErrors.nearestLandmark ? INPUT_ERROR : INPUT_NORMAL
+                    }`}
+                  />
+                  {showErrors && schoolErrors.nearestLandmark && (
+                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                      {schoolErrors.nearestLandmark}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <FormFieldLabel htmlFor="new-school-lat" label="Latitude" required />
+                  <input
+                    id="new-school-lat"
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    aria-required="true"
+                    aria-invalid={Boolean(showErrors && schoolErrors.latitude)}
+                    value={latitude}
+                    onChange={(e) => {
+                      setLatitude(e.target.value);
+                      setLocationError(null);
+                      if (formError) setFormError(null);
+                    }}
+                    placeholder="e.g. -1.286389"
+                    className={`${INPUT_BASE} font-mono tabular-nums placeholder:font-sans ${
+                      showErrors && schoolErrors.latitude ? INPUT_ERROR : INPUT_NORMAL
+                    }`}
+                  />
+                  {showErrors && schoolErrors.latitude && (
+                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                      {schoolErrors.latitude}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <FormFieldLabel htmlFor="new-school-lng" label="Longitude" required />
+                  <input
+                    id="new-school-lng"
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    aria-required="true"
+                    aria-invalid={Boolean(showErrors && schoolErrors.longitude)}
+                    value={longitude}
+                    onChange={(e) => {
+                      setLongitude(e.target.value);
+                      setLocationError(null);
+                      if (formError) setFormError(null);
+                    }}
+                    placeholder="e.g. 36.817223"
+                    className={`${INPUT_BASE} font-mono tabular-nums placeholder:font-sans ${
+                      showErrors && schoolErrors.longitude ? INPUT_ERROR : INPUT_NORMAL
+                    }`}
+                  />
+                  {showErrors && schoolErrors.longitude && (
+                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                      {schoolErrors.longitude}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {locationError && (
+                <p className="text-xs text-red-600 dark:text-red-400">{locationError}</p>
+              )}
+            </div>
+
+            {/* Section 4: Contact & Address */}
+            <div className="p-6 space-y-4">
+              <div>
+                <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Contact &amp; address
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  {requireSchoolPhoneVerification && requireSchoolEmailVerification
+                    ? 'Verify both the school phone number and email address with an OTP code.'
+                    : requireSchoolEmailVerification
+                      ? 'Provide a phone number and verify the school email address with an OTP code.'
+                      : requireSchoolPhoneVerification
+                        ? 'Verify the school phone number with an OTP code and provide a school email address.'
+                        : 'Provide the school phone number, email address, postal address, and website.'}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <VerifiedContactField
+                  id="new-school-phone"
+                  label="Phone number"
+                  type="tel"
+                  value={phoneNumber}
+                  placeholder="+254 712 345 678"
+                  maxLength={40}
+                  showVerify={requireSchoolPhoneVerification}
+                  canVerify={isValidPhoneNumber(phoneNumber)}
+                  verified={phoneVerified}
+                  otpSent={phoneOtpSent}
+                  otp={phoneOtp}
+                  otpSending={phoneOtpSending}
+                  otpVerifying={phoneOtpVerifying}
+                  otpError={phoneOtpError}
+                  otpPreview={phoneOtpPreview}
+                  previewHint="SMS not configured in dev — use code"
+                  cooldownRemaining={
+                    phoneOtpResendAt
+                      ? Math.max(0, Math.ceil((phoneOtpResendAt - otpNow) / 1000))
+                      : 0
+                  }
+                  fieldError={showErrors ? schoolErrors.phoneNumber : undefined}
+                  disabled={submitting}
+                  inputClassName="font-mono text-xs tabular-nums"
+                  otpAriaLabel="School phone verification code"
+                  verifiedLabel="Phone number verified"
+                  onChange={handlePhoneChange}
+                  onSendOtp={() => void handleSendPhoneOtp()}
+                  onOtpChange={(val) => {
+                    setPhoneOtp(val);
+                    setPhoneOtpError(null);
+                  }}
+                  onConfirmOtp={() => void handleConfirmPhoneOtp()}
+                />
+
+                <VerifiedContactField
+                  id="new-school-email"
+                  label="School email"
+                  type="email"
+                  value={email}
+                  placeholder="info@kilimaniacademy.ac.ke"
+                  maxLength={255}
+                  showVerify={requireSchoolEmailVerification}
+                  canVerify={EMAIL_REGEX.test(email.trim())}
+                  verified={emailVerified}
+                  otpSent={emailOtpSent}
+                  otp={emailOtp}
+                  otpSending={emailOtpSending}
+                  otpVerifying={emailOtpVerifying}
+                  otpError={emailOtpError}
+                  otpPreview={emailOtpPreview}
+                  previewHint="SMTP not configured in dev — use code"
+                  cooldownRemaining={
+                    emailOtpResendAt
+                      ? Math.max(0, Math.ceil((emailOtpResendAt - otpNow) / 1000))
+                      : 0
+                  }
+                  fieldError={showErrors ? schoolErrors.email : undefined}
+                  disabled={submitting}
+                  otpAriaLabel="School email verification code"
+                  verifiedLabel="Email verified"
+                  onChange={handleEmailChange}
+                  onSendOtp={() => void handleSendEmailOtp()}
+                  onOtpChange={(val) => {
+                    setEmailOtp(val);
+                    setEmailOtpError(null);
+                  }}
+                  onConfirmOtp={() => void handleConfirmEmailOtp()}
+                />
+
+                <div>
+                  <FormFieldLabel
+                    htmlFor="new-school-po"
+                    label="Postal / physical address"
+                    optional
+                  />
+                  <input
+                    id="new-school-po"
+                    type="text"
+                    maxLength={160}
+                    value={poAddress}
+                    onChange={(e) => setPoAddress(e.target.value)}
+                    placeholder="P.O. Box 12345-00100, Nairobi"
+                    className={`${INPUT_BASE} ${INPUT_NORMAL}`}
+                  />
+                </div>
+
+                <div>
+                  <FormFieldLabel htmlFor="new-school-website" label="Website" optional />
+                  <input
+                    id="new-school-website"
+                    type="url"
+                    maxLength={200}
+                    aria-invalid={Boolean(showErrors && schoolErrors.website)}
+                    value={website}
+                    onChange={(e) => {
+                      setWebsite(e.target.value);
+                      if (formError) setFormError(null);
+                    }}
+                    placeholder="https://kilimaniacademy.ac.ke"
+                    className={`${INPUT_BASE} ${
+                      showErrors && schoolErrors.website ? INPUT_ERROR : INPUT_NORMAL
+                    }`}
+                  />
+                  {showErrors && schoolErrors.website && (
+                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                      {schoolErrors.website}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Section 5: Registration & Official Records */}
+            <div className="p-6 space-y-4">
+              <div>
+                <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Registration &amp; records
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Official Ministry of Education registration number and optional exam codes.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <FormFieldLabel
+                    htmlFor="new-school-reg"
+                    label="Registration / MoE number"
+                    required
+                  />
+                  <input
+                    id="new-school-reg"
+                    type="text"
+                    required
+                    aria-required="true"
+                    aria-invalid={Boolean(showErrors && schoolErrors.registrationNumber)}
+                    maxLength={80}
+                    value={registrationNumber}
+                    onChange={(e) => {
+                      setRegistrationNumber(e.target.value);
+                      if (formError) setFormError(null);
+                    }}
+                    placeholder="e.g. MOE/P/12345/2024"
+                    className={`${INPUT_BASE} font-mono text-xs ${
+                      showErrors && schoolErrors.registrationNumber ? INPUT_ERROR : INPUT_NORMAL
+                    }`}
+                  />
+                  {showErrors && schoolErrors.registrationNumber && (
+                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                      {schoolErrors.registrationNumber}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <FormFieldLabel htmlFor="new-school-nemis" label="NEMIS number" optional />
+                  <input
+                    id="new-school-nemis"
+                    type="text"
+                    maxLength={40}
+                    aria-invalid={Boolean(showErrors && schoolErrors.nemisNumber)}
+                    value={nemisNumber}
+                    onChange={(e) => setNemisNumber(e.target.value.toUpperCase())}
+                    placeholder="e.g. 47K12345"
+                    className={`${INPUT_BASE} font-mono uppercase text-xs ${
+                      showErrors && schoolErrors.nemisNumber ? INPUT_ERROR : INPUT_NORMAL
+                    }`}
+                  />
+                  {showErrors && schoolErrors.nemisNumber && (
+                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                      {schoolErrors.nemisNumber}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <FormFieldLabel htmlFor="new-school-knec" label="KNEC centre number" optional />
+                  <input
+                    id="new-school-knec"
+                    type="text"
+                    maxLength={32}
+                    aria-invalid={Boolean(showErrors && schoolErrors.knecCentreNumber)}
+                    value={knecCentreNumber}
+                    onChange={(e) => setKnecCentreNumber(e.target.value.toUpperCase())}
+                    placeholder="e.g. 20401234"
+                    className={`${INPUT_BASE} font-mono uppercase text-xs ${
+                      showErrors && schoolErrors.knecCentreNumber ? INPUT_ERROR : INPUT_NORMAL
+                    }`}
+                  />
+                  {showErrors && schoolErrors.knecCentreNumber && (
+                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                      {schoolErrors.knecCentreNumber}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <FormFieldLabel
+                    htmlFor="new-school-year"
+                    label="Year established"
+                    optional
+                  />
+                  <input
+                    id="new-school-year"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={4}
+                    aria-invalid={Boolean(showErrors && schoolErrors.establishedYear)}
+                    value={establishedYear}
+                    onChange={(e) =>
+                      setEstablishedYear(e.target.value.replace(/\D/g, '').slice(0, 4))
+                    }
+                    placeholder="e.g. 2012"
+                    className={`${INPUT_BASE} font-mono tabular-nums ${
+                      showErrors && schoolErrors.establishedYear ? INPUT_ERROR : INPUT_NORMAL
+                    }`}
+                  />
+                  {showErrors && schoolErrors.establishedYear && (
+                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                      {schoolErrors.establishedYear}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Section 6: Required & Optional School Documents */}
+            <div className="p-6 space-y-4">
+              <div>
+                <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Required documents
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Upload PDF, PNG, JPG, or WebP files (max 2 MB each).
+                </p>
+              </div>
+
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                {SCHOOL_DOCUMENT_SLOTS.map((slot) => {
+                  const uploaded = documents[slot.type];
+                  const slotError = docErrors[slot.type];
+                  const missing = showErrors && slot.required && !uploaded;
+                  const processing = docProcessing === slot.type;
+                  const inputId = `new-school-doc-${slot.type}`;
+                  return (
+                    <div
+                      key={slot.type}
+                      className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        missing ? 'bg-red-50/40 dark:bg-red-950/15' : 'bg-white dark:bg-slate-900'
+                      }`}
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div
+                          className={`w-9 h-9 rounded-lg inline-flex items-center justify-center shrink-0 ${
+                            uploaded
+                              ? 'bg-[#228B22]/12 text-[#1B6E1B] dark:text-[#4ade80]'
+                              : missing
+                                ? 'bg-red-100/70 dark:bg-red-900/30 text-red-600 dark:text-red-400'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {uploaded ? (
+                            <Check className="w-4 h-4" />
+                          ) : (
+                            <FileText className="w-4 h-4" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            {slot.label}
+                            {slot.required ? (
+                              <span
+                                className="ml-0.5 text-red-600 dark:text-red-400"
+                                aria-hidden="true"
+                              >
+                                *
+                              </span>
+                            ) : (
+                              <span className="ml-1.5 text-[11px] font-normal text-slate-400 dark:text-slate-500">
+                                Optional
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                            {uploaded
+                              ? `${uploaded.name} · ${formatBytes(uploaded.sizeBytes)}`
+                              : slot.description}
+                          </p>
+                          {(slotError || missing) && (
+                            <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                              {slotError || 'This document is required.'}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <input
+                          ref={(el) => {
+                            docInputRefs.current[slot.type] = el;
+                          }}
+                          id={inputId}
+                          type="file"
+                          accept=".pdf,image/png,image/jpeg,image/webp"
+                          className="sr-only"
+                          onChange={(e) => void handleDocFile(slot.type, e.target.files?.[0])}
+                        />
+                        {uploaded && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewDoc({
+                                title: slot.label,
+                                name: uploaded.name,
+                                mimeType: uploaded.mimeType,
+                                sizeBytes: uploaded.sizeBytes,
+                                dataUrl: uploaded.dataUrl,
+                              })
+                            }
+                            className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Preview</span>
+                          </button>
+                        )}
+                        <label
+                          htmlFor={inputId}
+                          className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                            uploaded
+                              ? 'border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                              : 'border border-[#228B22]/45 text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/[0.06]'
+                          }`}
+                        >
+                          {processing ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Upload className="w-3.5 h-3.5" />
+                          )}
+                          <span>{processing ? 'Reading…' : uploaded ? 'Replace' : 'Upload'}</span>
+                        </label>
+                        {uploaded && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveDoc(slot.type)}
+                            aria-label={`Remove ${slot.label}`}
+                            className="h-8 w-8 rounded-lg text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center justify-center transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Section 7: Default Campus & Optional Additional Branches */}
             <div className="p-6 space-y-5">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div>
@@ -755,12 +1879,11 @@ export function CreateSchoolPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="sm:col-span-2">
-                  <label
+                  <FormFieldLabel
                     htmlFor="default-campus-name"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    Default campus name <span className="font-normal text-slate-400">(optional)</span>
-                  </label>
+                    label="Default campus name"
+                    optional
+                  />
                   <input
                     id="default-campus-name"
                     type="text"
@@ -771,10 +1894,8 @@ export function CreateSchoolPage() {
                         ? `${trimmedName || 'School'} (Main)`
                         : 'Main Campus'
                     }
-                    className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
-                      showErrors && schoolErrors.defaultCampus
-                        ? 'border-red-400 dark:border-red-600'
-                        : 'border-slate-300 dark:border-slate-700'
+                    className={`${INPUT_BASE} ${
+                      showErrors && schoolErrors.defaultCampus ? INPUT_ERROR : INPUT_NORMAL
                     }`}
                   />
                   {showErrors && schoolErrors.defaultCampus && (
@@ -811,77 +1932,169 @@ export function CreateSchoolPage() {
                     return (
                       <div
                         key={branch.key}
-                        className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start"
+                        className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/30 space-y-3"
                       >
-                        <div className="sm:col-span-7">
-                          <label
-                            htmlFor={`branch-name-${branch.key}`}
-                            className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1"
-                          >
-                            Branch {idx + 1} name *
-                          </label>
-                          <input
-                            id={`branch-name-${branch.key}`}
-                            type="text"
-                            value={branch.name}
-                            onChange={(e) =>
-                              handleUpdateBranch(branch.key, { name: e.target.value })
-                            }
-                            placeholder="e.g. Westlands Branch"
-                            className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
-                              errs.name
-                                ? 'border-red-400 dark:border-red-600'
-                                : 'border-slate-300 dark:border-slate-700'
-                            }`}
-                          />
-                          {errs.name && (
-                            <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                              {errs.name}
-                            </p>
-                          )}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Branch {idx + 1}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={branch.locating}
+                              onClick={() => handleCaptureBranchLocation(branch.key)}
+                              className="h-7 px-2.5 rounded-md border border-[#228B22]/40 text-[11px] font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/[0.06] inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-60"
+                            >
+                              {branch.locating ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Crosshair className="w-3 h-3" />
+                              )}
+                              <span>GPS</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveBranch(branch.key)}
+                              aria-label={`Remove branch ${idx + 1}`}
+                              className="h-7 w-7 rounded-md text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center justify-center transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
 
-                        <div className="sm:col-span-4">
-                          <label
-                            htmlFor={`branch-code-${branch.key}`}
-                            className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1"
-                          >
-                            Branch code *
-                          </label>
-                          <input
-                            id={`branch-code-${branch.key}`}
-                            type="text"
-                            value={branch.code}
-                            onChange={(e) =>
-                              handleUpdateBranch(branch.key, {
-                                codeTouched: true,
-                                code: e.target.value.toUpperCase(),
-                              })
-                            }
-                            placeholder="WST"
-                            className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm font-mono uppercase text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
-                              errs.code
-                                ? 'border-red-400 dark:border-red-600'
-                                : 'border-slate-300 dark:border-slate-700'
-                            }`}
-                          />
-                          {errs.code && (
-                            <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                              {errs.code}
-                            </p>
-                          )}
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                          <div className="sm:col-span-8">
+                            <FormFieldLabel
+                              htmlFor={`branch-name-${branch.key}`}
+                              label="Branch name"
+                              required
+                              className="text-[11px] mb-1"
+                            />
+                            <input
+                              id={`branch-name-${branch.key}`}
+                              type="text"
+                              required
+                              aria-required="true"
+                              aria-invalid={Boolean(errs.name)}
+                              value={branch.name}
+                              onChange={(e) =>
+                                handleUpdateBranch(branch.key, { name: e.target.value })
+                              }
+                              placeholder="e.g. Westlands Branch"
+                              className={`${INPUT_BASE} ${errs.name ? INPUT_ERROR : INPUT_NORMAL}`}
+                            />
+                            {errs.name && (
+                              <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                                {errs.name}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="sm:col-span-4">
+                            <FormFieldLabel
+                              htmlFor={`branch-code-${branch.key}`}
+                              label="Branch code"
+                              required
+                              className="text-[11px] mb-1"
+                            />
+                            <input
+                              id={`branch-code-${branch.key}`}
+                              type="text"
+                              required
+                              aria-required="true"
+                              aria-invalid={Boolean(errs.code)}
+                              value={branch.code}
+                              onChange={(e) =>
+                                handleUpdateBranch(branch.key, {
+                                  codeTouched: true,
+                                  code: e.target.value.toUpperCase(),
+                                })
+                              }
+                              placeholder="WST"
+                              className={`${INPUT_BASE} font-mono uppercase ${
+                                errs.code ? INPUT_ERROR : INPUT_NORMAL
+                              }`}
+                            />
+                            {errs.code && (
+                              <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                                {errs.code}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="sm:col-span-6">
+                            <FormFieldLabel
+                              htmlFor={`branch-lat-${branch.key}`}
+                              label="Latitude"
+                              required
+                              className="text-[11px] mb-1"
+                            />
+                            <input
+                              id={`branch-lat-${branch.key}`}
+                              type="text"
+                              inputMode="decimal"
+                              required
+                              aria-required="true"
+                              aria-invalid={Boolean(errs.latitude)}
+                              value={branch.latitude}
+                              onChange={(e) =>
+                                handleUpdateBranch(branch.key, {
+                                  latitude: e.target.value,
+                                  locationError: null,
+                                })
+                              }
+                              placeholder="e.g. -1.2647"
+                              className={`${INPUT_BASE} font-mono tabular-nums placeholder:font-sans ${
+                                errs.latitude ? INPUT_ERROR : INPUT_NORMAL
+                              }`}
+                            />
+                            {errs.latitude && (
+                              <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                                {errs.latitude}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="sm:col-span-6">
+                            <FormFieldLabel
+                              htmlFor={`branch-lng-${branch.key}`}
+                              label="Longitude"
+                              required
+                              className="text-[11px] mb-1"
+                            />
+                            <input
+                              id={`branch-lng-${branch.key}`}
+                              type="text"
+                              inputMode="decimal"
+                              required
+                              aria-required="true"
+                              aria-invalid={Boolean(errs.longitude)}
+                              value={branch.longitude}
+                              onChange={(e) =>
+                                handleUpdateBranch(branch.key, {
+                                  longitude: e.target.value,
+                                  locationError: null,
+                                })
+                              }
+                              placeholder="e.g. 36.8049"
+                              className={`${INPUT_BASE} font-mono tabular-nums placeholder:font-sans ${
+                                errs.longitude ? INPUT_ERROR : INPUT_NORMAL
+                              }`}
+                            />
+                            {errs.longitude && (
+                              <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                                {errs.longitude}
+                              </p>
+                            )}
+                          </div>
                         </div>
 
-                        <div className="sm:col-span-1 sm:pt-6 flex justify-end">
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveBranch(branch.key)}
-                            aria-label={`Remove branch ${idx + 1}`}
-                            className="h-10 w-10 rounded-lg text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center justify-center transition-colors"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
+                        {branch.locationError && (
+                          <p className="text-xs text-red-600 dark:text-red-400">
+                            {branch.locationError}
+                          </p>
+                        )}
                       </div>
                     );
                   })}
@@ -914,13 +2127,16 @@ export function CreateSchoolPage() {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors disabled:opacity-60 whitespace-nowrap"
+                  className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors disabled:opacity-60 whitespace-nowrap inline-flex items-center gap-1.5"
                 >
-                  {submitting
-                    ? 'Creating school…'
-                    : operatingModel === 'MULTI_CAMPUS' && branches.length > 0
-                      ? `Create school & ${branches.length} ${branches.length === 1 ? 'branch' : 'branches'}`
-                      : 'Create school'}
+                  {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>
+                    {submitting
+                      ? 'Creating school…'
+                      : operatingModel === 'MULTI_CAMPUS' && branches.length > 0
+                        ? `Create school & ${branches.length} ${branches.length === 1 ? 'branch' : 'branches'}`
+                        : 'Create school'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -953,6 +2169,8 @@ export function CreateSchoolPage() {
                   <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                     <span className="font-mono">{normalizedCode || 'CODE'}</span>
                     <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
+                    <span>{schoolType === 'PUBLIC' ? 'Public' : 'Private'}</span>
+                    <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
                     <span
                       className={
                         operatingModel === 'MULTI_CAMPUS'
@@ -962,9 +2180,12 @@ export function CreateSchoolPage() {
                     >
                       {operatingModel === 'MULTI_CAMPUS' ? 'Multi-campus' : 'Standalone'}
                     </span>
-                    <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
-                    <span>{schoolType === 'PUBLIC' ? 'Public' : 'Private'}</span>
                   </p>
+                  {previewJurisdiction && (
+                    <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500 truncate">
+                      {previewJurisdiction}
+                    </p>
+                  )}
                 </div>
               </div>
             </div>
@@ -1033,6 +2254,51 @@ export function CreateSchoolPage() {
                 </ol>
               </div>
 
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2 text-xs">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-2">
+                  Setup readiness
+                </p>
+                {[
+                  { label: 'School name & code', done: identityReady },
+                  { label: 'Location & coordinates', done: locationReady },
+                  {
+                    label:
+                      requireSchoolPhoneVerification && requireSchoolEmailVerification
+                        ? 'Verified phone & email'
+                        : requireSchoolEmailVerification
+                          ? 'Phone & verified email'
+                          : requireSchoolPhoneVerification
+                            ? 'Verified phone & email'
+                            : 'Phone & email',
+                    done: contactReady,
+                  },
+                  { label: 'Registration / MoE number', done: regulatoryReady },
+                  { label: 'Required school documents', done: docsReady },
+                ].map((item) => (
+                  <div key={item.label} className="flex items-center gap-2">
+                    <span
+                      className={`w-4 h-4 rounded-full inline-flex items-center justify-center shrink-0 transition-colors ${
+                        item.done
+                          ? 'bg-[#228B22] text-white'
+                          : 'border border-slate-300 dark:border-slate-600'
+                      }`}
+                      aria-hidden="true"
+                    >
+                      {item.done && <Check className="w-2.5 h-2.5" />}
+                    </span>
+                    <span
+                      className={
+                        item.done
+                          ? 'text-slate-900 dark:text-slate-100'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }
+                    >
+                      {item.label}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
               <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5 text-xs text-slate-600 dark:text-slate-400">
                 <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                   Included automatically
@@ -1043,13 +2309,15 @@ export function CreateSchoolPage() {
                 </div>
                 <div className="flex items-start gap-2.5">
                   <ShieldCheck className="w-3.5 h-3.5 text-[#228B22] dark:text-[#4ade80] shrink-0 mt-0.5" />
-                  <span>Tenant isolation and audit logging active from day one.</span>
+                  <span>All records and campuses remain strictly isolated to this school.</span>
                 </div>
               </div>
             </div>
           </aside>
         </div>
       )}
+
+      <DocumentPreviewModal document={previewDoc} onClose={() => setPreviewDoc(null)} />
     </AppShell>
   );
 }

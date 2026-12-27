@@ -12,6 +12,7 @@ import {
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { BrandLogo } from '../components/BrandLogo.tsx';
+import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 
 const HERO_IMAGE_PATH = '/src/assets/images/darasa_campus_hero_1798277403482.jpg';
@@ -423,16 +424,17 @@ export function ConfirmEmailPage() {
               <form onSubmit={handleSubmit} className="mt-6 space-y-5">
                 {!pendingVerification?.email && (
                   <div>
-                    <label
+                    <FormFieldLabel
                       htmlFor="confirm-email-address"
-                      className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Email address
-                    </label>
+                      label="Email address"
+                      size="md"
+                      required
+                    />
                     <input
                       id="confirm-email-address"
                       type="email"
                       required
+                      aria-required="true"
                       autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
@@ -443,12 +445,13 @@ export function ConfirmEmailPage() {
                 )}
 
                 <div>
-                  <label
+                  <FormFieldLabel
                     htmlFor="email-otp-digit-0"
-                    className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2"
-                  >
-                    6-digit code
-                  </label>
+                    label="6-digit code"
+                    size="md"
+                    required
+                    className="mb-2"
+                  />
                   <div className="grid grid-cols-6 gap-2 sm:gap-2.5">
                     {digits.map((digit, index) => (
                       <input
@@ -459,6 +462,8 @@ export function ConfirmEmailPage() {
                         }}
                         type="text"
                         inputMode="numeric"
+                        required
+                        aria-required="true"
                         autoComplete={index === 0 ? 'one-time-code' : 'off'}
                         autoFocus={index === 0 && Boolean(pendingVerification?.email)}
                         maxLength={6}

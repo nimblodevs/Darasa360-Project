@@ -662,3 +662,71 @@ export function buildTwoFactorChangedTemplate(input: {
     text,
   };
 }
+
+export function buildSchoolEmailOtpTemplate(input: {
+  recipientName: string;
+  email: string;
+  schoolName?: string;
+  otp: string;
+  expiresInMinutes: number;
+}): RenderedEmail {
+  const firstName = getFirstName(input.recipientName);
+  const safeOtp = escapeHtml(input.otp.trim());
+  const schoolLabel = input.schoolName?.trim() || 'your school';
+  const spacedDigits = safeOtp
+    .split('')
+    .map(
+      (d) =>
+        `<td align="center" style="width:44px;height:52px;background-color:#ffffff;border:1.5px solid #cbd5e1;border-radius:10px;font-family:'JetBrains Mono','SFMono-Regular',Menlo,Monaco,Consolas,monospace;font-size:24px;font-weight:700;color:${BRAND.pine};line-height:52px;">${d}</td>`
+    )
+    .join('<td style="width:8px;font-size:0;line-height:0;">&nbsp;</td>');
+
+  const bodyHtml = `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="dm-box" style="width:100%;border-collapse:collapse;background-color:${BRAND.surface};border:1px solid ${BRAND.border};border-radius:14px;margin:8px 0 24px 0;">
+      <tr>
+        <td align="center" style="padding:26px 20px;">
+          <p class="dm-muted" style="margin:0 0 14px 0;font-size:11px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:${BRAND.muted};">
+            School email verification code
+          </p>
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin:0 auto;">
+            <tr>
+              ${spacedDigits}
+            </tr>
+          </table>
+          <p class="dm-muted" style="margin:16px 0 0 0;font-size:12px;color:${BRAND.muted};">
+            Expires in <strong style="color:${BRAND.ink};">${input.expiresInMinutes} minutes</strong> &nbsp;&middot;&nbsp; Do not share this code
+          </p>
+        </td>
+      </tr>
+    </table>
+    <p class="dm-muted" style="margin:0;font-size:13px;line-height:1.6;color:${BRAND.slate};">
+      Enter this 6-digit code in the organization setup form to confirm that <strong>${escapeHtml(input.email)}</strong> can receive official communications for ${escapeHtml(schoolLabel)}.
+    </p>
+  `;
+
+  const html = renderEmailShell({
+    preheader: `Use code ${input.otp} to verify ${input.email} for ${schoolLabel}.`,
+    eyebrow: 'School email verification',
+    heading: 'Verify your school email',
+    lead: `Hello ${firstName}, use the 6-digit code below to verify this email address for ${schoolLabel} on Darasa360.`,
+    bodyHtml,
+    secondaryNoteHtml: `<p class="dm-muted" style="margin:0;font-size:12px;line-height:1.6;color:${BRAND.muted};">If you didn&rsquo;t request this verification code, you can safely ignore this message.</p>`,
+    recipientEmail: input.email,
+  });
+
+  const text = [
+    `Hello ${firstName},`,
+    '',
+    `Your Darasa360 verification code for ${schoolLabel} (${input.email}) is:`,
+    '',
+    `    ${input.otp}`,
+    '',
+    `This code expires in ${input.expiresInMinutes} minutes. Do not share it with anyone.`,
+  ].join('\n');
+
+  return {
+    subject: `${input.otp} is your Darasa360 school email verification code`,
+    html,
+    text,
+  };
+}

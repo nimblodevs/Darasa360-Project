@@ -575,30 +575,6 @@ export function OrganizationPage() {
                 },
               },
               {
-                key: 'poAddress',
-                header: 'Postal Address',
-                render: (o) =>
-                  o.poAddress ? (
-                    <span className="text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                      {o.poAddress}
-                    </span>
-                  ) : (
-                    <span className="text-xs text-slate-400">—</span>
-                  ),
-              },
-              {
-                key: 'motto',
-                header: 'Motto',
-                render: (o) =>
-                  o.motto ? (
-                    <span className="text-xs text-slate-600 dark:text-slate-300 line-clamp-1 max-w-[220px]">
-                      {o.motto}
-                    </span>
-                  ) : (
-                    <span className="text-xs text-slate-400">—</span>
-                  ),
-              },
-              {
                 key: 'structure',
                 header: 'Structure',
                 sortable: true,
@@ -652,22 +628,6 @@ export function OrganizationPage() {
                       month: 'short',
                       year: 'numeric',
                     }).format(new Date(o.createdAt))}
-                  </span>
-                ),
-              },
-              {
-                key: 'updatedAt',
-                header: 'Updated',
-                sortable: true,
-                sortValue: (o) => new Date(o.updatedAt).getTime(),
-                render: (o) => (
-                  <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                    {new Intl.DateTimeFormat('en-GB', {
-                      timeZone: 'Africa/Nairobi',
-                      day: '2-digit',
-                      month: 'short',
-                      year: 'numeric',
-                    }).format(new Date(o.updatedAt))}
                   </span>
                 ),
               },

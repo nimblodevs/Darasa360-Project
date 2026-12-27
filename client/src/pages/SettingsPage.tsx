@@ -34,6 +34,7 @@ import type {
   UserPreferences,
 } from '../../../shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
+import { RequiredAsterisk } from '../components/FormFieldLabel.tsx';
 import { LoadingState } from '../components/LoadingState.tsx';
 import { TimePicker } from '../components/TimePicker.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
@@ -244,15 +245,27 @@ function ToggleRow({
 function Field({
   label,
   hint,
+  required = false,
+  optional = false,
   children,
 }: {
   label: string;
   hint?: string;
+  required?: boolean;
+  optional?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <label className="block space-y-1.5">
-      <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">{label}</span>
+      <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+        {label}
+        {required && <RequiredAsterisk />}
+        {!required && optional && (
+          <span className="ml-1.5 font-normal text-slate-400 dark:text-slate-500">
+            optional
+          </span>
+        )}
+      </span>
       {children}
       {hint && <span className="block text-[11px] text-slate-500 dark:text-slate-400">{hint}</span>}
     </label>
@@ -644,8 +657,10 @@ export function SettingsPage() {
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <Field label="Timezone" hint="Used for timestamps and spreadsheet exports.">
+                        <Field label="Timezone" required hint="Used for timestamps and spreadsheet exports.">
                           <select
+                            required
+                            aria-required="true"
                             className={INPUT_CLASS}
                             value={prefDraft.timezone}
                             onChange={(e) => setPrefDraft({ ...prefDraft, timezone: e.target.value })}
@@ -658,8 +673,10 @@ export function SettingsPage() {
                           </select>
                         </Field>
 
-                        <Field label="Date format">
+                        <Field label="Date format" required>
                           <select
+                            required
+                            aria-required="true"
                             className={INPUT_CLASS}
                             value={prefDraft.dateFormat}
                             onChange={(e) =>
@@ -678,7 +695,7 @@ export function SettingsPage() {
                         </Field>
                       </div>
 
-                      <Field label="Table row density">
+                      <Field label="Table row density" required>
                         <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
                           {(['comfortable', 'compact'] as SettingsTableDensity[]).map((density) => {
                             const selected = prefDraft.tableDensity === density;
@@ -791,9 +808,11 @@ export function SettingsPage() {
                     description="Global configuration governing all organizations on Darasa360."
                   >
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <Field label="Platform name">
+                      <Field label="Platform name" required={data.capabilities.canEditPlatform}>
                         <input
                           type="text"
+                          required={data.capabilities.canEditPlatform}
+                          aria-required={data.capabilities.canEditPlatform || undefined}
                           className={INPUT_CLASS}
                           value={platformDraft.platformName}
                           onChange={(e) =>
@@ -801,9 +820,11 @@ export function SettingsPage() {
                           }
                         />
                       </Field>
-                      <Field label="Support email">
+                      <Field label="Support email" required={data.capabilities.canEditPlatform}>
                         <input
                           type="email"
+                          required={data.capabilities.canEditPlatform}
+                          aria-required={data.capabilities.canEditPlatform || undefined}
                           className={INPUT_CLASS}
                           value={platformDraft.supportEmail}
                           onChange={(e) =>
@@ -811,8 +832,10 @@ export function SettingsPage() {
                           }
                         />
                       </Field>
-                      <Field label="Default export filename timezone">
+                      <Field label="Default export filename timezone" required={data.capabilities.canEditPlatform}>
                         <select
+                          required={data.capabilities.canEditPlatform}
+                          aria-required={data.capabilities.canEditPlatform || undefined}
                           className={INPUT_CLASS}
                           value={platformDraft.exportTimezone}
                           onChange={(e) =>
@@ -834,11 +857,13 @@ export function SettingsPage() {
                     description="Baseline limits applied when provisioning new organizations."
                   >
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <Field label="Max schools per organization">
+                      <Field label="Max schools per organization" required={data.capabilities.canEditPlatform}>
                         <input
                           type="number"
                           min={1}
                           max={500}
+                          required={data.capabilities.canEditPlatform}
+                          aria-required={data.capabilities.canEditPlatform || undefined}
                           className={INPUT_CLASS}
                           value={platformDraft.defaultMaxSchoolsPerTenant}
                           onChange={(e) =>
@@ -849,11 +874,13 @@ export function SettingsPage() {
                           }
                         />
                       </Field>
-                      <Field label="Max branches per school">
+                      <Field label="Max branches per school" required={data.capabilities.canEditPlatform}>
                         <input
                           type="number"
                           min={1}
                           max={200}
+                          required={data.capabilities.canEditPlatform}
+                          aria-required={data.capabilities.canEditPlatform || undefined}
                           className={INPUT_CLASS}
                           value={platformDraft.defaultMaxCampusesPerSchool}
                           onChange={(e) =>
@@ -886,6 +913,28 @@ export function SettingsPage() {
                         }
                       />
                       <ToggleRow
+                        label="Require school email verification"
+                        description="When enabled, users must verify school email addresses with an OTP code before creating an organization or school. When off, the Verify button is hidden."
+                        checked={platformDraft.requireSchoolEmailVerification}
+                        onChange={(v) =>
+                          setPlatformDraft({
+                            ...platformDraft,
+                            requireSchoolEmailVerification: v,
+                          })
+                        }
+                      />
+                      <ToggleRow
+                        label="Require school phone verification"
+                        description="When enabled, users must verify school phone numbers with an OTP code before creating an organization or school. When off, the Verify button is hidden."
+                        checked={platformDraft.requireSchoolPhoneVerification}
+                        onChange={(v) =>
+                          setPlatformDraft({
+                            ...platformDraft,
+                            requireSchoolPhoneVerification: v,
+                          })
+                        }
+                      />
+                      <ToggleRow
                         label="Maintenance mode banner"
                         description="Display a platform-wide notice during scheduled maintenance windows."
                         checked={platformDraft.maintenanceMode}
@@ -896,7 +945,7 @@ export function SettingsPage() {
                     </div>
                     {platformDraft.maintenanceMode && (
                       <div className="mt-4">
-                        <Field label="Maintenance banner message">
+                        <Field label="Maintenance banner message" optional={data.capabilities.canEditPlatform}>
                           <textarea
                             rows={2}
                             maxLength={240}
@@ -950,8 +999,10 @@ export function SettingsPage() {
                       description={`Applies to ${data.context.tenantName ?? 'this organization'} across all schools and branches.`}
                     >
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <Field label="Organization timezone">
+                        <Field label="Organization timezone" required={data.capabilities.canEditTenant}>
                           <select
+                            required={data.capabilities.canEditTenant}
+                            aria-required={data.capabilities.canEditTenant || undefined}
                             className={INPUT_CLASS}
                             disabled={!data.capabilities.canEditTenant}
                             value={tenantDraft.timezone}
@@ -966,8 +1017,10 @@ export function SettingsPage() {
                             ))}
                           </select>
                         </Field>
-                        <Field label="Default currency">
+                        <Field label="Default currency" required={data.capabilities.canEditTenant}>
                           <select
+                            required={data.capabilities.canEditTenant}
+                            aria-required={data.capabilities.canEditTenant || undefined}
                             className={INPUT_CLASS}
                             disabled={!data.capabilities.canEditTenant}
                             value={tenantDraft.currency}
@@ -985,8 +1038,10 @@ export function SettingsPage() {
                             ))}
                           </select>
                         </Field>
-                        <Field label="Academic calendar system">
+                        <Field label="Academic calendar system" required={data.capabilities.canEditTenant}>
                           <select
+                            required={data.capabilities.canEditTenant}
+                            aria-required={data.capabilities.canEditTenant || undefined}
                             className={INPUT_CLASS}
                             disabled={!data.capabilities.canEditTenant}
                             value={tenantDraft.calendarSystem}
@@ -1004,11 +1059,13 @@ export function SettingsPage() {
                             ))}
                           </select>
                         </Field>
-                        <Field label="Session timeout (minutes)" hint="Between 15 and 1440 minutes.">
+                        <Field label="Session timeout (minutes)" required={data.capabilities.canEditTenant} hint="Between 15 and 1440 minutes.">
                           <input
                             type="number"
                             min={15}
                             max={1440}
+                            required={data.capabilities.canEditTenant}
+                            aria-required={data.capabilities.canEditTenant || undefined}
                             className={INPUT_CLASS}
                             disabled={!data.capabilities.canEditTenant}
                             value={tenantDraft.sessionTimeoutMinutes}
@@ -1027,9 +1084,12 @@ export function SettingsPage() {
                       <div className="mb-4 max-w-xs">
                         <Field
                           label="Default export format"
+                          required={data.capabilities.canEditTenant}
                           hint="Controls which format option(s) appear in table export menus."
                         >
                           <select
+                            required={data.capabilities.canEditTenant}
+                            aria-required={data.capabilities.canEditTenant || undefined}
                             className={INPUT_CLASS}
                             disabled={!data.capabilities.canEditTenant}
                             value={tenantDraft.defaultExportFormat}
@@ -1139,6 +1199,7 @@ export function SettingsPage() {
                         value: string;
                         sampleSeq: string;
                         suggestions: PrefixSuggestion[];
+                        required?: boolean;
                         onChange: (next: string) => void;
                       }) => (
                         <div className="space-y-1.5">
@@ -1146,7 +1207,10 @@ export function SettingsPage() {
                             htmlFor={opts.id}
                             className="flex items-center justify-between gap-2 text-xs font-medium text-slate-700 dark:text-slate-300"
                           >
-                            <span>{opts.label}</span>
+                            <span>
+                              {opts.label}
+                              {opts.required && <RequiredAsterisk />}
+                            </span>
                             <span className="text-[11px] font-normal font-mono text-slate-400 dark:text-slate-500">
                               {(opts.value || opts.suggestions[0]?.value || 'ADM-') + opts.sampleSeq}
                             </span>
@@ -1154,6 +1218,8 @@ export function SettingsPage() {
                           <input
                             id={opts.id}
                             type="text"
+                            required={opts.required}
+                            aria-required={opts.required || undefined}
                             maxLength={MAX_PREFIX_LEN}
                             placeholder={opts.suggestions[0]?.value}
                             className={`${INPUT_CLASS} font-mono`}
@@ -1203,6 +1269,7 @@ export function SettingsPage() {
                               value: schoolDraft.admissionPrefix,
                               sampleSeq: '0001',
                               suggestions: admissionSuggestions,
+                              required: canEditSchool,
                               onChange: (next) =>
                                 setSchoolDraft({ ...schoolDraft, admissionPrefix: next }),
                             })}
@@ -1212,11 +1279,14 @@ export function SettingsPage() {
                               value: schoolDraft.staffPrefix,
                               sampleSeq: '0042',
                               suggestions: staffSuggestions,
+                              required: canEditSchool,
                               onChange: (next) =>
                                 setSchoolDraft({ ...schoolDraft, staffPrefix: next }),
                             })}
-                        <Field label="Default grading scale">
+                        <Field label="Default grading scale" required={canEditSchool}>
                           <select
+                            required={canEditSchool}
+                            aria-required={canEditSchool || undefined}
                             className={INPUT_CLASS}
                             disabled={!data.capabilities.canEditSchool}
                             value={schoolDraft.gradingScale}
@@ -1234,11 +1304,13 @@ export function SettingsPage() {
                             ))}
                           </select>
                         </Field>
-                        <Field label="Pass mark threshold (%)">
+                        <Field label="Pass mark threshold (%)" required={canEditSchool}>
                           <input
                             type="number"
                             min={0}
                             max={100}
+                            required={canEditSchool}
+                            aria-required={canEditSchool || undefined}
                             className={INPUT_CLASS}
                             disabled={!data.capabilities.canEditSchool}
                             value={schoolDraft.passingScorePercent}
@@ -1250,8 +1322,9 @@ export function SettingsPage() {
                             }
                           />
                         </Field>
-                        <Field label="Daily attendance cutoff time">
+                        <Field label="Daily attendance cutoff time" required={canEditSchool}>
                           <TimePicker
+                            required={canEditSchool}
                             disabled={!data.capabilities.canEditSchool}
                             value={schoolDraft.attendanceCutoffTime}
                             showTimezoneBadge="EAT"
@@ -1336,8 +1409,9 @@ export function SettingsPage() {
                       description={`Applies to ${data.context.campusName ?? 'this branch'}.`}
                     >
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <Field label="Opening time">
+                        <Field label="Opening time" required={data.capabilities.canEditCampus}>
                           <TimePicker
+                            required={data.capabilities.canEditCampus}
                             disabled={!data.capabilities.canEditCampus}
                             value={campusDraft.openingTime}
                             showTimezoneBadge="EAT"
@@ -1354,8 +1428,9 @@ export function SettingsPage() {
                             }
                           />
                         </Field>
-                        <Field label="Closing time">
+                        <Field label="Closing time" required={data.capabilities.canEditCampus}>
                           <TimePicker
+                            required={data.capabilities.canEditCampus}
                             disabled={!data.capabilities.canEditCampus}
                             value={campusDraft.closingTime}
                             showTimezoneBadge="EAT"
@@ -1373,11 +1448,13 @@ export function SettingsPage() {
                             }
                           />
                         </Field>
-                        <Field label="Default class capacity">
+                        <Field label="Default class capacity" required={data.capabilities.canEditCampus}>
                           <input
                             type="number"
                             min={5}
                             max={200}
+                            required={data.capabilities.canEditCampus}
+                            aria-required={data.capabilities.canEditCampus || undefined}
                             className={INPUT_CLASS}
                             disabled={!data.capabilities.canEditCampus}
                             value={campusDraft.defaultClassCapacity}
@@ -1389,11 +1466,13 @@ export function SettingsPage() {
                             }
                           />
                         </Field>
-                        <Field label="Late arrival grace period (mins)">
+                        <Field label="Late arrival grace period (mins)" required={data.capabilities.canEditCampus}>
                           <input
                             type="number"
                             min={0}
                             max={120}
+                            required={data.capabilities.canEditCampus}
+                            aria-required={data.capabilities.canEditCampus || undefined}
                             className={INPUT_CLASS}
                             disabled={!data.capabilities.canEditCampus}
                             value={campusDraft.lateGraceMinutes}
@@ -1405,7 +1484,7 @@ export function SettingsPage() {
                             }
                           />
                         </Field>
-                        <Field label="Front desk email (optional)">
+                        <Field label="Front desk email" optional={data.capabilities.canEditCampus}>
                           <input
                             type="email"
                             className={INPUT_CLASS}
@@ -1417,7 +1496,7 @@ export function SettingsPage() {
                             }
                           />
                         </Field>
-                        <Field label="Front desk phone (optional)">
+                        <Field label="Front desk phone" optional={data.capabilities.canEditCampus}>
                           <input
                             type="tel"
                             className={INPUT_CLASS}
@@ -1479,8 +1558,10 @@ export function SettingsPage() {
                       description="Default currency, receipt numbering, and grace windows for fee collection."
                     >
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        <Field label="Currency">
+                        <Field label="Currency" required={data.capabilities.canEditFinance}>
                           <select
+                            required={data.capabilities.canEditFinance}
+                            aria-required={data.capabilities.canEditFinance || undefined}
                             className={INPUT_CLASS}
                             disabled={!data.capabilities.canEditFinance}
                             value={financeDraft.currency}
@@ -1498,10 +1579,12 @@ export function SettingsPage() {
                             ))}
                           </select>
                         </Field>
-                        <Field label="Receipt prefix">
+                        <Field label="Receipt prefix" required={data.capabilities.canEditFinance}>
                           <input
                             type="text"
                             maxLength={16}
+                            required={data.capabilities.canEditFinance}
+                            aria-required={data.capabilities.canEditFinance || undefined}
                             className={`${INPUT_CLASS} font-mono`}
                             disabled={!data.capabilities.canEditFinance}
                             value={financeDraft.receiptPrefix}
@@ -1510,11 +1593,13 @@ export function SettingsPage() {
                             }
                           />
                         </Field>
-                        <Field label="Late fee grace (days)">
+                        <Field label="Late fee grace (days)" required={data.capabilities.canEditFinance}>
                           <input
                             type="number"
                             min={0}
                             max={180}
+                            required={data.capabilities.canEditFinance}
+                            aria-required={data.capabilities.canEditFinance || undefined}
                             className={INPUT_CLASS}
                             disabled={!data.capabilities.canEditFinance}
                             value={financeDraft.lateFeeGraceDays}
@@ -1609,8 +1694,10 @@ export function SettingsPage() {
                       description="Immutable audit trail and data export safeguards for your organization."
                     >
                       <div className="mb-5 max-w-xs">
-                        <Field label="Audit log retention period">
+                        <Field label="Audit log retention period" required={data.capabilities.canEditCompliance}>
                           <select
+                            required={data.capabilities.canEditCompliance}
+                            aria-required={data.capabilities.canEditCompliance || undefined}
                             className={INPUT_CLASS}
                             disabled={!data.capabilities.canEditCompliance}
                             value={complianceDraft.auditRetentionDays}

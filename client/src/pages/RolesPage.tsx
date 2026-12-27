@@ -17,6 +17,7 @@ import type {
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
+import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { InfoCard } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
@@ -721,11 +722,11 @@ export function RolesPage() {
             </div>
             <form onSubmit={handleSaveRole} className="p-6 space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Role Name *
-                </label>
+                <FormFieldLabel htmlFor="role-name" label="Role Name" required />
                 <input
+                  id="role-name"
                   required
+                  aria-required="true"
                   value={roleForm.name}
                   onChange={(e) => {
                     const name = e.target.value;
@@ -742,11 +743,11 @@ export function RolesPage() {
 
               {!editingRole && (
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Role Key *
-                  </label>
+                  <FormFieldLabel htmlFor="role-key" label="Role Key" required />
                   <input
+                    id="role-key"
                     required
+                    aria-required="true"
                     value={roleForm.key}
                     onChange={(e) =>
                       setRoleForm((p) => ({
@@ -762,10 +763,11 @@ export function RolesPage() {
               )}
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Default Scope
-                </label>
+                <FormFieldLabel htmlFor="role-default-scope" label="Default Scope" required />
                 <select
+                  id="role-default-scope"
+                  required
+                  aria-required="true"
                   value={roleForm.scopeDefault}
                   onChange={(e) =>
                     setRoleForm((p) => ({
@@ -781,10 +783,9 @@ export function RolesPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Description (optional)
-                </label>
+                <FormFieldLabel htmlFor="role-description" label="Description" optional />
                 <textarea
+                  id="role-description"
                   rows={2}
                   value={roleForm.description}
                   onChange={(e) => setRoleForm((p) => ({ ...p, description: e.target.value }))}

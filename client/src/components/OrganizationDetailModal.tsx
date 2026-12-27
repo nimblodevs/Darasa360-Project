@@ -14,6 +14,7 @@ import type {
 } from '../../../shared/types.ts';
 import { KENYA_COUNTIES, getSubCountiesForCounty } from '../../../shared/kenyaLocations.ts';
 import { apiFetch } from '../lib/api.ts';
+import { FormFieldLabel } from './FormFieldLabel.tsx';
 import { useToast } from './ToastProvider.tsx';
 
 export type OrganizationDetailRecord = TenantRecord & {
@@ -697,16 +698,17 @@ export function OrganizationDetailModal({
 
                 <div className="flex-1 min-w-0 w-full space-y-4">
                   <div>
-                    <label
+                    <FormFieldLabel
                       htmlFor="edit-org-name"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Organization name *
-                    </label>
+                      label="Organization name"
+                      required
+                      meta={`${name.length}/120`}
+                    />
                     <input
                       id="edit-org-name"
                       type="text"
                       required
+                      aria-required="true"
                       autoFocus
                       maxLength={120}
                       value={name}

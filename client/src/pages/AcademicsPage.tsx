@@ -20,6 +20,7 @@ import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
 import { DatePicker } from '../components/DatePicker.tsx';
+import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { InfoCard } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
@@ -1178,17 +1179,19 @@ export function AcademicsPage() {
       {yearModalOpen && (
         <ModalShell title="New Academic Year" onClose={() => setYearModalOpen(false)}>
           <form onSubmit={handleCreateYear} className="space-y-4">
-            <Field label="Name">
+            <Field label="Name" required htmlFor="acad-year-name">
               <input
+                id="acad-year-name"
                 type="text"
                 required
+                aria-required="true"
                 value={yearForm.name}
                 onChange={(e) => setYearForm((f) => ({ ...f, name: e.target.value }))}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
               />
             </Field>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Start Date">
+              <Field label="Start Date" required>
                 <DatePicker
                   required
                   value={yearForm.startDate}
@@ -1197,7 +1200,7 @@ export function AcademicsPage() {
                   onChange={(next) => setYearForm((f) => ({ ...f, startDate: next }))}
                 />
               </Field>
-              <Field label="End Date">
+              <Field label="End Date" required>
                 <DatePicker
                   required
                   value={yearForm.endDate}
@@ -1227,30 +1230,34 @@ export function AcademicsPage() {
           <form onSubmit={handleCreateTerm} className="space-y-4">
             <div className="grid grid-cols-3 gap-3">
               <div className="col-span-2">
-                <Field label="Term Name">
+                <Field label="Term Name" required htmlFor="acad-term-name">
                   <input
+                    id="acad-term-name"
                     type="text"
                     required
+                    aria-required="true"
                     value={termForm.name}
                     onChange={(e) => setTermForm((f) => ({ ...f, name: e.target.value }))}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                   />
                 </Field>
               </div>
-              <Field label="Order">
+              <Field label="Order" required htmlFor="acad-term-order">
                 <input
+                  id="acad-term-order"
                   type="number"
                   min={1}
                   max={12}
                   required
+                  aria-required="true"
                   value={termForm.sequenceOrder}
                   onChange={(e) => setTermForm((f) => ({ ...f, sequenceOrder: Number(e.target.value) }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 />
               </Field>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Start Date">
+              <Field label="Start Date" required>
                 <DatePicker
                   required
                   value={termForm.startDate}
@@ -1259,7 +1266,7 @@ export function AcademicsPage() {
                   onChange={(next) => setTermForm((f) => ({ ...f, startDate: next }))}
                 />
               </Field>
-              <Field label="End Date">
+              <Field label="End Date" required>
                 <DatePicker
                   required
                   value={termForm.endDate}
@@ -1288,47 +1295,56 @@ export function AcademicsPage() {
         <ModalShell title="Add Grade Level" onClose={() => setGradeModalOpen(false)}>
           <form onSubmit={handleCreateGrade} className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Grade Name">
+              <Field label="Grade Name" required htmlFor="acad-grade-name">
                 <input
+                  id="acad-grade-name"
                   type="text"
                   required
+                  aria-required="true"
                   placeholder="e.g., Grade 8 or Year 10"
                   value={gradeForm.name}
                   onChange={(e) => setGradeForm((f) => ({ ...f, name: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 />
               </Field>
-              <Field label="Code">
+              <Field label="Code" required htmlFor="acad-grade-code">
                 <input
+                  id="acad-grade-code"
                   type="text"
                   required
+                  aria-required="true"
                   placeholder="GR8"
                   value={gradeForm.code}
                   onChange={(e) => setGradeForm((f) => ({ ...f, code: e.target.value.toUpperCase() }))}
-                  className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 />
               </Field>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Curriculum">
+              <Field label="Curriculum" required htmlFor="acad-grade-curriculum">
                 <select
+                  id="acad-grade-curriculum"
+                  required
+                  aria-required="true"
                   value={gradeForm.curriculumCode}
                   onChange={(e) => setGradeForm((f) => ({ ...f, curriculumCode: e.target.value as SubjectCurriculumScope }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 >
                   <option value="CBE">CBE</option>
                   <option value="IGCSE">IGCSE</option>
                   <option value="SHARED">Shared</option>
                 </select>
               </Field>
-              <Field label="Order">
+              <Field label="Order" required htmlFor="acad-grade-order">
                 <input
+                  id="acad-grade-order"
                   type="number"
                   min={1}
                   required
+                  aria-required="true"
                   value={gradeForm.sequenceOrder}
                   onChange={(e) => setGradeForm((f) => ({ ...f, sequenceOrder: Number(e.target.value) }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 />
               </Field>
             </div>
@@ -1342,12 +1358,14 @@ export function AcademicsPage() {
         <ModalShell title="Add Class / Stream" onClose={() => setClassModalOpen(false)}>
           <form onSubmit={handleCreateClass} className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Grade Level">
+              <Field label="Grade Level" required htmlFor="acad-class-grade">
                 <select
+                  id="acad-class-grade"
                   required
+                  aria-required="true"
                   value={classForm.gradeLevelId}
                   onChange={(e) => setClassForm((f) => ({ ...f, gradeLevelId: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 >
                   {overview.gradeLevels.map((g) => (
                     <option key={g.id} value={g.id}>
@@ -1357,12 +1375,14 @@ export function AcademicsPage() {
                 </select>
               </Field>
               {!isStandalone && (
-                <Field label="Campus">
+                <Field label="Campus" required htmlFor="acad-class-campus">
                   <select
+                    id="acad-class-campus"
                     required
+                    aria-required="true"
                     value={classForm.campusId}
                     onChange={(e) => setClassForm((f) => ({ ...f, campusId: e.target.value }))}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                   >
                     {campuses.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -1374,45 +1394,51 @@ export function AcademicsPage() {
               )}
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Class Name">
+              <Field label="Class Name" required htmlFor="acad-class-name">
                 <input
+                  id="acad-class-name"
                   type="text"
                   required
+                  aria-required="true"
                   placeholder="Grade 8 East"
                   value={classForm.name}
                   onChange={(e) => setClassForm((f) => ({ ...f, name: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 />
               </Field>
-              <Field label="Stream">
+              <Field label="Stream" optional htmlFor="acad-class-stream">
                 <input
+                  id="acad-class-stream"
                   type="text"
                   placeholder="East"
                   value={classForm.streamName}
                   onChange={(e) => setClassForm((f) => ({ ...f, streamName: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 />
               </Field>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Class Code">
+              <Field label="Class Code" required htmlFor="acad-class-code">
                 <input
+                  id="acad-class-code"
                   type="text"
                   required
+                  aria-required="true"
                   placeholder="GR8-E"
                   value={classForm.code}
                   onChange={(e) => setClassForm((f) => ({ ...f, code: e.target.value.toUpperCase() }))}
-                  className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 />
               </Field>
-              <Field label="Capacity">
+              <Field label="Capacity" optional htmlFor="acad-class-capacity">
                 <input
+                  id="acad-class-capacity"
                   type="number"
                   min={1}
                   max={500}
                   value={classForm.capacity}
                   onChange={(e) => setClassForm((f) => ({ ...f, capacity: Number(e.target.value) }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 />
               </Field>
             </div>
@@ -1426,46 +1452,54 @@ export function AcademicsPage() {
         <ModalShell title="Add Subject" onClose={() => setSubjectModalOpen(false)}>
           <form onSubmit={handleCreateSubject} className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Subject Name">
+              <Field label="Subject Name" required htmlFor="acad-subject-name">
                 <input
+                  id="acad-subject-name"
                   type="text"
                   required
+                  aria-required="true"
                   placeholder="IGCSE Chemistry"
                   value={subjectForm.name}
                   onChange={(e) => setSubjectForm((f) => ({ ...f, name: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 />
               </Field>
-              <Field label="Code">
+              <Field label="Code" required htmlFor="acad-subject-code">
                 <input
+                  id="acad-subject-code"
                   type="text"
                   required
+                  aria-required="true"
                   placeholder="IG-0620"
                   value={subjectForm.code}
                   onChange={(e) => setSubjectForm((f) => ({ ...f, code: e.target.value.toUpperCase() }))}
-                  className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 />
               </Field>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Curriculum">
+              <Field label="Curriculum" required htmlFor="acad-subject-curriculum">
                 <select
+                  id="acad-subject-curriculum"
+                  required
+                  aria-required="true"
                   value={subjectForm.curriculumCode}
                   onChange={(e) => setSubjectForm((f) => ({ ...f, curriculumCode: e.target.value as SubjectCurriculumScope }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 >
                   <option value="CBE">CBE</option>
                   <option value="IGCSE">IGCSE</option>
                   <option value="SHARED">Shared</option>
                 </select>
               </Field>
-              <Field label="Syllabus Ref (optional)">
+              <Field label="Syllabus Ref" optional htmlFor="acad-subject-syllabus">
                 <input
+                  id="acad-subject-syllabus"
                   type="text"
                   placeholder="0620 / KICD Core"
                   value={subjectForm.syllabusRef}
                   onChange={(e) => setSubjectForm((f) => ({ ...f, syllabusRef: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 />
               </Field>
             </div>
@@ -1487,12 +1521,14 @@ export function AcademicsPage() {
       {placeModalOpen && (
         <ModalShell title="Place Student in Class" onClose={() => setPlaceModalOpen(false)}>
           <form onSubmit={handlePlaceStudent} className="space-y-4">
-            <Field label="Learner">
+            <Field label="Learner" required htmlFor="acad-place-student">
               <select
+                id="acad-place-student"
                 required
+                aria-required="true"
                 value={placeForm.studentId}
                 onChange={(e) => setPlaceForm((f) => ({ ...f, studentId: e.target.value }))}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
               >
                 {students.map((st) => (
                   <option key={st.id} value={st.id}>
@@ -1502,12 +1538,14 @@ export function AcademicsPage() {
               </select>
             </Field>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Academic Year">
+              <Field label="Academic Year" required htmlFor="acad-place-year">
                 <select
+                  id="acad-place-year"
                   required
+                  aria-required="true"
                   value={placeForm.academicYearId}
                   onChange={(e) => setPlaceForm((f) => ({ ...f, academicYearId: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 >
                   {overview.academicYears
                     .filter((y) => y.status !== 'CLOSED')
@@ -1518,12 +1556,14 @@ export function AcademicsPage() {
                     ))}
                 </select>
               </Field>
-              <Field label="Class">
+              <Field label="Class" required htmlFor="acad-place-class">
                 <select
+                  id="acad-place-class"
                   required
+                  aria-required="true"
                   value={placeForm.classId}
                   onChange={(e) => setPlaceForm((f) => ({ ...f, classId: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 >
                   {overview.classes.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -1533,12 +1573,13 @@ export function AcademicsPage() {
                 </select>
               </Field>
             </div>
-            <Field label="Notes (optional)">
+            <Field label="Notes" optional htmlFor="acad-place-notes">
               <input
+                id="acad-place-notes"
                 type="text"
                 value={placeForm.notes}
                 onChange={(e) => setPlaceForm((f) => ({ ...f, notes: e.target.value }))}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
               />
             </Field>
             <ModalFooter submitting={submitting} submitLabel="Place learner" onCancel={() => setPlaceModalOpen(false)} />
@@ -1550,11 +1591,14 @@ export function AcademicsPage() {
       {transitionTarget && (
         <ModalShell title={`Update Placement · ${transitionTarget.studentName}`} onClose={() => setTransitionTarget(null)}>
           <form onSubmit={handleTransitionEnrollment} className="space-y-4">
-            <Field label="Action">
+            <Field label="Action" required htmlFor="acad-transition-action">
               <select
+                id="acad-transition-action"
+                required
+                aria-required="true"
                 value={transitionForm.status}
                 onChange={(e) => setTransitionForm((f) => ({ ...f, status: e.target.value as Exclude<EnrollmentStatus, 'ENROLLED'> }))}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
               >
                 <option value="PROMOTED">Promote to another class</option>
                 <option value="TRANSFERRED">Transfer to another class/campus</option>
@@ -1564,11 +1608,14 @@ export function AcademicsPage() {
             </Field>
             {(transitionForm.status === 'PROMOTED' || transitionForm.status === 'TRANSFERRED') && (
               <div className="grid grid-cols-2 gap-3">
-                <Field label="Target Year">
+                <Field label="Target Year" required htmlFor="acad-transition-year">
                   <select
+                    id="acad-transition-year"
+                    required
+                    aria-required="true"
                     value={transitionForm.targetAcademicYearId}
                     onChange={(e) => setTransitionForm((f) => ({ ...f, targetAcademicYearId: e.target.value }))}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                   >
                     {overview.academicYears
                       .filter((y) => y.status !== 'CLOSED')
@@ -1579,11 +1626,12 @@ export function AcademicsPage() {
                       ))}
                   </select>
                 </Field>
-                <Field label="Target Class">
+                <Field label="Target Class" optional htmlFor="acad-transition-class">
                   <select
+                    id="acad-transition-class"
                     value={transitionForm.targetClassId}
                     onChange={(e) => setTransitionForm((f) => ({ ...f, targetClassId: e.target.value }))}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                   >
                     <option value="">Leave unplaced</option>
                     {overview.classes.map((c) => (
@@ -1595,12 +1643,13 @@ export function AcademicsPage() {
                 </Field>
               </div>
             )}
-            <Field label="Notes (optional)">
+            <Field label="Notes" optional htmlFor="acad-transition-notes">
               <input
+                id="acad-transition-notes"
                 type="text"
                 value={transitionForm.notes}
                 onChange={(e) => setTransitionForm((f) => ({ ...f, notes: e.target.value }))}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
               />
             </Field>
             <ModalFooter submitting={submitting} submitLabel="Confirm update" onCancel={() => setTransitionTarget(null)} />
@@ -1644,10 +1693,28 @@ function ModalShell({ title, onClose, children }: { title: string; onClose: () =
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({
+  label,
+  htmlFor,
+  required = false,
+  optional = false,
+  children,
+}: {
+  label: string;
+  htmlFor?: string;
+  required?: boolean;
+  optional?: boolean;
+  children: React.ReactNode;
+}) {
   return (
     <div>
-      <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">{label}</label>
+      <FormFieldLabel
+        htmlFor={htmlFor}
+        label={label}
+        required={required}
+        optional={optional}
+        tone="muted"
+      />
       {children}
     </div>
   );

@@ -67,8 +67,59 @@ export const logoutSchema = z.object({
   refreshToken: z.string().min(1).max(512).optional(),
 });
 
-export const updateProfileSchema = z.object({
-  fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(120),
+const imageDataUrlSchema = z
+  .string()
+  .trim()
+  .max(1_500_000, 'Image is too large (max ~1 MB)')
+  .regex(
+    /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/,
+    'Image must be a PNG, JPG, or WebP file'
+  )
+  .nullable()
+  .optional();
+
+const orgCodeSchema = z
+  .string()
+  .trim()
+  .min(2, 'Organization code must be at least 2 characters')
+  .max(24, 'Organization code must be 24 characters or fewer')
+  .regex(/^[A-Za-z0-9_-]+$/, 'Use letters, numbers, hyphens, or underscores')
+  .transform((v) => v.toUpperCase());
+
+export const updateProfileSchema = z
+  .object({
+    fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(120).optional(),
+    avatarUrl: imageDataUrlSchema,
+  })
+  .refine((val) => val.fullName !== undefined || val.avatarUrl !== undefined, {
+    message: 'Provide at least one profile field to update',
+  });
+
+export const schoolDocumentSchema = z.object({
+  type: z.enum([
+    'REGISTRATION_CERTIFICATE',
+    'TAX_COMPLIANCE',
+    'BUSINESS_REGISTRATION',
+    'ID_COPY',
+    'SAFETY_CERTIFICATE',
+    'OWNERSHIP_PROOF',
+    'OTHER',
+  ]),
+  name: z.string().trim().min(1, 'Document filename is required').max(160),
+  mimeType: z.enum(['application/pdf', 'image/png', 'image/jpeg', 'image/webp']),
+  sizeBytes: z
+    .number()
+    .int()
+    .positive('Document file is empty')
+    .max(2 * 1024 * 1024, 'Document must be 2 MB or smaller'),
+  dataUrl: z
+    .string()
+    .trim()
+    .max(2_900_000, 'Document exceeds maximum allowed size (2 MB)')
+    .regex(
+      /^data:(application\/pdf|image\/(png|jpeg|jpg|webp));base64,[A-Za-z0-9+/=]+$/,
+      'Document must be a PDF, PNG, JPG, or WebP file'
+    ),
 });
 
 export const createSchoolSchema = z.object({
@@ -171,22 +222,51 @@ export const createSchoolSchema = z.object({
     .max(160, 'Nearest landmark must be 160 characters or fewer')
     .nullable()
     .optional(),
+  documents: z.array(schoolDocumentSchema).max(8).optional(),
+  emailVerificationToken: z.string().trim().min(1).max(1024).optional(),
+  phoneVerificationToken: z.string().trim().min(1).max(1024).optional(),
 });
 
-const orgLogoDataUrlSchema = z
-  .string()
-  .trim()
-  .max(1_500_000, 'Logo image is too large (max ~1 MB)')
-  .regex(
-    /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/,
-    'Logo must be a PNG, JPG, or WebP image'
-  )
-  .nullable()
-  .optional();
+export const sendSchoolEmailOtpSchema = z.object({
+  email: z.string().trim().email('Enter a valid school email').max(255).toLowerCase(),
+  schoolName: z.string().trim().max(140).optional(),
+});
+
+export const verifySchoolEmailOtpSchema = z.object({
+  email: z.string().trim().email('Enter a valid school email').max(255).toLowerCase(),
+  otp: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Enter the 6-digit verification code'),
+});
+
+export const sendSchoolPhoneOtpSchema = z.object({
+  phoneNumber: z
+    .string()
+    .trim()
+    .min(7, 'Enter a valid phone number')
+    .max(40, 'Phone number must be 40 characters or fewer')
+    .refine((v) => v.replace(/\D/g, '').length >= 7, 'Enter a valid phone number'),
+  schoolName: z.string().trim().max(140).optional(),
+});
+
+export const verifySchoolPhoneOtpSchema = z.object({
+  phoneNumber: z
+    .string()
+    .trim()
+    .min(7, 'Enter a valid phone number')
+    .max(40, 'Phone number must be 40 characters or fewer')
+    .refine((v) => v.replace(/\D/g, '').length >= 7, 'Enter a valid phone number'),
+  otp: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Enter the 6-digit verification code'),
+});
 
 export const createTenantSchema = z
   .object({
     name: z.string().trim().min(2, 'Organization name is required').max(120),
+    code: orgCodeSchema.optional(),
     slug: z
       .string()
       .trim()
@@ -195,14 +275,14 @@ export const createTenantSchema = z
       .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Slug must use lowercase letters, numbers, and hyphens')
       .optional(),
     schoolStructure: z.enum(['SINGLE', 'MULTIPLE']).optional().default('MULTIPLE'),
-    logoUrl: orgLogoDataUrlSchema,
+    logoUrl: imageDataUrlSchema,
     motto: z.string().trim().max(160, 'Motto must be 160 characters or fewer').nullable().optional(),
     vision: z.string().trim().max(500, 'Vision must be 500 characters or fewer').nullable().optional(),
     mission: z.string().trim().max(500, 'Mission must be 500 characters or fewer').nullable().optional(),
-    county: z.string().trim().max(80, 'County must be 80 characters or fewer').nullable().optional(),
-    subCounty: z.string().trim().max(80, 'Sub-county must be 80 characters or fewer').nullable().optional(),
+    county: z.string().trim().min(2, 'County is required').max(80, 'County must be 80 characters or fewer'),
+    subCounty: z.string().trim().min(2, 'Sub-county is required').max(80, 'Sub-county must be 80 characters or fewer'),
     poAddress: z.string().trim().max(160, 'Address must be 160 characters or fewer').nullable().optional(),
-    phoneNumber: z.string().trim().max(40, 'Phone number must be 40 characters or fewer').nullable().optional(),
+    phoneNumber: z.string().trim().min(7, 'Phone number is required').max(40, 'Phone number must be 40 characters or fewer'),
     email: z.string().trim().email('Enter a valid organization email').max(255).toLowerCase().nullable().optional().or(z.literal('')),
     initialSchools: z.array(createSchoolSchema).max(20).optional(),
   })
@@ -226,13 +306,107 @@ export const createTenantSchema = z
         });
       }
       seen.add(code);
+
+      if (!s.county || s.county.trim().length < 2) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['initialSchools', idx, 'county'],
+          message: 'County is required.',
+        });
+      }
+      if (!s.subCounty || s.subCounty.trim().length < 2) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['initialSchools', idx, 'subCounty'],
+          message: 'Sub-county is required.',
+        });
+      }
+      if (!s.location || s.location.trim().length < 2) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['initialSchools', idx, 'location'],
+          message: 'Area / town is required.',
+        });
+      }
+      if (!s.nearestLandmark || s.nearestLandmark.trim().length < 2) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['initialSchools', idx, 'nearestLandmark'],
+          message: 'Nearest landmark is required.',
+        });
+      }
+      if (!s.phoneNumber || s.phoneNumber.trim().length < 7) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['initialSchools', idx, 'phoneNumber'],
+          message: 'Phone number is required.',
+        });
+      }
+      if (!s.email || s.email.trim().length === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['initialSchools', idx, 'email'],
+          message: 'School email is required.',
+        });
+      }
+      if (!s.registrationNumber || s.registrationNumber.trim().length < 2) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['initialSchools', idx, 'registrationNumber'],
+          message: 'Registration / MoE number is required.',
+        });
+      }
+      if (typeof s.latitude !== 'number' || !Number.isFinite(s.latitude) || s.latitude < -90 || s.latitude > 90) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['initialSchools', idx, 'latitude'],
+          message: 'Latitude is required and must be between -90 and 90.',
+        });
+      }
+      if (typeof s.longitude !== 'number' || !Number.isFinite(s.longitude) || s.longitude < -180 || s.longitude > 180) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['initialSchools', idx, 'longitude'],
+          message: 'Longitude is required and must be between -180 and 180.',
+        });
+      }
+      const docs = s.documents ?? [];
+      if (!docs.some((d) => d.type === 'REGISTRATION_CERTIFICATE')) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['initialSchools', idx, 'documents'],
+          message: 'Certificate of Registration (MoE) is required.',
+        });
+      }
+      if (!docs.some((d) => d.type === 'TAX_COMPLIANCE')) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['initialSchools', idx, 'documents'],
+          message: 'KRA PIN / Tax Compliance Certificate is required.',
+        });
+      }
+      if (!docs.some((d) => d.type === 'BUSINESS_REGISTRATION')) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['initialSchools', idx, 'documents'],
+          message: 'Business / Entity registration is required.',
+        });
+      }
+      if (!docs.some((d) => d.type === 'ID_COPY')) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['initialSchools', idx, 'documents'],
+          message: 'ID copy is required.',
+        });
+      }
     });
   });
 
 export const updateTenantSchema = z.object({
   name: z.string().trim().min(2, 'Organization name is required').max(120).optional(),
+  code: orgCodeSchema.nullable().optional(),
   schoolStructure: z.enum(['SINGLE', 'MULTIPLE']).optional(),
-  logoUrl: orgLogoDataUrlSchema,
+  logoUrl: imageDataUrlSchema,
   motto: z.string().trim().max(160, 'Motto must be 160 characters or fewer').nullable().optional(),
   vision: z.string().trim().max(500, 'Vision must be 500 characters or fewer').nullable().optional(),
   mission: z.string().trim().max(500, 'Mission must be 500 characters or fewer').nullable().optional(),
@@ -285,8 +459,8 @@ export const updateSchoolSchema = z.object({
   county: z.string().trim().max(80).nullable().optional(),
   subCounty: z.string().trim().max(80).nullable().optional(),
   location: z.string().trim().max(160).nullable().optional(),
-  latitude: z.number().finite().min(-90).max(90).nullable().optional(),
-  longitude: z.number().finite().min(-180).max(180).nullable().optional(),
+  latitude: z.number().finite().min(-90, 'Latitude must be between -90 and 90').max(90, 'Latitude must be between -90 and 90').optional(),
+  longitude: z.number().finite().min(-180, 'Longitude must be between -180 and 180').max(180, 'Longitude must be between -180 and 180').optional(),
   nearestLandmark: z.string().trim().max(160).nullable().optional(),
   status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional(),
 });
@@ -313,8 +487,8 @@ export const createCampusSchema = z.object({
     .nullable()
     .optional(),
   location: z.string().trim().max(160, 'Location must be 160 characters or fewer').nullable().optional(),
-  latitude: z.number().finite().min(-90, 'Latitude must be between -90 and 90').max(90, 'Latitude must be between -90 and 90').nullable().optional(),
-  longitude: z.number().finite().min(-180, 'Longitude must be between -180 and 180').max(180, 'Longitude must be between -180 and 180').nullable().optional(),
+  latitude: z.number().finite().min(-90, 'Latitude must be between -90 and 90').max(90, 'Latitude must be between -90 and 90'),
+  longitude: z.number().finite().min(-180, 'Longitude must be between -180 and 180').max(180, 'Longitude must be between -180 and 180'),
   nearestLandmark: z
     .string()
     .trim()
@@ -359,8 +533,8 @@ export const updateCampusSchema = z.object({
     .nullable()
     .optional(),
   location: z.string().trim().max(160, 'Location must be 160 characters or fewer').nullable().optional(),
-  latitude: z.number().finite().min(-90, 'Latitude must be between -90 and 90').max(90, 'Latitude must be between -90 and 90').nullable().optional(),
-  longitude: z.number().finite().min(-180, 'Longitude must be between -180 and 180').max(180, 'Longitude must be between -180 and 180').nullable().optional(),
+  latitude: z.number().finite().min(-90, 'Latitude must be between -90 and 90').max(90, 'Latitude must be between -90 and 90').optional(),
+  longitude: z.number().finite().min(-180, 'Longitude must be between -180 and 180').max(180, 'Longitude must be between -180 and 180').optional(),
   nearestLandmark: z
     .string()
     .trim()
@@ -708,6 +882,8 @@ export const updatePlatformSettingsSchema = z.object({
   supportEmail: z.string().trim().email('Valid support email required').max(255),
   allowSelfRegistration: z.boolean(),
   requireEmailVerification: z.boolean(),
+  requireSchoolEmailVerification: z.boolean().default(true),
+  requireSchoolPhoneVerification: z.boolean().default(true),
   defaultMaxSchoolsPerTenant: z.coerce.number().int().min(1).max(500),
   defaultMaxCampusesPerSchool: z.coerce.number().int().min(1).max(200),
   exportTimezone: timezoneSchema,

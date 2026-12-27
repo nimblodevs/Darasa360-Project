@@ -39,6 +39,7 @@ export interface DbUserRow {
   email: string;
   passwordHash: string;
   fullName: string;
+  avatarUrl?: string | null;
   status: RecordStatus;
   isPlatformAdmin?: boolean;
   emailVerified: boolean;
@@ -639,17 +640,43 @@ export class DarasaDatabase {
     if (this.state.tenants.some((t) => t.slug === row.slug && t.deletedAt === null)) {
       throw new DbConstraintError('uq_tenants_slug', 'An organization with this slug already exists.');
     }
-    this.state.tenants.push(row);
+    const normalizedCode = row.code?.trim().toUpperCase() || null;
+    if (
+      normalizedCode &&
+      this.state.tenants.some(
+        (t) => t.deletedAt === null && (t.code?.trim().toUpperCase() || null) === normalizedCode
+      )
+    ) {
+      throw new DbConstraintError('uq_tenants_code', 'An organization with this code already exists.');
+    }
+    const stored: TenantRecord = normalizedCode ? { ...row, code: normalizedCode } : row;
+    this.state.tenants.push(stored);
     this.flushIfNeeded();
-    return row;
+    return stored;
   }
 
   public updateTenant(id: string, patch: Partial<TenantRecord>): TenantRecord | null {
     const idx = this.state.tenants.findIndex((t) => t.id === id && t.deletedAt === null);
     if (idx === -1) return null;
+    const normalizedPatch: Partial<TenantRecord> = { ...patch };
+    if (patch.code !== undefined) {
+      const normalizedCode = patch.code?.trim().toUpperCase() || null;
+      if (
+        normalizedCode &&
+        this.state.tenants.some(
+          (t) =>
+            t.id !== id &&
+            t.deletedAt === null &&
+            (t.code?.trim().toUpperCase() || null) === normalizedCode
+        )
+      ) {
+        throw new DbConstraintError('uq_tenants_code', 'An organization with this code already exists.');
+      }
+      normalizedPatch.code = normalizedCode;
+    }
     this.state.tenants[idx] = {
       ...this.state.tenants[idx],
-      ...patch,
+      ...normalizedPatch,
       updatedAt: new Date().toISOString(),
     };
     this.flushIfNeeded();

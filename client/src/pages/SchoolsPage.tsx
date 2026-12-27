@@ -629,40 +629,6 @@ export function SchoolsPage() {
                 ),
               },
               {
-                key: 'registration',
-                header: 'Registration & Codes',
-                sortable: true,
-                sortValue: (s) => s.registrationNumber ?? s.nemisNumber ?? s.knecCentreNumber ?? '',
-                render: (s) => {
-                  const hasReg = Boolean(s.registrationNumber);
-                  const subParts = [
-                    s.nemisNumber ? `NEMIS ${s.nemisNumber}` : null,
-                    s.knecCentreNumber ? `KNEC ${s.knecCentreNumber}` : null,
-                  ].filter(Boolean);
-                  if (!hasReg && subParts.length === 0) {
-                    return <span className="text-xs text-slate-400">—</span>;
-                  }
-                  return (
-                    <div className="min-w-0 whitespace-nowrap">
-                      {hasReg && (
-                        <div className="font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">
-                          {s.registrationNumber}
-                        </div>
-                      )}
-                      {subParts.length > 0 && (
-                        <div
-                          className={`font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400 ${
-                            hasReg ? 'mt-0.5' : ''
-                          }`}
-                        >
-                          {subParts.join(' · ')}
-                        </div>
-                      )}
-                    </div>
-                  );
-                },
-              },
-              {
                 key: 'location',
                 header: 'County & Location',
                 sortable: true,
@@ -719,47 +685,6 @@ export function SchoolsPage() {
                 },
               },
               {
-                key: 'address',
-                header: 'Website & Address',
-                render: (s) => {
-                  const safeWebsite =
-                    s.website && /^https?:\/\//i.test(s.website.trim())
-                      ? s.website.trim()
-                      : null;
-                  const websiteLabel = safeWebsite
-                    ? safeWebsite.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '')
-                    : null;
-                  const secondary = s.poAddress ?? s.nearestLandmark ?? null;
-                  if (!safeWebsite && !secondary) {
-                    return <span className="text-xs text-slate-400">—</span>;
-                  }
-                  return (
-                    <div className="min-w-0 whitespace-nowrap max-w-[210px]">
-                      {safeWebsite && websiteLabel && (
-                        <a
-                          href={safeWebsite}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="block truncate text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline"
-                        >
-                          {websiteLabel}
-                        </a>
-                      )}
-                      {secondary && (
-                        <div
-                          className={`truncate text-[11px] text-slate-500 dark:text-slate-400 ${
-                            safeWebsite ? 'mt-0.5' : ''
-                          }`}
-                        >
-                          {secondary}
-                        </div>
-                      )}
-                    </div>
-                  );
-                },
-              },
-              {
                 key: 'model',
                 header: 'Model',
                 sortable: true,
@@ -795,18 +720,6 @@ export function SchoolsPage() {
                     </span>
                   );
                 },
-              },
-              {
-                key: 'establishedYear',
-                header: 'Established',
-                align: 'right',
-                sortable: true,
-                sortValue: (s) => s.establishedYear ?? 0,
-                render: (s) => (
-                  <span className="font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
-                    {s.establishedYear ?? '—'}
-                  </span>
-                ),
               },
               {
                 key: 'branches',

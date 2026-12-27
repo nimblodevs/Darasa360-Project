@@ -2,6 +2,7 @@ import nodemailer, { type Transporter } from 'nodemailer';
 import type { ConfigService } from '../../config/config.service.ts';
 import {
   buildOrganizationReadyTemplate,
+  buildSchoolEmailOtpTemplate,
   buildSignInAlertTemplate,
   buildTwoFactorChangedTemplate,
   buildTwoFactorEmailOtpTemplate,
@@ -204,6 +205,23 @@ export class MailService {
       method: input.method,
       timestampIso: new Date().toISOString(),
       accountUrl,
+    });
+    return this.send(input.to, rendered);
+  }
+
+  public sendSchoolEmailOtp(input: {
+    to: string;
+    recipientName: string;
+    schoolName?: string;
+    otp: string;
+    expiresInMinutes: number;
+  }): Promise<MailSendResult> {
+    const rendered = buildSchoolEmailOtpTemplate({
+      recipientName: input.recipientName,
+      email: input.to,
+      schoolName: input.schoolName,
+      otp: input.otp,
+      expiresInMinutes: input.expiresInMinutes,
     });
     return this.send(input.to, rendered);
   }

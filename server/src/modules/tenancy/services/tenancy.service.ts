@@ -3,6 +3,8 @@ import type {
   OperatingModel,
   OrganizationSchoolStructure,
   RecordStatus,
+  SchoolDocumentRecord,
+  SchoolDocumentType,
   SchoolRecord,
   SchoolType,
   TenantRecord,
@@ -43,6 +45,7 @@ export class TenancyService {
 
   public createTenant(input: {
     name: string;
+    code?: string | null;
     slug?: string;
     schoolStructure?: OrganizationSchoolStructure;
     logoUrl?: string | null;
@@ -66,6 +69,7 @@ export class TenancyService {
       slug = `${slug}-${generateUuid().slice(0, 4)}`;
     }
 
+    const code = input.code?.trim().toUpperCase() || null;
     const logoUrl = input.logoUrl?.trim() || null;
     const motto = input.motto?.trim() || null;
     const vision = input.vision?.trim() || null;
@@ -79,6 +83,7 @@ export class TenancyService {
     const tenant = this.db.insertTenant({
       id: generateUuid(),
       name: input.name.trim(),
+      code,
       slug,
       schoolStructure,
       logoUrl,
@@ -106,6 +111,7 @@ export class TenancyService {
       entityId: tenant.id,
       metadata: {
         name: tenant.name,
+        ...(code ? { code } : {}),
         slug: tenant.slug,
         schoolStructure: tenant.schoolStructure,
         hasLogo: Boolean(logoUrl),
@@ -126,7 +132,12 @@ export class TenancyService {
       tenantId: tenant.id,
       schoolId: null,
       campusId: null,
-      payload: { name: tenant.name, slug: tenant.slug, schoolStructure: tenant.schoolStructure },
+      payload: {
+        name: tenant.name,
+        ...(code ? { code } : {}),
+        slug: tenant.slug,
+        schoolStructure: tenant.schoolStructure,
+      },
     });
 
     return tenant;
@@ -135,6 +146,7 @@ export class TenancyService {
   public updateTenant(input: {
     tenantId: string;
     name?: string;
+    code?: string | null;
     schoolStructure?: OrganizationSchoolStructure;
     logoUrl?: string | null;
     motto?: string | null;
@@ -182,6 +194,7 @@ export class TenancyService {
 
     const patch: Partial<TenantRecord> = {};
     if (input.name !== undefined) patch.name = input.name.trim();
+    if (input.code !== undefined) patch.code = input.code?.trim().toUpperCase() || null;
     if (input.schoolStructure !== undefined) patch.schoolStructure = input.schoolStructure;
     if (input.logoUrl !== undefined) patch.logoUrl = input.logoUrl?.trim() || null;
     if (input.motto !== undefined) patch.motto = input.motto?.trim() || null;
@@ -200,6 +213,7 @@ export class TenancyService {
 
     const auditMeta: Record<string, unknown> = {
       ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.code !== undefined ? { code: patch.code } : {}),
       ...(patch.schoolStructure !== undefined ? { schoolStructure: patch.schoolStructure } : {}),
       ...(patch.logoUrl !== undefined ? { hasLogo: Boolean(patch.logoUrl) } : {}),
       ...(patch.motto !== undefined ? { motto: patch.motto } : {}),
@@ -255,6 +269,13 @@ export class TenancyService {
     latitude?: number | null;
     longitude?: number | null;
     nearestLandmark?: string | null;
+    documents?: Array<{
+      type: SchoolDocumentType;
+      name: string;
+      mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+      sizeBytes: number;
+      dataUrl: string;
+    }>;
     actorUserId: string;
     correlationId: string;
     ip?: string | null;
@@ -305,6 +326,15 @@ export class TenancyService {
     const subCounty = input.subCounty?.trim() || null;
     const establishedYear =
       typeof input.establishedYear === 'number' ? Math.trunc(input.establishedYear) : null;
+    const documents: SchoolDocumentRecord[] = (input.documents ?? []).map((doc) => ({
+      id: generateUuid(),
+      type: doc.type,
+      name: doc.name.trim(),
+      mimeType: doc.mimeType,
+      sizeBytes: doc.sizeBytes,
+      dataUrl: doc.dataUrl,
+      uploadedAt: now,
+    }));
 
     const school = this.db.insertSchool({
       id: generateUuid(),
@@ -327,6 +357,7 @@ export class TenancyService {
       latitude,
       longitude,
       nearestLandmark,
+      ...(documents.length > 0 ? { documents } : {}),
       status: 'ACTIVE',
       createdAt: now,
       updatedAt: now,
@@ -381,6 +412,12 @@ export class TenancyService {
         registrationNumber: school.registrationNumber,
         nemisNumber: school.nemisNumber,
         knecCentreNumber: school.knecCentreNumber,
+        ...(documents.length > 0
+          ? {
+              documentCount: documents.length,
+              documentTypes: documents.map((d) => d.type),
+            }
+          : {}),
       },
       correlationId: input.correlationId,
       ip: input.ip,

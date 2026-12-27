@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -6,7 +6,10 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Crosshair,
+  Eye,
+  FileText,
   GitBranch,
   ImagePlus,
   Loader2,
@@ -20,12 +23,13 @@ import {
   ShieldCheck,
   Sun,
   Trash2,
-  UserCircle2,
+  Upload,
   X,
 } from 'lucide-react';
 import type {
   OperatingModel,
   OrganizationSchoolStructure,
+  SchoolDocumentType,
   SchoolRecord,
   SchoolType,
   TenantRecord,
@@ -33,10 +37,137 @@ import type {
 import { KENYA_COUNTIES, getSubCountiesForCounty } from '../../../shared/kenyaLocations.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { BrandLogo } from '../components/BrandLogo.tsx';
+import {
+  DocumentPreviewModal,
+  type DocumentPreviewItem,
+} from '../components/DocumentPreviewModal.tsx';
+import { FormFieldLabel as FieldLabel } from '../components/FormFieldLabel.tsx';
+import { UserAvatar } from '../components/UserAvatar.tsx';
+import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
+import {
+  isValidPhoneNumber,
+  normalizePhoneForComparison,
+} from '../lib/schoolFormUtils.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useToast } from '../components/ToastProvider.tsx';
+
+interface DraftSchoolDocument {
+  type: SchoolDocumentType;
+  name: string;
+  mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+  sizeBytes: number;
+  dataUrl: string;
+}
+
+interface SchoolDocSlotConfig {
+  type: SchoolDocumentType;
+  label: string;
+  description: string;
+  required: boolean;
+}
+
+const SCHOOL_DOCUMENT_SLOTS: SchoolDocSlotConfig[] = [
+  {
+    type: 'REGISTRATION_CERTIFICATE',
+    label: 'Certificate of Registration (MoE)',
+    description: 'Official Ministry of Education school registration or provisional certificate.',
+    required: true,
+  },
+  {
+    type: 'TAX_COMPLIANCE',
+    label: 'KRA PIN / Tax Compliance Certificate',
+    description: 'Current KRA PIN certificate or valid tax compliance certificate for the school.',
+    required: true,
+  },
+  {
+    type: 'BUSINESS_REGISTRATION',
+    label: 'Business / Entity registration',
+    description: 'Certificate of Incorporation, Business Name registration, or entity registration certificate.',
+    required: true,
+  },
+  {
+    type: 'ID_COPY',
+    label: 'ID copy',
+    description: 'Clear copy of the school director, proprietor, or authorized representative national ID or passport.',
+    required: true,
+  },
+  {
+    type: 'SAFETY_CERTIFICATE',
+    label: 'Public Health & Safety Certificate',
+    description: 'Inspection clearance from Public Health or fire safety authority.',
+    required: false,
+  },
+  {
+    type: 'OWNERSHIP_PROOF',
+    label: 'Title Deed / Lease Agreement',
+    description: 'Proof of land or premises ownership or a valid tenancy lease.',
+    required: false,
+  },
+  {
+    type: 'OTHER',
+    label: 'Other supporting document',
+    description: 'Any additional official letter (e.g. KNEC centre letter or sponsor approval).',
+    required: false,
+  },
+];
+
+const REQUIRED_SCHOOL_DOC_TYPES: SchoolDocumentType[] = SCHOOL_DOCUMENT_SLOTS.filter(
+  (s) => s.required
+).map((s) => s.type);
+
+const ALLOWED_DOC_TYPES: Array<DraftSchoolDocument['mimeType']> = [
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+];
+const MAX_DOC_FILE_BYTES = 2 * 1024 * 1024;
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function readSchoolDocumentFile(
+  file: File,
+  type: SchoolDocumentType
+): Promise<DraftSchoolDocument> {
+  return new Promise((resolve, reject) => {
+    const mime = file.type as DraftSchoolDocument['mimeType'];
+    if (!ALLOWED_DOC_TYPES.includes(mime)) {
+      reject(new Error('Upload a PDF, PNG, JPG, or WebP document.'));
+      return;
+    }
+    if (file.size === 0) {
+      reject(new Error('The selected file is empty.'));
+      return;
+    }
+    if (file.size > MAX_DOC_FILE_BYTES) {
+      reject(new Error('Document must be 2 MB or smaller.'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Unable to read the selected file.'));
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl || !dataUrl.startsWith('data:')) {
+        reject(new Error('Unable to read the selected file.'));
+        return;
+      }
+      resolve({
+        type,
+        name: file.name.trim().slice(0, 160) || `${type.toLowerCase()}`,
+        mimeType: mime,
+        sizeBytes: file.size,
+        dataUrl,
+      });
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 interface DraftSchool {
   key: string;
@@ -49,19 +180,57 @@ interface DraftSchool {
   county: string;
   subCounty: string;
   location: string;
-  latitude: number | null;
-  longitude: number | null;
+  latitude: string;
+  longitude: string;
   locating: boolean;
   locationError: string | null;
   nearestLandmark: string;
   poAddress: string;
   phoneNumber: string;
+  phoneVerified: boolean;
+  phoneVerificationToken: string | null;
+  phoneOtpSent: boolean;
+  phoneOtp: string;
+  phoneOtpSending: boolean;
+  phoneOtpVerifying: boolean;
+  phoneOtpError: string | null;
+  phoneOtpResendAt: number | null;
+  phoneOtpPreview: string | null;
   email: string;
+  emailVerified: boolean;
+  emailVerificationToken: string | null;
+  emailOtpSent: boolean;
+  emailOtp: string;
+  emailOtpSending: boolean;
+  emailOtpVerifying: boolean;
+  emailOtpError: string | null;
+  emailOtpResendAt: number | null;
+  emailOtpPreview: string | null;
   website: string;
   registrationNumber: string;
   nemisNumber: string;
   knecCentreNumber: string;
   establishedYear: string;
+  documents: Partial<Record<SchoolDocumentType, DraftSchoolDocument>>;
+}
+
+interface SchoolFieldErrors {
+  name?: string;
+  code?: string;
+  campus?: string;
+  county?: string;
+  subCounty?: string;
+  location?: string;
+  latitude?: string;
+  longitude?: string;
+  nearestLandmark?: string;
+  phoneNumber?: string;
+  email?: string;
+  website?: string;
+  registrationNumber?: string;
+  nemisNumber?: string;
+  knecCentreNumber?: string;
+  establishedYear?: string;
 }
 
 interface CreateOrganizationResult {
@@ -81,19 +250,38 @@ function makeDraftSchool(): DraftSchool {
     county: '',
     subCounty: '',
     location: '',
-    latitude: null,
-    longitude: null,
+    latitude: '',
+    longitude: '',
     locating: false,
     locationError: null,
     nearestLandmark: '',
     poAddress: '',
     phoneNumber: '',
+    phoneVerified: false,
+    phoneVerificationToken: null,
+    phoneOtpSent: false,
+    phoneOtp: '',
+    phoneOtpSending: false,
+    phoneOtpVerifying: false,
+    phoneOtpError: null,
+    phoneOtpResendAt: null,
+    phoneOtpPreview: null,
     email: '',
+    emailVerified: false,
+    emailVerificationToken: null,
+    emailOtpSent: false,
+    emailOtp: '',
+    emailOtpSending: false,
+    emailOtpVerifying: false,
+    emailOtpError: null,
+    emailOtpResendAt: null,
+    emailOtpPreview: null,
     website: '',
     registrationNumber: '',
     nemisNumber: '',
     knecCentreNumber: '',
     establishedYear: '',
+    documents: {},
   };
 }
 
@@ -106,6 +294,23 @@ function slugifyOrgName(name: string): string {
     .replace(/-+/g, '-')
     .replace(/^-|-$/g, '')
     .slice(0, 64);
+}
+
+function suggestOrgCode(name: string): string {
+  const words = name
+    .replace(/[^A-Za-z0-9\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return '';
+  if (words.length === 1) {
+    return words[0].slice(0, 6).toUpperCase();
+  }
+  return words
+    .slice(0, 6)
+    .map((w) => w[0])
+    .join('')
+    .toUpperCase();
 }
 
 function suggestSchoolCode(name: string): string {
@@ -126,12 +331,30 @@ function suggestSchoolCode(name: string): string {
   return `${initials}-01`;
 }
 
+function getEntityInitials(name: string): string {
+  const cleaned = name.trim();
+  if (!cleaned) return '';
+  const parts = cleaned.split(/[\s&.,/()-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return cleaned.slice(0, 2).toUpperCase();
+}
+
 const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const CODE_REGEX = /^[A-Za-z0-9_-]+$/;
 const REG_CODE_REGEX = /^[A-Za-z0-9/_-]+$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ALLOWED_LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const MAX_LOGO_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_LOGO_DIMENSION = 384;
+
+const INPUT_BASE =
+  'w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-colors focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22]';
+const INPUT_NORMAL = 'border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-600';
+const INPUT_ERROR = 'border-red-400 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500';
+const SELECT_BASE =
+  'w-full h-10 pl-3 pr-9 rounded-lg border border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-600 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 appearance-none transition-colors focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22] disabled:bg-slate-100/80 dark:disabled:bg-slate-900/60 disabled:text-slate-400 dark:disabled:text-slate-500 disabled:hover:border-slate-300 dark:disabled:hover:border-slate-700 disabled:cursor-not-allowed';
 
 function readAndNormalizeLogo(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -184,6 +407,58 @@ function readAndNormalizeLogo(file: File): Promise<string> {
   });
 }
 
+function CollapsibleSection({
+  title,
+  description,
+  summary,
+  hasError,
+  open,
+  onToggle,
+  children,
+}: {
+  title: string;
+  description: string;
+  summary?: string | null;
+  hasError?: boolean;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="border-t border-slate-100 dark:border-slate-800 pt-5">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={onToggle}
+        className="w-full flex items-center justify-between gap-4 text-left group rounded-lg -mx-2 px-2 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22]"
+      >
+        <div className="min-w-0">
+          <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <span>{title}</span>
+            {hasError && (
+              <span className="text-[11px] font-medium text-red-600 dark:text-red-400">
+                Needs attention
+              </span>
+            )}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
+            {summary || description}
+          </p>
+        </div>
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 group-hover:text-slate-800 dark:group-hover:text-slate-200 whitespace-nowrap shrink-0">
+          <span>{open ? 'Hide' : summary ? 'Edit' : 'Add'}</span>
+          <ChevronDown
+            className={`w-4 h-4 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
+            aria-hidden="true"
+          />
+        </span>
+      </button>
+
+      {open && <div className="mt-4 space-y-4 animate-darasa-fade-in">{children}</div>}
+    </div>
+  );
+}
+
 export function CreateOrganizationPage() {
   const { user, contexts, refreshContexts, logout, theme, toggleTheme } = useAuth();
   const { navigate } = useRouter();
@@ -191,8 +466,13 @@ export function CreateOrganizationPage() {
   const isFirstOrgOnboarding = contexts.length === 0;
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [step, setStep] = useState<1 | 2>(1);
+  const docInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+
+  // Step 1 state
   const [orgName, setOrgName] = useState('');
+  const [orgCode, setOrgCode] = useState('');
+  const [orgCodeTouched, setOrgCodeTouched] = useState(false);
   const [slug, setSlug] = useState('');
   const [slugTouched, setSlugTouched] = useState(false);
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
@@ -208,53 +488,89 @@ export function CreateOrganizationPage() {
   const [phoneNumber, setPhoneNumber] = useState('');
   const [orgEmail, setOrgEmail] = useState('');
   const [structure, setStructure] = useState<OrganizationSchoolStructure>('SINGLE');
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState<DocumentPreviewItem | null>(null);
+  const [otpNow, setOtpNow] = useState(() => Date.now());
+  const [requireSchoolEmailVerification, setRequireSchoolEmailVerification] = useState(true);
+  const [requireSchoolPhoneVerification, setRequireSchoolPhoneVerification] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch<{
+      requireSchoolEmailVerification?: boolean;
+      requireSchoolPhoneVerification?: boolean;
+    }>('/settings/effective')
+      .then((res) => {
+        if (cancelled) return;
+        if (typeof res.requireSchoolEmailVerification === 'boolean') {
+          setRequireSchoolEmailVerification(res.requireSchoolEmailVerification);
+        }
+        if (typeof res.requireSchoolPhoneVerification === 'boolean') {
+          setRequireSchoolPhoneVerification(res.requireSchoolPhoneVerification);
+        }
+      })
+      .catch(() => {
+        // fail closed to defaults (true)
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const [step1Touched, setStep1Touched] = useState<{
+    name?: boolean;
+    code?: boolean;
+    slug?: boolean;
+    county?: boolean;
+    subCounty?: boolean;
+    phone?: boolean;
+    email?: boolean;
+  }>({});
+
+  // Step 2 & 3 state
   const [setupSchoolsNow, setSetupSchoolsNow] = useState(true);
   const [draftSchools, setDraftSchools] = useState<DraftSchool[]>([makeDraftSchool()]);
+  const [expandedSchoolKey, setExpandedSchoolKey] = useState<string>(() => '');
+  const [expandedDocSchoolKey, setExpandedDocSchoolKey] = useState<string>(() => '');
+  const [schoolSections, setSchoolSections] = useState<
+    Record<string, { location?: boolean; contact?: boolean; regulatory?: boolean }>
+  >({});
+  const [docErrors, setDocErrors] = useState<Record<string, string>>({});
+  const [docDraggingKey, setDocDraggingKey] = useState<string | null>(null);
+  const [docProcessingKey, setDocProcessingKey] = useState<string | null>(null);
+
+  // Submission & chrome
   const [submitting, setSubmitting] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
   const [showStep2Errors, setShowStep2Errors] = useState(false);
+  const [showStep3Errors, setShowStep3Errors] = useState(false);
   const [onboardingSidebarOpen, setOnboardingSidebarOpen] = useState(false);
 
-  const profileInitials = useMemo(() => {
-    const source = (orgName.trim() || draftSchools[0]?.name.trim() || '');
-    if (!source) return null;
-    const parts = source.split(/[\s&.,/()-]+/).filter(Boolean);
-    if (parts.length >= 2) {
-      return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-    }
-    return source.slice(0, 2).toUpperCase();
-  }, [orgName, draftSchools]);
+  const activeExpandedKey = useMemo(() => {
+    if (draftSchools.length === 1) return draftSchools[0].key;
+    if (draftSchools.some((d) => d.key === expandedSchoolKey)) return expandedSchoolKey;
+    return draftSchools[0]?.key ?? '';
+  }, [draftSchools, expandedSchoolKey]);
 
-  const renderProfileAvatar = (sizeClass: string, textClass: string, iconClass: string) => {
-    if (logoUrl) {
-      return (
-        <span
-          className={`${sizeClass} rounded-full overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 inline-flex items-center justify-center shrink-0`}
-        >
-          <img src={logoUrl} alt="" className="w-full h-full object-cover" />
-        </span>
-      );
-    }
-    if (profileInitials) {
-      return (
-        <span
-          className={`${sizeClass} rounded-full bg-[#228B22]/12 text-[#1B6E1B] dark:text-[#4ade80] font-display ${textClass} font-semibold inline-flex items-center justify-center shrink-0`}
-        >
-          {profileInitials}
-        </span>
-      );
-    }
-    return (
-      <span
-        className={`${sizeClass} rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 inline-flex items-center justify-center shrink-0`}
-      >
-        <UserCircle2 className={iconClass} />
-      </span>
-    );
-  };
+  const activeDocExpandedKey = useMemo(() => {
+    if (draftSchools.length === 1) return draftSchools[0].key;
+    if (draftSchools.some((d) => d.key === expandedDocSchoolKey)) return expandedDocSchoolKey;
+    return draftSchools[0]?.key ?? '';
+  }, [draftSchools, expandedDocSchoolKey]);
+
+  const orgInitials = useMemo(
+    () => getEntityInitials(orgName.trim() || draftSchools[0]?.name.trim() || ''),
+    [orgName, draftSchools]
+  );
+
+  const hasOrgLocationOrContact = Boolean(
+    county.trim() || subCounty.trim() || poAddress.trim() || phoneNumber.trim() || orgEmail.trim()
+  );
 
   const handleResetForm = () => {
+    const freshSchool = makeDraftSchool();
     setOrgName('');
+    setOrgCode('');
+    setOrgCodeTouched(false);
     setSlug('');
     setSlugTouched(false);
     setLogoUrl(null);
@@ -268,23 +584,45 @@ export function CreateOrganizationPage() {
     setPhoneNumber('');
     setOrgEmail('');
     setStructure('SINGLE');
+    setProfileOpen(false);
+    setStep1Touched({});
     setSetupSchoolsNow(true);
-    setDraftSchools([makeDraftSchool()]);
+    setDraftSchools([freshSchool]);
+    setExpandedSchoolKey(freshSchool.key);
+    setExpandedDocSchoolKey(freshSchool.key);
+    setSchoolSections({});
+    setDocErrors({});
     setStep(1);
     setStepError(null);
     setShowStep2Errors(false);
+    setShowStep3Errors(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
     notify('success', 'Form cleared.');
   };
 
+  const orgNameTrimmed = orgName.trim();
+  const orgNameValid = orgNameTrimmed.length >= 2;
+  const orgCodeTrimmed = orgCode.trim().toUpperCase();
+  const orgCodeValid =
+    orgCodeTrimmed.length >= 2 && orgCodeTrimmed.length <= 24 && CODE_REGEX.test(orgCodeTrimmed);
   const effectiveSlug = slug.trim();
   const slugValid =
     effectiveSlug.length === 0 || (effectiveSlug.length >= 2 && SLUG_REGEX.test(effectiveSlug));
+  const orgCountyValid = county.trim().length >= 2;
+  const orgSubCountyValid = subCounty.trim().length >= 2;
+  const orgPhoneTrimmed = phoneNumber.trim();
+  const orgPhoneValid = orgPhoneTrimmed.length >= 7;
   const orgEmailTrimmed = orgEmail.trim();
-  const orgEmailValid =
-    orgEmailTrimmed.length === 0 || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(orgEmailTrimmed);
+  const orgEmailValid = orgEmailTrimmed.length === 0 || EMAIL_REGEX.test(orgEmailTrimmed);
   const orgSubCounties = useMemo(() => getSubCountiesForCounty(county), [county]);
-  const step1Valid = orgName.trim().length >= 2 && slugValid && orgEmailValid;
+  const step1Valid =
+    orgNameValid &&
+    orgCodeValid &&
+    slugValid &&
+    orgCountyValid &&
+    orgSubCountyValid &&
+    orgPhoneValid &&
+    orgEmailValid;
 
   const duplicateCodes = useMemo(() => {
     const counts = new Map<string, number>();
@@ -299,25 +637,22 @@ export function CreateOrganizationPage() {
     return dupes;
   }, [draftSchools]);
 
-  const validateSchoolRow = (d: DraftSchool) => {
+  const validateSchoolRow = (d: DraftSchool): SchoolFieldErrors => {
     const name = d.name.trim();
     const code = d.code.trim().toUpperCase();
+    const countyVal = d.county.trim();
+    const subCountyVal = d.subCounty.trim();
+    const locationVal = d.location.trim();
+    const landmarkVal = d.nearestLandmark.trim();
+    const phoneVal = d.phoneNumber.trim();
     const email = d.email.trim();
     const website = d.website.trim();
+    const regNo = d.registrationNumber.trim();
     const nemis = d.nemisNumber.trim();
     const knec = d.knecCentreNumber.trim();
     const yearRaw = d.establishedYear.trim();
     const currentYear = new Date().getFullYear();
-    const errors: {
-      name?: string;
-      code?: string;
-      campus?: string;
-      email?: string;
-      website?: string;
-      nemisNumber?: string;
-      knecCentreNumber?: string;
-      establishedYear?: string;
-    } = {};
+    const errors: SchoolFieldErrors = {};
 
     if (name.length < 2) {
       errors.name = 'Enter at least 2 characters.';
@@ -332,11 +667,49 @@ export function CreateOrganizationPage() {
     if (d.defaultCampusName.trim().length === 1) {
       errors.campus = 'Use at least 2 characters or leave blank.';
     }
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (countyVal.length < 2) {
+      errors.county = 'Select a county.';
+    }
+    if (subCountyVal.length < 2) {
+      errors.subCounty = 'Select a sub-county.';
+    }
+    if (locationVal.length < 2) {
+      errors.location = 'Enter the area or town.';
+    }
+    if (landmarkVal.length < 2) {
+      errors.nearestLandmark = 'Enter the nearest landmark.';
+    }
+    const latRaw = d.latitude.trim();
+    const lngRaw = d.longitude.trim();
+    const latNum = latRaw ? Number(latRaw) : NaN;
+    const lngNum = lngRaw ? Number(lngRaw) : NaN;
+    if (!latRaw) {
+      errors.latitude = 'Latitude is required.';
+    } else if (!Number.isFinite(latNum) || latNum < -90 || latNum > 90) {
+      errors.latitude = 'Enter a valid latitude (-90 to 90).';
+    }
+    if (!lngRaw) {
+      errors.longitude = 'Longitude is required.';
+    } else if (!Number.isFinite(lngNum) || lngNum < -180 || lngNum > 180) {
+      errors.longitude = 'Enter a valid longitude (-180 to 180).';
+    }
+    if (!isValidPhoneNumber(phoneVal)) {
+      errors.phoneNumber = 'Enter a valid phone number (at least 7 digits).';
+    } else if (requireSchoolPhoneVerification && (!d.phoneVerified || !d.phoneVerificationToken)) {
+      errors.phoneNumber = 'Verify this phone number using the OTP code.';
+    }
+    if (!email) {
+      errors.email = 'School email is required.';
+    } else if (!EMAIL_REGEX.test(email)) {
       errors.email = 'Enter a valid email address.';
+    } else if (requireSchoolEmailVerification && (!d.emailVerified || !d.emailVerificationToken)) {
+      errors.email = 'Verify this school email using the OTP sent to it.';
     }
     if (website && !/^https?:\/\/.+/i.test(website)) {
       errors.website = 'Start with http:// or https://';
+    }
+    if (regNo.length < 2) {
+      errors.registrationNumber = 'Registration / MoE number is required.';
     }
     if (nemis && !REG_CODE_REGEX.test(nemis)) {
       errors.nemisNumber = 'Use letters, numbers, slashes, or hyphens.';
@@ -353,12 +726,31 @@ export function CreateOrganizationPage() {
     return errors;
   };
 
+  const getMissingRequiredDocs = (d: DraftSchool): SchoolDocumentType[] =>
+    REQUIRED_SCHOOL_DOC_TYPES.filter((t) => !d.documents[t]);
+
+  const toggleSchoolSection = (
+    key: string,
+    section: 'location' | 'contact' | 'regulatory'
+  ) => {
+    setSchoolSections((prev) => ({
+      ...prev,
+      [key]: {
+        ...prev[key],
+        [section]: !(prev[key]?.[section] ?? true),
+      },
+    }));
+  };
+
   const handleStructureChange = (next: OrganizationSchoolStructure) => {
     setStructure(next);
     if (next === 'SINGLE' && draftSchools.length > 1) {
       setDraftSchools([draftSchools[0]]);
+      setExpandedSchoolKey(draftSchools[0].key);
     } else if (draftSchools.length === 0) {
-      setDraftSchools([makeDraftSchool()]);
+      const fresh = makeDraftSchool();
+      setDraftSchools([fresh]);
+      setExpandedSchoolKey(fresh.key);
     }
   };
 
@@ -376,29 +768,283 @@ export function CreateOrganizationPage() {
             next.subCounty = '';
           }
         }
+        if (
+          patch.phoneNumber !== undefined &&
+          normalizePhoneForComparison(patch.phoneNumber) !==
+            normalizePhoneForComparison(row.phoneNumber)
+        ) {
+          next.phoneVerified = false;
+          next.phoneVerificationToken = null;
+          next.phoneOtpSent = false;
+          next.phoneOtp = '';
+          next.phoneOtpError = null;
+          next.phoneOtpResendAt = null;
+          next.phoneOtpPreview = null;
+        }
+        if (
+          patch.email !== undefined &&
+          patch.email.trim().toLowerCase() !== row.email.trim().toLowerCase()
+        ) {
+          next.emailVerified = false;
+          next.emailVerificationToken = null;
+          next.emailOtpSent = false;
+          next.emailOtp = '';
+          next.emailOtpError = null;
+          next.emailOtpResendAt = null;
+          next.emailOtpPreview = null;
+        }
         return next;
       })
     );
     if (stepError) setStepError(null);
   };
 
+  const hasActiveOtpCooldown = draftSchools.some(
+    (d) =>
+      (typeof d.emailOtpResendAt === 'number' && d.emailOtpResendAt > otpNow) ||
+      (typeof d.phoneOtpResendAt === 'number' && d.phoneOtpResendAt > otpNow)
+  );
+
+  useEffect(() => {
+    if (!hasActiveOtpCooldown) return;
+    const timer = window.setInterval(() => {
+      setOtpNow(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [hasActiveOtpCooldown]);
+
+  const handleSendSchoolEmailOtp = async (key: string) => {
+    const target = draftSchools.find((d) => d.key === key);
+    if (!target || target.emailOtpSending) return;
+    const normalizedEmail = target.email.trim().toLowerCase();
+    if (!normalizedEmail || !EMAIL_REGEX.test(normalizedEmail)) {
+      handleUpdateDraft(key, { emailOtpError: 'Enter a valid school email address first.' });
+      return;
+    }
+
+    handleUpdateDraft(key, { emailOtpSending: true, emailOtpError: null });
+    try {
+      const res = await apiFetch<{
+        sent: boolean;
+        email: string;
+        expiresInMinutes: number;
+        resendCooldownSeconds: number;
+        emailDeliveryConfigured: boolean;
+        previewOtp?: string;
+      }>('/schools/email-verification/send', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: normalizedEmail,
+          ...(target.name.trim() ? { schoolName: target.name.trim() } : {}),
+        }),
+      });
+      const resendAt = Date.now() + (res.resendCooldownSeconds || 30) * 1000;
+      setOtpNow(Date.now());
+      handleUpdateDraft(key, {
+        emailOtpSent: true,
+        emailOtp: '',
+        emailOtpSending: false,
+        emailOtpError: null,
+        emailOtpResendAt: resendAt,
+        emailOtpPreview: res.previewOtp ?? null,
+      });
+      notify(
+        'success',
+        res.emailDeliveryConfigured
+          ? `Verification code sent to ${res.email}.`
+          : 'Verification code generated. Enter it below to verify.'
+      );
+    } catch (err) {
+      handleUpdateDraft(key, {
+        emailOtpSending: false,
+        emailOtpError:
+          err instanceof Error ? err.message : 'Unable to send verification code.',
+      });
+    }
+  };
+
+  const handleConfirmSchoolEmailOtp = async (key: string) => {
+    const target = draftSchools.find((d) => d.key === key);
+    if (!target || target.emailOtpVerifying) return;
+    const normalizedEmail = target.email.trim().toLowerCase();
+    const code = target.emailOtp.replace(/\D/g, '').slice(0, 6);
+    if (code.length !== 6) {
+      handleUpdateDraft(key, { emailOtpError: 'Enter the 6-digit verification code.' });
+      return;
+    }
+
+    handleUpdateDraft(key, { emailOtpVerifying: true, emailOtpError: null });
+    try {
+      const res = await apiFetch<{
+        verified: boolean;
+        email: string;
+        verifiedAt: string;
+        verificationToken: string;
+      }>('/schools/email-verification/confirm', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: normalizedEmail,
+          otp: code,
+        }),
+      });
+      handleUpdateDraft(key, {
+        emailVerified: true,
+        emailVerificationToken: res.verificationToken,
+        emailOtpSent: false,
+        emailOtp: '',
+        emailOtpVerifying: false,
+        emailOtpError: null,
+        emailOtpResendAt: null,
+        emailOtpPreview: null,
+      });
+      notify('success', `School email "${res.email}" verified.`);
+    } catch (err) {
+      handleUpdateDraft(key, {
+        emailOtpVerifying: false,
+        emailOtpError:
+          err instanceof Error ? err.message : 'Unable to verify code. Please try again.',
+      });
+    }
+  };
+
+  const handleSendSchoolPhoneOtp = async (key: string) => {
+    const target = draftSchools.find((d) => d.key === key);
+    if (!target || target.phoneOtpSending) return;
+    const rawPhone = target.phoneNumber.trim();
+    if (!isValidPhoneNumber(rawPhone)) {
+      handleUpdateDraft(key, { phoneOtpError: 'Enter a valid phone number first.' });
+      return;
+    }
+
+    handleUpdateDraft(key, { phoneOtpSending: true, phoneOtpError: null });
+    try {
+      const res = await apiFetch<{
+        sent: boolean;
+        phoneNumber: string;
+        expiresInMinutes: number;
+        resendCooldownSeconds: number;
+        smsDeliveryConfigured: boolean;
+        previewOtp?: string;
+      }>('/schools/phone-verification/send', {
+        method: 'POST',
+        body: JSON.stringify({
+          phoneNumber: rawPhone,
+          ...(target.name.trim() ? { schoolName: target.name.trim() } : {}),
+        }),
+      });
+      const resendAt = Date.now() + (res.resendCooldownSeconds || 30) * 1000;
+      setOtpNow(Date.now());
+      handleUpdateDraft(key, {
+        phoneOtpSent: true,
+        phoneOtp: '',
+        phoneOtpSending: false,
+        phoneOtpError: null,
+        phoneOtpResendAt: resendAt,
+        phoneOtpPreview: res.previewOtp ?? null,
+      });
+      notify(
+        'success',
+        res.smsDeliveryConfigured
+          ? `Verification code sent to ${res.phoneNumber}.`
+          : 'Verification code generated. Enter it below to verify.'
+      );
+    } catch (err) {
+      handleUpdateDraft(key, {
+        phoneOtpSending: false,
+        phoneOtpError:
+          err instanceof Error ? err.message : 'Unable to send verification code.',
+      });
+    }
+  };
+
+  const handleConfirmSchoolPhoneOtp = async (key: string) => {
+    const target = draftSchools.find((d) => d.key === key);
+    if (!target || target.phoneOtpVerifying) return;
+    const rawPhone = target.phoneNumber.trim();
+    const code = target.phoneOtp.replace(/\D/g, '').slice(0, 6);
+    if (code.length !== 6) {
+      handleUpdateDraft(key, { phoneOtpError: 'Enter the 6-digit verification code.' });
+      return;
+    }
+
+    handleUpdateDraft(key, { phoneOtpVerifying: true, phoneOtpError: null });
+    try {
+      const res = await apiFetch<{
+        verified: boolean;
+        phoneNumber: string;
+        verifiedAt: string;
+        verificationToken: string;
+      }>('/schools/phone-verification/confirm', {
+        method: 'POST',
+        body: JSON.stringify({
+          phoneNumber: rawPhone,
+          otp: code,
+        }),
+      });
+      handleUpdateDraft(key, {
+        phoneVerified: true,
+        phoneVerificationToken: res.verificationToken,
+        phoneOtpSent: false,
+        phoneOtp: '',
+        phoneOtpVerifying: false,
+        phoneOtpError: null,
+        phoneOtpResendAt: null,
+        phoneOtpPreview: null,
+      });
+      notify('success', `Phone number "${res.phoneNumber}" verified.`);
+    } catch (err) {
+      handleUpdateDraft(key, {
+        phoneOtpVerifying: false,
+        phoneOtpError:
+          err instanceof Error ? err.message : 'Unable to verify code. Please try again.',
+      });
+    }
+  };
+
   const handleAddDraft = () => {
     if (draftSchools.length >= 20) return;
-    setDraftSchools((prev) => [...prev, makeDraftSchool()]);
+    const fresh = makeDraftSchool();
+    setDraftSchools((prev) => [...prev, fresh]);
+    setExpandedSchoolKey(fresh.key);
   };
 
   const handleRemoveDraft = (key: string) => {
-    setDraftSchools((prev) => (prev.length <= 1 ? prev : prev.filter((row) => row.key !== key)));
+    setDraftSchools((prev) => {
+      if (prev.length <= 1) return prev;
+      const next = prev.filter((row) => row.key !== key);
+      if (expandedSchoolKey === key) {
+        setExpandedSchoolKey(next[0]?.key ?? '');
+      }
+      return next;
+    });
   };
 
   const handleUseOrgName = (key: string) => {
-    const trimmed = orgName.trim();
-    if (!trimmed) return;
+    if (!orgNameTrimmed) return;
     handleUpdateDraft(key, {
-      name: trimmed,
-      code: suggestSchoolCode(trimmed),
+      name: orgNameTrimmed,
+      code: suggestSchoolCode(orgNameTrimmed),
       codeTouched: false,
     });
+  };
+
+  const handleCopyOrgDetails = (key: string) => {
+    handleUpdateDraft(key, {
+      ...(county ? { county } : {}),
+      ...(subCounty ? { subCounty } : {}),
+      ...(poAddress.trim() ? { poAddress: poAddress.trim() } : {}),
+      ...(phoneNumber.trim() ? { phoneNumber: phoneNumber.trim() } : {}),
+      ...(orgEmailTrimmed ? { email: orgEmailTrimmed } : {}),
+    });
+    setSchoolSections((prev) => ({
+      ...prev,
+      [key]: {
+        ...prev[key],
+        location: Boolean(county || subCounty) || prev[key]?.location,
+        contact: Boolean(poAddress.trim() || phoneNumber.trim() || orgEmailTrimmed) || prev[key]?.contact,
+      },
+    }));
+    notify('success', 'Copied organization location and contact details.');
   };
 
   const handleCaptureLocation = (key: string) => {
@@ -414,8 +1060,8 @@ export function CreateOrganizationPage() {
         const lat = Number(position.coords.latitude.toFixed(6));
         const lng = Number(position.coords.longitude.toFixed(6));
         handleUpdateDraft(key, {
-          latitude: lat,
-          longitude: lng,
+          latitude: lat.toFixed(6),
+          longitude: lng.toFixed(6),
           locating: false,
           locationError: null,
         });
@@ -451,13 +1097,137 @@ export function CreateOrganizationPage() {
     }
   };
 
+  const handleSchoolDocFile = async (
+    schoolKey: string,
+    docType: SchoolDocumentType,
+    file: File | undefined
+  ) => {
+    if (!file) return;
+    const slotKey = `${schoolKey}:${docType}`;
+    setDocErrors((prev) => {
+      const next = { ...prev };
+      delete next[slotKey];
+      return next;
+    });
+    setDocProcessingKey(slotKey);
+    try {
+      const doc = await readSchoolDocumentFile(file, docType);
+      setDraftSchools((prev) =>
+        prev.map((row) =>
+          row.key === schoolKey
+            ? { ...row, documents: { ...row.documents, [docType]: doc } }
+            : row
+        )
+      );
+      if (stepError) setStepError(null);
+    } catch (err) {
+      setDocErrors((prev) => ({
+        ...prev,
+        [slotKey]: err instanceof Error ? err.message : 'Unable to upload document.',
+      }));
+    } finally {
+      setDocProcessingKey(null);
+      const el = docInputRefs.current[slotKey];
+      if (el) el.value = '';
+    }
+  };
+
+  const handleRemoveSchoolDoc = (schoolKey: string, docType: SchoolDocumentType) => {
+    const slotKey = `${schoolKey}:${docType}`;
+    setDraftSchools((prev) =>
+      prev.map((row) => {
+        if (row.key !== schoolKey) return row;
+        const nextDocs = { ...row.documents };
+        delete nextDocs[docType];
+        return { ...row, documents: nextDocs };
+      })
+    );
+    setDocErrors((prev) => {
+      const next = { ...prev };
+      delete next[slotKey];
+      return next;
+    });
+  };
+
+  const validateAndOpenStep2Errors = (): boolean => {
+    setShowStep2Errors(true);
+    let firstErrorSchoolKey: string | null = null;
+    const sectionsToOpen: Record<
+      string,
+      { location?: boolean; contact?: boolean; regulatory?: boolean }
+    > = {};
+
+    for (const d of draftSchools) {
+      const errs = validateSchoolRow(d);
+      if (Object.keys(errs).length > 0) {
+        if (!firstErrorSchoolKey) firstErrorSchoolKey = d.key;
+        if (
+          errs.county ||
+          errs.subCounty ||
+          errs.location ||
+          errs.nearestLandmark ||
+          errs.latitude ||
+          errs.longitude
+        ) {
+          sectionsToOpen[d.key] = { ...sectionsToOpen[d.key], location: true };
+        }
+        if (errs.phoneNumber || errs.email || errs.website) {
+          sectionsToOpen[d.key] = { ...sectionsToOpen[d.key], contact: true };
+        }
+        if (errs.registrationNumber || errs.nemisNumber || errs.knecCentreNumber || errs.establishedYear) {
+          sectionsToOpen[d.key] = { ...sectionsToOpen[d.key], regulatory: true };
+        }
+      }
+    }
+
+    if (firstErrorSchoolKey) {
+      setExpandedSchoolKey(firstErrorSchoolKey);
+      setSchoolSections((prev) => {
+        const next = { ...prev };
+        for (const [k, patch] of Object.entries(sectionsToOpen)) {
+          next[k] = { ...next[k], ...patch };
+        }
+        return next;
+      });
+      setStep(2);
+      setStepError('Complete all required school fields before continuing.');
+      return false;
+    }
+    return true;
+  };
+
   const handleGoToStep2 = () => {
-    if (orgName.trim().length < 2) {
+    setStep1Touched({
+      name: true,
+      code: true,
+      slug: true,
+      county: true,
+      subCounty: true,
+      phone: true,
+      email: true,
+    });
+    if (!orgNameValid) {
       setStepError('Enter an organization name (at least 2 characters).');
+      return;
+    }
+    if (!orgCodeValid) {
+      setStepError('Enter an organization code (2–24 letters, numbers, hyphens, or underscores).');
       return;
     }
     if (!slugValid) {
       setStepError('Slug must be at least 2 characters and use lowercase letters, numbers, and hyphens.');
+      return;
+    }
+    if (!orgCountyValid) {
+      setStepError('Select the organization county.');
+      return;
+    }
+    if (!orgSubCountyValid) {
+      setStepError('Select the organization sub-county.');
+      return;
+    }
+    if (!orgPhoneValid) {
+      setStepError('Enter a valid organization phone number (at least 7 characters).');
       return;
     }
     if (!orgEmailValid) {
@@ -469,10 +1239,34 @@ export function CreateOrganizationPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleGoToStep3 = () => {
+    if (!step1Valid) {
+      handleGoToStep2();
+      return;
+    }
+    if (!setupSchoolsNow) {
+      setStepError('Add an initial school to upload its required documents, or create the organization now.');
+      return;
+    }
+    if (!validateAndOpenStep2Errors()) {
+      return;
+    }
+    setStepError(null);
+    setExpandedDocSchoolKey((prev) =>
+      draftSchools.some((d) => d.key === prev) ? prev : draftSchools[0]?.key ?? ''
+    );
+    setStep(3);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (step === 1) {
       handleGoToStep2();
+      return;
+    }
+    if (step === 2 && setupSchoolsNow) {
+      handleGoToStep3();
       return;
     }
 
@@ -482,50 +1276,72 @@ export function CreateOrganizationPage() {
       operatingModel: OperatingModel;
       schoolType: SchoolType;
       defaultCampusName?: string;
-      county?: string;
-      subCounty?: string;
-      location?: string;
-      latitude?: number;
-      longitude?: number;
-      nearestLandmark?: string;
+      county: string;
+      subCounty: string;
+      location: string;
+      latitude: number;
+      longitude: number;
+      nearestLandmark: string;
       poAddress?: string;
-      phoneNumber?: string;
-      email?: string;
+      phoneNumber: string;
+      email: string;
       website?: string;
-      registrationNumber?: string;
+      registrationNumber: string;
       nemisNumber?: string;
       knecCentreNumber?: string;
       establishedYear?: number;
+      documents: DraftSchoolDocument[];
+      emailVerificationToken?: string;
+      phoneVerificationToken?: string;
     }> = [];
 
     if (setupSchoolsNow) {
-      setShowStep2Errors(true);
-      const hasRowError = draftSchools.some((d) => Object.keys(validateSchoolRow(d)).length > 0);
-      if (hasRowError) {
-        setStepError('Fix the highlighted school fields before creating the organization.');
+      if (!validateAndOpenStep2Errors()) {
         return;
       }
+
+      setShowStep3Errors(true);
+      const firstIncompleteDocSchool = draftSchools.find(
+        (d) => getMissingRequiredDocs(d).length > 0
+      );
+      if (firstIncompleteDocSchool) {
+        setExpandedDocSchoolKey(firstIncompleteDocSchool.key);
+        setStep(3);
+        setStepError(
+          'Upload all required documents for each initial school before creating the organization.'
+        );
+        return;
+      }
+
       schoolsPayload = draftSchools.map((s) => ({
         name: s.name.trim(),
         code: s.code.trim().toUpperCase(),
         operatingModel: s.operatingModel,
         schoolType: s.schoolType,
         ...(s.defaultCampusName.trim() ? { defaultCampusName: s.defaultCampusName.trim() } : {}),
-        ...(s.county.trim() ? { county: s.county.trim() } : {}),
-        ...(s.subCounty.trim() ? { subCounty: s.subCounty.trim() } : {}),
-        ...(s.location.trim() ? { location: s.location.trim() } : {}),
-        ...(typeof s.latitude === 'number' && typeof s.longitude === 'number'
-          ? { latitude: s.latitude, longitude: s.longitude }
-          : {}),
-        ...(s.nearestLandmark.trim() ? { nearestLandmark: s.nearestLandmark.trim() } : {}),
+        county: s.county.trim(),
+        subCounty: s.subCounty.trim(),
+        location: s.location.trim(),
+        latitude: Number(Number(s.latitude.trim()).toFixed(6)),
+        longitude: Number(Number(s.longitude.trim()).toFixed(6)),
+        nearestLandmark: s.nearestLandmark.trim(),
         ...(s.poAddress.trim() ? { poAddress: s.poAddress.trim() } : {}),
-        ...(s.phoneNumber.trim() ? { phoneNumber: s.phoneNumber.trim() } : {}),
-        ...(s.email.trim() ? { email: s.email.trim().toLowerCase() } : {}),
+        phoneNumber: s.phoneNumber.trim(),
+        email: s.email.trim().toLowerCase(),
         ...(s.website.trim() ? { website: s.website.trim() } : {}),
-        ...(s.registrationNumber.trim() ? { registrationNumber: s.registrationNumber.trim() } : {}),
+        registrationNumber: s.registrationNumber.trim(),
         ...(s.nemisNumber.trim() ? { nemisNumber: s.nemisNumber.trim().toUpperCase() } : {}),
         ...(s.knecCentreNumber.trim() ? { knecCentreNumber: s.knecCentreNumber.trim().toUpperCase() } : {}),
         ...(s.establishedYear.trim() ? { establishedYear: Number(s.establishedYear.trim()) } : {}),
+        documents: Object.values(s.documents).filter((doc): doc is DraftSchoolDocument =>
+          Boolean(doc)
+        ),
+        ...(requireSchoolEmailVerification && s.emailVerificationToken
+          ? { emailVerificationToken: s.emailVerificationToken }
+          : {}),
+        ...(requireSchoolPhoneVerification && s.phoneVerificationToken
+          ? { phoneVerificationToken: s.phoneVerificationToken }
+          : {}),
       }));
     }
 
@@ -535,17 +1351,18 @@ export function CreateOrganizationPage() {
       const res = await apiFetch<CreateOrganizationResult>('/tenants', {
         method: 'POST',
         body: JSON.stringify({
-          name: orgName.trim(),
+          name: orgNameTrimmed,
+          code: orgCodeTrimmed,
           ...(effectiveSlug ? { slug: effectiveSlug } : {}),
           schoolStructure: structure,
           ...(logoUrl ? { logoUrl } : {}),
           ...(motto.trim() ? { motto: motto.trim() } : {}),
           ...(vision.trim() ? { vision: vision.trim() } : {}),
           ...(mission.trim() ? { mission: mission.trim() } : {}),
-          ...(county.trim() ? { county: county.trim() } : {}),
-          ...(subCounty.trim() ? { subCounty: subCounty.trim() } : {}),
+          county: county.trim(),
+          subCounty: subCounty.trim(),
           ...(poAddress.trim() ? { poAddress: poAddress.trim() } : {}),
-          ...(phoneNumber.trim() ? { phoneNumber: phoneNumber.trim() } : {}),
+          phoneNumber: orgPhoneTrimmed,
           ...(orgEmailTrimmed ? { email: orgEmailTrimmed.toLowerCase() } : {}),
           initialSchools: schoolsPayload,
         }),
@@ -565,95 +1382,170 @@ export function CreateOrganizationPage() {
   };
 
   const previewSchoolCount = setupSchoolsNow ? draftSchools.length : 0;
+  const schoolsStepReady =
+    !setupSchoolsNow ||
+    draftSchools.every((d) => Object.keys(validateSchoolRow(d)).length === 0);
+  const documentsStepReady =
+    !setupSchoolsNow ||
+    draftSchools.every((d) => getMissingRequiredDocs(d).length === 0);
+
+  const profileSummary = useMemo(() => {
+    const parts = [
+      motto.trim() ? `“${motto.trim().slice(0, 36)}${motto.trim().length > 36 ? '…' : ''}”` : '',
+      vision.trim() ? 'Vision added' : '',
+      mission.trim() ? 'Mission added' : '',
+    ].filter(Boolean);
+    return parts.length > 0 ? parts.join(' · ') : null;
+  }, [motto, vision, mission]);
+
+  const showNameError = Boolean(step1Touched.name && !orgNameValid);
+  const showCodeError = Boolean(step1Touched.code && !orgCodeValid);
+  const showSlugError = !slugValid;
+  const showCountyError = Boolean(step1Touched.county && !orgCountyValid);
+  const showSubCountyError = Boolean(step1Touched.subCounty && !orgSubCountyValid);
+  const showPhoneError = Boolean(step1Touched.phone && !orgPhoneValid);
+  const showEmailError = !orgEmailValid;
 
   const pageContent = (
-    <>
-      {/* Page Intro & Step Indicator */}
-      <div className="mb-6">
-        <div className="mb-3">
-          {isFirstOrgOnboarding && (
-            <p className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80]">
-              Welcome{user?.fullName ? `, ${user.fullName}` : ''}
-              <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
-              Final setup step
+    <div className="max-w-[1280px] mx-auto">
+      {/* Intro & Stepper */}
+      <header className="mb-6">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div>
+            {isFirstOrgOnboarding && (
+              <p className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] mb-1">
+                Welcome{user?.fullName ? `, ${user.fullName}` : ''}
+                <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
+                Final setup step
+              </p>
+            )}
+            <h2 className="font-display text-2xl sm:text-[28px] font-bold tracking-tight text-slate-900 dark:text-slate-100 [text-wrap:balance]">
+              {isFirstOrgOnboarding ? 'Create your first organization' : 'New organization'}
+            </h2>
+            <p className="mt-1 text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
+              Set up your organization identity, choose single or multi-school governance, and optionally provision your initial school(s).
             </p>
-          )}
-          <h2 className="mt-1 font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100 [text-wrap:balance]">
-            {isFirstOrgOnboarding ? 'Create your first organization' : 'New organization setup'}
-          </h2>
+          </div>
         </div>
-        <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
-          Configure your organization identity, school structure, and initial school(s). You can refine branding details at any time from Schools.
-        </p>
 
-        <div className="mt-5 flex items-center gap-6 border-b border-slate-200 dark:border-slate-800 text-xs">
+        <nav
+          aria-label="Organization setup steps"
+          className="mt-5 flex items-center gap-6 border-b border-slate-200 dark:border-slate-800 text-xs overflow-x-auto"
+        >
           <button
             type="button"
+            aria-current={step === 1 ? 'step' : undefined}
             onClick={() => {
               if (!submitting) {
                 setStepError(null);
                 setStep(1);
               }
             }}
-            className={`flex items-center gap-2 pb-3 border-b-2 -mb-px transition-colors whitespace-nowrap ${
+            className={`flex items-center gap-2 pb-3 border-b-2 -mb-px transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22] ${
               step === 1
                 ? 'border-[#228B22] text-slate-900 dark:text-slate-100 font-semibold'
                 : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
             }`}
           >
             <span
-              className={`w-5 h-5 rounded-full inline-flex items-center justify-center font-mono text-[11px] tabular-nums ${
-                step === 2
+              className={`w-5 h-5 rounded-full inline-flex items-center justify-center font-mono text-[11px] tabular-nums transition-colors ${
+                step > 1
                   ? 'bg-[#228B22] text-white'
-                  : 'bg-[#228B22]/12 text-[#228B22] dark:text-[#4ade80] font-semibold'
+                  : 'bg-[#228B22]/12 text-[#1B6E1B] dark:text-[#4ade80] font-semibold'
               }`}
             >
-              {step === 2 ? <Check className="w-3 h-3" /> : '1'}
+              {step > 1 ? <Check className="w-3 h-3 stroke-[2.5]" /> : '1'}
             </span>
             <span>Organization details</span>
           </button>
 
           <button
             type="button"
+            aria-current={step === 2 ? 'step' : undefined}
             onClick={() => {
-              if (!submitting && step1Valid) handleGoToStep2();
+              if (!submitting) handleGoToStep2();
             }}
-            disabled={!step1Valid}
-            className={`flex items-center gap-2 pb-3 border-b-2 -mb-px transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
+            className={`flex items-center gap-2 pb-3 border-b-2 -mb-px transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22] ${
               step === 2
                 ? 'border-[#228B22] text-slate-900 dark:text-slate-100 font-semibold'
-                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                : step1Valid
+                  ? 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                  : 'border-transparent text-slate-400 dark:text-slate-600'
             }`}
           >
             <span
-              className={`w-5 h-5 rounded-full inline-flex items-center justify-center font-mono text-[11px] tabular-nums ${
-                step === 2
-                  ? 'bg-[#228B22]/12 text-[#228B22] dark:text-[#4ade80] font-semibold'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+              className={`w-5 h-5 rounded-full inline-flex items-center justify-center font-mono text-[11px] tabular-nums transition-colors ${
+                step === 3
+                  ? 'bg-[#228B22] text-white'
+                  : step === 2
+                    ? 'bg-[#228B22]/12 text-[#1B6E1B] dark:text-[#4ade80] font-semibold'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
               }`}
             >
-              2
+              {step === 3 ? <Check className="w-3 h-3 stroke-[2.5]" /> : '2'}
             </span>
             <span>{structure === 'SINGLE' ? 'Initial school' : 'Initial schools'}</span>
+            {setupSchoolsNow && structure === 'MULTIPLE' && draftSchools.length > 0 && (
+              <span className="font-mono text-[11px] tabular-nums text-slate-400 dark:text-slate-500">
+                ({draftSchools.length})
+              </span>
+            )}
           </button>
-        </div>
-      </div>
 
-      {/* Main 2-Column Layout: Form + Live Preview */}
+          {setupSchoolsNow && (
+            <button
+              type="button"
+              aria-current={step === 3 ? 'step' : undefined}
+              onClick={() => {
+                if (!submitting) handleGoToStep3();
+              }}
+              className={`flex items-center gap-2 pb-3 border-b-2 -mb-px transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22] ${
+                step === 3
+                  ? 'border-[#228B22] text-slate-900 dark:text-slate-100 font-semibold'
+                  : step1Valid && schoolsStepReady
+                    ? 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    : 'border-transparent text-slate-400 dark:text-slate-600'
+              }`}
+            >
+              <span
+                className={`w-5 h-5 rounded-full inline-flex items-center justify-center font-mono text-[11px] tabular-nums transition-colors ${
+                  step === 3
+                    ? 'bg-[#228B22]/12 text-[#1B6E1B] dark:text-[#4ade80] font-semibold'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                3
+              </span>
+              <span>School documents</span>
+            </button>
+          )}
+        </nav>
+      </header>
+
+      {/* Main 2-Column Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <form
           onSubmit={handleSubmit}
+          noValidate
           className="lg:col-span-8 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden"
         >
-          <div className="p-6 sm:p-7 space-y-6">
-            {step === 1 ? (
-              <>
-                {/* Unified Logo Uploader/Holder + Organization Name & Slug */}
+          {step === 1 ? (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {/* Section 1: Identity & Branding */}
+              <section className="p-6 sm:p-7 space-y-5">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Identity &amp; workspace
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    The top-level account that owns your schools, staff, and access policies.
+                  </p>
+                </div>
+
                 <div className="flex flex-col sm:flex-row gap-6 items-start">
+                  {/* Logo Upload Dropzone */}
                   <div className="shrink-0">
-                    <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                      Organization logo
-                    </span>
+                    <FieldLabel label="Logo" optional />
                     <input
                       ref={fileInputRef}
                       type="file"
@@ -663,7 +1555,7 @@ export function CreateOrganizationPage() {
                         void handleLogoFile(e.target.files?.[0]);
                       }}
                     />
-                    <div className="relative w-32 h-32">
+                    <div className="relative w-28 h-28">
                       <button
                         type="button"
                         disabled={logoProcessing}
@@ -683,8 +1575,8 @@ export function CreateOrganizationPage() {
                           logoUrl
                             ? 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 p-2'
                             : logoDragging
-                              ? 'border-2 border-dashed border-[#228B22] bg-[#228B22]/8 text-[#228B22] dark:text-[#4ade80]'
-                              : 'border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 hover:border-[#228B22]/60 hover:bg-[#228B22]/4 text-slate-500 dark:text-slate-400'
+                              ? 'border-2 border-dashed border-[#228B22] bg-[#228B22]/8 text-[#1B6E1B] dark:text-[#4ade80]'
+                              : 'border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 hover:border-[#228B22]/60 hover:bg-[#228B22]/[0.04] text-slate-500 dark:text-slate-400'
                         }`}
                       >
                         {logoUrl ? (
@@ -692,20 +1584,23 @@ export function CreateOrganizationPage() {
                             <img
                               src={logoUrl}
                               alt="Organization logo preview"
+                              referrerPolicy="no-referrer"
                               className="w-full h-full object-contain"
                             />
-                            <span className="absolute inset-0 bg-slate-950/55 text-white text-xs font-medium flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">
-                              Change logo
+                            <span className="absolute inset-0 bg-slate-950/60 text-white text-xs font-medium flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">
+                              Change
                             </span>
                           </>
+                        ) : logoProcessing ? (
+                          <Loader2 className="w-5 h-5 animate-spin text-[#228B22]" />
                         ) : (
                           <>
-                            <ImagePlus className="w-6 h-6 mb-1.5 text-slate-400 dark:text-slate-500 group-hover:text-[#228B22] dark:group-hover:text-[#4ade80] transition-colors" />
-                            <span className="text-xs font-medium leading-tight px-2">
-                              {logoProcessing ? 'Loading…' : 'Upload logo'}
+                            <ImagePlus className="w-5 h-5 mb-1.5 text-slate-400 dark:text-slate-500 group-hover:text-[#228B22] dark:group-hover:text-[#4ade80] transition-colors" />
+                            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                              Upload
                             </span>
                             <span className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
-                              or drop image
+                              PNG, JPG · 2 MB
                             </span>
                           </>
                         )}
@@ -720,65 +1615,110 @@ export function CreateOrganizationPage() {
                             if (fileInputRef.current) fileInputRef.current.value = '';
                           }}
                           aria-label="Remove logo"
-                          className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-[#FF6347] dark:hover:text-[#FF8A75] shadow-sm flex items-center justify-center transition-colors"
+                          className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-600 dark:hover:text-red-400 shadow-xs flex items-center justify-center transition-colors"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
                       )}
                     </div>
-                    <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                      PNG, JPG, WebP · 2 MB
-                    </p>
                     {logoError && (
-                      <p className="mt-1 text-[11px] text-red-600 dark:text-red-400 max-w-[10rem]">
+                      <p className="mt-1.5 text-[11px] text-red-600 dark:text-red-400 max-w-[7rem] leading-tight">
                         {logoError}
                       </p>
                     )}
                   </div>
 
+                  {/* Organization Name, Code & Workspace Identifier */}
                   <div className="flex-1 min-w-0 w-full space-y-4">
-                    <div>
-                      <label
-                        htmlFor="create-org-name"
-                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                      >
-                        Organization name *
-                      </label>
-                      <input
-                        id="create-org-name"
-                        type="text"
-                        required
-                        autoFocus
-                        maxLength={120}
-                        value={orgName}
-                        onChange={(e) => {
-                          const next = e.target.value;
-                          setOrgName(next);
-                          if (!slugTouched) {
-                            setSlug(slugifyOrgName(next));
-                          }
-                          if (stepError) setStepError(null);
-                        }}
-                        placeholder="e.g. Highlands Education Trust or Mlimani Academy"
-                        className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                      />
-                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                        Top-level account owning your school records, staff, and permissions.
-                      </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
+                      <div className="sm:col-span-8">
+                        <FieldLabel
+                          htmlFor="create-org-name"
+                          label="Organization name"
+                          required
+                          meta={`${orgName.length}/120`}
+                        />
+                        <input
+                          id="create-org-name"
+                          type="text"
+                          required
+                          aria-required="true"
+                          autoFocus
+                          maxLength={120}
+                          aria-invalid={showNameError}
+                          aria-describedby={showNameError ? 'create-org-name-error' : undefined}
+                          value={orgName}
+                          onBlur={() => setStep1Touched((prev) => ({ ...prev, name: true }))}
+                          onChange={(e) => {
+                            const next = e.target.value;
+                            setOrgName(next);
+                            if (!slugTouched) {
+                              setSlug(slugifyOrgName(next));
+                            }
+                            if (!orgCodeTouched) {
+                              setOrgCode(suggestOrgCode(next));
+                            }
+                            if (stepError) setStepError(null);
+                          }}
+                          placeholder="e.g. Highlands Education Trust or Mlimani Academy"
+                          className={`${INPUT_BASE} ${showNameError ? INPUT_ERROR : INPUT_NORMAL}`}
+                        />
+                        {showNameError && (
+                          <p id="create-org-name-error" className="mt-1 text-xs text-red-600 dark:text-red-400">
+                            Enter at least 2 characters.
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="sm:col-span-4">
+                        <FieldLabel
+                          htmlFor="create-org-code"
+                          label="Organization code"
+                          required
+                          meta={`${orgCode.length}/24`}
+                        />
+                        <input
+                          id="create-org-code"
+                          type="text"
+                          required
+                          aria-required="true"
+                          maxLength={24}
+                          aria-invalid={showCodeError}
+                          aria-describedby={showCodeError ? 'create-org-code-error' : undefined}
+                          value={orgCode}
+                          onBlur={() => setStep1Touched((prev) => ({ ...prev, code: true }))}
+                          onChange={(e) => {
+                            setOrgCodeTouched(true);
+                            setOrgCode(
+                              e.target.value
+                                .toUpperCase()
+                                .replace(/[^A-Z0-9_-]/g, '')
+                                .slice(0, 24)
+                            );
+                            if (stepError) setStepError(null);
+                          }}
+                          placeholder="e.g. HET"
+                          className={`${INPUT_BASE} font-mono text-xs uppercase tracking-wide ${showCodeError ? INPUT_ERROR : INPUT_NORMAL}`}
+                        />
+                        {showCodeError ? (
+                          <p id="create-org-code-error" className="mt-1 text-xs text-red-600 dark:text-red-400">
+                            2–24 chars (A–Z, 0–9, - or _).
+                          </p>
+                        ) : (
+                          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                            Short unique ID.
+                          </p>
+                        )}
+                      </div>
                     </div>
 
                     <div>
-                      <label
-                        htmlFor="create-org-slug"
-                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                      >
-                        Workspace identifier (slug)
-                      </label>
+                      <FieldLabel htmlFor="create-org-slug" label="Workspace URL" optional />
                       <div
-                        className={`flex items-center rounded-lg border overflow-hidden bg-white dark:bg-slate-950 transition-colors focus-within:ring-2 focus-within:ring-[#228B22]/35 focus-within:border-[#228B22] ${
-                          !slugValid
-                            ? 'border-red-400 dark:border-red-500'
-                            : 'border-slate-300 dark:border-slate-700'
+                        className={`flex items-center rounded-lg border overflow-hidden bg-white dark:bg-slate-950 transition-colors focus-within:ring-2 ${
+                          showSlugError
+                            ? 'border-red-400 dark:border-red-500 focus-within:ring-red-500/20 focus-within:border-red-500'
+                            : 'border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-600 focus-within:ring-[#228B22]/30 focus-within:border-[#228B22]'
                         }`}
                       >
                         <span className="h-10 px-3 flex items-center bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap select-none">
@@ -788,6 +1728,7 @@ export function CreateOrganizationPage() {
                           id="create-org-slug"
                           type="text"
                           maxLength={64}
+                          aria-invalid={showSlugError}
                           value={slug}
                           onChange={(e) => {
                             setSlugTouched(true);
@@ -800,187 +1741,202 @@ export function CreateOrganizationPage() {
                             if (stepError) setStepError(null);
                           }}
                           placeholder="highlands-education-trust"
-                          className="flex-1 min-w-0 h-10 px-3 bg-transparent text-xs font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+                          className="flex-1 min-w-0 h-10 px-3 bg-transparent text-xs font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
                         />
+                        {effectiveSlug.length >= 2 && slugValid && (
+                          <span className="pr-3 text-[#1B6E1B] dark:text-[#4ade80] shrink-0" aria-hidden="true">
+                            <Check className="w-3.5 h-3.5" />
+                          </span>
+                        )}
                       </div>
-                      {!slugValid ? (
-                        <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
-                          Use at least 2 lowercase letters, numbers, or single hyphens (no leading or trailing hyphen).
+                      {showSlugError ? (
+                        <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                          Use at least 2 lowercase letters, numbers, or single hyphens.
                         </p>
                       ) : (
                         <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                          Auto-generated from the organization name. Customize if needed.
+                          Auto-generated from your name. Customize anytime before saving.
                         </p>
                       )}
                     </div>
                   </div>
                 </div>
+              </section>
 
-                {/* Motto, Vision & Mission */}
-                <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
-                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                    Motto, vision &amp; mission
-                    <span className="ml-1.5 font-normal text-slate-500 dark:text-slate-400">
-                      (optional)
-                    </span>
+              {/* Section 2: School Structure */}
+              <section className="p-6 sm:p-7 space-y-4">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    School structure <span className="text-red-600 dark:text-red-400" aria-hidden="true">*</span>
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    Choose how many independent schools this organization will manage.
                   </p>
-
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <label
-                        htmlFor="create-org-motto"
-                        className="text-xs font-medium text-slate-700 dark:text-slate-300"
-                      >
-                        Motto
-                      </label>
-                      <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                        {motto.length}/160
-                      </span>
-                    </div>
-                    <input
-                      id="create-org-motto"
-                      type="text"
-                      maxLength={160}
-                      value={motto}
-                      onChange={(e) => setMotto(e.target.value)}
-                      placeholder="e.g. Excellence, Integrity & Service"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <div className="flex items-center justify-between gap-2 mb-1.5">
-                        <label
-                          htmlFor="create-org-vision"
-                          className="text-xs font-medium text-slate-700 dark:text-slate-300"
-                        >
-                          Vision
-                        </label>
-                        <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                          {vision.length}/500
-                        </span>
-                      </div>
-                      <textarea
-                        id="create-org-vision"
-                        rows={3}
-                        maxLength={500}
-                        value={vision}
-                        onChange={(e) => setVision(e.target.value)}
-                        placeholder="The future your organization aspires to shape for learners."
-                        className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 resize-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                      />
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between gap-2 mb-1.5">
-                        <label
-                          htmlFor="create-org-mission"
-                          className="text-xs font-medium text-slate-700 dark:text-slate-300"
-                        >
-                          Mission
-                        </label>
-                        <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                          {mission.length}/500
-                        </span>
-                      </div>
-                      <textarea
-                        id="create-org-mission"
-                        rows={3}
-                        maxLength={500}
-                        value={mission}
-                        onChange={(e) => setMission(e.target.value)}
-                        placeholder="How your schools deliver quality education every day."
-                        className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 resize-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                      />
-                    </div>
-                  </div>
                 </div>
 
-                {/* Location & Contact */}
-                <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
-                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5" role="radiogroup" aria-label="School structure">
+                  {([
+                    {
+                      value: 'SINGLE' as OrganizationSchoolStructure,
+                      title: 'One school',
+                      description: 'Single institution managing students, staff, and academics under one roof.',
+                      note: 'Branches can still be added later',
+                      icon: School,
+                    },
+                    {
+                      value: 'MULTIPLE' as OrganizationSchoolStructure,
+                      title: 'Multiple schools',
+                      description: 'School group, trust, or network operating two or more independent schools.',
+                      note: 'Configure up to 20 schools at setup',
+                      icon: Building2,
+                    },
+                  ]).map((option) => {
+                    const selected = structure === option.value;
+                    const Icon = option.icon;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => handleStructureChange(option.value)}
+                        className={`text-left rounded-xl border p-4 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22] flex flex-col justify-between ${
+                          selected
+                            ? 'border-[#228B22] bg-[#228B22]/[0.05]'
+                            : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:border-slate-300 dark:hover:border-slate-600'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2.5">
+                              <span
+                                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                                  selected
+                                    ? 'bg-[#228B22] text-white'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                                }`}
+                              >
+                                <Icon className="w-4 h-4" />
+                              </span>
+                              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                                {option.title}
+                              </span>
+                            </div>
+                            <span
+                              className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors ${
+                                selected
+                                  ? 'border-[#228B22] bg-[#228B22] text-white'
+                                  : 'border-slate-300 dark:border-slate-600'
+                              }`}
+                            >
+                              {selected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                            </span>
+                          </div>
+                          <p className="mt-2.5 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                            {option.description}
+                          </p>
+                        </div>
+                        <p className="mt-3 pt-2.5 border-t border-slate-200/70 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
+                          {option.note}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Section 3: Location, Contact & Collapsible Institutional Profile */}
+              <section className="p-6 sm:p-7 space-y-5">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
                     Location &amp; contact
-                    <span className="ml-1.5 font-normal text-slate-500 dark:text-slate-400">
-                      (optional)
-                    </span>
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    Head office jurisdiction and official contact channels. You can reuse these for your schools in Step 2.
                   </p>
+                </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label
-                        htmlFor="create-org-county"
-                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <FieldLabel htmlFor="create-org-county" label="County" required />
+                    <div className="relative">
+                      <select
+                        id="create-org-county"
+                        required
+                        aria-required="true"
+                        aria-invalid={showCountyError}
+                        value={county}
+                        onBlur={() => setStep1Touched((prev) => ({ ...prev, county: true }))}
+                        onChange={(e) => {
+                          const nextCounty = e.target.value;
+                          setCounty(nextCounty);
+                          const validSubs = getSubCountiesForCounty(nextCounty);
+                          if (!validSubs.includes(subCounty)) {
+                            setSubCounty('');
+                          }
+                          if (stepError) setStepError(null);
+                        }}
+                        className={`${SELECT_BASE} ${showCountyError ? 'border-red-400 dark:border-red-500' : ''}`}
                       >
-                        County
-                      </label>
-                      <div className="relative">
-                        <select
-                          id="create-org-county"
-                          value={county}
-                          onChange={(e) => {
-                            const nextCounty = e.target.value;
-                            setCounty(nextCounty);
-                            const validSubs = getSubCountiesForCounty(nextCounty);
-                            if (!validSubs.includes(subCounty)) {
-                              setSubCounty('');
-                            }
-                          }}
-                          className="w-full h-10 pl-3 pr-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 appearance-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                        >
-                          <option value="">Select county</option>
-                          {KENYA_COUNTIES.map((c) => (
-                            <option key={c.code} value={c.name}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
-                        <ChevronDown
-                          aria-hidden="true"
-                          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="create-org-sub-county"
-                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                      >
-                        Sub-county
-                      </label>
-                      <div className="relative">
-                        <select
-                          id="create-org-sub-county"
-                          value={subCounty}
-                          disabled={!county}
-                          onChange={(e) => setSubCounty(e.target.value)}
-                          className="w-full h-10 pl-3 pr-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 appearance-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] disabled:bg-slate-100/80 dark:disabled:bg-slate-900/60 disabled:text-slate-400 dark:disabled:text-slate-500 disabled:cursor-not-allowed"
-                        >
-                          <option value="">
-                            {county ? 'Select sub-county' : 'Select a county first'}
+                        <option value="">Select county</option>
+                        {KENYA_COUNTIES.map((c) => (
+                          <option key={c.code} value={c.name}>
+                            {c.name}
                           </option>
-                          {orgSubCounties.map((sub) => (
-                            <option key={sub} value={sub}>
-                              {sub}
-                            </option>
-                          ))}
-                        </select>
-                        <ChevronDown
-                          aria-hidden="true"
-                          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500"
-                        />
-                      </div>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        aria-hidden="true"
+                        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500"
+                      />
                     </div>
+                    {showCountyError && (
+                      <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                        Select a county.
+                      </p>
+                    )}
                   </div>
 
                   <div>
-                    <label
-                      htmlFor="create-org-address"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Address
-                    </label>
+                    <FieldLabel htmlFor="create-org-sub-county" label="Sub-county" required />
+                    <div className="relative">
+                      <select
+                        id="create-org-sub-county"
+                        required
+                        aria-required="true"
+                        aria-invalid={showSubCountyError}
+                        value={subCounty}
+                        disabled={!county}
+                        onBlur={() => setStep1Touched((prev) => ({ ...prev, subCounty: true }))}
+                        onChange={(e) => {
+                          setSubCounty(e.target.value);
+                          if (stepError) setStepError(null);
+                        }}
+                        className={`${SELECT_BASE} ${showSubCountyError ? 'border-red-400 dark:border-red-500' : ''}`}
+                      >
+                        <option value="">
+                          {county ? 'Select sub-county' : 'Select a county first'}
+                        </option>
+                        {orgSubCounties.map((sub) => (
+                          <option key={sub} value={sub}>
+                            {sub}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        aria-hidden="true"
+                        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500"
+                      />
+                    </div>
+                    {showSubCountyError && (
+                      <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                        Select a sub-county.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <FieldLabel htmlFor="create-org-address" label="Postal / physical address" optional />
                     <input
                       id="create-org-address"
                       type="text"
@@ -988,245 +1944,310 @@ export function CreateOrganizationPage() {
                       value={poAddress}
                       onChange={(e) => setPoAddress(e.target.value)}
                       placeholder="e.g. P.O. Box 12345-00100, Nairobi"
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      className={`${INPUT_BASE} ${INPUT_NORMAL}`}
+                    />
+                  </div>
+
+                  <div>
+                    <FieldLabel htmlFor="create-org-phone" label="Phone number" required />
+                    <input
+                      id="create-org-phone"
+                      type="tel"
+                      required
+                      aria-required="true"
+                      aria-invalid={showPhoneError}
+                      maxLength={40}
+                      value={phoneNumber}
+                      onBlur={() => setStep1Touched((prev) => ({ ...prev, phone: true }))}
+                      onChange={(e) => {
+                        setPhoneNumber(e.target.value);
+                        if (stepError) setStepError(null);
+                      }}
+                      placeholder="+254 712 345 678"
+                      className={`${INPUT_BASE} ${showPhoneError ? INPUT_ERROR : INPUT_NORMAL} font-mono text-xs tabular-nums`}
+                    />
+                    {showPhoneError && (
+                      <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                        Enter a valid phone number (at least 7 characters).
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <FieldLabel htmlFor="create-org-email" label="Email address" optional />
+                    <input
+                      id="create-org-email"
+                      type="email"
+                      maxLength={255}
+                      aria-invalid={showEmailError}
+                      value={orgEmail}
+                      onBlur={() => setStep1Touched((prev) => ({ ...prev, email: true }))}
+                      onChange={(e) => {
+                        setOrgEmail(e.target.value);
+                        if (stepError) setStepError(null);
+                      }}
+                      placeholder="info@organization.ac.ke"
+                      className={`${INPUT_BASE} ${showEmailError ? INPUT_ERROR : INPUT_NORMAL}`}
+                    />
+                    {showEmailError && (
+                      <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                        Enter a valid email address.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Collapsible Motto, Vision & Mission */}
+                <CollapsibleSection
+                  title="Motto, vision & mission"
+                  description="Optional institutional statements displayed on reports and profiles."
+                  summary={profileSummary}
+                  open={profileOpen}
+                  onToggle={() => setProfileOpen((v) => !v)}
+                >
+                  <div>
+                    <FieldLabel
+                      htmlFor="create-org-motto"
+                      label="Motto"
+                      meta={`${motto.length}/160`}
+                    />
+                    <input
+                      id="create-org-motto"
+                      type="text"
+                      maxLength={160}
+                      value={motto}
+                      onChange={(e) => setMotto(e.target.value)}
+                      placeholder="e.g. Excellence, Integrity & Service"
+                      className={`${INPUT_BASE} ${INPUT_NORMAL}`}
                     />
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label
-                        htmlFor="create-org-phone"
-                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                      >
-                        Phone number
-                      </label>
-                      <input
-                        id="create-org-phone"
-                        type="tel"
-                        maxLength={40}
-                        value={phoneNumber}
-                        onChange={(e) => setPhoneNumber(e.target.value)}
-                        placeholder="+254 712 345 678"
-                        className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      <FieldLabel
+                        htmlFor="create-org-vision"
+                        label="Vision"
+                        meta={`${vision.length}/500`}
+                      />
+                      <textarea
+                        id="create-org-vision"
+                        rows={3}
+                        maxLength={500}
+                        value={vision}
+                        onChange={(e) => setVision(e.target.value)}
+                        placeholder="The future your organization aspires to shape for learners."
+                        className={`w-full px-3 py-2.5 rounded-lg border ${INPUT_NORMAL} bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 resize-none transition-colors focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22]`}
                       />
                     </div>
 
                     <div>
-                      <label
-                        htmlFor="create-org-email"
-                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                      >
-                        Email address
-                      </label>
-                      <input
-                        id="create-org-email"
-                        type="email"
-                        maxLength={255}
-                        value={orgEmail}
-                        onChange={(e) => {
-                          setOrgEmail(e.target.value);
-                          if (stepError) setStepError(null);
-                        }}
-                        placeholder="info@organization.ac.ke"
-                        className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
-                          !orgEmailValid
-                            ? 'border-red-400 dark:border-red-500'
-                            : 'border-slate-300 dark:border-slate-700'
-                        }`}
+                      <FieldLabel
+                        htmlFor="create-org-mission"
+                        label="Mission"
+                        meta={`${mission.length}/500`}
                       />
-                      {!orgEmailValid && (
-                        <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
-                          Enter a valid email address.
-                        </p>
-                      )}
+                      <textarea
+                        id="create-org-mission"
+                        rows={3}
+                        maxLength={500}
+                        value={mission}
+                        onChange={(e) => setMission(e.target.value)}
+                        placeholder="How your schools deliver quality education every day."
+                        className={`w-full px-3 py-2.5 rounded-lg border ${INPUT_NORMAL} bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 resize-none transition-colors focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22]`}
+                      />
                     </div>
                   </div>
+                </CollapsibleSection>
+              </section>
+            </div>
+          ) : step === 2 ? (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {/* Step 2 Header & Timing Switch */}
+              <section className="p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {structure === 'SINGLE' ? 'Initial school setup' : 'Initial schools setup'}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    Each school automatically receives one default campus (MAIN) on creation.
+                  </p>
                 </div>
 
-                {/* School Structure Selector */}
-                <div className="pt-5 border-t border-slate-100 dark:border-slate-800">
-                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 mb-3">
-                    How many schools will this organization run? *
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    {([
-                      {
-                        value: 'SINGLE' as OrganizationSchoolStructure,
-                        title: 'One school',
-                        description:
-                          'Ideal for a single institution managing its students, staff, and academics under one roof.',
-                        note: 'Platform admin required to expand later',
-                        icon: School,
-                      },
-                      {
-                        value: 'MULTIPLE' as OrganizationSchoolStructure,
-                        title: 'Multiple schools',
-                        description:
-                          'Built for school groups, trusts, or networks operating two or more independent schools.',
-                        note: 'Up to 20 schools at setup',
-                        icon: Building2,
-                      },
-                    ]).map((option) => {
-                      const selected = structure === option.value;
-                      const Icon = option.icon;
-                      return (
-                        <button
-                          key={option.value}
-                          type="button"
-                          onClick={() => handleStructureChange(option.value)}
-                          className={`text-left rounded-xl border p-4 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22] flex flex-col justify-between ${
-                            selected
-                              ? 'border-[#228B22] bg-[#228B22]/6'
-                              : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                          }`}
-                        >
-                          <div>
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div
-                                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                                    selected
-                                      ? 'bg-[#228B22] text-white'
-                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
-                                  }`}
-                                >
-                                  <Icon className="w-4 h-4" />
-                                </div>
-                                <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                                  {option.title}
-                                </span>
-                              </div>
+                <div
+                  role="tablist"
+                  aria-label="School setup timing"
+                  className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg shrink-0 self-start"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={setupSchoolsNow}
+                    onClick={() => {
+                      setSetupSchoolsNow(true);
+                      setStepError(null);
+                    }}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      setupSchoolsNow
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    Add now
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={!setupSchoolsNow}
+                    onClick={() => {
+                      setSetupSchoolsNow(false);
+                      setStepError(null);
+                      setShowStep2Errors(false);
+                    }}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      !setupSchoolsNow
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    Skip for now
+                  </button>
+                </div>
+              </section>
+
+              {setupSchoolsNow ? (
+                <>
+                  {draftSchools.map((draft, idx) => {
+                    const errs = showStep2Errors ? validateSchoolRow(draft) : {};
+                    const errorCount = Object.keys(errs).length;
+                    const subCounties = getSubCountiesForCounty(draft.county);
+                    const idPrefix = `school-${draft.key}`;
+                    const isExpanded = activeExpandedKey === draft.key;
+                    const secState = schoolSections[draft.key] ?? {};
+
+                    const locationSummary = [
+                      [draft.subCounty.trim(), draft.county.trim()].filter(Boolean).join(', '),
+                      draft.location.trim(),
+                      draft.latitude.trim() && draft.longitude.trim() ? 'GPS set' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
+
+                    const contactSummary = [
+                      draft.phoneNumber.trim(),
+                      draft.email.trim(),
+                      draft.poAddress.trim(),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
+
+                    const regulatorySummary = [
+                      draft.nemisNumber.trim() ? `NEMIS ${draft.nemisNumber.trim().toUpperCase()}` : '',
+                      draft.knecCentreNumber.trim() ? `KNEC ${draft.knecCentreNumber.trim().toUpperCase()}` : '',
+                      draft.registrationNumber.trim(),
+                      draft.establishedYear.trim() ? `Est. ${draft.establishedYear.trim()}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
+
+                    const schoolSummaryLine = [
+                      draft.code.trim().toUpperCase() || 'No code',
+                      draft.operatingModel === 'MULTI_CAMPUS' ? 'Multi-campus' : 'Standalone',
+                      draft.schoolType === 'PUBLIC' ? 'Public' : 'Private',
+                    ].join(' · ');
+
+                    return (
+                      <section key={draft.key} className="p-6 sm:p-7">
+                        {/* Header Bar (accordion trigger when multiple schools) */}
+                        <div className="flex items-center justify-between gap-3">
+                          {draftSchools.length > 1 ? (
+                            <button
+                              type="button"
+                              aria-expanded={isExpanded}
+                              onClick={() => setExpandedSchoolKey(draft.key)}
+                              className="flex-1 min-w-0 flex items-center gap-3 text-left group rounded-lg focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                            >
                               <span
-                                className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                                  selected
-                                    ? 'border-[#228B22] bg-[#228B22] text-white'
-                                    : 'border-slate-300 dark:border-slate-600'
+                                className={`w-7 h-7 rounded-md font-mono text-[11px] font-semibold tabular-nums inline-flex items-center justify-center shrink-0 ${
+                                  errorCount > 0
+                                    ? 'bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300'
+                                    : isExpanded
+                                      ? 'bg-[#228B22] text-white'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                                 }`}
                               >
-                                {selected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                                {String(idx + 1).padStart(2, '0')}
                               </span>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                  {draft.name.trim() || `School ${idx + 1}`}
+                                  {errorCount > 0 && (
+                                    <span className="ml-2 text-xs font-medium text-red-600 dark:text-red-400">
+                                      {errorCount} {errorCount === 1 ? 'issue' : 'issues'}
+                                    </span>
+                                  )}
+                                </p>
+                                <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                  {schoolSummaryLine}
+                                </p>
+                              </div>
+                              <ChevronDown
+                                className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-150 ${
+                                  isExpanded ? 'rotate-180' : ''
+                                }`}
+                                aria-hidden="true"
+                              />
+                            </button>
+                          ) : (
+                            <div className="min-w-0">
+                              <p className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                                {draft.name.trim() || 'Primary school details'}
+                              </p>
+                              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                Essential identity and operating model for your first school.
+                              </p>
                             </div>
-                            <p className="mt-2.5 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                              {option.description}
-                            </p>
-                          </div>
-                          <p className="mt-3 pt-2.5 border-t border-slate-200/70 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                            {option.note}
-                          </p>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </>
-            ) : (
-              <>
-                {/* Step 2: Add schools now vs later */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                      {structure === 'SINGLE' ? 'Set up your school' : 'Set up your schools'}
-                    </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Each school automatically receives one default campus in the same transaction.
-                    </p>
-                  </div>
+                          )}
 
-                  <div
-                    role="tablist"
-                    aria-label="School setup timing"
-                    className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg shrink-0 self-start"
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={setupSchoolsNow}
-                      onClick={() => {
-                        setSetupSchoolsNow(true);
-                        setStepError(null);
-                      }}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                        setupSchoolsNow
-                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      Add now
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={!setupSchoolsNow}
-                      onClick={() => {
-                        setSetupSchoolsNow(false);
-                        setStepError(null);
-                        setShowStep2Errors(false);
-                      }}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                        !setupSchoolsNow
-                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      Skip for now
-                    </button>
-                  </div>
-                </div>
-
-                {setupSchoolsNow ? (
-                  <div className="space-y-4">
-                    {draftSchools.map((draft, idx) => {
-                      const errs = showStep2Errors ? validateSchoolRow(draft) : {};
-                      const subCounties = getSubCountiesForCounty(draft.county);
-                      const idPrefix = `school-${draft.key}`;
-                      return (
-                        <div
-                          key={draft.key}
-                          className="border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-6 bg-slate-50/40 dark:bg-slate-950/35"
-                        >
-                          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200/80 dark:border-slate-800">
-                            <p className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                              {structure === 'SINGLE' ? 'School 1' : `School ${idx + 1}`}
-                            </p>
-                            <div className="flex items-center gap-3">
-                              {idx === 0 &&
-                                orgName.trim().length >= 2 &&
-                                draft.name.trim() !== orgName.trim() && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleUseOrgName(draft.key)}
-                                    className="text-xs font-medium text-[#228B22] dark:text-[#4ade80] hover:underline whitespace-nowrap shrink-0"
-                                  >
-                                    Use organization name
-                                  </button>
-                                )}
-                              {structure === 'MULTIPLE' && draftSchools.length > 1 && (
+                          <div className="flex items-center gap-3 shrink-0">
+                            {isExpanded &&
+                              idx === 0 &&
+                              orgNameTrimmed.length >= 2 &&
+                              draft.name.trim() !== orgNameTrimmed && (
                                 <button
                                   type="button"
-                                  onClick={() => handleRemoveDraft(draft.key)}
-                                  aria-label={`Remove school ${idx + 1}`}
-                                  className="text-xs font-medium text-slate-500 hover:text-[#FF6347] inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
+                                  onClick={() => handleUseOrgName(draft.key)}
+                                  className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline whitespace-nowrap shrink-0"
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  <span>Remove</span>
+                                  Use org name
                                 </button>
                               )}
-                            </div>
+                            {structure === 'MULTIPLE' && draftSchools.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveDraft(draft.key)}
+                                aria-label={`Remove school ${idx + 1}`}
+                                className="h-8 px-2 rounded-md text-xs font-medium text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span className="hidden sm:inline">Remove</span>
+                              </button>
+                            )}
                           </div>
+                        </div>
 
-                          <div className="space-y-4">
+                        {isExpanded && (
+                          <div className="mt-5 space-y-5 animate-darasa-fade-in">
+                            {/* Core Identity */}
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                               <div className="sm:col-span-2">
-                                <label
-                                  htmlFor={`${idPrefix}-name`}
-                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                                >
-                                  School name *
-                                </label>
+                                <FieldLabel htmlFor={`${idPrefix}-name`} label="School name" required />
                                 <input
                                   id={`${idPrefix}-name`}
                                   type="text"
+                                  required
+                                  aria-required="true"
                                   autoFocus={idx === 0}
+                                  aria-invalid={Boolean(errs.name)}
                                   value={draft.name}
                                   onChange={(e) =>
                                     handleUpdateDraft(draft.key, { name: e.target.value })
@@ -1236,30 +2257,24 @@ export function CreateOrganizationPage() {
                                       ? 'e.g. Mlimani Academy'
                                       : 'e.g. Highlands Primary'
                                   }
-                                  className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
-                                    errs.name
-                                      ? 'border-red-400 dark:border-red-500'
-                                      : 'border-slate-300 dark:border-slate-700'
-                                  }`}
+                                  className={`${INPUT_BASE} ${errs.name ? INPUT_ERROR : INPUT_NORMAL}`}
                                 />
                                 {errs.name && (
-                                  <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">
                                     {errs.name}
                                   </p>
                                 )}
                               </div>
 
                               <div>
-                                <label
-                                  htmlFor={`${idPrefix}-code`}
-                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                                >
-                                  School code *
-                                </label>
+                                <FieldLabel htmlFor={`${idPrefix}-code`} label="School code" required />
                                 <input
                                   id={`${idPrefix}-code`}
                                   type="text"
+                                  required
+                                  aria-required="true"
                                   maxLength={24}
+                                  aria-invalid={Boolean(errs.code)}
                                   value={draft.code}
                                   onChange={(e) =>
                                     handleUpdateDraft(draft.key, {
@@ -1268,26 +2283,23 @@ export function CreateOrganizationPage() {
                                     })
                                   }
                                   placeholder="KLB-01"
-                                  className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-xs font-mono tabular-nums uppercase text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
-                                    errs.code
-                                      ? 'border-red-400 dark:border-red-500'
-                                      : 'border-slate-300 dark:border-slate-700'
+                                  className={`${INPUT_BASE} font-mono text-xs tabular-nums uppercase ${
+                                    errs.code ? INPUT_ERROR : INPUT_NORMAL
                                   }`}
                                 />
                                 {errs.code && (
-                                  <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">
                                     {errs.code}
                                   </p>
                                 )}
                               </div>
                             </div>
 
+                            {/* Operating Model & Type */}
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
                               <div>
-                                <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                                  Operating model
-                                </span>
-                                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-200/60 dark:bg-slate-800 rounded-lg">
+                                <FieldLabel label="Operating model" />
+                                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
                                   {([
                                     {
                                       value: 'STANDALONE' as OperatingModel,
@@ -1296,7 +2308,7 @@ export function CreateOrganizationPage() {
                                     },
                                     {
                                       value: 'MULTI_CAMPUS' as OperatingModel,
-                                      label: 'Multi-Campus',
+                                      label: 'Multi-campus',
                                       icon: GitBranch,
                                     },
                                   ]).map((opt) => {
@@ -1311,7 +2323,7 @@ export function CreateOrganizationPage() {
                                         }
                                         className={`h-8 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                                           active
-                                            ? 'bg-white dark:bg-slate-900 text-[#228B22] dark:text-[#4ade80] shadow-xs'
+                                            ? 'bg-white dark:bg-slate-900 text-[#1B6E1B] dark:text-[#4ade80] shadow-xs'
                                             : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                                         }`}
                                       >
@@ -1324,10 +2336,8 @@ export function CreateOrganizationPage() {
                               </div>
 
                               <div>
-                                <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                                  School type
-                                </span>
-                                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-200/60 dark:bg-slate-800 rounded-lg">
+                                <FieldLabel label="School type" />
+                                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
                                   {([
                                     { value: 'PRIVATE' as SchoolType, label: 'Private' },
                                     { value: 'PUBLIC' as SchoolType, label: 'Public' },
@@ -1342,7 +2352,7 @@ export function CreateOrganizationPage() {
                                         }
                                         className={`h-8 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center transition-colors whitespace-nowrap shrink-0 ${
                                           active
-                                            ? 'bg-white dark:bg-slate-900 text-[#228B22] dark:text-[#4ade80] shadow-xs'
+                                            ? 'bg-white dark:bg-slate-900 text-[#1B6E1B] dark:text-[#4ade80] shadow-xs'
                                             : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                                         }`}
                                       >
@@ -1352,18 +2362,21 @@ export function CreateOrganizationPage() {
                                   })}
                                 </div>
                               </div>
+                            </div>
 
+                            {/* Default Campus */}
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                               <div className="sm:col-span-2">
-                                <label
+                                <FieldLabel
                                   htmlFor={`${idPrefix}-campus`}
-                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                                >
-                                  Default campus name (optional)
-                                </label>
+                                  label="Default campus name"
+                                  optional
+                                />
                                 <input
                                   id={`${idPrefix}-campus`}
                                   type="text"
                                   maxLength={100}
+                                  aria-invalid={Boolean(errs.campus)}
                                   value={draft.defaultCampusName}
                                   onChange={(e) =>
                                     handleUpdateDraft(draft.key, {
@@ -1371,518 +2384,892 @@ export function CreateOrganizationPage() {
                                     })
                                   }
                                   placeholder="Main Campus"
-                                  className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
-                                    errs.campus
-                                      ? 'border-red-400 dark:border-red-500'
-                                      : 'border-slate-300 dark:border-slate-700'
-                                  }`}
+                                  className={`${INPUT_BASE} ${errs.campus ? INPUT_ERROR : INPUT_NORMAL}`}
                                 />
                                 {errs.campus && (
-                                  <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">
                                     {errs.campus}
                                   </p>
                                 )}
                               </div>
-                            </div>
-                          </div>
 
-                          <div className="pt-5 border-t border-slate-200/80 dark:border-slate-800 space-y-4">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
                               <div>
-                                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                                  Location &amp; jurisdiction
-                                </p>
-                                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                  Administrative county, sub-county, physical area, and optional GPS coordinates.
-                                </p>
+                                <FieldLabel htmlFor={`${idPrefix}-campus-code`} label="Campus code" />
+                                <input
+                                  id={`${idPrefix}-campus-code`}
+                                  type="text"
+                                  value="MAIN"
+                                  readOnly
+                                  className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-xs font-mono text-slate-500 dark:text-slate-400 cursor-default"
+                                />
                               </div>
-                              <div className="flex items-center gap-1.5">
+                            </div>
+
+                            {/* One-click copy helper from Organization Step 1 */}
+                            {hasOrgLocationOrContact && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                                <span className="text-xs text-slate-500 dark:text-slate-400">
+                                  Same county, address, or contact details as your organization?
+                                </span>
                                 <button
                                   type="button"
-                                  disabled={draft.locating || submitting}
-                                  onClick={() => handleCaptureLocation(draft.key)}
-                                  className="h-8 px-3 text-xs font-medium rounded-lg border border-[#228B22]/40 text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/6 transition-colors inline-flex items-center gap-1.5 disabled:opacity-60 whitespace-nowrap shrink-0"
+                                  onClick={() => handleCopyOrgDetails(draft.key)}
+                                  className="h-8 px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
                                 >
-                                  {draft.locating ? (
-                                    <>
-                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                      <span>Locating…</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Crosshair className="w-3.5 h-3.5" />
-                                      <span>
-                                        {draft.latitude !== null ? 'Refresh GPS' : 'Use GPS location'}
-                                      </span>
-                                    </>
-                                  )}
+                                  <Copy className="w-3.5 h-3.5" />
+                                  <span>Copy from organization</span>
                                 </button>
-                                {draft.latitude !== null && !draft.locating && (
+                              </div>
+                            )}
+
+                            {/* Location & Jurisdiction (open by default — required fields) */}
+                            <CollapsibleSection
+                              title="Location & jurisdiction"
+                              description="County, sub-county, area/town, nearest landmark, and GPS coordinates."
+                              summary={locationSummary || null}
+                              hasError={Boolean(
+                                errs.county ||
+                                  errs.subCounty ||
+                                  errs.location ||
+                                  errs.nearestLandmark ||
+                                  errs.latitude ||
+                                  errs.longitude
+                              )}
+                              open={secState.location ?? true}
+                              onToggle={() => toggleSchoolSection(draft.key, 'location')}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                  Capture exact site coordinates directly from your browser.
+                                </p>
+                                <div className="flex items-center gap-1.5">
                                   <button
                                     type="button"
-                                    aria-label={`Clear GPS coordinates for school ${idx + 1}`}
-                                    onClick={() =>
+                                    disabled={draft.locating || submitting}
+                                    onClick={() => handleCaptureLocation(draft.key)}
+                                    className="h-8 px-3 text-xs font-medium rounded-lg border border-[#228B22]/40 text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/[0.06] transition-colors inline-flex items-center gap-1.5 disabled:opacity-60 whitespace-nowrap shrink-0"
+                                  >
+                                    {draft.locating ? (
+                                      <>
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                        <span>Locating…</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Crosshair className="w-3.5 h-3.5" />
+                                        <span>
+                                          {draft.latitude.trim() && draft.longitude.trim()
+                                            ? 'Refresh GPS'
+                                            : 'Use GPS location'}
+                                        </span>
+                                      </>
+                                    )}
+                                  </button>
+                                  {(draft.latitude.trim() || draft.longitude.trim()) && !draft.locating && (
+                                    <button
+                                      type="button"
+                                      aria-label={`Clear GPS coordinates for school ${idx + 1}`}
+                                      onClick={() =>
+                                        handleUpdateDraft(draft.key, {
+                                          latitude: '',
+                                          longitude: '',
+                                          locationError: null,
+                                        })
+                                      }
+                                      className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors shrink-0"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div>
+                                  <FieldLabel htmlFor={`${idPrefix}-county`} label="County" required />
+                                  <div className="relative">
+                                    <select
+                                      id={`${idPrefix}-county`}
+                                      required
+                                      aria-required="true"
+                                      aria-invalid={Boolean(errs.county)}
+                                      value={draft.county}
+                                      onChange={(e) =>
+                                        handleUpdateDraft(draft.key, { county: e.target.value })
+                                      }
+                                      className={`${SELECT_BASE} ${errs.county ? 'border-red-400 dark:border-red-500' : ''}`}
+                                    >
+                                      <option value="">Select county</option>
+                                      {KENYA_COUNTIES.map((c) => (
+                                        <option key={c.code} value={c.name}>
+                                          {c.name}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <ChevronDown
+                                      aria-hidden="true"
+                                      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500"
+                                    />
+                                  </div>
+                                  {errs.county && (
+                                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                                      {errs.county}
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div>
+                                  <FieldLabel htmlFor={`${idPrefix}-sub-county`} label="Sub-county" required />
+                                  <div className="relative">
+                                    <select
+                                      id={`${idPrefix}-sub-county`}
+                                      required
+                                      aria-required="true"
+                                      aria-invalid={Boolean(errs.subCounty)}
+                                      value={draft.subCounty}
+                                      disabled={!draft.county}
+                                      onChange={(e) =>
+                                        handleUpdateDraft(draft.key, { subCounty: e.target.value })
+                                      }
+                                      className={`${SELECT_BASE} ${errs.subCounty ? 'border-red-400 dark:border-red-500' : ''}`}
+                                    >
+                                      <option value="">
+                                        {draft.county ? 'Select sub-county' : 'Select a county first'}
+                                      </option>
+                                      {subCounties.map((sub) => (
+                                        <option key={sub} value={sub}>
+                                          {sub}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <ChevronDown
+                                      aria-hidden="true"
+                                      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500"
+                                    />
+                                  </div>
+                                  {errs.subCounty && (
+                                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                                      {errs.subCounty}
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div>
+                                  <FieldLabel htmlFor={`${idPrefix}-location`} label="Area / town" required />
+                                  <input
+                                    id={`${idPrefix}-location`}
+                                    type="text"
+                                    required
+                                    aria-required="true"
+                                    aria-invalid={Boolean(errs.location)}
+                                    maxLength={160}
+                                    value={draft.location}
+                                    onChange={(e) =>
+                                      handleUpdateDraft(draft.key, { location: e.target.value })
+                                    }
+                                    placeholder="e.g. Westlands, Parklands"
+                                    className={`${INPUT_BASE} ${errs.location ? INPUT_ERROR : INPUT_NORMAL}`}
+                                  />
+                                  {errs.location && (
+                                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                                      {errs.location}
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div>
+                                  <FieldLabel htmlFor={`${idPrefix}-landmark`} label="Nearest landmark" required />
+                                  <input
+                                    id={`${idPrefix}-landmark`}
+                                    type="text"
+                                    required
+                                    aria-required="true"
+                                    aria-invalid={Boolean(errs.nearestLandmark)}
+                                    maxLength={160}
+                                    value={draft.nearestLandmark}
+                                    onChange={(e) =>
                                       handleUpdateDraft(draft.key, {
-                                        latitude: null,
-                                        longitude: null,
+                                        nearestLandmark: e.target.value,
+                                      })
+                                    }
+                                    placeholder="e.g. Opposite Sarit Centre"
+                                    className={`${INPUT_BASE} ${errs.nearestLandmark ? INPUT_ERROR : INPUT_NORMAL}`}
+                                  />
+                                  {errs.nearestLandmark && (
+                                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                                      {errs.nearestLandmark}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div>
+                                  <FieldLabel htmlFor={`${idPrefix}-lat`} label="Latitude" required />
+                                  <input
+                                    id={`${idPrefix}-lat`}
+                                    type="text"
+                                    inputMode="decimal"
+                                    required
+                                    aria-required="true"
+                                    aria-invalid={Boolean(errs.latitude)}
+                                    value={draft.latitude}
+                                    onChange={(e) =>
+                                      handleUpdateDraft(draft.key, {
+                                        latitude: e.target.value,
                                         locationError: null,
                                       })
                                     }
-                                    className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors shrink-0"
-                                  >
-                                    <X className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                              <div>
-                                <label
-                                  htmlFor={`${idPrefix}-county`}
-                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                                >
-                                  County
-                                </label>
-                                <div className="relative">
-                                  <select
-                                    id={`${idPrefix}-county`}
-                                    value={draft.county}
-                                    onChange={(e) =>
-                                      handleUpdateDraft(draft.key, { county: e.target.value })
-                                    }
-                                    className="w-full h-10 pl-3 pr-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 appearance-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                                  >
-                                    <option value="">Select county</option>
-                                    {KENYA_COUNTIES.map((county) => (
-                                      <option key={county.code} value={county.name}>
-                                        {county.name}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <ChevronDown
-                                    aria-hidden="true"
-                                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500"
+                                    placeholder="e.g. -1.286389"
+                                    className={`${INPUT_BASE} font-mono tabular-nums placeholder:font-sans ${
+                                      errs.latitude ? INPUT_ERROR : INPUT_NORMAL
+                                    }`}
                                   />
+                                  {errs.latitude && (
+                                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                                      {errs.latitude}
+                                    </p>
+                                  )}
+                                </div>
+                                <div>
+                                  <FieldLabel htmlFor={`${idPrefix}-lng`} label="Longitude" required />
+                                  <input
+                                    id={`${idPrefix}-lng`}
+                                    type="text"
+                                    inputMode="decimal"
+                                    required
+                                    aria-required="true"
+                                    aria-invalid={Boolean(errs.longitude)}
+                                    value={draft.longitude}
+                                    onChange={(e) =>
+                                      handleUpdateDraft(draft.key, {
+                                        longitude: e.target.value,
+                                        locationError: null,
+                                      })
+                                    }
+                                    placeholder="e.g. 36.817223"
+                                    className={`${INPUT_BASE} font-mono tabular-nums placeholder:font-sans ${
+                                      errs.longitude ? INPUT_ERROR : INPUT_NORMAL
+                                    }`}
+                                  />
+                                  {errs.longitude && (
+                                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                                      {errs.longitude}
+                                    </p>
+                                  )}
                                 </div>
                               </div>
+                              {draft.locationError && (
+                                <p className="text-xs text-red-600 dark:text-red-400">
+                                  {draft.locationError}
+                                </p>
+                              )}
+                            </CollapsibleSection>
 
-                              <div>
-                                <label
-                                  htmlFor={`${idPrefix}-sub-county`}
-                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                                >
-                                  Sub-County
-                                </label>
-                                <div className="relative">
-                                  <select
-                                    id={`${idPrefix}-sub-county`}
-                                    value={draft.subCounty}
-                                    disabled={!draft.county}
-                                    onChange={(e) =>
-                                      handleUpdateDraft(draft.key, { subCounty: e.target.value })
-                                    }
-                                    className="w-full h-10 pl-3 pr-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 appearance-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] disabled:bg-slate-100/80 dark:disabled:bg-slate-900/60 disabled:text-slate-400 dark:disabled:text-slate-500 disabled:cursor-not-allowed"
-                                  >
-                                    <option value="">
-                                      {draft.county ? 'Select sub-county' : 'Select a county first'}
-                                    </option>
-                                    {subCounties.map((sub) => (
-                                      <option key={sub} value={sub}>
-                                        {sub}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <ChevronDown
-                                    aria-hidden="true"
-                                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500"
-                                  />
-                                </div>
-                              </div>
-
-                              <div>
-                                <label
-                                  htmlFor={`${idPrefix}-location`}
-                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                                >
-                                  Location (area / town)
-                                </label>
-                                <input
-                                  id={`${idPrefix}-location`}
-                                  type="text"
-                                  maxLength={160}
-                                  value={draft.location}
-                                  onChange={(e) =>
-                                    handleUpdateDraft(draft.key, { location: e.target.value })
-                                  }
-                                  placeholder="e.g. Westlands, Parklands"
-                                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                                />
-                              </div>
-
-                              <div>
-                                <label
-                                  htmlFor={`${idPrefix}-landmark`}
-                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                                >
-                                  Nearest landmark
-                                </label>
-                                <input
-                                  id={`${idPrefix}-landmark`}
-                                  type="text"
-                                  maxLength={160}
-                                  value={draft.nearestLandmark}
-                                  onChange={(e) =>
-                                    handleUpdateDraft(draft.key, {
-                                      nearestLandmark: e.target.value,
-                                    })
-                                  }
-                                  placeholder="e.g. Opposite Sarit Centre"
-                                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                                />
-                              </div>
-                            </div>
-
-                            {(draft.latitude !== null || draft.locationError) && (
-                              <div>
-                                {draft.latitude !== null && draft.longitude !== null && (
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                    <div>
-                                      <label
-                                        htmlFor={`${idPrefix}-lat`}
-                                        className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
-                                      >
-                                        Latitude
-                                      </label>
-                                      <input
-                                        id={`${idPrefix}-lat`}
-                                        type="text"
-                                        readOnly
-                                        value={draft.latitude.toFixed(6)}
-                                        className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-950/60 text-xs font-mono tabular-nums text-slate-700 dark:text-slate-300 focus:outline-none cursor-default"
-                                      />
-                                    </div>
-                                    <div>
-                                      <label
-                                        htmlFor={`${idPrefix}-lng`}
-                                        className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
-                                      >
-                                        Longitude
-                                      </label>
-                                      <input
-                                        id={`${idPrefix}-lng`}
-                                        type="text"
-                                        readOnly
-                                        value={draft.longitude.toFixed(6)}
-                                        className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-950/60 text-xs font-mono tabular-nums text-slate-700 dark:text-slate-300 focus:outline-none cursor-default"
-                                      />
-                                    </div>
-                                  </div>
-                                )}
-                                {draft.locationError && (
-                                  <p className="mt-1.5 text-[11px] text-red-600 dark:text-red-400">
-                                    {draft.locationError}
-                                  </p>
-                                )}
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="pt-5 border-t border-slate-200/80 dark:border-slate-800 space-y-4">
-                            <div>
-                              <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                                Regulatory &amp; examination codes
-                              </p>
-                              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                Official Ministry of Education, NEMIS, and KNEC identifiers (optional).
-                              </p>
-                            </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                              <div>
-                                <label
-                                  htmlFor={`${idPrefix}-nemis`}
-                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                                >
-                                  NEMIS Number
-                                </label>
-                                <input
-                                  id={`${idPrefix}-nemis`}
-                                  type="text"
-                                  maxLength={40}
-                                  value={draft.nemisNumber}
-                                  onChange={(e) =>
-                                    handleUpdateDraft(draft.key, {
-                                      nemisNumber: e.target.value.toUpperCase(),
-                                    })
-                                  }
-                                  placeholder="e.g. SCH/047/00123"
-                                  className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-xs font-mono tabular-nums uppercase text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
-                                    errs.nemisNumber
-                                      ? 'border-red-400 dark:border-red-500'
-                                      : 'border-slate-300 dark:border-slate-700'
-                                  }`}
-                                />
-                                {errs.nemisNumber ? (
-                                  <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
-                                    {errs.nemisNumber}
-                                  </p>
-                                ) : (
-                                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                                    Institution code issued in NEMIS.
-                                  </p>
-                                )}
-                              </div>
-
-                              <div>
-                                <label
-                                  htmlFor={`${idPrefix}-knec`}
-                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                                >
-                                  KNEC Centre Number
-                                </label>
-                                <input
-                                  id={`${idPrefix}-knec`}
-                                  type="text"
-                                  maxLength={32}
-                                  value={draft.knecCentreNumber}
-                                  onChange={(e) =>
-                                    handleUpdateDraft(draft.key, {
-                                      knecCentreNumber: e.target.value.toUpperCase(),
-                                    })
-                                  }
-                                  placeholder="e.g. 20401001"
-                                  className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-xs font-mono tabular-nums uppercase text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
-                                    errs.knecCentreNumber
-                                      ? 'border-red-400 dark:border-red-500'
-                                      : 'border-slate-300 dark:border-slate-700'
-                                  }`}
-                                />
-                                {errs.knecCentreNumber ? (
-                                  <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
-                                    {errs.knecCentreNumber}
-                                  </p>
-                                ) : (
-                                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                                    Examination centre code for national assessments.
-                                  </p>
-                                )}
-                              </div>
-
-                              <div>
-                                <label
-                                  htmlFor={`${idPrefix}-reg`}
-                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                                >
-                                  Registration / MoE number
-                                </label>
-                                <input
-                                  id={`${idPrefix}-reg`}
-                                  type="text"
-                                  maxLength={80}
-                                  value={draft.registrationNumber}
-                                  onChange={(e) =>
-                                    handleUpdateDraft(draft.key, {
-                                      registrationNumber: e.target.value,
-                                    })
-                                  }
-                                  placeholder="e.g. MOE/NRB/00421"
-                                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                                />
-                              </div>
-
-                              <div>
-                                <label
-                                  htmlFor={`${idPrefix}-year`}
-                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                                >
-                                  Year established
-                                </label>
-                                <input
-                                  id={`${idPrefix}-year`}
-                                  type="text"
-                                  inputMode="numeric"
-                                  maxLength={4}
-                                  value={draft.establishedYear}
-                                  onChange={(e) =>
-                                    handleUpdateDraft(draft.key, {
-                                      establishedYear: e.target.value.replace(/\D/g, '').slice(0, 4),
-                                    })
-                                  }
-                                  placeholder={`e.g. ${new Date().getFullYear() - 10}`}
-                                  className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
-                                    errs.establishedYear
-                                      ? 'border-red-400 dark:border-red-500'
-                                      : 'border-slate-300 dark:border-slate-700'
-                                  }`}
-                                />
-                                {errs.establishedYear && (
-                                  <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
-                                    {errs.establishedYear}
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="pt-5 border-t border-slate-200/80 dark:border-slate-800 space-y-4">
-                            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                              Contact &amp; address
-                            </p>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                              <div>
-                                <label
-                                  htmlFor={`${idPrefix}-phone`}
-                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                                >
-                                  Phone number
-                                </label>
-                                <input
+                            {/* Contact & Address (open by default — required fields) */}
+                            <CollapsibleSection
+                              title="Contact & address"
+                              description="Phone number, school email, postal address, and website."
+                              summary={contactSummary || null}
+                              hasError={Boolean(errs.phoneNumber || errs.email || errs.website)}
+                              open={secState.contact ?? true}
+                              onToggle={() => toggleSchoolSection(draft.key, 'contact')}
+                            >
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <VerifiedContactField
                                   id={`${idPrefix}-phone`}
+                                  label="Phone number"
                                   type="tel"
-                                  maxLength={40}
                                   value={draft.phoneNumber}
-                                  onChange={(e) =>
-                                    handleUpdateDraft(draft.key, { phoneNumber: e.target.value })
+                                  placeholder="+254 712 345 678"
+                                  maxLength={40}
+                                  showVerify={requireSchoolPhoneVerification}
+                                  canVerify={isValidPhoneNumber(draft.phoneNumber)}
+                                  verified={draft.phoneVerified}
+                                  otpSent={draft.phoneOtpSent}
+                                  otp={draft.phoneOtp}
+                                  otpSending={draft.phoneOtpSending}
+                                  otpVerifying={draft.phoneOtpVerifying}
+                                  otpError={draft.phoneOtpError}
+                                  otpPreview={draft.phoneOtpPreview}
+                                  previewHint="SMS not configured in dev — use code"
+                                  cooldownRemaining={
+                                    draft.phoneOtpResendAt
+                                      ? Math.max(0, Math.ceil((draft.phoneOtpResendAt - otpNow) / 1000))
+                                      : 0
                                   }
-                                  placeholder="e.g. +254 712 345 678"
-                                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                                  fieldError={errs.phoneNumber}
+                                  disabled={submitting}
+                                  inputClassName="font-mono text-xs tabular-nums"
+                                  otpAriaLabel="School phone verification code"
+                                  verifiedLabel="Phone number verified"
+                                  onChange={(val) =>
+                                    handleUpdateDraft(draft.key, { phoneNumber: val })
+                                  }
+                                  onSendOtp={() => void handleSendSchoolPhoneOtp(draft.key)}
+                                  onOtpChange={(val) =>
+                                    handleUpdateDraft(draft.key, {
+                                      phoneOtp: val,
+                                      phoneOtpError: null,
+                                    })
+                                  }
+                                  onConfirmOtp={() => void handleConfirmSchoolPhoneOtp(draft.key)}
                                 />
-                              </div>
 
-                              <div>
-                                <label
-                                  htmlFor={`${idPrefix}-email`}
-                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                                >
-                                  School email
-                                </label>
-                                <input
+                                <VerifiedContactField
                                   id={`${idPrefix}-email`}
+                                  label="School email"
                                   type="email"
-                                  maxLength={255}
                                   value={draft.email}
-                                  onChange={(e) =>
-                                    handleUpdateDraft(draft.key, { email: e.target.value })
+                                  placeholder="info@mlimaniacademy.ac.ke"
+                                  maxLength={255}
+                                  showVerify={requireSchoolEmailVerification}
+                                  canVerify={EMAIL_REGEX.test(draft.email.trim())}
+                                  verified={draft.emailVerified}
+                                  otpSent={draft.emailOtpSent}
+                                  otp={draft.emailOtp}
+                                  otpSending={draft.emailOtpSending}
+                                  otpVerifying={draft.emailOtpVerifying}
+                                  otpError={draft.emailOtpError}
+                                  otpPreview={draft.emailOtpPreview}
+                                  previewHint="SMTP not configured in dev — use code"
+                                  cooldownRemaining={
+                                    draft.emailOtpResendAt
+                                      ? Math.max(0, Math.ceil((draft.emailOtpResendAt - otpNow) / 1000))
+                                      : 0
                                   }
-                                  placeholder="e.g. info@mlimaniacademy.ac.ke"
-                                  className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
-                                    errs.email
-                                      ? 'border-red-400 dark:border-red-500'
-                                      : 'border-slate-300 dark:border-slate-700'
-                                  }`}
+                                  fieldError={errs.email}
+                                  disabled={submitting}
+                                  otpAriaLabel="School email verification code"
+                                  verifiedLabel="Email verified"
+                                  onChange={(val) =>
+                                    handleUpdateDraft(draft.key, { email: val })
+                                  }
+                                  onSendOtp={() => void handleSendSchoolEmailOtp(draft.key)}
+                                  onOtpChange={(val) =>
+                                    handleUpdateDraft(draft.key, {
+                                      emailOtp: val,
+                                      emailOtpError: null,
+                                    })
+                                  }
+                                  onConfirmOtp={() => void handleConfirmSchoolEmailOtp(draft.key)}
                                 />
-                                {errs.email && (
-                                  <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
-                                    {errs.email}
-                                  </p>
-                                )}
-                              </div>
 
-                              <div>
-                                <label
-                                  htmlFor={`${idPrefix}-po-address`}
-                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                                >
-                                  Postal / physical address
-                                </label>
-                                <input
-                                  id={`${idPrefix}-po-address`}
-                                  type="text"
-                                  maxLength={160}
-                                  value={draft.poAddress}
-                                  onChange={(e) =>
-                                    handleUpdateDraft(draft.key, { poAddress: e.target.value })
-                                  }
-                                  placeholder="e.g. 419 - 01001 Kalimoni"
-                                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-                                />
-                              </div>
+                                <div>
+                                  <FieldLabel
+                                    htmlFor={`${idPrefix}-po-address`}
+                                    label="Postal / physical address"
+                                  />
+                                  <input
+                                    id={`${idPrefix}-po-address`}
+                                    type="text"
+                                    maxLength={160}
+                                    value={draft.poAddress}
+                                    onChange={(e) =>
+                                      handleUpdateDraft(draft.key, { poAddress: e.target.value })
+                                    }
+                                    placeholder="e.g. P.O. Box 419-01001, Kalimoni"
+                                    className={`${INPUT_BASE} ${INPUT_NORMAL}`}
+                                  />
+                                </div>
 
-                              <div>
-                                <label
-                                  htmlFor={`${idPrefix}-website`}
-                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                                >
-                                  Website (optional)
-                                </label>
-                                <input
-                                  id={`${idPrefix}-website`}
-                                  type="url"
-                                  maxLength={200}
-                                  value={draft.website}
-                                  onChange={(e) =>
-                                    handleUpdateDraft(draft.key, { website: e.target.value })
-                                  }
-                                  placeholder="https://mlimaniacademy.ac.ke"
-                                  className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
-                                    errs.website
-                                      ? 'border-red-400 dark:border-red-500'
-                                      : 'border-slate-300 dark:border-slate-700'
-                                  }`}
-                                />
-                                {errs.website && (
-                                  <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
-                                    {errs.website}
-                                  </p>
-                                )}
+                                <div>
+                                  <FieldLabel htmlFor={`${idPrefix}-website`} label="Website" />
+                                  <input
+                                    id={`${idPrefix}-website`}
+                                    type="url"
+                                    maxLength={200}
+                                    aria-invalid={Boolean(errs.website)}
+                                    value={draft.website}
+                                    onChange={(e) =>
+                                      handleUpdateDraft(draft.key, { website: e.target.value })
+                                    }
+                                    placeholder="https://mlimaniacademy.ac.ke"
+                                    className={`${INPUT_BASE} ${errs.website ? INPUT_ERROR : INPUT_NORMAL}`}
+                                  />
+                                  {errs.website && (
+                                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                                      {errs.website}
+                                    </p>
+                                  )}
+                                </div>
                               </div>
-                            </div>
+                            </CollapsibleSection>
+
+                            {/* Regulatory & Examination Codes (open by default — required Registration / MoE number) */}
+                            <CollapsibleSection
+                              title="Regulatory & examination codes"
+                              description="Registration / MoE number, NEMIS, KNEC centre number, and year established."
+                              summary={regulatorySummary || null}
+                              hasError={Boolean(
+                                errs.registrationNumber ||
+                                  errs.nemisNumber ||
+                                  errs.knecCentreNumber ||
+                                  errs.establishedYear
+                              )}
+                              open={secState.regulatory ?? true}
+                              onToggle={() => toggleSchoolSection(draft.key, 'regulatory')}
+                            >
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div>
+                                  <FieldLabel htmlFor={`${idPrefix}-nemis`} label="NEMIS number" />
+                                  <input
+                                    id={`${idPrefix}-nemis`}
+                                    type="text"
+                                    maxLength={40}
+                                    aria-invalid={Boolean(errs.nemisNumber)}
+                                    value={draft.nemisNumber}
+                                    onChange={(e) =>
+                                      handleUpdateDraft(draft.key, {
+                                        nemisNumber: e.target.value.toUpperCase(),
+                                      })
+                                    }
+                                    placeholder="e.g. SCH/047/00123"
+                                    className={`${INPUT_BASE} font-mono text-xs tabular-nums uppercase ${
+                                      errs.nemisNumber ? INPUT_ERROR : INPUT_NORMAL
+                                    }`}
+                                  />
+                                  {errs.nemisNumber && (
+                                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                                      {errs.nemisNumber}
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div>
+                                  <FieldLabel
+                                    htmlFor={`${idPrefix}-knec`}
+                                    label="KNEC centre number"
+                                  />
+                                  <input
+                                    id={`${idPrefix}-knec`}
+                                    type="text"
+                                    maxLength={32}
+                                    aria-invalid={Boolean(errs.knecCentreNumber)}
+                                    value={draft.knecCentreNumber}
+                                    onChange={(e) =>
+                                      handleUpdateDraft(draft.key, {
+                                        knecCentreNumber: e.target.value.toUpperCase(),
+                                      })
+                                    }
+                                    placeholder="e.g. 20401001"
+                                    className={`${INPUT_BASE} font-mono text-xs tabular-nums uppercase ${
+                                      errs.knecCentreNumber ? INPUT_ERROR : INPUT_NORMAL
+                                    }`}
+                                  />
+                                  {errs.knecCentreNumber && (
+                                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                                      {errs.knecCentreNumber}
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div>
+                                  <FieldLabel
+                                    htmlFor={`${idPrefix}-reg`}
+                                    label="Registration / MoE number"
+                                    required
+                                  />
+                                  <input
+                                    id={`${idPrefix}-reg`}
+                                    type="text"
+                                    required
+                                    aria-required="true"
+                                    aria-invalid={Boolean(errs.registrationNumber)}
+                                    maxLength={80}
+                                    value={draft.registrationNumber}
+                                    onChange={(e) =>
+                                      handleUpdateDraft(draft.key, {
+                                        registrationNumber: e.target.value,
+                                      })
+                                    }
+                                    placeholder="e.g. MOE/NRB/00421"
+                                    className={`${INPUT_BASE} ${errs.registrationNumber ? INPUT_ERROR : INPUT_NORMAL} font-mono text-xs tabular-nums`}
+                                  />
+                                  {errs.registrationNumber && (
+                                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                                      {errs.registrationNumber}
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div>
+                                  <FieldLabel htmlFor={`${idPrefix}-year`} label="Year established" />
+                                  <input
+                                    id={`${idPrefix}-year`}
+                                    type="text"
+                                    inputMode="numeric"
+                                    maxLength={4}
+                                    aria-invalid={Boolean(errs.establishedYear)}
+                                    value={draft.establishedYear}
+                                    onChange={(e) =>
+                                      handleUpdateDraft(draft.key, {
+                                        establishedYear: e.target.value
+                                          .replace(/\D/g, '')
+                                          .slice(0, 4),
+                                      })
+                                    }
+                                    placeholder={`e.g. ${new Date().getFullYear() - 10}`}
+                                    className={`${INPUT_BASE} font-mono text-xs tabular-nums ${
+                                      errs.establishedYear ? INPUT_ERROR : INPUT_NORMAL
+                                    }`}
+                                  />
+                                  {errs.establishedYear && (
+                                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                                      {errs.establishedYear}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                            </CollapsibleSection>
                           </div>
-                        </div>
-                      );
-                    })}
+                        )}
+                      </section>
+                    );
+                  })}
 
-                    {structure === 'MULTIPLE' && draftSchools.length < 20 && (
+                  {structure === 'MULTIPLE' && draftSchools.length < 20 && (
+                    <div className="px-6 sm:px-7 py-4">
                       <button
                         type="button"
                         onClick={handleAddDraft}
-                        className="w-full h-11 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs font-medium text-[#228B22] dark:text-[#4ade80] hover:bg-[#228B22]/5 hover:border-[#228B22]/50 transition-colors inline-flex items-center justify-center gap-1.5"
+                        className="w-full h-10 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/[0.05] hover:border-[#228B22]/60 transition-colors inline-flex items-center justify-center gap-1.5"
                       >
                         <Plus className="w-4 h-4" />
                         <span>Add another school</span>
+                        <span className="font-mono text-[11px] tabular-nums text-slate-400 dark:text-slate-500">
+                          ({draftSchools.length}/20)
+                        </span>
                       </button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <section className="p-6 sm:p-8">
+                  <div className="flex items-start gap-3.5 max-w-lg">
+                    <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 inline-flex items-center justify-center shrink-0 mt-0.5">
+                      <Building2 className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Organization will be created without schools
+                      </p>
+                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                        You will be assigned as Organization Administrator immediately. Add schools and branches anytime from the Schools workspace.
+                      </p>
+                    </div>
+                  </div>
+                </section>
+              )}
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {/* Step 3 Header */}
+              <section className="p-6 sm:p-7">
+                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Required school documents
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Upload compliance documents for each initial school. Accepted formats: PDF, PNG, JPG, or WebP (max 2 MB per file).
+                </p>
+              </section>
+
+              {draftSchools.map((draft, idx) => {
+                const isExpanded = activeDocExpandedKey === draft.key;
+                const missingRequired = getMissingRequiredDocs(draft);
+                const uploadedRequiredCount =
+                  REQUIRED_SCHOOL_DOC_TYPES.length - missingRequired.length;
+                const hasDocError = showStep3Errors && missingRequired.length > 0;
+
+                return (
+                  <section key={draft.key} className="p-6 sm:p-7">
+                    <div className="flex items-center justify-between gap-3">
+                      {draftSchools.length > 1 ? (
+                        <button
+                          type="button"
+                          aria-expanded={isExpanded}
+                          onClick={() => setExpandedDocSchoolKey(draft.key)}
+                          className="flex-1 min-w-0 flex items-center gap-3 text-left group rounded-lg focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                        >
+                          <span
+                            className={`w-7 h-7 rounded-md font-mono text-[11px] font-semibold tabular-nums inline-flex items-center justify-center shrink-0 ${
+                              hasDocError
+                                ? 'bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300'
+                                : missingRequired.length === 0
+                                  ? 'bg-[#228B22] text-white'
+                                  : isExpanded
+                                    ? 'bg-[#228B22]/15 text-[#1B6E1B] dark:text-[#4ade80]'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {missingRequired.length === 0 ? (
+                              <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                            ) : (
+                              String(idx + 1).padStart(2, '0')
+                            )}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {draft.name.trim() || `School ${idx + 1}`}
+                            </p>
+                            <p
+                              className={`text-[11px] font-mono tabular-nums mt-0.5 ${
+                                hasDocError
+                                  ? 'text-red-600 dark:text-red-400'
+                                  : missingRequired.length === 0
+                                    ? 'text-[#1B6E1B] dark:text-[#4ade80]'
+                                    : 'text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              {uploadedRequiredCount} / {REQUIRED_SCHOOL_DOC_TYPES.length} required uploaded
+                            </p>
+                          </div>
+                          <ChevronDown
+                            className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-150 ${
+                              isExpanded ? 'rotate-180' : ''
+                            }`}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      ) : (
+                        <div className="flex-1 min-w-0 flex items-center justify-between gap-4">
+                          <div className="min-w-0">
+                            <p className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {draft.name.trim() || 'Initial school'}
+                            </p>
+                            <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-0.5">
+                              {draft.code.trim().toUpperCase() || 'CODE'}
+                              {draft.registrationNumber.trim()
+                                ? ` · ${draft.registrationNumber.trim()}`
+                                : ''}
+                            </p>
+                          </div>
+                          <span
+                            className={`text-xs font-mono tabular-nums whitespace-nowrap shrink-0 ${
+                              hasDocError
+                                ? 'text-red-600 dark:text-red-400 font-semibold'
+                                : missingRequired.length === 0
+                                  ? 'text-[#1B6E1B] dark:text-[#4ade80] font-semibold'
+                                  : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {uploadedRequiredCount} / {REQUIRED_SCHOOL_DOC_TYPES.length} required
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {isExpanded && (
+                      <div className="mt-5 space-y-3 animate-darasa-fade-in">
+                        {SCHOOL_DOCUMENT_SLOTS.map((slot) => {
+                          const slotKey = `${draft.key}:${slot.type}`;
+                          const uploaded = draft.documents[slot.type];
+                          const slotError = docErrors[slotKey];
+                          const isMissing = showStep3Errors && slot.required && !uploaded;
+                          const isDragging = docDraggingKey === slotKey;
+                          const isProcessing = docProcessingKey === slotKey;
+                          const inputId = `doc-${draft.key}-${slot.type}`;
+
+                          return (
+                            <div
+                              key={slot.type}
+                              onDragOver={(e) => {
+                                e.preventDefault();
+                                setDocDraggingKey(slotKey);
+                              }}
+                              onDragLeave={() => setDocDraggingKey((cur) => (cur === slotKey ? null : cur))}
+                              onDrop={(e) => {
+                                e.preventDefault();
+                                setDocDraggingKey(null);
+                                void handleSchoolDocFile(
+                                  draft.key,
+                                  slot.type,
+                                  e.dataTransfer.files?.[0]
+                                );
+                              }}
+                              className={`rounded-xl border p-4 transition-colors ${
+                                isDragging
+                                  ? 'border-[#228B22] bg-[#228B22]/[0.05]'
+                                  : isMissing || slotError
+                                    ? 'border-red-300 dark:border-red-800/80 bg-red-50/40 dark:bg-red-950/15'
+                                    : uploaded
+                                      ? 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'
+                                      : 'border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-950/40'
+                              }`}
+                            >
+                              <input
+                                id={inputId}
+                                ref={(el) => {
+                                  docInputRefs.current[slotKey] = el;
+                                }}
+                                type="file"
+                                accept="application/pdf,image/png,image/jpeg,image/webp"
+                                className="sr-only"
+                                onChange={(e) => {
+                                  void handleSchoolDocFile(
+                                    draft.key,
+                                    slot.type,
+                                    e.target.files?.[0]
+                                  );
+                                }}
+                              />
+
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                <div className="flex items-start gap-3 min-w-0 flex-1">
+                                  <span
+                                    className={`w-9 h-9 rounded-lg inline-flex items-center justify-center shrink-0 mt-0.5 ${
+                                      uploaded
+                                        ? 'bg-[#228B22]/12 text-[#1B6E1B] dark:text-[#4ade80]'
+                                        : isMissing || slotError
+                                          ? 'bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400'
+                                          : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500'
+                                    }`}
+                                    aria-hidden="true"
+                                  >
+                                    {uploaded ? (
+                                      <Check className="w-4 h-4 stroke-[2.5]" />
+                                    ) : (
+                                      <FileText className="w-4 h-4" />
+                                    )}
+                                  </span>
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 flex-wrap">
+                                      <span>{slot.label}</span>
+                                      {slot.required ? (
+                                        <span className="text-red-600 dark:text-red-400" aria-hidden="true">
+                                          *
+                                        </span>
+                                      ) : (
+                                        <span className="text-[11px] font-normal text-slate-400 dark:text-slate-500">
+                                          optional
+                                        </span>
+                                      )}
+                                    </p>
+                                    {uploaded ? (
+                                      <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400 flex items-center gap-1.5 min-w-0 flex-wrap">
+                                        <span className="font-medium text-slate-800 dark:text-slate-200 truncate max-w-[260px]">
+                                          {uploaded.name}
+                                        </span>
+                                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+                                          ·
+                                        </span>
+                                        <span className="font-mono uppercase text-[10px]">
+                                          {uploaded.mimeType === 'application/pdf'
+                                            ? 'PDF'
+                                            : uploaded.mimeType.replace('image/', '').toUpperCase()}
+                                        </span>
+                                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+                                          ·
+                                        </span>
+                                        <span className="font-mono tabular-nums">
+                                          {formatBytes(uploaded.sizeBytes)}
+                                        </span>
+                                      </p>
+                                    ) : (
+                                      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                                        {slot.description}
+                                      </p>
+                                    )}
+                                    {(slotError || isMissing) && (
+                                      <p className="mt-1.5 text-xs text-red-600 dark:text-red-400">
+                                        {slotError || 'This document is required to complete setup.'}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-2 shrink-0 sm:self-center">
+                                  {uploaded ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPreviewDoc({
+                                            title: slot.label,
+                                            name: uploaded.name,
+                                            mimeType: uploaded.mimeType,
+                                            sizeBytes: uploaded.sizeBytes,
+                                            dataUrl: uploaded.dataUrl,
+                                          })
+                                        }
+                                        aria-label={`Preview ${uploaded.name}`}
+                                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                                      >
+                                        <Eye className="w-3.5 h-3.5" />
+                                        <span className="hidden sm:inline">Preview</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isProcessing || submitting}
+                                        onClick={() => docInputRefs.current[slotKey]?.click()}
+                                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors whitespace-nowrap"
+                                      >
+                                        Replace
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={submitting}
+                                        onClick={() => handleRemoveSchoolDoc(draft.key, slot.type)}
+                                        aria-label={`Remove ${slot.label}`}
+                                        className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center justify-center transition-colors shrink-0"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={isProcessing || submitting}
+                                      onClick={() => docInputRefs.current[slotKey]?.click()}
+                                      className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-[#228B22] hover:text-[#1B6E1B] dark:hover:text-[#4ade80] text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors whitespace-nowrap"
+                                    >
+                                      {isProcessing ? (
+                                        <>
+                                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                          <span>Reading…</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Upload className="w-3.5 h-3.5" />
+                                          <span>Upload file</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     )}
-                  </div>
-                ) : (
-                  <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-6 bg-slate-50/50 dark:bg-slate-950/40">
-                    <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                      Organization will be created empty
-                    </p>
-                    <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400 leading-relaxed max-w-lg">
-                      You will be assigned as organization administrator immediately. Use the{' '}
-                      <span className="font-medium text-slate-800 dark:text-slate-200">
-                        Create school
-                      </span>{' '}
-                      button on the Schools page whenever you are ready.
-                    </p>
-                  </div>
-                )}
-              </>
-            )}
+                  </section>
+                );
+              })}
+            </div>
+          )}
 
-            {stepError && (
-              <div
-                role="alert"
-                className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-xs text-red-700 dark:text-red-300"
-              >
-                {stepError}
-              </div>
-            )}
-          </div>
+          {/* Error Alert */}
+          {stepError && (
+            <div
+              role="alert"
+              className="mx-6 sm:mx-7 mb-5 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-xs font-medium text-red-700 dark:text-red-300"
+            >
+              {stepError}
+            </div>
+          )}
 
-          {/* Footer Actions */}
-          <div className="px-6 sm:px-7 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-between gap-3">
-            {step === 2 ? (
+          {/* Form Footer Actions */}
+          <div className="px-6 sm:px-7 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex flex-wrap items-center justify-between gap-3">
+            {step > 1 ? (
               <button
                 type="button"
                 disabled={submitting}
                 onClick={() => {
                   setStepError(null);
-                  setStep(1);
+                  setStep(step === 3 ? 2 : 1);
                 }}
-                className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="h-9 px-4 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Back</span>
@@ -1892,7 +3279,7 @@ export function CreateOrganizationPage() {
                 type="button"
                 disabled={submitting}
                 onClick={handleResetForm}
-                className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                className="h-9 px-4 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Reset form</span>
@@ -1902,7 +3289,7 @@ export function CreateOrganizationPage() {
                 type="button"
                 disabled={submitting}
                 onClick={() => navigate('/app/schools')}
-                className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                className="h-9 px-4 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
               >
                 Cancel
               </button>
@@ -1912,203 +3299,275 @@ export function CreateOrganizationPage() {
               <button
                 type="button"
                 onClick={handleGoToStep2}
-                disabled={!step1Valid}
-                className="px-5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                className="h-9 px-5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22]"
               >
-                <span>Continue</span>
+                <span>Continue to {structure === 'SINGLE' ? 'school' : 'schools'}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            ) : step === 2 && setupSchoolsNow ? (
+              <button
+                type="button"
+                onClick={handleGoToStep3}
+                className="h-9 px-5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22]"
+              >
+                <span>Continue to documents</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             ) : (
               <button
                 type="submit"
                 disabled={submitting}
-                className="px-5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+                className="h-9 px-5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22]"
               >
-                <Check className="w-3.5 h-3.5" />
-                <span>
-                  {submitting
-                    ? 'Creating organization…'
-                    : setupSchoolsNow
-                      ? `Create organization & ${draftSchools.length === 1 ? 'school' : `${draftSchools.length} schools`}`
-                      : 'Create organization'}
-                </span>
+                {submitting ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Creating…</span>
+                  </>
+                ) : (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>
+                      {setupSchoolsNow
+                        ? `Create organization & ${draftSchools.length === 1 ? 'school' : `${draftSchools.length} schools`}`
+                        : 'Create organization'}
+                    </span>
+                  </>
+                )}
               </button>
             )}
           </div>
         </form>
 
-        {/* Sticky Live Preview Sidebar */}
-        <aside className="lg:col-span-4 lg:sticky lg:top-20 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-6 space-y-5">
-          <div>
-            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Live preview
+        {/* Sticky Live Workspace Preview */}
+        <aside className="lg:col-span-4 lg:sticky lg:top-20 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
+          {/* Forest Header Banner echoing Organization/Schools */}
+          <div className="px-5 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229]">
+            <p className="text-[11px] font-medium text-emerald-100/80 mb-3">
+              Workspace preview
             </p>
-            <div className="mt-4 flex items-start gap-3.5">
-              {logoUrl ? (
-                <div className="w-12 h-12 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 p-1 flex items-center justify-center shrink-0 overflow-hidden">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-11 h-11 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden p-1">
+                {logoUrl ? (
                   <img
                     src={logoUrl}
                     alt=""
+                    referrerPolicy="no-referrer"
                     className="w-full h-full object-contain"
                   />
-                </div>
-              ) : (
-                <div className="w-12 h-12 rounded-xl bg-[#228B22]/10 text-[#228B22] dark:text-[#4ade80] flex items-center justify-center shrink-0">
-                  <Building2 className="w-5 h-5" />
-                </div>
-              )}
-              <div className="min-w-0">
-                <p className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 break-words">
-                  {orgName.trim() || 'Your organization'}
-                </p>
-                <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                  /{effectiveSlug || 'organization-slug'}
-                </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  <span
-                    className={
-                      structure === 'MULTIPLE'
-                        ? 'text-[#228B22] dark:text-[#4ade80] font-medium'
-                        : 'text-[#FF6347] dark:text-[#FF8A75] font-medium'
-                    }
-                  >
-                    {structure === 'MULTIPLE' ? 'Multiple schools' : 'One school'}
+                ) : orgInitials ? (
+                  <span className="font-display text-sm font-bold text-[#1B6E1B] dark:text-[#4ade80]">
+                    {orgInitials}
                   </span>
-                  <span aria-hidden="true"> · </span>
-                  <span className="font-mono tabular-nums">{previewSchoolCount}</span>{' '}
-                  {previewSchoolCount === 1 ? 'school' : 'schools'}
+                ) : (
+                  <Building2 className="w-5 h-5 text-[#1B6E1B] dark:text-[#4ade80]" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <p className="font-display text-sm font-bold text-white truncate">
+                  {orgNameTrimmed || 'Your organization'}
+                </p>
+                <p className="text-xs font-mono text-emerald-100/90 truncate mt-0.5">
+                  {orgCodeTrimmed ? (
+                    <>
+                      <span>{orgCodeTrimmed}</span>
+                      <span aria-hidden="true" className="mx-1.5 text-emerald-200/50">·</span>
+                    </>
+                  ) : null}
+                  /{effectiveSlug || 'organization-slug'}
                 </p>
               </div>
             </div>
           </div>
 
-          {(motto.trim() || vision.trim() || mission.trim()) && (
-            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
-              {motto.trim() && (
-                <div>
-                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    Motto
-                  </p>
-                  <p className="mt-0.5 text-xs italic text-slate-700 dark:text-slate-300">
+          <div className="p-5 space-y-5">
+            {/* Key Metadata Line (Zero-pill) */}
+            <div className="text-xs text-slate-600 dark:text-slate-400">
+              <span
+                className={
+                  structure === 'MULTIPLE'
+                    ? 'font-medium text-[#1B6E1B] dark:text-[#4ade80]'
+                    : 'font-medium text-slate-800 dark:text-slate-200'
+                }
+              >
+                {structure === 'MULTIPLE' ? 'Multiple schools' : 'One school'}
+              </span>
+              <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
+              <span className="font-mono tabular-nums">{previewSchoolCount}</span>{' '}
+              {previewSchoolCount === 1 ? 'school' : 'schools'}
+              {previewSchoolCount > 0 && (
+                <>
+                  <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
+                  <span className="font-mono tabular-nums">{previewSchoolCount}</span>{' '}
+                  {previewSchoolCount === 1 ? 'default campus' : 'default campuses'}
+                </>
+              )}
+            </div>
+
+            {/* Motto / Vision / Mission */}
+            {(motto.trim() || vision.trim() || mission.trim()) && (
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                {motto.trim() && (
+                  <p className="text-xs italic text-slate-700 dark:text-slate-300 leading-relaxed">
                     &ldquo;{motto.trim()}&rdquo;
                   </p>
-                </div>
-              )}
-              {vision.trim() && (
-                <div>
-                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    Vision
-                  </p>
-                  <p className="mt-0.5 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                    {vision.trim()}
-                  </p>
-                </div>
-              )}
-              {mission.trim() && (
-                <div>
-                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    Mission
-                  </p>
-                  <p className="mt-0.5 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                    {mission.trim()}
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-
-          {(county.trim() || subCounty.trim() || poAddress.trim() || phoneNumber.trim() || orgEmailTrimmed) && (
-            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2 text-xs text-slate-600 dark:text-slate-400">
-              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                Location &amp; contact
-              </p>
-              {(county.trim() || subCounty.trim()) && (
-                <p className="text-slate-700 dark:text-slate-300">
-                  {[subCounty.trim(), county.trim()].filter(Boolean).join(', ')}
-                </p>
-              )}
-              {poAddress.trim() && (
-                <p className="text-slate-700 dark:text-slate-300">{poAddress.trim()}</p>
-              )}
-              {phoneNumber.trim() && (
-                <p className="font-mono text-[11px] tabular-nums">{phoneNumber.trim()}</p>
-              )}
-              {orgEmailTrimmed && (
-                <p className="truncate">{orgEmailTrimmed}</p>
-              )}
-            </div>
-          )}
-
-          <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
-            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-2">
-              Initial schools
-            </p>
-            {!setupSchoolsNow ? (
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Skipped — add schools after creation.
-              </p>
-            ) : (
-              <ul className="space-y-2.5">
-                {draftSchools.map((d, i) => {
-                  const jurisdiction = [d.subCounty.trim(), d.county.trim()]
-                    .filter(Boolean)
-                    .join(', ');
-                  const locationLine = [jurisdiction, d.location.trim()]
-                    .filter(Boolean)
-                    .join(' · ');
-                  const regulatoryLine = [
-                    d.nemisNumber.trim() ? `NEMIS ${d.nemisNumber.trim().toUpperCase()}` : '',
-                    d.knecCentreNumber.trim() ? `KNEC ${d.knecCentreNumber.trim().toUpperCase()}` : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' · ');
-                  const contactLine = [
-                    d.nearestLandmark.trim(),
-                    d.poAddress.trim(),
-                    d.phoneNumber.trim(),
-                  ]
-                    .filter(Boolean)
-                    .join(' · ');
-
-                  return (
-                    <li key={d.key} className="text-xs text-slate-700 dark:text-slate-300 space-y-0.5">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="truncate font-medium">
-                          {d.name.trim() || `School ${i + 1}`}
-                        </span>
-                        <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
-                          {d.code.trim().toUpperCase() || '—'} ·{' '}
-                          {d.operatingModel === 'MULTI_CAMPUS' ? 'Multi' : 'Single'}
-                        </span>
-                      </div>
-                      {locationLine && (
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {locationLine}
-                        </p>
-                      )}
-                      {regulatoryLine && (
-                        <p className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400 truncate">
-                          {regulatoryLine}
-                        </p>
-                      )}
-                      {contactLine && (
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {contactLine}
-                        </p>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
+                )}
+                {vision.trim() && (
+                  <div>
+                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Vision
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-700 dark:text-slate-300 leading-relaxed line-clamp-3">
+                      {vision.trim()}
+                    </p>
+                  </div>
+                )}
+                {mission.trim() && (
+                  <div>
+                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Mission
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-700 dark:text-slate-300 leading-relaxed line-clamp-3">
+                      {mission.trim()}
+                    </p>
+                  </div>
+                )}
+              </div>
             )}
+
+            {/* Organization Location & Contact */}
+            {hasOrgLocationOrContact && (
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-1.5 text-xs text-slate-600 dark:text-slate-400">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Head office
+                </p>
+                {(county.trim() || subCounty.trim()) && (
+                  <p className="text-slate-800 dark:text-slate-200 font-medium">
+                    {[county.trim(), subCounty.trim()].filter(Boolean).join(', ')}
+                  </p>
+                )}
+                {poAddress.trim() && <p>{poAddress.trim()}</p>}
+                {phoneNumber.trim() && (
+                  <p className="font-mono text-[11px] tabular-nums">{phoneNumber.trim()}</p>
+                )}
+                {orgEmailTrimmed && <p className="truncate">{orgEmailTrimmed}</p>}
+              </div>
+            )}
+
+            {/* Hierarchy Tree Preview */}
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-3">
+                Provisioned structure
+              </p>
+              {!setupSchoolsNow ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  No schools queued yet. Add schools anytime after creation.
+                </p>
+              ) : (
+                <ol className="space-y-1">
+                  {draftSchools.map((d, i) => {
+                    const isLast = i === draftSchools.length - 1;
+                    const jurisdiction = [d.county.trim(), d.subCounty.trim()]
+                      .filter(Boolean)
+                      .join(', ');
+                    return (
+                      <li key={d.key} className="relative flex items-start gap-3 py-1.5">
+                        {!isLast && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute left-[11.5px] top-7 -bottom-2 w-px bg-slate-200 dark:bg-slate-700"
+                          />
+                        )}
+                        <span className="relative z-10 w-6 h-6 rounded-md bg-[#228B22]/10 text-[#1B6E1B] dark:text-[#4ade80] font-mono text-[9px] font-semibold tabular-nums inline-flex items-center justify-center shrink-0">
+                          {String(i + 1).padStart(2, '0')}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                            {d.name.trim() || `School ${i + 1}`}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                            <span className="font-mono tabular-nums">
+                              {d.code.trim().toUpperCase() || 'CODE'}
+                            </span>
+                            <span aria-hidden="true" className="mx-1 text-slate-300 dark:text-slate-700">·</span>
+                            <span>{d.schoolType === 'PUBLIC' ? 'Public' : 'Private'}</span>
+                            <span aria-hidden="true" className="mx-1 text-slate-300 dark:text-slate-700">·</span>
+                            <span>{d.operatingModel === 'MULTI_CAMPUS' ? 'Multi-campus' : 'Standalone'}</span>
+                          </p>
+                          {jurisdiction && (
+                            <p className="text-[11px] text-slate-400 dark:text-slate-500 truncate">
+                              {jurisdiction}
+                            </p>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+            </div>
+
+            {/* Readiness Checklist */}
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2 text-xs">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-2">
+                Setup readiness
+              </p>
+              {[
+                { label: 'Organization name', done: orgNameValid },
+                { label: 'Organization code', done: orgCodeValid },
+                { label: 'Location & phone', done: orgCountyValid && orgSubCountyValid && orgPhoneValid },
+                { label: 'Valid workspace URL', done: slugValid && effectiveSlug.length >= 2 },
+                {
+                  label: setupSchoolsNow ? 'Initial school details' : 'Schools skipped for now',
+                  done: schoolsStepReady,
+                },
+                ...(setupSchoolsNow
+                  ? [{ label: 'Required school documents', done: documentsStepReady }]
+                  : []),
+              ].map((item) => (
+                <div key={item.label} className="flex items-center gap-2">
+                  <span
+                    className={`w-4 h-4 rounded-full inline-flex items-center justify-center shrink-0 transition-colors ${
+                      item.done
+                        ? 'bg-[#228B22] text-white'
+                        : 'border border-slate-300 dark:border-slate-600'
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {item.done && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                  </span>
+                  <span
+                    className={
+                      item.done
+                        ? 'text-slate-700 dark:text-slate-200'
+                        : 'text-slate-400 dark:text-slate-500'
+                    }
+                  >
+                    {item.label}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
         </aside>
       </div>
-    </>
+    </div>
   );
 
   if (isFirstOrgOnboarding) {
-    const completedStepsCount = step === 1 ? 2 : 3;
+    const totalOnboardingSteps = setupSchoolsNow ? 5 : 4;
+    const completedStepsCount = step === 1 ? 2 : step === 2 ? 3 : 4;
+    const progressWidthClass = setupSchoolsNow
+      ? step === 1
+        ? 'w-2/5'
+        : step === 2
+          ? 'w-3/5'
+          : 'w-4/5'
+      : step === 1
+        ? 'w-2/4'
+        : step === 2
+          ? 'w-3/4'
+          : 'w-full';
     const onboardingSteps = [
       {
         num: '01',
@@ -2129,7 +3588,7 @@ export function CreateOrganizationPage() {
       {
         num: '03',
         title: 'Organization details',
-        detail: orgName.trim() || 'Name, logo & structure',
+        detail: orgNameTrimmed || 'Name, code & contact',
         state: step === 1 ? ('active' as const) : ('done' as const),
         onClick: () => {
           if (!submitting) {
@@ -2146,20 +3605,38 @@ export function CreateOrganizationPage() {
         detail: setupSchoolsNow
           ? `${draftSchools.length} ${draftSchools.length === 1 ? 'school' : 'schools'} queued`
           : 'Skipped for now',
-        state: step === 2 ? ('active' as const) : ('upcoming' as const),
+        state: step === 2 ? ('active' as const) : step === 3 ? ('done' as const) : ('upcoming' as const),
         onClick: () => {
-          if (!submitting && step1Valid) {
+          if (!submitting) {
             handleGoToStep2();
             setOnboardingSidebarOpen(false);
           }
         },
-        disabled: submitting || !step1Valid,
+        disabled: submitting,
       },
+      ...(setupSchoolsNow
+        ? [
+            {
+              num: '05',
+              title: 'School documents',
+              detail: documentsStepReady
+                ? 'Required files attached'
+                : `${REQUIRED_SCHOOL_DOC_TYPES.length} required per school`,
+              state: step === 3 ? ('active' as const) : ('upcoming' as const),
+              onClick: () => {
+                if (!submitting) {
+                  handleGoToStep3();
+                  setOnboardingSidebarOpen(false);
+                }
+              },
+              disabled: submitting,
+            },
+          ]
+        : []),
     ];
 
     const OnboardingSidebarContent = (
       <div className="flex flex-col h-full">
-        {/* Sidebar Brand Zone */}
         <div className="h-16 px-6 flex items-center justify-between shrink-0">
           <BrandLogo size={26} />
           <button
@@ -2172,39 +3649,35 @@ export function CreateOrganizationPage() {
           </button>
         </div>
 
-        {/* Setup Progress Summary */}
         <div className="px-6 py-4 bg-slate-50/70 dark:bg-slate-950/40 border-b border-slate-200/80 dark:border-slate-800 shrink-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
               Setup progress
             </span>
             <span className="font-mono text-xs font-semibold tabular-nums text-slate-800 dark:text-slate-200">
-              {completedStepsCount} / 4
+              {completedStepsCount} / {totalOnboardingSteps}
             </span>
           </div>
           <div
             role="progressbar"
             aria-valuenow={completedStepsCount}
             aria-valuemin={0}
-            aria-valuemax={4}
+            aria-valuemax={totalOnboardingSteps}
             aria-label="Organization setup progress"
             className="mt-2.5 h-1 rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden"
           >
             <div
-              className={`h-full w-full rounded-full bg-[#228B22] origin-left transition-transform duration-300 ease-out ${
-                step === 1 ? 'scale-x-50' : 'scale-x-75'
-              }`}
+              className={`h-full rounded-full bg-[#228B22] transition-all duration-300 ease-out ${progressWidthClass}`}
             />
           </div>
         </div>
 
-        {/* Onboarding Step Rail */}
         <div className="flex-1 overflow-y-auto px-4 py-6 space-y-6">
           <div>
             <p className="px-2.5 mb-3 text-xs font-semibold text-slate-500 dark:text-slate-400">
               Setup checklist
             </p>
-            <ol className="space-y-1.5">
+            <ol className="space-y-1">
               {onboardingSteps.map((item, idx) => {
                 const isLast = idx === onboardingSteps.length - 1;
                 const isInteractive = Boolean(item.onClick) && !item.disabled;
@@ -2225,12 +3698,12 @@ export function CreateOrganizationPage() {
                       disabled={!isInteractive}
                       aria-current={item.state === 'active' ? 'step' : undefined}
                       onClick={item.onClick}
-                      className={`w-full flex items-start gap-3 px-2.5 py-2.5 rounded-lg border text-left transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22] ${
+                      className={`w-full flex items-start gap-3 px-2.5 py-2.5 rounded-lg text-left transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22] ${
                         item.state === 'active'
-                          ? 'bg-slate-50 dark:bg-slate-800/70 border-slate-200/90 dark:border-slate-700/80 text-slate-900 dark:text-slate-100'
+                          ? 'bg-slate-100/80 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100'
                           : isInteractive
-                            ? 'border-transparent hover:bg-slate-50 dark:hover:bg-slate-800/50 text-slate-700 dark:text-slate-300'
-                            : 'border-transparent text-slate-600 dark:text-slate-400 cursor-default'
+                            ? 'hover:bg-slate-50 dark:hover:bg-slate-800/50 text-slate-700 dark:text-slate-300'
+                            : 'text-slate-600 dark:text-slate-400 cursor-default'
                       }`}
                     >
                       <span
@@ -2288,7 +3761,6 @@ export function CreateOrganizationPage() {
           </div>
         </div>
 
-        {/* Bottom Signed-in User Bar */}
         <div className="p-4 border-t border-slate-200 dark:border-slate-800 shrink-0">
           <button
             type="button"
@@ -2299,7 +3771,14 @@ export function CreateOrganizationPage() {
             aria-label="Open account and security settings"
             className="w-full flex items-center gap-3 p-2 mb-2.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors text-left group focus-visible:outline-2 focus-visible:outline-[#228B22]"
           >
-            {renderProfileAvatar('w-9 h-9', 'text-xs', 'w-5 h-5')}
+            <UserAvatar
+              avatarUrl={user?.avatarUrl}
+              fullName={user?.fullName}
+              email={user?.email}
+              sizeClass="w-9 h-9"
+              textClass="text-xs"
+              roundedClass="rounded-full"
+            />
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                 {user?.fullName ?? 'Account owner'}
@@ -2326,12 +3805,10 @@ export function CreateOrganizationPage() {
 
     return (
       <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-        {/* Desktop Sidebar */}
         <aside className="hidden lg:flex lg:flex-col lg:w-72 lg:shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 sticky top-0 h-screen">
           {OnboardingSidebarContent}
         </aside>
 
-        {/* Mobile Sidebar Drawer */}
         {onboardingSidebarOpen && (
           <div className="fixed inset-0 z-50 lg:hidden flex">
             <div
@@ -2345,10 +3822,8 @@ export function CreateOrganizationPage() {
           </div>
         )}
 
-        {/* Main Column */}
         <div className="flex-1 min-w-0 flex flex-col">
-          {/* Navbar */}
-          <header className="h-16 sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm px-4 sm:px-5 lg:px-6 flex items-center justify-between gap-4">
+          <header className="h-16 sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200/80 dark:border-slate-800 px-4 sm:px-5 lg:px-6 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
@@ -2373,7 +3848,7 @@ export function CreateOrganizationPage() {
 
             <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
               <span className="hidden sm:inline text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 pr-1 whitespace-nowrap">
-                Step {step} of 2
+                Step {step} of {setupSchoolsNow ? 3 : 2}
               </span>
               <button
                 type="button"
@@ -2390,17 +3865,22 @@ export function CreateOrganizationPage() {
                 title="Profile"
                 className="inline-flex h-9 w-9 rounded-full hover:ring-2 hover:ring-[#228B22]/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22] items-center justify-center transition-shadow shrink-0"
               >
-                {renderProfileAvatar('w-9 h-9', 'text-xs', 'w-5 h-5')}
+                <UserAvatar
+                  avatarUrl={user?.avatarUrl}
+                  fullName={user?.fullName}
+                  email={user?.email}
+                  sizeClass="w-9 h-9"
+                  textClass="text-xs"
+                  roundedClass="rounded-full"
+                />
               </button>
             </div>
           </header>
 
-          {/* Main Workspace */}
           <main className="flex-1 w-full px-4 sm:px-5 lg:px-6 py-7 sm:py-9">
             {pageContent}
           </main>
 
-          {/* Footer */}
           <footer className="mt-auto border-t border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/60">
             <div className="w-full px-4 sm:px-5 lg:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
               <p className="whitespace-nowrap">
@@ -2436,6 +3916,7 @@ export function CreateOrganizationPage() {
             </div>
           </footer>
         </div>
+        <DocumentPreviewModal document={previewDoc} onClose={() => setPreviewDoc(null)} />
       </div>
     );
   }
@@ -2448,14 +3929,15 @@ export function CreateOrganizationPage() {
         <button
           type="button"
           onClick={() => navigate('/app/schools')}
-          className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          className="h-9 px-3.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back to Schools</span>
+          <span>Back to schools</span>
         </button>
       }
     >
       {pageContent}
+      <DocumentPreviewModal document={previewDoc} onClose={() => setPreviewDoc(null)} />
     </AppShell>
   );
 }

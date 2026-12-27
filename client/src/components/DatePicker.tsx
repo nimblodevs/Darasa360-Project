@@ -307,6 +307,7 @@ export function DatePicker({
         type="button"
         disabled={disabled}
         aria-label={ariaLabel}
+        aria-required={required || undefined}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => {
