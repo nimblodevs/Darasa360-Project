@@ -679,3 +679,197 @@ export const SYSTEM_ROLES: Array<{
     permissionKeys: ['tenant.read', 'school.read', 'campus.read', 'membership.read', 'academic.read', 'staff.read', 'audit.read'],
   },
 ];
+
+// ---- Settings (Role- & Scope-Aware) ----
+
+export type SettingsDateFormat = 'DD/MM/YYYY' | 'YYYY-MM-DD' | 'DD MMM YYYY';
+export type SettingsTableDensity = 'comfortable' | 'compact';
+export type SettingsCurrency = 'KES' | 'UGX' | 'TZS' | 'USD';
+export type SettingsCalendarSystem = 'CBC_3_TERM' | '8_4_4_3_TERM' | 'IGCSE' | 'IB';
+export type SettingsGradingScale = 'CBC_RUBRICS' | 'KCSE_A_E' | 'PERCENTAGE';
+export type SettingsExportFormat = 'xlsx' | 'csv' | 'both';
+
+export interface UserPreferences {
+  timezone: string;
+  dateFormat: SettingsDateFormat;
+  tableDensity: SettingsTableDensity;
+  emailDigest: boolean;
+  securityAlerts: boolean;
+  assignmentAlerts: boolean;
+  updatedAt?: string;
+}
+
+export interface PlatformSettings {
+  platformName: string;
+  supportEmail: string;
+  allowSelfRegistration: boolean;
+  requireEmailVerification: boolean;
+  defaultMaxSchoolsPerTenant: number;
+  defaultMaxCampusesPerSchool: number;
+  exportTimezone: string;
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  updatedAt?: string;
+}
+
+export interface TenantSettings {
+  timezone: string;
+  currency: SettingsCurrency;
+  calendarSystem: SettingsCalendarSystem;
+  requireAdminTwoFactor: boolean;
+  sessionTimeoutMinutes: number;
+  defaultExportFormat: SettingsExportFormat;
+  includeExportMetadata: boolean;
+  updatedAt?: string;
+}
+
+export interface SchoolSettings {
+  admissionPrefix: string;
+  staffPrefix: string;
+  passingScorePercent: number;
+  gradingScale: SettingsGradingScale;
+  attendanceCutoffTime: string;
+  notifyGuardiansOnAbsence: boolean;
+  notifyGuardiansOnFees: boolean;
+  updatedAt?: string;
+}
+
+export interface CampusSettings {
+  openingTime: string;
+  closingTime: string;
+  defaultClassCapacity: number;
+  gateCheckInEnabled: boolean;
+  lateGraceMinutes: number;
+  deskEmail: string;
+  deskPhone: string;
+  updatedAt?: string;
+}
+
+export interface FinanceSettings {
+  currency: SettingsCurrency;
+  receiptPrefix: string;
+  lateFeeGraceDays: number;
+  mpesaEnabled: boolean;
+  bankTransferEnabled: boolean;
+  cashEnabled: boolean;
+  cardEnabled: boolean;
+  autoSendReceipts: boolean;
+  updatedAt?: string;
+}
+
+export interface ComplianceSettings {
+  auditRetentionDays: number;
+  watermarkExports: boolean;
+  requireChangeReason: boolean;
+  alertOnSensitiveAction: boolean;
+  updatedAt?: string;
+}
+
+export interface SettingsCapabilities {
+  canViewPlatform: boolean;
+  canEditPlatform: boolean;
+  canViewTenant: boolean;
+  canEditTenant: boolean;
+  canViewSchool: boolean;
+  canEditSchool: boolean;
+  canViewCampus: boolean;
+  canEditCampus: boolean;
+  canViewFinance: boolean;
+  canEditFinance: boolean;
+  canViewCompliance: boolean;
+  canEditCompliance: boolean;
+}
+
+export interface ScopedSettingsResponse {
+  roleKey: string | null;
+  context: {
+    tenantId: string | null;
+    tenantName: string | null;
+    schoolId: string | null;
+    schoolName: string | null;
+    schoolCode?: string | null;
+    schoolOperatingModel?: OperatingModel | null;
+    campusId: string | null;
+    campusName: string | null;
+    campusCode?: string | null;
+    campusCodes?: string[];
+  };
+  capabilities: SettingsCapabilities;
+  preferences: UserPreferences;
+  platform: PlatformSettings | null;
+  tenant: TenantSettings | null;
+  school: SchoolSettings | null;
+  campus: CampusSettings | null;
+  finance: FinanceSettings | null;
+  compliance: ComplianceSettings | null;
+}
+
+export const DEFAULT_USER_PREFERENCES: UserPreferences = {
+  timezone: 'Africa/Nairobi',
+  dateFormat: 'DD/MM/YYYY',
+  tableDensity: 'comfortable',
+  emailDigest: true,
+  securityAlerts: true,
+  assignmentAlerts: true,
+};
+
+export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
+  platformName: 'Darasa360',
+  supportEmail: 'support@darasa360.ac.ke',
+  allowSelfRegistration: true,
+  requireEmailVerification: true,
+  defaultMaxSchoolsPerTenant: 25,
+  defaultMaxCampusesPerSchool: 15,
+  exportTimezone: 'Africa/Nairobi',
+  maintenanceMode: false,
+  maintenanceMessage: '',
+};
+
+export const DEFAULT_TENANT_SETTINGS: TenantSettings = {
+  timezone: 'Africa/Nairobi',
+  currency: 'KES',
+  calendarSystem: 'CBC_3_TERM',
+  requireAdminTwoFactor: false,
+  sessionTimeoutMinutes: 480,
+  defaultExportFormat: 'both',
+  includeExportMetadata: true,
+};
+
+export const DEFAULT_SCHOOL_SETTINGS: SchoolSettings = {
+  admissionPrefix: 'ADM-',
+  staffPrefix: 'STF-',
+  passingScorePercent: 50,
+  gradingScale: 'CBC_RUBRICS',
+  attendanceCutoffTime: '08:15',
+  notifyGuardiansOnAbsence: true,
+  notifyGuardiansOnFees: true,
+};
+
+export const DEFAULT_CAMPUS_SETTINGS: CampusSettings = {
+  openingTime: '07:30',
+  closingTime: '16:30',
+  defaultClassCapacity: 35,
+  gateCheckInEnabled: true,
+  lateGraceMinutes: 15,
+  deskEmail: '',
+  deskPhone: '',
+};
+
+export const DEFAULT_FINANCE_SETTINGS: FinanceSettings = {
+  currency: 'KES',
+  receiptPrefix: 'RCP-',
+  lateFeeGraceDays: 14,
+  mpesaEnabled: true,
+  bankTransferEnabled: true,
+  cashEnabled: false,
+  cardEnabled: false,
+  autoSendReceipts: true,
+};
+
+export const DEFAULT_COMPLIANCE_SETTINGS: ComplianceSettings = {
+  auditRetentionDays: 365,
+  watermarkExports: true,
+  requireChangeReason: true,
+  alertOnSensitiveAction: true,
+};
+

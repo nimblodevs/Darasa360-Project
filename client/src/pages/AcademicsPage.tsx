@@ -19,6 +19,7 @@ import type {
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
+import { DatePicker } from '../components/DatePicker.tsx';
 import { InfoCard } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
@@ -1188,21 +1189,21 @@ export function AcademicsPage() {
             </Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Start Date">
-                <input
-                  type="date"
+                <DatePicker
                   required
                   value={yearForm.startDate}
-                  onChange={(e) => setYearForm((f) => ({ ...f, startDate: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  max={yearForm.endDate || undefined}
+                  ariaLabel="Academic year start date"
+                  onChange={(next) => setYearForm((f) => ({ ...f, startDate: next }))}
                 />
               </Field>
               <Field label="End Date">
-                <input
-                  type="date"
+                <DatePicker
                   required
                   value={yearForm.endDate}
-                  onChange={(e) => setYearForm((f) => ({ ...f, endDate: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  min={yearForm.startDate || undefined}
+                  ariaLabel="Academic year end date"
+                  onChange={(next) => setYearForm((f) => ({ ...f, endDate: next }))}
                 />
               </Field>
             </div>
@@ -1250,21 +1251,21 @@ export function AcademicsPage() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Start Date">
-                <input
-                  type="date"
+                <DatePicker
                   required
                   value={termForm.startDate}
-                  onChange={(e) => setTermForm((f) => ({ ...f, startDate: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  max={termForm.endDate || undefined}
+                  ariaLabel="Term start date"
+                  onChange={(next) => setTermForm((f) => ({ ...f, startDate: next }))}
                 />
               </Field>
               <Field label="End Date">
-                <input
-                  type="date"
+                <DatePicker
                   required
                   value={termForm.endDate}
-                  onChange={(e) => setTermForm((f) => ({ ...f, endDate: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  min={termForm.startDate || undefined}
+                  ariaLabel="Term end date"
+                  onChange={(next) => setTermForm((f) => ({ ...f, endDate: next }))}
                 />
               </Field>
             </div>

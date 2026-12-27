@@ -21,17 +21,52 @@ import { AuditLogsPage } from './pages/AuditLogsPage.tsx';
 import { IsolationSuitePage } from './pages/IsolationSuitePage.tsx';
 import { ApiDocsPage } from './pages/ApiDocsPage.tsx';
 import { AccountPage } from './pages/AccountPage.tsx';
+import { SettingsPage } from './pages/SettingsPage.tsx';
 import { UsersPage } from './pages/UsersPage.tsx';
 
 function AppRoutes() {
-  const { user, activeContext, activeRoleKey, contexts, contextsLoaded } = useAuth();
+  const { user, activeContext, activeRoleKey, contexts, contextsLoaded, hasPermission } = useAuth();
   const { path, navigate } = useRouter();
 
+  const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
   const { canViewSchools, canViewBranches } = getSchoolsBranchAccess(
     activeContext,
     activeRoleKey,
-    Boolean(user?.isPlatformAdmin)
+    isPlatformAdmin
   );
+
+  const canAccessRoute = (routePath: string): boolean => {
+    if (isPlatformAdmin) return true;
+    switch (routePath) {
+      case '/app/isolation':
+      case '/app/api-docs':
+        return false;
+      case '/app/organization':
+        return Boolean(activeContext && hasPermission('tenant.read'));
+      case '/app/schools':
+      case '/app/schools/new':
+      case '/app/tenancy':
+        return canViewSchools;
+      case '/app/branches':
+        return canViewBranches;
+      case '/app/users':
+      case '/app/memberships':
+        return Boolean(activeContext && hasPermission('membership.read'));
+      case '/app/roles':
+      case '/app/permissions':
+        return Boolean(activeContext && hasPermission('membership.role.assign'));
+      case '/app/academics':
+        return Boolean(activeContext && hasPermission('academic.read'));
+      case '/app/students':
+        return Boolean(activeContext && hasPermission('student.read'));
+      case '/app/staff':
+        return Boolean(activeContext && hasPermission('staff.read'));
+      case '/app/audit':
+        return Boolean(activeContext && hasPermission('audit.read'));
+      default:
+        return true;
+    }
+  };
 
   const isAuthRoute =
     path === '/login' || path === '/register' || path === '/verify-email' || path === '/2fa';
@@ -44,21 +79,21 @@ function AppRoutes() {
 
     if (user && contextsLoaded) {
       const hasOrg = contexts.length > 0;
-      if (!hasOrg && !activeContext && !user.isPlatformAdmin) {
-        if (path !== '/app/organizations/new' && path !== '/app/account') {
+      if (!hasOrg && !activeContext && !isPlatformAdmin) {
+        if (path !== '/app/organizations/new' && path !== '/app/account' && path !== '/app/settings') {
           navigate('/app/organizations/new', true);
         }
       } else if (isAuthRoute || path === '/' || path === '/app') {
         navigate('/app/dashboard', true);
+      } else if (path === '/app/memberships') {
+        navigate(canAccessRoute('/app/users') ? '/app/users?tab=memberships' : '/app/dashboard', true);
       } else if (
         (path === '/app/schools' || path === '/app/schools/new' || path === '/app/tenancy') &&
         !canViewSchools
       ) {
         navigate(canViewBranches ? '/app/branches' : '/app/dashboard', true);
-      } else if (path === '/app/branches' && !canViewBranches) {
+      } else if (!canAccessRoute(path)) {
         navigate('/app/dashboard', true);
-      } else if (path === '/app/memberships') {
-        navigate('/app/users?tab=memberships', true);
       }
     }
   }, [
@@ -67,10 +102,12 @@ function AppRoutes() {
     contexts.length,
     contextsLoaded,
     isAuthRoute,
+    isPlatformAdmin,
     path,
     navigate,
     canViewSchools,
     canViewBranches,
+    hasPermission,
   ]);
 
   if (!user) {
@@ -83,24 +120,22 @@ function AppRoutes() {
     return <AuthPage mode={path === '/register' ? 'register' : 'login'} />;
   }
 
+  if (!canAccessRoute(path)) {
+    if ((path === '/app/schools' || path === '/app/schools/new' || path === '/app/tenancy') && canViewBranches) {
+      return <BranchesPage />;
+    }
+    return <DashboardPage />;
+  }
+
   switch (path) {
     case '/app/organization':
       return <OrganizationPage />;
     case '/app/schools':
     case '/app/tenancy':
-      if (!canViewSchools) {
-        return canViewBranches ? <BranchesPage /> : <DashboardPage />;
-      }
       return <SchoolsPage />;
     case '/app/branches':
-      if (!canViewBranches) {
-        return <DashboardPage />;
-      }
       return <BranchesPage />;
     case '/app/schools/new':
-      if (!canViewSchools) {
-        return canViewBranches ? <BranchesPage /> : <DashboardPage />;
-      }
       return <CreateSchoolPage />;
     case '/app/organizations/new':
       return <CreateOrganizationPage />;
@@ -124,11 +159,13 @@ function AppRoutes() {
       return <IsolationSuitePage />;
     case '/app/api-docs':
       return <ApiDocsPage />;
+    case '/app/settings':
+      return <SettingsPage />;
     case '/app/account':
       return <AccountPage />;
     case '/app/dashboard':
     default:
-      return contextsLoaded && contexts.length === 0 && !activeContext && !user.isPlatformAdmin ? (
+      return contextsLoaded && contexts.length === 0 && !activeContext && !isPlatformAdmin ? (
         <CreateOrganizationPage />
       ) : (
         <DashboardPage />

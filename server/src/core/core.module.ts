@@ -21,6 +21,7 @@ import { TenancyService, TENANCY_CONTRACT } from '../modules/tenancy/public.ts';
 import { MailService, MAIL_CONTRACT } from '../modules/mail/public.ts';
 import { DarasaDatabase } from './db.ts';
 import { SlidingWindowRateLimiter } from './rateLimiter.ts';
+import { seedDemoDataIfEmpty } from './seed.ts';
 
 const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -50,6 +51,7 @@ export function createDarasaRuntime(): DarasaRuntime {
   const persistPath = path.resolve(serverRoot, cfg.dataDir, 'darasa360-store.json');
 
   const db = new DarasaDatabase({ persistPath });
+  seedDemoDataIfEmpty(db);
   const events = new DomainEventBus();
   const audit = new AuditService(db);
   const rbac = new RbacService(db, audit);

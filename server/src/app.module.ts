@@ -12,6 +12,7 @@ import { AuthModule } from './modules/auth/auth.module.ts';
 import { IdentityModule } from './modules/identity/identity.module.ts';
 import { PlatformModule } from './modules/platform/platform.module.ts';
 import { RbacModule } from './modules/rbac/rbac.module.ts';
+import { SettingsModule } from './modules/settings/settings.module.ts';
 import { StaffModule } from './modules/staff/staff.module.ts';
 import { StudentsModule } from './modules/students/students.module.ts';
 import { SystemModule } from './modules/system/system.module.ts';
@@ -42,6 +43,7 @@ export class AppModule {
         TenancyModule,
         PlatformModule,
         RbacModule,
+        SettingsModule,
         StudentsModule,
         AcademicsModule,
         StaffModule,

@@ -64,7 +64,20 @@ export function sanitizeExportFilename(baseName: string, extension: ExportFormat
     .replace(/-+/g, '-')
     .replace(/^-|-$/g, '')
     .slice(0, 64);
-  const stamp = new Date().toISOString().slice(0, 10);
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Nairobi',
+    hourCycle: 'h23',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).formatToParts(new Date());
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? '00';
+  const hour = get('hour') === '24' ? '00' : get('hour');
+  const stamp = `${hour}${get('minute')}${get('second')}${get('day')}${get('month')}${get('year')}`;
   return `${safeBase || 'export'}-${stamp}.${extension}`;
 }
 

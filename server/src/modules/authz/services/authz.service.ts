@@ -44,13 +44,12 @@ export class AuthzService {
     userAgent?: string | null;
   }): RequestAuthContext {
     const user = this.identity.getSafeUser(input.userId);
-    const isDevMode = this.config?.get().nodeEnv === 'development';
     const rawRequestedRole = input.requestedRoleKey?.trim().toLowerCase() || null;
     const isPlatformAdminAccount =
       this.isPlatformAdminUser(user.email, user.emailVerified) ||
       Boolean(user.isPlatformAdmin && user.emailVerified);
-    const normalizedRequestedRole =
-      isDevMode || isPlatformAdminAccount ? rawRequestedRole : null;
+    // Only verified Platform Admin accounts may switch/impersonate roles.
+    const normalizedRequestedRole = isPlatformAdminAccount ? rawRequestedRole : null;
     const contexts = this.memberships.getAuthorizedContextsForUser(input.userId);
 
     const authorizedSchoolIds = Array.from(
@@ -73,7 +72,7 @@ export class AuthzService {
         return { ...base, isPlatformAdminAccount };
       }
 
-      if (normalizedRequestedRole === 'platform_admin' && (isDevMode || isPlatformAdminAccount)) {
+      if (normalizedRequestedRole === 'platform_admin' && isPlatformAdminAccount) {
         const tenantId = base.tenantId ?? input.requestedTenantId ?? contexts[0]?.tenantId ?? null;
         const perms = this.rbac.getPermissionsForRoleKeys(['platform_admin'], tenantId);
         return {
@@ -82,13 +81,13 @@ export class AuthzService {
           scope: tenantId ? 'TENANT' : null,
           isPlatformAdmin: true,
           isPlatformAdminAccount,
-          isDevRoleOverride: !isPlatformAdminAccount && isDevMode,
+          isDevRoleOverride: false,
           roleKeys: ['platform_admin'],
           permissions: Array.from(new Set([...base.permissions, ...perms])).sort(),
         };
       }
 
-      if (!isDevMode && !isPlatformAdminAccount) {
+      if (!isPlatformAdminAccount) {
         return { ...base, isPlatformAdminAccount };
       }
 
@@ -106,13 +105,57 @@ export class AuthzService {
       let campusId: string | null = null;
 
       if (tenantId) {
-        if (scope === 'SCHOOL') {
+        if (scope === 'TENANT') {
+          const explicitSchoolClear = input.requestedSchoolId === null;
+          const targetSchoolId = explicitSchoolClear
+            ? null
+            : (input.requestedSchoolId && this.tenancy.getSchoolScoped(tenantId, input.requestedSchoolId)?.id) ??
+              (base.schoolId && this.tenancy.getSchoolScoped(tenantId, base.schoolId)?.id) ??
+              null;
+          schoolId = targetSchoolId;
+          if (schoolId) {
+            const explicitCampusClear = input.requestedCampusId === null;
+            if (explicitCampusClear) {
+              campusId = null;
+            } else {
+              const reqCampus = input.requestedCampusId
+                ? this.tenancy.getCampusById(input.requestedCampusId)
+                : null;
+              const baseCampus = base.campusId ? this.tenancy.getCampusById(base.campusId) : null;
+              campusId =
+                (reqCampus && reqCampus.tenantId === tenantId && reqCampus.schoolId === schoolId
+                  ? reqCampus.id
+                  : null) ??
+                (baseCampus && baseCampus.tenantId === tenantId && baseCampus.schoolId === schoolId
+                  ? baseCampus.id
+                  : null) ??
+                null;
+            }
+          } else {
+            campusId = null;
+          }
+        } else if (scope === 'SCHOOL') {
           schoolId =
             (input.requestedSchoolId && this.tenancy.getSchoolScoped(tenantId, input.requestedSchoolId)?.id) ??
             (base.schoolId && this.tenancy.getSchoolScoped(tenantId, base.schoolId)?.id) ??
             this.tenancy.listSchoolsByTenant(tenantId)[0]?.id ??
             null;
-          campusId = null;
+          if (schoolId && input.requestedCampusId !== null) {
+            const reqCampus = input.requestedCampusId
+              ? this.tenancy.getCampusById(input.requestedCampusId)
+              : null;
+            const baseCampus = base.campusId ? this.tenancy.getCampusById(base.campusId) : null;
+            campusId =
+              (reqCampus && reqCampus.tenantId === tenantId && reqCampus.schoolId === schoolId
+                ? reqCampus.id
+                : null) ??
+              (baseCampus && baseCampus.tenantId === tenantId && baseCampus.schoolId === schoolId
+                ? baseCampus.id
+                : null) ??
+              null;
+          } else {
+            campusId = null;
+          }
         } else if (scope === 'CAMPUS') {
           schoolId =
             (input.requestedSchoolId && this.tenancy.getSchoolScoped(tenantId, input.requestedSchoolId)?.id) ??
@@ -197,8 +240,8 @@ export class AuthzService {
     );
 
     if (!matched) {
-      // Verified Platform Admins (and dev-mode overrides) can inspect and administer any valid tenant/school/campus.
-      if (isPlatformAdminAccount || (isDevMode && normalizedRequestedRole === 'platform_admin')) {
+      // Only verified Platform Admins can inspect and administer any valid tenant/school/campus.
+      if (isPlatformAdminAccount) {
         const tenant = this.tenancy.getTenantById(input.requestedTenantId);
         if (tenant) {
           const requestedSchool = input.requestedSchoolId
@@ -222,7 +265,7 @@ export class AuthzService {
             twoFactorEnabled: user.twoFactorEnabled,
             isPlatformAdmin: true,
             isPlatformAdminAccount,
-            isDevRoleOverride: !isPlatformAdminAccount && isDevMode && normalizedRequestedRole === 'platform_admin',
+            isDevRoleOverride: false,
             tenantId: tenant.id,
             schoolId: requestedSchool?.id ?? null,
             campusId: validCampus?.id ?? null,
@@ -295,6 +338,27 @@ export class AuthzService {
         if (campus && campus.tenantId === tenantId && campus.schoolId === schoolId) {
           return {
             ...schoolScope,
+            campusId: campus.id,
+            campusName: campus.name,
+            campusCode: campus.code,
+            isDefaultCampus: campus.isDefault,
+          };
+        }
+      }
+      // Tenant-wide scope authorizes any school & campus in that tenant
+      const tenantScope = contexts.find(
+        (c) => c.tenantId === tenantId && c.scope === 'TENANT'
+      );
+      if (tenantScope) {
+        const school = this.tenancy.getSchoolScoped(tenantId, schoolId);
+        const campus = this.tenancy.getCampusById(campusId);
+        if (school && campus && campus.tenantId === tenantId && campus.schoolId === schoolId) {
+          return {
+            ...tenantScope,
+            schoolId: school.id,
+            schoolName: school.name,
+            schoolCode: school.code,
+            operatingModel: school.operatingModel,
             campusId: campus.id,
             campusName: campus.name,
             campusCode: campus.code,

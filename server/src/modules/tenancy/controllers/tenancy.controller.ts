@@ -18,6 +18,8 @@ import {
   createCampusSchema,
   createSchoolSchema,
   createTenantSchema,
+  organizationExportQuerySchema,
+  schoolExportQuerySchema,
   updateCampusSchema,
   updateSchoolSchema,
   updateTenantSchema,
@@ -30,7 +32,7 @@ import {
   sanitizeExportFilename,
   type ExportColumnDef,
 } from '../../../common/utils/export.helpers.ts';
-import type { CampusRecord } from '../../../../../shared/types.ts';
+import type { CampusRecord, OrganizationSchoolStructure, SchoolRecord, TenantRecord } from '../../../../../shared/types.ts';
 import type { DarasaDatabase } from '../../../core/db.ts';
 import { ApiError } from '../../../core/errors.ts';
 import type { AuthzService } from '../../authz/public.ts';
@@ -278,11 +280,130 @@ export class TenancyController {
     return { tenants };
   }
 
-  @Get('tenants')
-  listMyTenants(@Req() req: AuthFastifyRequest) {
-    const ctx = getAuthContext(req);
+  private async sendOrganizationsExport(
+    reply: FastifyReply,
+    rows: Array<
+      TenantRecord & {
+        schoolStructure: OrganizationSchoolStructure;
+        schoolCount: number;
+        campusCount: number;
+      }
+    >,
+    query: {
+      format: 'csv' | 'xlsx';
+      schoolStructure: 'ALL' | 'SINGLE' | 'MULTIPLE';
+      status: 'ALL' | 'ACTIVE' | 'SUSPENDED' | 'INACTIVE';
+      search?: string;
+    },
+    meta: { title: string; fileBase: string; exportedBy: string }
+  ) {
+    const search = (query.search ?? '').trim().toLowerCase();
+    const filtered = rows.filter((o) => {
+      if (query.schoolStructure !== 'ALL' && o.schoolStructure !== query.schoolStructure) {
+        return false;
+      }
+      if (query.status !== 'ALL' && o.status !== query.status) {
+        return false;
+      }
+      if (!search) return true;
+      return (
+        o.name.toLowerCase().includes(search) ||
+        o.slug.toLowerCase().includes(search) ||
+        (o.motto ?? '').toLowerCase().includes(search) ||
+        (o.county ?? '').toLowerCase().includes(search) ||
+        (o.subCounty ?? '').toLowerCase().includes(search) ||
+        (o.email ?? '').toLowerCase().includes(search) ||
+        (o.phoneNumber ?? '').toLowerCase().includes(search)
+      );
+    });
+
+    type ExportOrg = (typeof filtered)[number];
+    const columns: ExportColumnDef<ExportOrg>[] = [
+      { header: 'Organization Name', key: 'name', width: 28, value: (o) => o.name },
+      { header: 'Identifier (Slug)', key: 'slug', width: 22, value: (o) => o.slug },
+      {
+        header: 'School Structure',
+        key: 'schoolStructure',
+        width: 18,
+        value: (o) => (o.schoolStructure === 'MULTIPLE' ? 'Multiple schools' : 'Single school'),
+      },
+      { header: 'Schools', key: 'schoolCount', width: 12, value: (o) => o.schoolCount },
+      { header: 'Branches', key: 'campusCount', width: 12, value: (o) => o.campusCount },
+      { header: 'Motto', key: 'motto', width: 28, value: (o) => o.motto ?? '' },
+      { header: 'County', key: 'county', width: 18, value: (o) => o.county ?? '' },
+      { header: 'Sub-county', key: 'subCounty', width: 20, value: (o) => o.subCounty ?? '' },
+      { header: 'Address', key: 'poAddress', width: 24, value: (o) => o.poAddress ?? '' },
+      { header: 'Phone Number', key: 'phoneNumber', width: 18, asText: true, value: (o) => o.phoneNumber ?? '' },
+      { header: 'Email', key: 'email', width: 26, value: (o) => o.email ?? '' },
+      {
+        header: 'Status',
+        key: 'status',
+        width: 14,
+        value: (o) =>
+          o.status === 'ACTIVE' ? 'Active' : o.status === 'SUSPENDED' ? 'Suspended' : 'Inactive',
+      },
+      {
+        header: 'Created',
+        key: 'createdAt',
+        width: 14,
+        value: (o) => parseExportDate(o.createdAt),
+      },
+    ];
+
+    const filename = sanitizeExportFilename(meta.fileBase, query.format);
+
+    if (query.format === 'xlsx') {
+      const structureLabel =
+        query.schoolStructure === 'SINGLE'
+          ? 'Single school'
+          : query.schoolStructure === 'MULTIPLE'
+            ? 'Multi-school'
+            : 'All structures';
+      const statusLabel =
+        query.status === 'ACTIVE'
+          ? 'Active'
+          : query.status === 'SUSPENDED'
+            ? 'Suspended'
+            : query.status === 'INACTIVE'
+              ? 'Inactive'
+              : 'All statuses';
+      const filterParts = [
+        structureLabel,
+        statusLabel,
+        search ? `Search: "${query.search!.trim()}"` : null,
+      ].filter((part): part is string => Boolean(part));
+
+      const buffer = await buildXlsxBuffer('Organizations', columns, filtered, {
+        title: meta.title,
+        subtitle: 'Organizations Directory Report',
+        metadata: [
+          { label: 'Exported', value: formatExportDate(new Date()) },
+          { label: 'Records', value: String(filtered.length) },
+          { label: 'Filters', value: filterParts.join(' · ') },
+          ...(meta.exportedBy ? [{ label: 'By', value: meta.exportedBy }] : []),
+        ],
+      });
+      return reply
+        .header(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        .header('Content-Disposition', `attachment; filename="${filename}"`)
+        .header('X-Content-Type-Options', 'nosniff')
+        .send(buffer);
+    }
+
+    const csv = buildCsvBuffer(columns, filtered);
+    return reply
+      .header('Content-Type', 'text/csv; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="${filename}"`)
+      .header('X-Content-Type-Options', 'nosniff')
+      .send(csv);
+  }
+
+  private getAuthorizedTenantsForUser(ctx: ReturnType<typeof getAuthContext>) {
     if (ctx.isPlatformAdmin) {
-      const tenants = this.db.withRls({ currentTenantId: null, currentUserId: ctx.userId, systemBypass: true }, () =>
+      return this.db.withRls({ currentTenantId: null, currentUserId: ctx.userId, systemBypass: true }, () =>
         this.db.tables.tenants
           .filter((t) => t.deletedAt === null)
           .map((t) => {
@@ -302,12 +423,11 @@ export class TenancyController {
           })
           .sort((a, b) => a.name.localeCompare(b.name))
       );
-      return { tenants };
     }
     if (ctx.isDevRoleOverride) {
-      if (!ctx.tenantId) return { tenants: [] };
+      if (!ctx.tenantId) return [];
       const tenant = this.tenancy.getTenantById(ctx.tenantId);
-      if (!tenant) return { tenants: [] };
+      if (!tenant) return [];
       const schools = this.tenancy.listSchoolsByTenant(tenant.id);
       const visibleSchools =
         ctx.scope === 'TENANT'
@@ -322,17 +442,15 @@ export class TenancyController {
               : [];
         return sum + this.tenancy.listCampusesBySchool(tenant.id, s.id, allowedCampusIds).length;
       }, 0);
-      return {
-        tenants: [
-          {
-            ...tenant,
-            schoolStructure: tenant.schoolStructure ?? 'MULTIPLE',
-            schoolCount: visibleSchools.length,
-            campusCount,
-            canEdit: ctx.scope === 'TENANT',
-          },
-        ],
-      };
+      return [
+        {
+          ...tenant,
+          schoolStructure: tenant.schoolStructure ?? 'MULTIPLE',
+          schoolCount: visibleSchools.length,
+          campusCount,
+          canEdit: ctx.scope === 'TENANT',
+        },
+      ];
     }
     const userContexts = this.memberships.getAuthorizedContextsForUser(ctx.userId);
     const tenantScopeMap = new Map<string, { hasTenantScope: boolean }>();
@@ -343,7 +461,7 @@ export class TenancyController {
       });
     }
 
-    const tenants = Array.from(tenantScopeMap.entries())
+    return Array.from(tenantScopeMap.entries())
       .map(([tenantId, meta]) => {
         const tenant = this.tenancy.getTenantById(tenantId);
         if (!tenant) return null;
@@ -356,10 +474,17 @@ export class TenancyController {
         const visibleSchools = meta.hasTenantScope
           ? schools
           : schools.filter((s) => allowedSchoolIds.has(s.id));
-        const campusCount = visibleSchools.reduce(
-          (sum, s) => sum + this.tenancy.listCampusesBySchool(tenant.id, s.id).length,
-          0
-        );
+        const campusCount = visibleSchools.reduce((sum, s) => {
+          const hasSchoolWide =
+            meta.hasTenantScope ||
+            userContexts.some((c) => c.scope === 'SCHOOL' && c.schoolId === s.id);
+          const allowedCampusIds = hasSchoolWide
+            ? null
+            : userContexts
+                .filter((c) => c.schoolId === s.id && c.campusId)
+                .map((c) => c.campusId!);
+          return sum + this.tenancy.listCampusesBySchool(tenant.id, s.id, allowedCampusIds).length;
+        }, 0);
         return {
           ...tenant,
           schoolStructure: tenant.schoolStructure ?? 'MULTIPLE',
@@ -372,9 +497,51 @@ export class TenancyController {
       })
       .filter((t): t is NonNullable<typeof t> => t !== null)
       .sort((a, b) => a.name.localeCompare(b.name));
-
-    return { tenants };
   }
+
+  @Get('platform/tenants/export')
+  async exportAllTenantsForPlatformAdmin(
+    @Query() rawQuery: unknown,
+    @Req() req: AuthFastifyRequest,
+    @Res() reply: FastifyReply
+  ) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+    const query = organizationExportQuerySchema.parse(rawQuery);
+    const tenants = this.getAuthorizedTenantsForUser(ctx);
+    return this.sendOrganizationsExport(reply, tenants, query, {
+      title: 'Darasa360',
+      fileBase: 'darasa360-organizations',
+      exportedBy: ctx.email || '',
+    });
+  }
+
+  @Get('tenants/export')
+  async exportMyTenants(
+    @Query() rawQuery: unknown,
+    @Req() req: AuthFastifyRequest,
+    @Res() reply: FastifyReply
+  ) {
+    const ctx = getAuthContext(req);
+    if (!ctx.isPlatformAdmin) {
+      this.authz.assertPermission(ctx, 'tenant.read');
+    }
+    const query = organizationExportQuerySchema.parse(rawQuery);
+    const tenants = this.getAuthorizedTenantsForUser(ctx);
+    const singleOrg = tenants.length === 1 ? tenants[0] : null;
+    return this.sendOrganizationsExport(reply, tenants, query, {
+      title: singleOrg?.name || 'Darasa360',
+      fileBase: singleOrg ? `${singleOrg.name}-organization` : 'organizations',
+      exportedBy: ctx.email || '',
+    });
+  }
+
+  @Get('tenants')
+  listMyTenants(@Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    return { tenants: this.getAuthorizedTenantsForUser(ctx) };
+  }
+
 
   @Get('tenants/:id')
   getTenant(@Param('id') id: string, @Req() req: AuthFastifyRequest) {
@@ -384,7 +551,10 @@ export class TenancyController {
     }
     const tenant = this.tenancy.getTenantById(id);
     if (!tenant) throw new ApiError(404, 'TENANT_NOT_FOUND', 'Tenant not found.');
-    const schoolCount = this.tenancy.listSchoolsByTenant(tenant.id).length;
+    const allSchools = this.tenancy.listSchoolsByTenant(tenant.id);
+    const schoolCount = ctx.isPlatformAdmin || ctx.scope === 'TENANT'
+      ? allSchools.length
+      : allSchools.filter((s) => s.id === ctx.schoolId || ctx.authorizedSchoolIds.includes(s.id)).length;
     return { tenant: { ...tenant, schoolStructure: tenant.schoolStructure ?? 'MULTIPLE' }, schoolCount };
   }
 
@@ -518,10 +688,9 @@ export class TenancyController {
     });
   }
 
-  @Get('tenants/:tenantId/schools')
-  listSchools(@Param('tenantId') tenantId: string, @Req() req: AuthFastifyRequest) {
-    const ctx = getAuthContext(req);
+  private getAuthorizedSchoolsForTenant(ctx: ReturnType<typeof getAuthContext>, tenantId: string) {
     this.authz.assertTenantAccess(ctx, tenantId);
+    const tenant = this.tenancy.getTenantById(tenantId);
     const hasTenantWide = ctx.isPlatformAdmin || ctx.isDevRoleOverride
       ? Boolean(ctx.isPlatformAdmin || ctx.scope === 'TENANT')
       : this.memberships
@@ -543,10 +712,168 @@ export class TenancyController {
       .filter((s) => hasTenantWide || allowedSchoolIds.has(s.id))
       .map((school) => {
         const campusCount = this.tenancy.listCampusesBySchool(tenantId, school.id).length;
-        return { ...school, campusCount };
+        return { ...school, campusCount, tenantName: tenant?.name ?? '' };
       });
 
+    return { tenant, schools };
+  }
+
+  @Get('tenants/:tenantId/schools')
+  listSchools(@Param('tenantId') tenantId: string, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const { schools } = this.getAuthorizedSchoolsForTenant(ctx, tenantId);
     return { schools };
+  }
+
+  @Get('tenants/:tenantId/schools/export')
+  async exportTenantSchools(
+    @Param('tenantId') tenantId: string,
+    @Query() rawQuery: unknown,
+    @Req() req: AuthFastifyRequest,
+    @Res() reply: FastifyReply
+  ) {
+    const ctx = getAuthContext(req);
+    if (!ctx.isPlatformAdmin) {
+      this.authz.assertPermission(ctx, 'school.read');
+    }
+    const query = schoolExportQuerySchema.parse(rawQuery);
+    const { tenant, schools } = this.getAuthorizedSchoolsForTenant(ctx, tenantId);
+
+    const search = (query.search ?? '').trim().toLowerCase();
+    const filtered: Array<SchoolRecord & { campusCount: number; tenantName: string }> =
+      schools.filter((s) => {
+        if (query.operatingModel !== 'ALL' && s.operatingModel !== query.operatingModel) {
+          return false;
+        }
+        if (query.schoolType !== 'ALL' && (s.schoolType ?? 'PRIVATE') !== query.schoolType) {
+          return false;
+        }
+        if (query.status !== 'ALL' && s.status !== query.status) {
+          return false;
+        }
+        if (!search) return true;
+        return (
+          s.name.toLowerCase().includes(search) ||
+          s.code.toLowerCase().includes(search) ||
+          (s.county ?? '').toLowerCase().includes(search) ||
+          (s.subCounty ?? '').toLowerCase().includes(search) ||
+          (s.location ?? '').toLowerCase().includes(search) ||
+          (s.email ?? '').toLowerCase().includes(search) ||
+          (s.phoneNumber ?? '').toLowerCase().includes(search) ||
+          (s.registrationNumber ?? '').toLowerCase().includes(search) ||
+          (s.nemisNumber ?? '').toLowerCase().includes(search) ||
+          (s.knecCentreNumber ?? '').toLowerCase().includes(search)
+        );
+      });
+
+    type ExportSchool = (typeof filtered)[number];
+    const columns: ExportColumnDef<ExportSchool>[] = [
+      { header: 'School Name', key: 'name', width: 28, value: (s) => s.name },
+      { header: 'School Code', key: 'code', width: 14, value: (s) => s.code },
+      {
+        header: 'Type',
+        key: 'schoolType',
+        width: 12,
+        value: (s) => ((s.schoolType ?? 'PRIVATE') === 'PUBLIC' ? 'Public' : 'Private'),
+      },
+      {
+        header: 'Operating Model',
+        key: 'operatingModel',
+        width: 16,
+        value: (s) => (s.operatingModel === 'MULTI_CAMPUS' ? 'Multi-campus' : 'Standalone'),
+      },
+      { header: 'Branches', key: 'campusCount', width: 12, value: (s) => s.campusCount },
+      { header: 'Registration No.', key: 'registrationNumber', width: 20, asText: true, value: (s) => s.registrationNumber ?? '' },
+      { header: 'NEMIS Code', key: 'nemisNumber', width: 16, asText: true, value: (s) => s.nemisNumber ?? '' },
+      { header: 'KNEC Centre No.', key: 'knecCentreNumber', width: 18, asText: true, value: (s) => s.knecCentreNumber ?? '' },
+      {
+        header: 'Established',
+        key: 'establishedYear',
+        width: 13,
+        value: (s) => (typeof s.establishedYear === 'number' ? s.establishedYear : ''),
+      },
+      { header: 'County', key: 'county', width: 18, value: (s) => s.county ?? '' },
+      { header: 'Sub-county', key: 'subCounty', width: 20, value: (s) => s.subCounty ?? '' },
+      { header: 'Area / Location', key: 'location', value: (s) => s.location ?? '' },
+      { header: 'Nearest Landmark', key: 'nearestLandmark', value: (s) => s.nearestLandmark ?? '' },
+      { header: 'Latitude', key: 'latitude', width: 14, value: (s) => (typeof s.latitude === 'number' ? s.latitude : '') },
+      { header: 'Longitude', key: 'longitude', width: 14, value: (s) => (typeof s.longitude === 'number' ? s.longitude : '') },
+      { header: 'Address', key: 'poAddress', value: (s) => s.poAddress ?? '' },
+      { header: 'Phone Number', key: 'phoneNumber', width: 18, asText: true, value: (s) => s.phoneNumber ?? '' },
+      { header: 'Email', key: 'email', width: 26, value: (s) => s.email ?? '' },
+      { header: 'Website', key: 'website', width: 26, value: (s) => s.website ?? '' },
+      {
+        header: 'Status',
+        key: 'status',
+        width: 14,
+        value: (s) =>
+          s.status === 'ACTIVE' ? 'Active' : s.status === 'SUSPENDED' ? 'Suspended' : 'Inactive',
+      },
+      {
+        header: 'Created',
+        key: 'createdAt',
+        width: 14,
+        value: (s) => parseExportDate(s.createdAt),
+      },
+    ];
+
+    const fileBase = tenant?.name ? `${tenant.name}-schools` : 'schools';
+    const filename = sanitizeExportFilename(fileBase, query.format);
+
+    if (query.format === 'xlsx') {
+      const typeLabel =
+        query.schoolType === 'PUBLIC'
+          ? 'Public'
+          : query.schoolType === 'PRIVATE'
+            ? 'Private'
+            : 'All types';
+      const modelLabel =
+        query.operatingModel === 'MULTI_CAMPUS'
+          ? 'Multi-campus'
+          : query.operatingModel === 'STANDALONE'
+            ? 'Standalone'
+            : 'All models';
+      const statusLabel =
+        query.status === 'ACTIVE'
+          ? 'Active'
+          : query.status === 'SUSPENDED'
+            ? 'Suspended'
+            : query.status === 'INACTIVE'
+              ? 'Inactive'
+              : 'All statuses';
+      const filterParts = [
+        typeLabel,
+        modelLabel,
+        statusLabel,
+        search ? `Search: "${query.search!.trim()}"` : null,
+      ].filter((part): part is string => Boolean(part));
+
+      const buffer = await buildXlsxBuffer('Schools', columns, filtered, {
+        title: tenant?.name || 'Darasa360',
+        subtitle: 'Schools Directory Report',
+        metadata: [
+          { label: 'Exported', value: formatExportDate(new Date()) },
+          { label: 'Records', value: String(filtered.length) },
+          { label: 'Filters', value: filterParts.join(' · ') },
+          ...(ctx.email ? [{ label: 'By', value: ctx.email }] : []),
+        ],
+      });
+      return reply
+        .header(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        .header('Content-Disposition', `attachment; filename="${filename}"`)
+        .header('X-Content-Type-Options', 'nosniff')
+        .send(buffer);
+    }
+
+    const csv = buildCsvBuffer(columns, filtered);
+    return reply
+      .header('Content-Type', 'text/csv; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="${filename}"`)
+      .header('X-Content-Type-Options', 'nosniff')
+      .send(csv);
   }
 
   private getAuthorizedBranchesForTenant(ctx: ReturnType<typeof getAuthContext>, tenantId: string) {

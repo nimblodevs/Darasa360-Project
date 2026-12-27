@@ -19,6 +19,7 @@ import type {
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
+import { DatePicker } from '../components/DatePicker.tsx';
 import { InfoCard } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
@@ -915,12 +916,13 @@ export function StudentsPage() {
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                     Date of Birth *
                   </label>
-                  <input
+                  <DatePicker
                     required
-                    type="date"
                     value={enrollForm.dateOfBirth}
-                    onChange={(e) => setEnrollForm((p) => ({ ...p, dateOfBirth: e.target.value }))}
-                    className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                    max={new Date().toISOString().slice(0, 10)}
+                    placeholder="Select date of birth"
+                    ariaLabel="Date of Birth"
+                    onChange={(next) => setEnrollForm((p) => ({ ...p, dateOfBirth: next }))}
                   />
                 </div>
                 <div>
@@ -1169,12 +1171,14 @@ export function StudentsPage() {
                     <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
                       Date of Birth
                     </label>
-                    <input
+                    <DatePicker
+                      size="sm"
                       disabled={!canUpdate}
-                      type="date"
                       value={editForm.dateOfBirth}
-                      onChange={(e) => setEditForm((p) => ({ ...p, dateOfBirth: e.target.value }))}
-                      className="w-full px-3 py-1.5 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      max={new Date().toISOString().slice(0, 10)}
+                      placeholder="Select date of birth"
+                      ariaLabel="Date of Birth"
+                      onChange={(next) => setEditForm((p) => ({ ...p, dateOfBirth: next }))}
                     />
                   </div>
                   <div>

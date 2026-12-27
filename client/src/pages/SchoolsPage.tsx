@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
 import {
   Building2,
   CheckCircle2,
@@ -15,7 +16,7 @@ import type {
   TenantRecord,
 } from '../../../shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
-import { DataTable } from '../components/DataTable.tsx';
+import { DataTable, type ExportFormat } from '../components/DataTable.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
 import { AddBranchModal, type SchoolOption } from '../components/AddBranchModal.tsx';
 import {
@@ -23,7 +24,7 @@ import {
   type SchoolDetailRecord,
 } from '../components/SchoolDetailModal.tsx';
 import { getSchoolsBranchAccess, useAuth } from '../lib/authContext.tsx';
-import { apiFetch } from '../lib/api.ts';
+import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useRouter } from '../lib/router.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 
@@ -65,7 +66,7 @@ function SchoolLogoThumb({ logoUrl, name }: { logoUrl?: string | null; name: str
 }
 
 export function SchoolsPage() {
-  const { user, activeContext, activeRoleKey, contexts, refreshContexts, switchContext } =
+  const { user, activeContext, activeRoleKey, contexts, refreshContexts, switchContext, hasPermission } =
     useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
@@ -97,10 +98,44 @@ export function SchoolsPage() {
   const [orgFilter, setOrgFilter] = useState<string>('ALL');
 
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
+  const canExportSchools = isPlatformAdmin || (canViewSchools && hasPermission('school.read'));
   const tenantId = isPlatformAdmin
     ? activeContext?.tenantId ?? null
     : activeContext?.tenantId ?? contexts[0]?.tenantId ?? null;
   const isPlatformAllMode = isPlatformAdmin && !tenantId;
+
+  const exportMutation = useMutation({
+    mutationFn: async (format: ExportFormat) => {
+      const params = new URLSearchParams({
+        format,
+        operatingModel: modelFilter,
+        schoolType: typeFilter,
+      });
+      if (schoolSearch.trim()) {
+        params.set('search', schoolSearch.trim());
+      }
+      if (isPlatformAllMode) {
+        if (orgFilter !== 'ALL') {
+          params.set('tenantId', orgFilter);
+        }
+        return apiFetchBlob(`/platform/schools/export?${params.toString()}`);
+      }
+      if (!tenantId) {
+        throw new Error('Select an organization first.');
+      }
+      return apiFetchBlob(`/tenants/${tenantId}/schools/export?${params.toString()}`);
+    },
+    onSuccess: ({ blob, filename }, format) => {
+      downloadBlob(blob, filename ?? `schools.${format}`);
+      notify(
+        'success',
+        format === 'xlsx' ? 'Schools exported to Excel.' : 'Schools exported to CSV.'
+      );
+    },
+    onError: (err) => {
+      notify('error', err instanceof Error ? err.message : 'Unable to export schools.');
+    },
+  });
 
   const tenantContexts = useMemo(() => {
     const map = new Map<string, (typeof contexts)[number]>();
@@ -197,8 +232,14 @@ export function SchoolsPage() {
         (s.tenantName ?? '').toLowerCase().includes(q) ||
         (s.county ?? '').toLowerCase().includes(q) ||
         (s.subCounty ?? '').toLowerCase().includes(q) ||
+        (s.location ?? '').toLowerCase().includes(q) ||
         (s.email ?? '').toLowerCase().includes(q) ||
-        (s.phoneNumber ?? '').toLowerCase().includes(q)
+        (s.phoneNumber ?? '').toLowerCase().includes(q) ||
+        (s.registrationNumber ?? '').toLowerCase().includes(q) ||
+        (s.nemisNumber ?? '').toLowerCase().includes(q) ||
+        (s.knecCentreNumber ?? '').toLowerCase().includes(q) ||
+        (s.poAddress ?? '').toLowerCase().includes(q) ||
+        (s.nearestLandmark ?? '').toLowerCase().includes(q)
       );
     });
   }, [schools, schoolSearch, modelFilter, typeFilter, isPlatformAllMode, orgFilter]);
@@ -372,7 +413,7 @@ export function SchoolsPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                {tenantContexts.length > 1 && (
+                {Boolean(user?.isPlatformAdmin) && tenantContexts.length > 1 && (
                   <select
                     aria-label="Switch organization"
                     value={tenantId ?? ''}
@@ -464,7 +505,8 @@ export function SchoolsPage() {
             totalUnfilteredCount={schools.length}
             loading={loadingSchools && schools.length === 0}
             refreshing={refreshingSchools}
-            onRefresh={() => void loadTenantAndSchools(true)}
+            refreshingLabel="Refreshing schools…"
+            onRefresh={() => loadTenantAndSchools(true)}
             searchable
             searchPlaceholder="Search school, code, county, email, phone…"
             searchValue={schoolSearch}
@@ -529,6 +571,15 @@ export function SchoolsPage() {
                 </div>
               </>
             }
+            exportConfig={
+              canExportSchools && (isPlatformAllMode || Boolean(tenantId))
+                ? {
+                    onExport: (format) => exportMutation.mutateAsync(format).then(() => undefined),
+                    exporting: exportMutation.isPending,
+                    exportingFormat: exportMutation.isPending ? exportMutation.variables ?? null : null,
+                  }
+                : undefined
+            }
             actions={tableActions}
             rows={filteredSchools}
             rowKey={(s) => s.id}
@@ -555,6 +606,8 @@ export function SchoolsPage() {
               {
                 key: 'name',
                 header: 'School',
+                sortable: true,
+                sortValue: (s) => s.name,
                 render: (s) => (
                   <div className="flex items-center gap-2.5 min-w-0">
                     <SchoolLogoThumb logoUrl={tenantDetails?.logoUrl} name={s.name} />
@@ -576,8 +629,44 @@ export function SchoolsPage() {
                 ),
               },
               {
+                key: 'registration',
+                header: 'Registration & Codes',
+                sortable: true,
+                sortValue: (s) => s.registrationNumber ?? s.nemisNumber ?? s.knecCentreNumber ?? '',
+                render: (s) => {
+                  const hasReg = Boolean(s.registrationNumber);
+                  const subParts = [
+                    s.nemisNumber ? `NEMIS ${s.nemisNumber}` : null,
+                    s.knecCentreNumber ? `KNEC ${s.knecCentreNumber}` : null,
+                  ].filter(Boolean);
+                  if (!hasReg && subParts.length === 0) {
+                    return <span className="text-xs text-slate-400">—</span>;
+                  }
+                  return (
+                    <div className="min-w-0 whitespace-nowrap">
+                      {hasReg && (
+                        <div className="font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">
+                          {s.registrationNumber}
+                        </div>
+                      )}
+                      {subParts.length > 0 && (
+                        <div
+                          className={`font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400 ${
+                            hasReg ? 'mt-0.5' : ''
+                          }`}
+                        >
+                          {subParts.join(' · ')}
+                        </div>
+                      )}
+                    </div>
+                  );
+                },
+              },
+              {
                 key: 'location',
                 header: 'County & Location',
+                sortable: true,
+                sortValue: (s) => s.county ?? s.location ?? s.subCounty ?? '',
                 render: (s) => {
                   if (!s.county && !s.subCounty && !s.location) {
                     return <span className="text-xs text-slate-400">—</span>;
@@ -630,8 +719,51 @@ export function SchoolsPage() {
                 },
               },
               {
+                key: 'address',
+                header: 'Website & Address',
+                render: (s) => {
+                  const safeWebsite =
+                    s.website && /^https?:\/\//i.test(s.website.trim())
+                      ? s.website.trim()
+                      : null;
+                  const websiteLabel = safeWebsite
+                    ? safeWebsite.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '')
+                    : null;
+                  const secondary = s.poAddress ?? s.nearestLandmark ?? null;
+                  if (!safeWebsite && !secondary) {
+                    return <span className="text-xs text-slate-400">—</span>;
+                  }
+                  return (
+                    <div className="min-w-0 whitespace-nowrap max-w-[210px]">
+                      {safeWebsite && websiteLabel && (
+                        <a
+                          href={safeWebsite}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="block truncate text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline"
+                        >
+                          {websiteLabel}
+                        </a>
+                      )}
+                      {secondary && (
+                        <div
+                          className={`truncate text-[11px] text-slate-500 dark:text-slate-400 ${
+                            safeWebsite ? 'mt-0.5' : ''
+                          }`}
+                        >
+                          {secondary}
+                        </div>
+                      )}
+                    </div>
+                  );
+                },
+              },
+              {
                 key: 'model',
                 header: 'Model',
+                sortable: true,
+                sortValue: (s) => s.operatingModel,
                 render: (s) => (
                   <span
                     className={`text-xs font-medium whitespace-nowrap ${
@@ -647,6 +779,8 @@ export function SchoolsPage() {
               {
                 key: 'type',
                 header: 'Type',
+                sortable: true,
+                sortValue: (s) => s.schoolType ?? 'PRIVATE',
                 render: (s) => {
                   const isPublic = s.schoolType === 'PUBLIC';
                   return (
@@ -663,9 +797,24 @@ export function SchoolsPage() {
                 },
               },
               {
+                key: 'establishedYear',
+                header: 'Established',
+                align: 'right',
+                sortable: true,
+                sortValue: (s) => s.establishedYear ?? 0,
+                render: (s) => (
+                  <span className="font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                    {s.establishedYear ?? '—'}
+                  </span>
+                ),
+              },
+              {
                 key: 'branches',
                 header: 'Branches',
                 align: 'right',
+                sortable: true,
+                sortValue: (s) =>
+                  s.operatingModel === 'MULTI_CAMPUS' ? Math.max(1, s.campusCount) : 1,
                 render: (s) => {
                   const count =
                     s.operatingModel === 'MULTI_CAMPUS' ? Math.max(1, s.campusCount) : 1;
@@ -677,8 +826,26 @@ export function SchoolsPage() {
                 },
               },
               {
+                key: 'createdAt',
+                header: 'Created',
+                sortable: true,
+                sortValue: (s) => new Date(s.createdAt).getTime(),
+                render: (s) => (
+                  <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                    {new Intl.DateTimeFormat('en-GB', {
+                      timeZone: 'Africa/Nairobi',
+                      day: '2-digit',
+                      month: 'short',
+                      year: 'numeric',
+                    }).format(new Date(s.createdAt))}
+                  </span>
+                ),
+              },
+              {
                 key: 'status',
                 header: 'Status',
+                sortable: true,
+                sortValue: (s) => s.status,
                 render: (s) => (
                   <span
                     className={`text-xs font-medium whitespace-nowrap ${

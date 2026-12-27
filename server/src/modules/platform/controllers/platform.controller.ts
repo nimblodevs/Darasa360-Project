@@ -10,16 +10,27 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
 import {
   platformSchoolMembershipSchema,
   platformTenantMembershipSchema,
+  schoolExportQuerySchema,
   updateMembershipSchema,
   updateMembershipStatusSchema,
   updateRolePermissionsSchema,
   updateUserStatusSchema,
 } from '../../../../../shared/schemas.ts';
+import {
+  buildCsvBuffer,
+  buildXlsxBuffer,
+  formatExportDate,
+  parseExportDate,
+  sanitizeExportFilename,
+  type ExportColumnDef,
+} from '../../../common/utils/export.helpers.ts';
 import type {
   PlatformBranchItem,
   PlatformMembershipSummary,
@@ -228,6 +239,184 @@ export class PlatformController {
 
       return { schools, tenants };
     });
+  }
+
+  @Get('schools/export')
+  async exportAllSchools(
+    @Query() rawQuery: unknown,
+    @Req() req: AuthFastifyRequest,
+    @Res() reply: FastifyReply
+  ) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+    const query = schoolExportQuerySchema.parse(rawQuery);
+    const tenantFilter = query.tenantId && query.tenantId !== 'ALL' ? query.tenantId : null;
+    const search = (query.search ?? '').trim().toLowerCase();
+
+    const { tenants, filtered } = this.withPlatformRead(ctx.userId, () => {
+      const tenantList = this.db.tables.tenants
+        .filter((t) => t.deletedAt === null)
+        .map((t) => ({ id: t.id, name: t.name, slug: t.slug }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const tenantsById = new Map(tenantList.map((t) => [t.id, t]));
+
+      const rows: PlatformSchoolItem[] = this.db.tables.schools
+        .filter((s) => s.deletedAt === null)
+        .filter((s) => (!tenantFilter ? true : s.tenantId === tenantFilter))
+        .filter((s) =>
+          query.operatingModel === 'ALL' ? true : s.operatingModel === query.operatingModel
+        )
+        .filter((s) =>
+          query.schoolType === 'ALL' ? true : (s.schoolType ?? 'PRIVATE') === query.schoolType
+        )
+        .filter((s) => (query.status === 'ALL' ? true : s.status === query.status))
+        .map((s) => {
+          const tenant = tenantsById.get(s.tenantId);
+          const campusCount = this.db.tables.campuses.filter(
+            (c) => c.schoolId === s.id && c.tenantId === s.tenantId && c.deletedAt === null
+          ).length;
+          return {
+            ...s,
+            tenantName: tenant?.name ?? 'Unknown Organization',
+            tenantSlug: tenant?.slug ?? '',
+            campusCount,
+          };
+        })
+        .filter((s) => {
+          if (!search) return true;
+          return (
+            s.name.toLowerCase().includes(search) ||
+            s.code.toLowerCase().includes(search) ||
+            s.tenantName.toLowerCase().includes(search) ||
+            (s.county ?? '').toLowerCase().includes(search) ||
+            (s.subCounty ?? '').toLowerCase().includes(search) ||
+            (s.location ?? '').toLowerCase().includes(search) ||
+            (s.email ?? '').toLowerCase().includes(search) ||
+            (s.phoneNumber ?? '').toLowerCase().includes(search) ||
+            (s.registrationNumber ?? '').toLowerCase().includes(search) ||
+            (s.nemisNumber ?? '').toLowerCase().includes(search) ||
+            (s.knecCentreNumber ?? '').toLowerCase().includes(search)
+          );
+        })
+        .sort((a, b) => {
+          if (a.tenantName !== b.tenantName) return a.tenantName.localeCompare(b.tenantName);
+          return a.name.localeCompare(b.name);
+        });
+
+      return { tenants: tenantList, filtered: rows };
+    });
+
+    type ExportSchool = (typeof filtered)[number];
+    const columns: ExportColumnDef<ExportSchool>[] = [
+      { header: 'Organization', key: 'tenantName', width: 26, value: (s) => s.tenantName },
+      { header: 'School Name', key: 'name', width: 28, value: (s) => s.name },
+      { header: 'School Code', key: 'code', width: 14, value: (s) => s.code },
+      {
+        header: 'Type',
+        key: 'schoolType',
+        width: 12,
+        value: (s) => ((s.schoolType ?? 'PRIVATE') === 'PUBLIC' ? 'Public' : 'Private'),
+      },
+      {
+        header: 'Operating Model',
+        key: 'operatingModel',
+        width: 16,
+        value: (s) => (s.operatingModel === 'MULTI_CAMPUS' ? 'Multi-campus' : 'Standalone'),
+      },
+      { header: 'Branches', key: 'campusCount', width: 12, value: (s) => s.campusCount },
+      { header: 'Registration No.', key: 'registrationNumber', width: 20, asText: true, value: (s) => s.registrationNumber ?? '' },
+      { header: 'NEMIS Code', key: 'nemisNumber', width: 16, asText: true, value: (s) => s.nemisNumber ?? '' },
+      { header: 'KNEC Centre No.', key: 'knecCentreNumber', width: 18, asText: true, value: (s) => s.knecCentreNumber ?? '' },
+      {
+        header: 'Established',
+        key: 'establishedYear',
+        width: 13,
+        value: (s) => (typeof s.establishedYear === 'number' ? s.establishedYear : ''),
+      },
+      { header: 'County', key: 'county', width: 18, value: (s) => s.county ?? '' },
+      { header: 'Sub-county', key: 'subCounty', width: 20, value: (s) => s.subCounty ?? '' },
+      { header: 'Area / Location', key: 'location', value: (s) => s.location ?? '' },
+      { header: 'Nearest Landmark', key: 'nearestLandmark', value: (s) => s.nearestLandmark ?? '' },
+      { header: 'Latitude', key: 'latitude', width: 14, value: (s) => (typeof s.latitude === 'number' ? s.latitude : '') },
+      { header: 'Longitude', key: 'longitude', width: 14, value: (s) => (typeof s.longitude === 'number' ? s.longitude : '') },
+      { header: 'Address', key: 'poAddress', value: (s) => s.poAddress ?? '' },
+      { header: 'Phone Number', key: 'phoneNumber', width: 18, asText: true, value: (s) => s.phoneNumber ?? '' },
+      { header: 'Email', key: 'email', width: 26, value: (s) => s.email ?? '' },
+      { header: 'Website', key: 'website', width: 26, value: (s) => s.website ?? '' },
+      {
+        header: 'Status',
+        key: 'status',
+        width: 14,
+        value: (s) =>
+          s.status === 'ACTIVE' ? 'Active' : s.status === 'SUSPENDED' ? 'Suspended' : 'Inactive',
+      },
+      {
+        header: 'Created',
+        key: 'createdAt',
+        width: 14,
+        value: (s) => parseExportDate(s.createdAt),
+      },
+    ];
+
+    const matchedTenant = tenantFilter ? tenants.find((t) => t.id === tenantFilter) : null;
+    const fileBase = matchedTenant ? `${matchedTenant.name}-schools` : 'darasa360-schools';
+    const filename = sanitizeExportFilename(fileBase, query.format);
+
+    if (query.format === 'xlsx') {
+      const typeLabel =
+        query.schoolType === 'PUBLIC'
+          ? 'Public'
+          : query.schoolType === 'PRIVATE'
+            ? 'Private'
+            : 'All types';
+      const modelLabel =
+        query.operatingModel === 'MULTI_CAMPUS'
+          ? 'Multi-campus'
+          : query.operatingModel === 'STANDALONE'
+            ? 'Standalone'
+            : 'All models';
+      const statusLabel =
+        query.status === 'ACTIVE'
+          ? 'Active'
+          : query.status === 'SUSPENDED'
+            ? 'Suspended'
+            : query.status === 'INACTIVE'
+              ? 'Inactive'
+              : 'All statuses';
+      const filterParts = [
+        matchedTenant ? `Org: ${matchedTenant.name}` : 'All organizations',
+        typeLabel,
+        modelLabel,
+        statusLabel,
+        search ? `Search: "${query.search!.trim()}"` : null,
+      ].filter((part): part is string => Boolean(part));
+
+      const buffer = await buildXlsxBuffer('Schools', columns, filtered, {
+        title: matchedTenant?.name || 'Darasa360',
+        subtitle: 'Schools Directory Report',
+        metadata: [
+          { label: 'Exported', value: formatExportDate(new Date()) },
+          { label: 'Records', value: String(filtered.length) },
+          { label: 'Filters', value: filterParts.join(' · ') },
+          ...(ctx.email ? [{ label: 'By', value: ctx.email }] : []),
+        ],
+      });
+      return reply
+        .header(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        .header('Content-Disposition', `attachment; filename="${filename}"`)
+        .header('X-Content-Type-Options', 'nosniff')
+        .send(buffer);
+    }
+
+    const csv = buildCsvBuffer(columns, filtered);
+    return reply
+      .header('Content-Type', 'text/csv; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="${filename}"`)
+      .header('X-Content-Type-Options', 'nosniff')
+      .send(csv);
   }
 
   @Get('branches')

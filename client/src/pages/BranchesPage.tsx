@@ -387,7 +387,7 @@ export function BranchesPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                {tenantContexts.length > 1 && (
+                {Boolean(user?.isPlatformAdmin) && tenantContexts.length > 1 && (
                   <select
                     aria-label="Switch organization"
                     value={tenantId ?? ''}
@@ -457,7 +457,8 @@ export function BranchesPage() {
             totalUnfilteredCount={branches.length}
             loading={isInitialLoading}
             refreshing={isRefreshing}
-            onRefresh={() => void branchesQuery.refetch()}
+            refreshingLabel="Refreshing branches…"
+            onRefresh={() => branchesQuery.refetch()}
             searchable
             searchPlaceholder="Search branch, school, county, landmark, phone…"
             searchValue={branchSearch}

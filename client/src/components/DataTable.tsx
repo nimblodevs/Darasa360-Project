@@ -15,6 +15,8 @@ import {
   Search,
   X,
 } from 'lucide-react';
+import { useDefaultExportFormat } from '../lib/authContext.tsx';
+import { LoadingState, TableSkeletonRows } from './LoadingState.tsx';
 
 export type ExportFormat = 'csv' | 'xlsx';
 
@@ -42,6 +44,8 @@ export interface DataTableExportConfig {
   exportingFormat?: ExportFormat | null;
   disabled?: boolean;
   label?: string;
+  /** Optional override for visible formats; defaults to active org's defaultExportFormat setting. */
+  allowedFormats?: ExportFormat[];
 }
 
 export interface DataTableProps<T> {
@@ -50,7 +54,8 @@ export interface DataTableProps<T> {
   rowKey: (row: T) => string;
   loading?: boolean;
   refreshing?: boolean;
-  onRefresh?: () => void;
+  refreshingLabel?: string;
+  onRefresh?: () => void | Promise<unknown>;
   skeletonRows?: number;
   emptyTitle?: string;
   emptyDescription?: string;
@@ -108,6 +113,20 @@ function compareValues(a: unknown, b: unknown, dir: SortDirection): number {
 function ExportMenu({ config, rowCount }: { config: DataTableExportConfig; rowCount: number }) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const orgExportFormat = useDefaultExportFormat();
+
+  const availableFormats: ExportFormat[] = useMemo(() => {
+    if (config.allowedFormats && config.allowedFormats.length > 0) {
+      return config.allowedFormats;
+    }
+    if (orgExportFormat === 'xlsx') return ['xlsx'];
+    if (orgExportFormat === 'csv') return ['csv'];
+    return ['xlsx', 'csv'];
+  }, [config.allowedFormats, orgExportFormat]);
+
+  const showExcel = availableFormats.includes('xlsx');
+  const showCsv = availableFormats.includes('csv');
+  const isSingleFormat = availableFormats.length === 1;
 
   const isBusy = Boolean(config.exporting);
   const isDisabled = Boolean(config.disabled) || isBusy || rowCount === 0;
@@ -172,36 +191,45 @@ function ExportMenu({ config, rowCount }: { config: DataTableExportConfig; rowCo
         <div
           role="menu"
           aria-label="Export table data"
-          className="absolute right-0 top-full mt-1.5 w-48 z-40 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg py-1.5 animate-modal-in"
+          className="absolute right-0 top-full mt-1.5 w-52 z-40 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg py-1.5 animate-modal-in"
         >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => triggerExport('xlsx')}
-            className="w-full px-3 py-2 text-left text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors flex items-center gap-2.5 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#228B22]"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-[#1B6E1B] dark:text-[#4ade80] shrink-0" />
-            <div className="min-w-0">
-              <p className="font-medium leading-tight">Excel (.xlsx)</p>
-              <p className="text-[11px] text-slate-400 dark:text-slate-500 leading-tight mt-0.5">
-                Formatted workbook
-              </p>
-            </div>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => triggerExport('csv')}
-            className="w-full px-3 py-2 text-left text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors flex items-center gap-2.5 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#228B22]"
-          >
-            <FileText className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
-            <div className="min-w-0">
-              <p className="font-medium leading-tight">CSV (.csv)</p>
-              <p className="text-[11px] text-slate-400 dark:text-slate-500 leading-tight mt-0.5">
-                Plain UTF-8 spreadsheet
-              </p>
-            </div>
-          </button>
+          {showExcel && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => triggerExport('xlsx')}
+              className="w-full px-3 py-2 text-left text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors flex items-center gap-2.5 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#228B22]"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-[#1B6E1B] dark:text-[#4ade80] shrink-0" />
+              <div className="min-w-0">
+                <p className="font-medium leading-tight">Excel (.xlsx)</p>
+                <p className="text-[11px] text-slate-400 dark:text-slate-500 leading-tight mt-0.5">
+                  Formatted workbook
+                </p>
+              </div>
+            </button>
+          )}
+          {showCsv && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => triggerExport('csv')}
+              className="w-full px-3 py-2 text-left text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors flex items-center gap-2.5 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#228B22]"
+            >
+              <FileText className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+              <div className="min-w-0">
+                <p className="font-medium leading-tight">CSV (.csv)</p>
+                <p className="text-[11px] text-slate-400 dark:text-slate-500 leading-tight mt-0.5">
+                  Plain UTF-8 spreadsheet
+                </p>
+              </div>
+            </button>
+          )}
+          {isSingleFormat && (
+            <p className="mx-3 mt-1 pt-1.5 border-t border-slate-100 dark:border-slate-800 text-[10px] text-slate-400 dark:text-slate-500">
+              Org default: {showExcel ? 'Excel only' : 'CSV only'}
+            </p>
+          )}
         </div>
       )}
     </div>
@@ -214,6 +242,7 @@ export function DataTable<T>({
   rowKey,
   loading = false,
   refreshing = false,
+  refreshingLabel = 'Refreshing records…',
   onRefresh,
   skeletonRows = 5,
   emptyTitle = 'No records found',
@@ -332,6 +361,44 @@ export function DataTable<T>({
     setPage(1);
   };
 
+  const [manualRefreshing, setManualRefreshing] = useState(false);
+  const refreshTimerRef = useRef<number | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (refreshTimerRef.current !== null) {
+        window.clearTimeout(refreshTimerRef.current);
+      }
+    };
+  }, []);
+
+  const isRefreshing = Boolean(refreshing) || manualRefreshing;
+
+  const handleRefreshClick = () => {
+    if (!onRefresh || loading || isRefreshing) return;
+    if (refreshTimerRef.current !== null) {
+      window.clearTimeout(refreshTimerRef.current);
+    }
+    setManualRefreshing(true);
+    const minVisible = new Promise<void>((resolve) => {
+      refreshTimerRef.current = window.setTimeout(() => {
+        refreshTimerRef.current = null;
+        resolve();
+      }, 350);
+    });
+    const maybePromise = Promise.resolve()
+      .then(() => onRefresh())
+      .catch(() => undefined);
+    void Promise.all([minVisible, maybePromise]).finally(() => {
+      if (isMountedRef.current) {
+        setManualRefreshing(false);
+      }
+    });
+  };
+
   const hasHeader = Boolean(
     title ||
       description ||
@@ -356,13 +423,14 @@ export function DataTable<T>({
         {onRefresh && (
           <button
             type="button"
-            onClick={onRefresh}
-            disabled={loading || refreshing}
-            aria-label="Refresh table"
+            onClick={handleRefreshClick}
+            disabled={loading || isRefreshing}
+            aria-label={isRefreshing ? 'Refreshing table' : 'Refresh table'}
+            aria-busy={isRefreshing}
             title="Refresh"
-            className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+            className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 disabled:cursor-not-allowed transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-[#228B22] dark:text-[#4ade80]' : ''}`} />
           </button>
         )}
         {exportConfig && <ExportMenu config={exportConfig} rowCount={totalRows} />}
@@ -501,8 +569,15 @@ export function DataTable<T>({
         </div>
       )}
 
-      <div className={`w-full overflow-x-auto ${!hasHeader ? 'rounded-t-xl' : ''} ${!hasFooter ? 'rounded-b-xl' : ''}`}>
-        <table className="w-full text-left border-collapse">
+      <div
+        aria-busy={loading || isRefreshing}
+        className={`relative w-full ${!hasHeader ? 'rounded-t-xl' : ''} ${!hasFooter ? 'rounded-b-xl' : ''}`}
+      >
+        {isRefreshing && !loading && (
+          <LoadingState variant="overlay" label={refreshingLabel} />
+        )}
+        <div className={`w-full overflow-x-auto ${!hasHeader ? 'rounded-t-xl' : ''} ${!hasFooter ? 'rounded-b-xl' : ''}`}>
+          <table className="w-full text-left border-collapse">
           <thead className={stickyHeader ? 'sticky top-0 z-20' : undefined}>
             <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/50">
               {columns.map((col) => {
@@ -560,23 +635,12 @@ export function DataTable<T>({
 
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
             {loading ? (
-              Array.from({ length: skeletonRows }).map((_, idx) => (
-                <tr key={`skeleton-${idx}`} className={rowHeight}>
-                  {columns.map((col, colIdx) => (
-                    <td key={col.key} className={cellPad}>
-                      <div
-                        className={`h-3.5 rounded bg-slate-100 dark:bg-slate-800 animate-pulse ${
-                          col.align === 'right'
-                            ? 'ml-auto w-14'
-                            : colIdx === 0
-                              ? 'w-3/4'
-                              : 'w-2/3'
-                        }`}
-                      />
-                    </td>
-                  ))}
-                </tr>
-              ))
+              <TableSkeletonRows
+                columns={columns}
+                rows={skeletonRows}
+                cellPad={cellPad}
+                rowHeight={rowHeight}
+              />
             ) : groups ? (
               totalRows === 0 ? (
                 <tr>
@@ -627,7 +691,8 @@ export function DataTable<T>({
               visibleRows.map(renderDataRow)
             )}
           </tbody>
-        </table>
+          </table>
+        </div>
       </div>
 
       {hasFooter && (

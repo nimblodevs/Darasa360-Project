@@ -3,6 +3,7 @@ import type {
   AuthorizedContext,
   RequestAuthContext,
   SafeUser,
+  SettingsExportFormat,
   TwoFactorMethod,
 } from '../../../shared/types.ts';
 import {
@@ -45,6 +46,8 @@ interface AuthContextValue {
   contextsLoaded: boolean;
   loading: boolean;
   theme: 'light' | 'dark';
+  defaultExportFormat: SettingsExportFormat;
+  setDefaultExportFormat: (format: SettingsExportFormat) => void;
   pendingVerification: PendingVerification | null;
   pendingTwoFactor: PendingTwoFactor | null;
   lastConfirmedEmail: string | null;
@@ -121,6 +124,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [activeRoleKey, setActiveRoleKey] = useState<string | null>(null);
   const [serverContext, setServerContext] = useState<RequestAuthContext | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
+  const [defaultExportFormat, setDefaultExportFormat] = useState<SettingsExportFormat>('both');
   const [pendingVerification, setPendingVerification] = useState<PendingVerification | null>(null);
   const [pendingTwoFactor, setPendingTwoFactor] = useState<PendingTwoFactor | null>(null);
   const [lastConfirmedEmail, setLastConfirmedEmail] = useState<string | null>(null);
@@ -161,6 +165,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setActiveContext(null);
     setActiveRoleKey(null);
     setServerContext(null);
+    setDefaultExportFormat('both');
     setPendingTwoFactor(null);
   }, []);
 
@@ -168,6 +173,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setOnSessionExpired(resetSession);
     return () => setOnSessionExpired(null);
   }, [resetSession]);
+
+  useEffect(() => {
+    if (!user) {
+      setDefaultExportFormat('both');
+      return;
+    }
+    let cancelled = false;
+    apiFetch<{ defaultExportFormat: SettingsExportFormat }>('/settings/effective')
+      .then((res) => {
+        if (cancelled) return;
+        const fmt = res?.defaultExportFormat;
+        if (fmt === 'xlsx' || fmt === 'csv' || fmt === 'both') {
+          setDefaultExportFormat(fmt);
+        } else {
+          setDefaultExportFormat('both');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setDefaultExportFormat('both');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, activeContext?.tenantId]);
 
   const applyContext = useCallback((ctx: AuthorizedContext | null, preserveRole = false) => {
     setActiveContext(ctx);
@@ -629,6 +658,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const switchRole = useCallback(
     async (roleKey: string, ctx?: AuthorizedContext | null) => {
+      if (!(user?.isPlatformAdminAccount ?? user?.isPlatformAdmin)) {
+        throw new Error('Only a platform administrator can switch roles.');
+      }
       const normalized = roleKey.trim().toLowerCase();
       const prevRole = activeRoleKey;
       setActiveRoleHeader(normalized);
@@ -671,7 +703,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw err;
       }
     },
-    [activeContext, activeRoleKey, syncContextFromServer]
+    [activeContext, activeRoleKey, syncContextFromServer, user?.isPlatformAdmin, user?.isPlatformAdminAccount]
   );
 
   const updateUserLocal = useCallback((updated: SafeUser) => {
@@ -698,6 +730,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       contextsLoaded,
       loading,
       theme,
+      defaultExportFormat,
+      setDefaultExportFormat,
       pendingVerification,
       pendingTwoFactor,
       lastConfirmedEmail,
@@ -728,6 +762,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       contextsLoaded,
       loading,
       theme,
+      defaultExportFormat,
       pendingVerification,
       pendingTwoFactor,
       lastConfirmedEmail,
@@ -757,4 +792,9 @@ export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
   return ctx;
+}
+
+export function useDefaultExportFormat(): SettingsExportFormat {
+  const ctx = useContext(AuthContext);
+  return ctx?.defaultExportFormat ?? 'both';
 }

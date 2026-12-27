@@ -8,14 +8,19 @@ import {
   type AuditLogRecord,
   type CampusCurriculumRecord,
   type CampusRecord,
+  type CampusSettings,
   type ClassRecord,
+  type ComplianceSettings,
+  type FinanceSettings,
   type GradeLevelRecord,
   type GuardianRelationship,
   type PermissionRecord,
+  type PlatformSettings,
   type RecordStatus,
   type RoleRecord,
   type SchoolCurriculumRecord,
   type SchoolRecord,
+  type SchoolSettings,
   type ScopeLevel,
   type StaffProfileRecord,
   type StudentEnrollmentRecord,
@@ -23,7 +28,9 @@ import {
   type SubjectRecord,
   type TeacherAssignmentRecord,
   type TenantRecord,
+  type TenantSettings,
   type TermRecord,
+  type UserPreferences,
 } from '../../../shared/types.ts';
 import { generateUuid, hashPassword } from './crypto.ts';
 
@@ -144,6 +151,17 @@ export interface DarasaSchemaState {
   studentEnrollments: StudentEnrollmentRecord[];
   staffProfiles: StaffProfileRecord[];
   teacherAssignments: TeacherAssignmentRecord[];
+  settings?: DbSettingsStore;
+}
+
+export interface DbSettingsStore {
+  platform?: PlatformSettings;
+  userPreferences: Record<string, UserPreferences>;
+  tenants: Record<string, TenantSettings>;
+  schools: Record<string, SchoolSettings>;
+  campuses: Record<string, CampusSettings>;
+  finance: Record<string, FinanceSettings>;
+  compliance: Record<string, ComplianceSettings>;
 }
 
 export interface DbTenantRolePermissionOverrideRow {
@@ -224,6 +242,14 @@ function createEmptyState(): DarasaSchemaState {
     studentEnrollments: [],
     staffProfiles: [],
     teacherAssignments: [],
+    settings: {
+      userPreferences: {},
+      tenants: {},
+      schools: {},
+      campuses: {},
+      finance: {},
+      compliance: {},
+    },
   };
 }
 
@@ -294,6 +320,16 @@ export class DarasaDatabase {
         base.studentEnrollments = Array.isArray(base.studentEnrollments) ? base.studentEnrollments : [];
         base.staffProfiles = Array.isArray(base.staffProfiles) ? base.staffProfiles : [];
         base.teacherAssignments = Array.isArray(base.teacherAssignments) ? base.teacherAssignments : [];
+        const existingSettings = base.settings;
+        base.settings = {
+          platform: existingSettings?.platform,
+          userPreferences: existingSettings?.userPreferences ?? {},
+          tenants: existingSettings?.tenants ?? {},
+          schools: existingSettings?.schools ?? {},
+          campuses: existingSettings?.campuses ?? {},
+          finance: existingSettings?.finance ?? {},
+          compliance: existingSettings?.compliance ?? {},
+        };
         return base;
       }
     } catch {
@@ -430,6 +466,20 @@ export class DarasaDatabase {
   // Enforces composite FKs on every write helper below.
   public get tables(): Readonly<DarasaSchemaState> {
     return this.state;
+  }
+
+  public getSettingsStore(): DbSettingsStore {
+    if (!this.state.settings) {
+      this.state.settings = {
+        userPreferences: {},
+        tenants: {},
+        schools: {},
+        campuses: {},
+        finance: {},
+        compliance: {},
+      };
+    }
+    return this.state.settings;
   }
 
   // ---- RLS-filtered reads matching PostgreSQL policies ----

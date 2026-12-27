@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
 import {
   ArrowRightLeft,
   Building2,
@@ -12,14 +13,14 @@ import type {
   TenantRecord,
 } from '../../../shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
-import { DataTable } from '../components/DataTable.tsx';
+import { DataTable, type ExportFormat } from '../components/DataTable.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
 import {
   OrganizationDetailModal,
   type OrganizationDetailRecord,
 } from '../components/OrganizationDetailModal.tsx';
 import { getSchoolsBranchAccess, useAuth } from '../lib/authContext.tsx';
-import { apiFetch } from '../lib/api.ts';
+import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useRouter } from '../lib/router.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 
@@ -103,6 +104,7 @@ export function OrganizationPage() {
     contexts,
     refreshContexts,
     switchContext,
+    hasPermission,
   } = useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
@@ -123,9 +125,36 @@ export function OrganizationPage() {
   const [detailMode, setDetailMode] = useState<'view' | 'edit'>('view');
 
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
+  const canExportOrganizations = isPlatformAdmin || hasPermission('tenant.read');
   const tenantId = isPlatformAdmin
     ? activeContext?.tenantId ?? null
     : activeContext?.tenantId ?? contexts[0]?.tenantId ?? null;
+
+  const exportMutation = useMutation({
+    mutationFn: async (format: ExportFormat) => {
+      const params = new URLSearchParams({
+        format,
+        schoolStructure: structureFilter,
+      });
+      if (search.trim()) {
+        params.set('search', search.trim());
+      }
+      const endpoint = isPlatformAdmin
+        ? `/platform/tenants/export?${params.toString()}`
+        : `/tenants/export?${params.toString()}`;
+      return apiFetchBlob(endpoint);
+    },
+    onSuccess: ({ blob, filename }, format) => {
+      downloadBlob(blob, filename ?? `organizations.${format}`);
+      notify(
+        'success',
+        format === 'xlsx' ? 'Organizations exported to Excel.' : 'Organizations exported to CSV.'
+      );
+    },
+    onError: (err) => {
+      notify('error', err instanceof Error ? err.message : 'Unable to export organizations.');
+    },
+  });
 
   const tenantContextsById = useMemo(() => {
     const map = new Map<string, (typeof contexts)[number]>();
@@ -179,7 +208,12 @@ export function OrganizationPage() {
       return (
         o.name.toLowerCase().includes(q) ||
         o.slug.toLowerCase().includes(q) ||
-        (o.motto ?? '').toLowerCase().includes(q)
+        (o.motto ?? '').toLowerCase().includes(q) ||
+        (o.county ?? '').toLowerCase().includes(q) ||
+        (o.subCounty ?? '').toLowerCase().includes(q) ||
+        (o.phoneNumber ?? '').toLowerCase().includes(q) ||
+        (o.email ?? '').toLowerCase().includes(q) ||
+        (o.poAddress ?? '').toLowerCase().includes(q)
       );
     });
   }, [organizations, search, structureFilter]);
@@ -393,7 +427,8 @@ export function OrganizationPage() {
             totalUnfilteredCount={organizations.length}
             loading={loadingList && organizations.length === 0}
             refreshing={refreshingList}
-            onRefresh={() => void loadOrganizationsList(true)}
+            refreshingLabel="Refreshing organizations…"
+            onRefresh={() => loadOrganizationsList(true)}
             searchable
             searchPlaceholder="Search organization name, slug, or motto…"
             searchValue={search}
@@ -429,6 +464,15 @@ export function OrganizationPage() {
                 })}
               </div>
             }
+            exportConfig={
+              canExportOrganizations
+                ? {
+                    onExport: (format) => exportMutation.mutateAsync(format).then(() => undefined),
+                    exporting: exportMutation.isPending,
+                    exportingFormat: exportMutation.isPending ? exportMutation.variables ?? null : null,
+                  }
+                : undefined
+            }
             actions={
               <button
                 type="button"
@@ -454,6 +498,8 @@ export function OrganizationPage() {
               {
                 key: 'name',
                 header: 'Organization',
+                sortable: true,
+                sortValue: (o) => o.name,
                 render: (o) => {
                   const isActive = o.id === tenantId;
                   return (
@@ -477,11 +523,75 @@ export function OrganizationPage() {
                 },
               },
               {
+                key: 'location',
+                header: 'County & Location',
+                sortable: true,
+                sortValue: (o) => o.county ?? o.subCounty ?? '',
+                render: (o) => {
+                  if (!o.county && !o.subCounty) {
+                    return <span className="text-xs text-slate-400">—</span>;
+                  }
+                  const primary = o.county ?? o.subCounty;
+                  const secondary = o.county && o.subCounty ? o.subCounty : null;
+                  return (
+                    <div className="min-w-0 whitespace-nowrap">
+                      <div className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                        {primary}
+                      </div>
+                      {secondary && (
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          {secondary}
+                        </div>
+                      )}
+                    </div>
+                  );
+                },
+              },
+              {
+                key: 'contact',
+                header: 'Contact',
+                render: (o) => {
+                  if (!o.phoneNumber && !o.email) {
+                    return <span className="text-xs text-slate-400">—</span>;
+                  }
+                  return (
+                    <div className="min-w-0 whitespace-nowrap">
+                      {o.phoneNumber && (
+                        <div className="font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">
+                          {o.phoneNumber}
+                        </div>
+                      )}
+                      {o.email && (
+                        <div
+                          className={`text-[11px] text-slate-500 dark:text-slate-400 ${
+                            o.phoneNumber ? 'mt-0.5' : ''
+                          }`}
+                        >
+                          {o.email}
+                        </div>
+                      )}
+                    </div>
+                  );
+                },
+              },
+              {
+                key: 'poAddress',
+                header: 'Postal Address',
+                render: (o) =>
+                  o.poAddress ? (
+                    <span className="text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                      {o.poAddress}
+                    </span>
+                  ) : (
+                    <span className="text-xs text-slate-400">—</span>
+                  ),
+              },
+              {
                 key: 'motto',
                 header: 'Motto',
                 render: (o) =>
                   o.motto ? (
-                    <span className="text-xs text-slate-600 dark:text-slate-300 line-clamp-1 max-w-[240px]">
+                    <span className="text-xs text-slate-600 dark:text-slate-300 line-clamp-1 max-w-[220px]">
                       {o.motto}
                     </span>
                   ) : (
@@ -491,6 +601,8 @@ export function OrganizationPage() {
               {
                 key: 'structure',
                 header: 'Structure',
+                sortable: true,
+                sortValue: (o) => o.schoolStructure,
                 render: (o) => (
                   <span
                     className={`text-xs font-medium whitespace-nowrap ${
@@ -507,6 +619,8 @@ export function OrganizationPage() {
                 key: 'schools',
                 header: 'Schools',
                 align: 'right',
+                sortable: true,
+                sortValue: (o) => o.schoolCount,
                 render: (o) => (
                   <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-slate-300">
                     {o.schoolCount}
@@ -517,6 +631,8 @@ export function OrganizationPage() {
                 key: 'campuses',
                 header: 'Branches',
                 align: 'right',
+                sortable: true,
+                sortValue: (o) => o.campusCount,
                 render: (o) => (
                   <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-slate-300">
                     {o.campusCount}
@@ -524,8 +640,42 @@ export function OrganizationPage() {
                 ),
               },
               {
+                key: 'createdAt',
+                header: 'Created',
+                sortable: true,
+                sortValue: (o) => new Date(o.createdAt).getTime(),
+                render: (o) => (
+                  <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                    {new Intl.DateTimeFormat('en-GB', {
+                      timeZone: 'Africa/Nairobi',
+                      day: '2-digit',
+                      month: 'short',
+                      year: 'numeric',
+                    }).format(new Date(o.createdAt))}
+                  </span>
+                ),
+              },
+              {
+                key: 'updatedAt',
+                header: 'Updated',
+                sortable: true,
+                sortValue: (o) => new Date(o.updatedAt).getTime(),
+                render: (o) => (
+                  <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                    {new Intl.DateTimeFormat('en-GB', {
+                      timeZone: 'Africa/Nairobi',
+                      day: '2-digit',
+                      month: 'short',
+                      year: 'numeric',
+                    }).format(new Date(o.updatedAt))}
+                  </span>
+                ),
+              },
+              {
                 key: 'status',
                 header: 'Status',
+                sortable: true,
+                sortValue: (o) => o.status,
                 render: (o) => (
                   <span
                     className={`text-xs font-medium whitespace-nowrap ${
@@ -556,7 +706,7 @@ export function OrganizationPage() {
                       className="inline-flex items-center justify-end gap-1 whitespace-nowrap"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      {isMember && !isActive && (
+                      {isPlatformAdmin && !isActive && (
                         <IconActionButton
                           tooltip="Switch workspace"
                           ariaLabel={`Switch to ${o.name}`}

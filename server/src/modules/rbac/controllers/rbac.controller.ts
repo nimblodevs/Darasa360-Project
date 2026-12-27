@@ -54,6 +54,13 @@ export class RbacController {
   @Get('rbac/roles')
   listRoles(@Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
+    if (!ctx.isPlatformAdmin) {
+      if (!ctx.tenantId) {
+        throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Select an organization context first.');
+      }
+      this.authz.assertTenantAccess(ctx, ctx.tenantId);
+      this.authz.assertPermission(ctx, 'membership.read');
+    }
     return {
       roles: this.rbac.listRoles(ctx.tenantId),
       permissions: this.rbac.listPermissions(),
@@ -415,7 +422,9 @@ export class RbacController {
 
   @Post('verification/isolation-suite')
   @HttpCode(200)
-  runVerification() {
+  runVerification(@Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
     return runIsolationSuite();
   }
 }
