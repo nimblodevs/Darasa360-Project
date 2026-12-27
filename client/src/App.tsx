@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, getSchoolsBranchAccess, useAuth } from './lib/authContext.tsx';
 import { RouterProvider, useRouter } from './lib/router.tsx';
 import { ToastProvider } from './components/ToastProvider.tsx';
@@ -21,6 +22,7 @@ import { AuditLogsPage } from './pages/AuditLogsPage.tsx';
 import { IsolationSuitePage } from './pages/IsolationSuitePage.tsx';
 import { ApiDocsPage } from './pages/ApiDocsPage.tsx';
 import { AccountPage } from './pages/AccountPage.tsx';
+import { UsersPage } from './pages/UsersPage.tsx';
 
 function AppRoutes() {
   const { user, activeContext, activeRoleKey, contexts, contextsLoaded } = useAuth();
@@ -43,7 +45,7 @@ function AppRoutes() {
 
     if (user && contextsLoaded) {
       const hasOrg = contexts.length > 0;
-      if (!hasOrg) {
+      if (!hasOrg && !user.isPlatformAdmin) {
         if (path !== '/app/organizations/new' && path !== '/app/account') {
           navigate('/app/organizations/new', true);
         }
@@ -102,6 +104,8 @@ function AppRoutes() {
       return <CreateOrganizationPage />;
     case '/app/memberships':
       return <MembershipsPage />;
+    case '/app/users':
+      return <UsersPage />;
     case '/app/roles':
       return <RolesPage />;
     case '/app/permissions':
@@ -122,18 +126,34 @@ function AppRoutes() {
       return <AccountPage />;
     case '/app/dashboard':
     default:
-      return contextsLoaded && contexts.length === 0 ? <CreateOrganizationPage /> : <DashboardPage />;
+      return contextsLoaded && contexts.length === 0 && !user.isPlatformAdmin ? (
+        <CreateOrganizationPage />
+      ) : (
+        <DashboardPage />
+      );
   }
 }
 
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      retry: 1,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
+
 export default function App() {
   return (
-    <ToastProvider>
-      <RouterProvider>
-        <AuthProvider>
-          <AppRoutes />
-        </AuthProvider>
-      </RouterProvider>
-    </ToastProvider>
+    <QueryClientProvider client={queryClient}>
+      <ToastProvider>
+        <RouterProvider>
+          <AuthProvider>
+            <AppRoutes />
+          </AuthProvider>
+        </RouterProvider>
+      </ToastProvider>
+    </QueryClientProvider>
   );
 }

@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Crosshair, Loader2, X } from 'lucide-react';
-import type { SchoolRecord } from '../../../shared/types.ts';
+import type { CampusRecord, SchoolRecord } from '../../../shared/types.ts';
+import { KENYA_COUNTIES, getSubCountiesForCounty } from '../../../shared/kenyaLocations.ts';
 import { apiFetch } from '../lib/api.ts';
 import { useToast } from './ToastProvider.tsx';
 
@@ -26,6 +27,7 @@ function suggestCampusCode(name: string): string {
 interface AddBranchModalProps {
   open: boolean;
   schools: SchoolOption[];
+  hqCampuses?: CampusRecord[];
   initialSchoolId?: string | null;
   onClose: () => void;
   onCreated: () => Promise<void> | void;
@@ -34,6 +36,7 @@ interface AddBranchModalProps {
 export function AddBranchModal({
   open,
   schools,
+  hqCampuses,
   initialSchoolId,
   onClose,
   onCreated,
@@ -47,9 +50,14 @@ export function AddBranchModal({
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
+  const [county, setCounty] = useState('');
+  const [subCounty, setSubCounty] = useState('');
   const [landmark, setLandmark] = useState('');
+  const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [poAddress, setPoAddress] = useState('');
+  const [useHqContacts, setUseHqContacts] = useState(false);
+  const [fetchedHqCampus, setFetchedHqCampus] = useState<CampusRecord | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -65,9 +73,14 @@ export function AddBranchModal({
     setCoords(null);
     setLocating(false);
     setLocationError(null);
+    setCounty('');
+    setSubCounty('');
     setLandmark('');
+    setEmail('');
     setPhone('');
     setPoAddress('');
+    setUseHqContacts(false);
+    setFetchedHqCampus(null);
   }, [open, initialSchoolId, schools]);
 
   useEffect(() => {
@@ -81,11 +94,76 @@ export function AddBranchModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, submitting, onClose]);
 
-  if (!open) return null;
+  const targetSchool = useMemo(
+    () => schools.find((s) => s.id === schoolId) ?? schools[0] ?? null,
+    [schools, schoolId]
+  );
 
-  const targetSchool = schools.find((s) => s.id === schoolId) ?? schools[0] ?? null;
-  if (!targetSchool) return null;
+  const providedHqCampus = useMemo(
+    () =>
+      targetSchool && hqCampuses
+        ? hqCampuses.find((c) => c.schoolId === targetSchool.id && c.isDefault) ?? null
+        : null,
+    [hqCampuses, targetSchool]
+  );
+
+  useEffect(() => {
+    if (!open || !targetSchool || hqCampuses) {
+      setFetchedHqCampus(null);
+      return;
+    }
+    let cancelled = false;
+    void apiFetch<{ campuses: CampusRecord[] }>(`/schools/${targetSchool.id}/campuses`)
+      .then((res) => {
+        if (cancelled) return;
+        setFetchedHqCampus(res.campuses.find((c) => c.isDefault) ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setFetchedHqCampus(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, targetSchool, hqCampuses]);
+
+  const hqCampus = providedHqCampus ?? fetchedHqCampus;
+
+  const hqContacts = useMemo(() => {
+    const hqEmail = (hqCampus?.email ?? targetSchool?.email ?? '').trim();
+    const hqPhone = (hqCampus?.phoneNumber ?? targetSchool?.phoneNumber ?? '').trim();
+    const hqPoAddress = (hqCampus?.poAddress ?? targetSchool?.poAddress ?? '').trim();
+    return {
+      email: hqEmail,
+      phone: hqPhone,
+      poAddress: hqPoAddress,
+      hasAny: Boolean(hqEmail || hqPhone || hqPoAddress),
+    };
+  }, [hqCampus, targetSchool]);
+
+  useEffect(() => {
+    if (!useHqContacts) return;
+    if (!hqContacts.hasAny) {
+      setUseHqContacts(false);
+      return;
+    }
+    setEmail(hqContacts.email);
+    setPhone(hqContacts.phone);
+    setPoAddress(hqContacts.poAddress);
+  }, [useHqContacts, hqContacts]);
+
+  if (!open || !targetSchool) return null;
+
   const willUpgrade = targetSchool.operatingModel === 'STANDALONE';
+  const subCountyOptions = getSubCountiesForCounty(county);
+
+  const handleToggleHqContacts = (checked: boolean) => {
+    setUseHqContacts(checked);
+    if (checked) {
+      setEmail(hqContacts.email);
+      setPhone(hqContacts.phone);
+      setPoAddress(hqContacts.poAddress);
+    }
+  };
 
   const handleCaptureLocation = () => {
     if (!navigator.geolocation) {
@@ -121,8 +199,13 @@ export function AddBranchModal({
     e.preventDefault();
     const trimmedName = branchName.trim();
     const trimmedCode = branchCode.trim().toUpperCase();
+    const trimmedEmail = email.trim().toLowerCase();
     if (!trimmedName || !trimmedCode) {
       notify('error', 'Enter both a branch name and code.');
+      return;
+    }
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      notify('error', 'Enter a valid email address.');
       return;
     }
     setSubmitting(true);
@@ -140,6 +223,8 @@ export function AddBranchModal({
         body: JSON.stringify({
           name: trimmedName,
           code: trimmedCode,
+          ...(county.trim() ? { county: county.trim() } : {}),
+          ...(subCounty.trim() ? { subCounty: subCounty.trim() } : {}),
           ...(coords
             ? {
                 latitude: coords.lat,
@@ -148,6 +233,7 @@ export function AddBranchModal({
               }
             : {}),
           ...(landmark.trim() ? { nearestLandmark: landmark.trim() } : {}),
+          ...(trimmedEmail ? { email: trimmedEmail } : {}),
           ...(phone.trim() ? { phoneNumber: phone.trim() } : {}),
           ...(poAddress.trim() ? { poAddress: poAddress.trim() } : {}),
         }),
@@ -181,18 +267,18 @@ export function AddBranchModal({
       }}
     >
       <div
-        className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl"
+        className="w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4">
+        <div className="px-6 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex items-start justify-between gap-4 shrink-0">
           <div>
             <h2
               id="add-campus-modal-title"
-              className="font-display text-base font-semibold text-slate-900 dark:text-slate-100"
+              className="font-display text-base font-semibold text-white"
             >
               Add branch / campus
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            <p className="mt-0.5 text-xs text-emerald-100/90">
               Create a new branch under {targetSchool.name}
             </p>
           </div>
@@ -201,238 +287,337 @@ export function AddBranchModal({
             aria-label="Close modal"
             disabled={submitting}
             onClick={onClose}
-            className="p-1.5 -mr-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg transition-colors"
+            className="w-8 h-8 -mr-1 -mt-0.5 inline-flex items-center justify-center text-white/80 hover:text-white hover:bg-white/15 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-white shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          {schools.length > 1 && (
-            <div>
-              <label
-                htmlFor="campus-school-select"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-              >
-                School *
-              </label>
-              <select
-                id="campus-school-select"
-                value={targetSchool.id}
-                onChange={(e) => setSchoolId(e.target.value)}
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-              >
-                {schools.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({s.code})
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          {willUpgrade && (
-            <div className="rounded-lg border border-[#228B22]/25 bg-[#228B22]/5 px-3.5 py-2.5 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-              Adding this branch will automatically switch{' '}
-              <span className="font-semibold text-slate-900 dark:text-slate-100">
-                {targetSchool.name}
-              </span>{' '}
-              from Standalone to Multi-Campus mode.
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-            <div className="sm:col-span-2">
-              <label
-                htmlFor="campus-name-input"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-              >
-                Branch *
-              </label>
-              <input
-                id="campus-name-input"
-                type="text"
-                required
-                autoFocus
-                maxLength={100}
-                value={branchName}
-                onChange={(e) => {
-                  const nextName = e.target.value;
-                  setBranchName(nextName);
-                  if (!codeTouched) {
-                    setBranchCode(suggestCampusCode(nextName));
-                  }
-                }}
-                placeholder="e.g. Westlands Branch"
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="campus-code-input"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-              >
-                Code *
-              </label>
-              <input
-                id="campus-code-input"
-                type="text"
-                required
-                maxLength={24}
-                value={branchCode}
-                onChange={(e) => {
-                  setCodeTouched(true);
-                  setBranchCode(e.target.value.toUpperCase());
-                }}
-                placeholder="e.g. WST"
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono uppercase text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                Location (GPS Coordinates)
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={locating || submitting}
-                  onClick={handleCaptureLocation}
-                  className="h-8 px-3 text-xs font-medium rounded-lg border border-[#228B22]/40 text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/6 transition-colors inline-flex items-center gap-1.5 disabled:opacity-60 whitespace-nowrap shrink-0"
-                >
-                  {locating ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Locating…</span>
-                    </>
-                  ) : (
-                    <>
-                      <Crosshair className="w-3.5 h-3.5" />
-                      <span>{coords ? 'Refresh' : 'Use location'}</span>
-                    </>
-                  )}
-                </button>
-                {coords && !locating && (
-                  <button
-                    type="button"
-                    aria-label="Clear coordinates"
-                    onClick={() => {
-                      setCoords(null);
-                      setLocationError(null);
-                    }}
-                    className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shrink-0"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+          <div className="px-6 py-5 space-y-4 overflow-y-auto flex-1">
+            {willUpgrade && (
+              <div className="rounded-lg border border-[#228B22]/25 bg-[#228B22]/5 px-3.5 py-2 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                Adding this branch will automatically switch{' '}
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  {targetSchool.name}
+                </span>{' '}
+                from Standalone to Multi-Campus mode.
               </div>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label
-                  htmlFor="campus-latitude-input"
-                  className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
-                >
-                  Latitude
-                </label>
-                <input
-                  id="campus-latitude-input"
-                  type="text"
-                  readOnly
-                  value={coords ? coords.lat.toFixed(6) : ''}
-                  placeholder="Not captured"
-                  className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-mono tabular-nums text-slate-700 dark:text-slate-300 placeholder:text-slate-400 placeholder:font-sans focus:outline-none cursor-default"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="campus-longitude-input"
-                  className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
-                >
-                  Longitude
-                </label>
-                <input
-                  id="campus-longitude-input"
-                  type="text"
-                  readOnly
-                  value={coords ? coords.lng.toFixed(6) : ''}
-                  placeholder="Not captured"
-                  className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-mono tabular-nums text-slate-700 dark:text-slate-300 placeholder:text-slate-400 placeholder:font-sans focus:outline-none cursor-default"
-                />
-              </div>
-            </div>
-            {locationError ? (
-              <p className="text-[11px] text-red-600 dark:text-red-400">{locationError}</p>
-            ) : (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Latitude and longitude are captured automatically from your device location and cannot be entered manually.
-              </p>
             )}
-          </div>
 
-          <div>
-            <label
-              htmlFor="campus-landmark-input"
-              className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-            >
-              Nearest Landmark
-            </label>
-            <input
-              id="campus-landmark-input"
-              type="text"
-              maxLength={160}
-              value={landmark}
-              onChange={(e) => setLandmark(e.target.value)}
-              placeholder="e.g. Opposite Sarit Centre"
-              className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label
-                htmlFor="campus-phone-input"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-              >
-                Phone Number
-              </label>
-              <input
-                id="campus-phone-input"
-                type="tel"
-                maxLength={40}
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="e.g. +254 712 345 678"
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-              />
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
+              {schools.length > 1 && (
+                <div className="md:col-span-5">
+                  <label
+                    htmlFor="campus-school-select"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  >
+                    School *
+                  </label>
+                  <select
+                    id="campus-school-select"
+                    value={targetSchool.id}
+                    onChange={(e) => setSchoolId(e.target.value)}
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                  >
+                    {schools.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div className={schools.length > 1 ? 'md:col-span-5' : 'md:col-span-9'}>
+                <label
+                  htmlFor="campus-name-input"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Branch *
+                </label>
+                <input
+                  id="campus-name-input"
+                  type="text"
+                  required
+                  autoFocus
+                  maxLength={100}
+                  value={branchName}
+                  onChange={(e) => {
+                    const nextName = e.target.value;
+                    setBranchName(nextName);
+                    if (!codeTouched) {
+                      setBranchCode(suggestCampusCode(nextName));
+                    }
+                  }}
+                  placeholder="e.g. Westlands Branch"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                />
+              </div>
+              <div className={schools.length > 1 ? 'md:col-span-2' : 'md:col-span-3'}>
+                <label
+                  htmlFor="campus-code-input"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Code *
+                </label>
+                <input
+                  id="campus-code-input"
+                  type="text"
+                  required
+                  maxLength={24}
+                  value={branchCode}
+                  onChange={(e) => {
+                    setCodeTouched(true);
+                    setBranchCode(e.target.value.toUpperCase());
+                  }}
+                  placeholder="e.g. WST"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono uppercase text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                />
+              </div>
             </div>
-            <div>
-              <label
-                htmlFor="campus-po-address-input"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-              >
-                P.O. Address
-              </label>
-              <input
-                id="campus-po-address-input"
-                type="text"
-                maxLength={160}
-                value={poAddress}
-                onChange={(e) => setPoAddress(e.target.value)}
-                placeholder="e.g. P.O. Box 12345-00100"
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
-              />
+
+            <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label
+                      htmlFor="campus-county-select"
+                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      County
+                    </label>
+                    <select
+                      id="campus-county-select"
+                      value={county}
+                      onChange={(e) => {
+                        setCounty(e.target.value);
+                        setSubCounty('');
+                      }}
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                    >
+                      <option value="">Select county</option>
+                      {KENYA_COUNTIES.map((c) => (
+                        <option key={c.code} value={c.name}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="campus-sub-county-select"
+                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      Sub-county
+                    </label>
+                    <select
+                      id="campus-sub-county-select"
+                      value={subCounty}
+                      disabled={!county}
+                      onChange={(e) => setSubCounty(e.target.value)}
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 disabled:bg-slate-50 disabled:dark:bg-slate-950/60 disabled:text-slate-400 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                    >
+                      <option value="">{county ? 'Select sub-county' : 'Select county first'}</option>
+                      {subCountyOptions.map((sc) => (
+                        <option key={sc} value={sc}>
+                          {sc}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="campus-landmark-input"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  >
+                    Nearest Landmark
+                  </label>
+                  <input
+                    id="campus-landmark-input"
+                    type="text"
+                    maxLength={160}
+                    value={landmark}
+                    onChange={(e) => setLandmark(e.target.value)}
+                    placeholder="e.g. Opposite Sarit Centre"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Location (GPS Coordinates)
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={locating || submitting}
+                        onClick={handleCaptureLocation}
+                        className="h-8 px-3 text-xs font-medium rounded-lg border border-[#228B22]/40 text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/6 transition-colors inline-flex items-center gap-1.5 disabled:opacity-60 whitespace-nowrap shrink-0"
+                      >
+                        {locating ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>Locating…</span>
+                          </>
+                        ) : (
+                          <>
+                            <Crosshair className="w-3.5 h-3.5" />
+                            <span>{coords ? 'Refresh' : 'Use location'}</span>
+                          </>
+                        )}
+                      </button>
+                      {coords && !locating && (
+                        <button
+                          type="button"
+                          aria-label="Clear coordinates"
+                          onClick={() => {
+                            setCoords(null);
+                            setLocationError(null);
+                          }}
+                          className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3.5">
+                    <div>
+                      <label
+                        htmlFor="campus-latitude-input"
+                        className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+                      >
+                        Latitude
+                      </label>
+                      <input
+                        id="campus-latitude-input"
+                        type="text"
+                        readOnly
+                        value={coords ? coords.lat.toFixed(6) : ''}
+                        placeholder="Not captured"
+                        className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-mono tabular-nums text-slate-700 dark:text-slate-300 placeholder:text-slate-400 placeholder:font-sans focus:outline-none cursor-default"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="campus-longitude-input"
+                        className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+                      >
+                        Longitude
+                      </label>
+                      <input
+                        id="campus-longitude-input"
+                        type="text"
+                        readOnly
+                        value={coords ? coords.lng.toFixed(6) : ''}
+                        placeholder="Not captured"
+                        className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-mono tabular-nums text-slate-700 dark:text-slate-300 placeholder:text-slate-400 placeholder:font-sans focus:outline-none cursor-default"
+                      />
+                    </div>
+                  </div>
+                  {locationError && (
+                    <p className="text-[11px] text-red-600 dark:text-red-400">{locationError}</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-3.5 pt-4 border-t border-slate-200/80 dark:border-slate-800 md:pt-0 md:border-t-0 md:pl-6 md:border-l md:border-slate-200/80 md:dark:border-slate-800">
+                <div className="flex items-center min-h-[20px]">
+                  <label
+                    htmlFor="campus-use-hq-contacts"
+                    className={`inline-flex items-center gap-2 text-xs font-medium select-none ${
+                      hqContacts.hasAny
+                        ? 'text-slate-700 dark:text-slate-300 cursor-pointer'
+                        : 'text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    <input
+                      id="campus-use-hq-contacts"
+                      type="checkbox"
+                      checked={useHqContacts}
+                      disabled={!hqContacts.hasAny || submitting}
+                      onChange={(e) => handleToggleHqContacts(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-slate-300 dark:border-slate-600 accent-[#228B22] disabled:cursor-not-allowed"
+                    />
+                    <span className="whitespace-nowrap">Use HQ / Main contacts</span>
+                  </label>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="campus-email-input"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  >
+                    Email
+                  </label>
+                  <input
+                    id="campus-email-input"
+                    type="email"
+                    maxLength={255}
+                    value={email}
+                    onChange={(e) => {
+                      if (useHqContacts) setUseHqContacts(false);
+                      setEmail(e.target.value);
+                    }}
+                    placeholder="e.g. westlands@school.ac.ke"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="campus-phone-input"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  >
+                    Phone Number
+                  </label>
+                  <input
+                    id="campus-phone-input"
+                    type="tel"
+                    maxLength={40}
+                    value={phone}
+                    onChange={(e) => {
+                      if (useHqContacts) setUseHqContacts(false);
+                      setPhone(e.target.value);
+                    }}
+                    placeholder="e.g. +254 712 345 678"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="campus-po-address-input"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  >
+                    Address
+                  </label>
+                  <input
+                    id="campus-po-address-input"
+                    type="text"
+                    maxLength={160}
+                    value={poAddress}
+                    onChange={(e) => {
+                      if (useHqContacts) setUseHqContacts(false);
+                      setPoAddress(e.target.value);
+                    }}
+                    placeholder="e.g. 419 - 01001 Kalimoni"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                  />
+                </div>
+              </div>
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2.5 pt-2">
+          <div className="px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-end gap-2.5 shrink-0">
             <button
               type="button"
               disabled={submitting}
               onClick={onClose}
-              className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+              className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               Cancel
             </button>

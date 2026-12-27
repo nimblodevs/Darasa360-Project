@@ -1,14 +1,22 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Download,
+  FileSpreadsheet,
+  FileText,
   Inbox,
+  Loader2,
+  RefreshCw,
   Search,
   X,
 } from 'lucide-react';
+
+export type ExportFormat = 'csv' | 'xlsx';
 
 export interface ColumnDef<T> {
   key: string;
@@ -28,11 +36,21 @@ export interface DataTableGroup<T> {
   rows: T[];
 }
 
+export interface DataTableExportConfig {
+  onExport: (format: ExportFormat) => Promise<void> | void;
+  exporting?: boolean;
+  exportingFormat?: ExportFormat | null;
+  disabled?: boolean;
+  label?: string;
+}
+
 export interface DataTableProps<T> {
   columns: ColumnDef<T>[];
   rows: T[];
   rowKey: (row: T) => string;
   loading?: boolean;
+  refreshing?: boolean;
+  onRefresh?: () => void;
   skeletonRows?: number;
   emptyTitle?: string;
   emptyDescription?: string;
@@ -46,6 +64,7 @@ export interface DataTableProps<T> {
   description?: string;
   showCount?: boolean;
   countLabel?: string;
+  totalUnfilteredCount?: number;
   /** Built-in search bar (uncontrolled or controlled) */
   searchable?: boolean;
   searchPlaceholder?: string;
@@ -55,16 +74,24 @@ export interface DataTableProps<T> {
   /** Optional filter controls & right-aligned actions inside the header */
   toolbar?: React.ReactNode;
   actions?: React.ReactNode;
+  /** Server-backed CSV & Excel export menu */
+  exportConfig?: DataTableExportConfig;
   /** Default sorting state */
   defaultSortKey?: string;
   defaultSortDirection?: 'asc' | 'desc';
   /** Layout controls */
   dense?: boolean;
   stickyHeader?: boolean;
-  /** Optional client-side pagination (disabled when omitted or 0) */
+  /** Optional client-side pagination */
   pageSize?: number;
+  /** Choices for rows-per-page dropdown (defaults to [50, 100, 150, 200, 250, 300]) */
+  pageSizeOptions?: number[];
+  /** Show pagination controls bar on non-grouped tables (defaults to true) */
+  showPagination?: boolean;
   className?: string;
 }
+
+const DEFAULT_PAGE_SIZE_OPTIONS = [50, 100, 150, 200, 250, 300];
 
 type SortDirection = 'asc' | 'desc';
 
@@ -78,11 +105,116 @@ function compareValues(a: unknown, b: unknown, dir: SortDirection): number {
   return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' }) * mult;
 }
 
+function ExportMenu({ config, rowCount }: { config: DataTableExportConfig; rowCount: number }) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const isBusy = Boolean(config.exporting);
+  const isDisabled = Boolean(config.disabled) || isBusy || rowCount === 0;
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [open]);
+
+  const triggerExport = (format: ExportFormat) => {
+    setOpen(false);
+    void config.onExport(format);
+  };
+
+  return (
+    <div ref={containerRef} className="relative inline-flex shrink-0">
+      <button
+        type="button"
+        disabled={isDisabled}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+        className="h-9 px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+      >
+        {isBusy ? (
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1B6E1B] dark:text-[#4ade80]" />
+        ) : (
+          <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+        )}
+        <span>
+          {isBusy
+            ? config.exportingFormat === 'xlsx'
+              ? 'Exporting Excel…'
+              : config.exportingFormat === 'csv'
+                ? 'Exporting CSV…'
+                : 'Exporting…'
+            : config.label ?? 'Export'}
+        </span>
+        {!isBusy && (
+          <ChevronDown
+            className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-150 ${
+              open ? 'rotate-180' : ''
+            }`}
+          />
+        )}
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          aria-label="Export table data"
+          className="absolute right-0 top-full mt-1.5 w-48 z-40 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg py-1.5 animate-modal-in"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => triggerExport('xlsx')}
+            className="w-full px-3 py-2 text-left text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors flex items-center gap-2.5 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#228B22]"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-[#1B6E1B] dark:text-[#4ade80] shrink-0" />
+            <div className="min-w-0">
+              <p className="font-medium leading-tight">Excel (.xlsx)</p>
+              <p className="text-[11px] text-slate-400 dark:text-slate-500 leading-tight mt-0.5">
+                Formatted workbook
+              </p>
+            </div>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => triggerExport('csv')}
+            className="w-full px-3 py-2 text-left text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors flex items-center gap-2.5 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#228B22]"
+          >
+            <FileText className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+            <div className="min-w-0">
+              <p className="font-medium leading-tight">CSV (.csv)</p>
+              <p className="text-[11px] text-slate-400 dark:text-slate-500 leading-tight mt-0.5">
+                Plain UTF-8 spreadsheet
+              </p>
+            </div>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function DataTable<T>({
   columns,
   rows,
   rowKey,
   loading = false,
+  refreshing = false,
+  onRefresh,
   skeletonRows = 5,
   emptyTitle = 'No records found',
   emptyDescription = 'Records matching your current scope and filters will appear here.',
@@ -94,6 +226,7 @@ export function DataTable<T>({
   description,
   showCount = false,
   countLabel = 'records',
+  totalUnfilteredCount,
   searchable = false,
   searchPlaceholder = 'Search table…',
   searchValue,
@@ -101,17 +234,39 @@ export function DataTable<T>({
   searchFilter,
   toolbar,
   actions,
+  exportConfig,
   defaultSortKey,
   defaultSortDirection = 'asc',
   dense = false,
   stickyHeader = false,
   pageSize = 0,
+  pageSizeOptions,
+  showPagination = true,
   className = '',
 }: DataTableProps<T>) {
+  const resolvedPageSizeOptions = useMemo(() => {
+    const base =
+      pageSizeOptions && pageSizeOptions.length > 0 ? pageSizeOptions : DEFAULT_PAGE_SIZE_OPTIONS;
+    const merged = new Set(base.filter((n) => n > 0));
+    if (pageSize > 0) merged.add(pageSize);
+    return Array.from(merged).sort((a, b) => a - b);
+  }, [pageSizeOptions, pageSize]);
+
+  const rowsPerPageSelectId = useId();
   const [internalSearch, setInternalSearch] = useState('');
   const [sortKey, setSortKey] = useState<string | null>(defaultSortKey ?? null);
   const [sortDir, setSortDir] = useState<SortDirection>(defaultSortDirection);
   const [page, setPage] = useState(1);
+  const [selectedPageSize, setSelectedPageSize] = useState<number>(() =>
+    pageSize > 0 ? pageSize : resolvedPageSizeOptions[0] ?? 50
+  );
+
+  useEffect(() => {
+    if (pageSize > 0) {
+      setSelectedPageSize(pageSize);
+      setPage(1);
+    }
+  }, [pageSize]);
 
   const isControlledSearch = searchValue !== undefined && onSearchChange !== undefined;
   const activeSearch = isControlledSearch ? searchValue : internalSearch;
@@ -156,12 +311,14 @@ export function DataTable<T>({
     ? groups.reduce((sum, g) => sum + g.rows.length, 0)
     : sortedRows.length;
 
-  const paginationEnabled = !groups && pageSize > 0 && totalRows > pageSize;
-  const totalPages = paginationEnabled ? Math.max(1, Math.ceil(totalRows / pageSize)) : 1;
+  const effectivePageSize = selectedPageSize > 0 ? selectedPageSize : resolvedPageSizeOptions[0] ?? 50;
+  const paginationEnabled = !groups && (showPagination || (pageSize > 0 && totalRows > effectivePageSize));
+  const totalPages = paginationEnabled ? Math.max(1, Math.ceil(totalRows / effectivePageSize)) : 1;
   const currentPage = Math.min(page, totalPages);
-  const startIdx = paginationEnabled ? (currentPage - 1) * pageSize : 0;
+  const startIdx = paginationEnabled ? (currentPage - 1) * effectivePageSize : 0;
+  const endIdx = Math.min(startIdx + effectivePageSize, totalRows);
   const visibleRows = paginationEnabled
-    ? sortedRows.slice(startIdx, startIdx + pageSize)
+    ? sortedRows.slice(startIdx, startIdx + effectivePageSize)
     : sortedRows;
 
   const handleSort = (col: ColumnDef<T>) => {
@@ -175,16 +332,56 @@ export function DataTable<T>({
     setPage(1);
   };
 
-  const hasHeader = Boolean(title || description || showCount || searchable || toolbar || actions);
+  const hasHeader = Boolean(
+    title ||
+      description ||
+      showCount ||
+      searchable ||
+      toolbar ||
+      actions ||
+      exportConfig ||
+      onRefresh
+  );
+  const hasFooter = Boolean(
+    !loading && (paginationEnabled || (showCount && totalRows > 0))
+  );
+  const hasTitleBlock = Boolean(title || description || showCount);
+  const hasActionControls = Boolean(onRefresh || exportConfig || actions);
+  const showTopMetaRow = hasTitleBlock;
+  const showToolbarRow = Boolean(searchable || toolbar || (!hasTitleBlock && hasActionControls));
+
+  const renderActionControls = () =>
+    hasActionControls ? (
+      <div className="flex flex-wrap items-center gap-2 shrink-0">
+        {onRefresh && (
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={loading || refreshing}
+            aria-label="Refresh table"
+            title="Refresh"
+            className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          </button>
+        )}
+        {exportConfig && <ExportMenu config={exportConfig} rowCount={totalRows} />}
+        {actions}
+      </div>
+    ) : null;
+
   const cellPad = dense ? 'px-3.5 py-2' : 'px-4 py-3';
   const headerPad = dense ? 'px-3.5 py-2' : 'px-4 py-2.5';
-  const rowHeight = dense ? 'h-9' : 'h-11';
+  const rowHeight = dense ? 'h-9' : 'h-12';
 
   const alignClass = (align?: 'left' | 'center' | 'right') => {
     if (align === 'right') return 'text-right';
     if (align === 'center') return 'text-center';
     return 'text-left';
   };
+
+  const formattedCountLabel =
+    totalRows === 1 && countLabel.endsWith('s') ? countLabel.slice(0, -1) : countLabel;
 
   const renderDataRow = (row: T) => {
     const clickable = Boolean(onRowClick);
@@ -196,6 +393,7 @@ export function DataTable<T>({
         onKeyDown={
           clickable
             ? (e) => {
+                if (e.target !== e.currentTarget) return;
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
                   onRowClick?.(row);
@@ -207,8 +405,8 @@ export function DataTable<T>({
         role={clickable ? 'button' : undefined}
         className={`${rowHeight} transition-colors duration-150 ${
           clickable
-            ? 'cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/60 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#228B22]'
-            : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+            ? 'cursor-pointer hover:bg-[#228B22]/[0.035] dark:hover:bg-[#4ade80]/[0.05] focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#228B22]'
+            : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
         } ${customRowClass}`}
       >
         {columns.map((col) => (
@@ -231,11 +429,11 @@ export function DataTable<T>({
 
   return (
     <div
-      className={`w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden ${className}`}
+      className={`w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 ${className}`}
     >
       {hasHeader && (
-        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex flex-col gap-3">
-          {(title || description || actions || showCount) && (
+        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex flex-col gap-3 rounded-t-xl bg-white dark:bg-slate-900">
+          {showTopMetaRow && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div className="min-w-0">
                 <div className="flex items-baseline gap-2.5 min-w-0">
@@ -246,7 +444,7 @@ export function DataTable<T>({
                   )}
                   {showCount && !loading && (
                     <span className="font-mono text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap shrink-0">
-                      {totalRows} {totalRows === 1 && countLabel.endsWith('s') ? countLabel.slice(0, -1) : countLabel}
+                      {totalRows} {formattedCountLabel}
                     </span>
                   )}
                 </div>
@@ -256,20 +454,22 @@ export function DataTable<T>({
                   </p>
                 )}
               </div>
-              {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
+
+              {renderActionControls()}
             </div>
           )}
 
-          {(searchable || toolbar) && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          {showToolbarRow && (
+            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
               {searchable ? (
-                <div className="relative flex-1 sm:max-w-xs">
+                <div className="relative flex-1 xl:max-w-sm">
                   <Search
                     className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                     aria-hidden="true"
                   />
                   <input
-                    type="search"
+                    type="text"
+                    role="searchbox"
                     value={activeSearch}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder={searchPlaceholder}
@@ -290,18 +490,21 @@ export function DataTable<T>({
               ) : (
                 <div />
               )}
-              {toolbar && (
-                <div className="flex flex-wrap items-center gap-2 shrink-0">{toolbar}</div>
+              {(toolbar || (!hasTitleBlock && hasActionControls)) && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {toolbar}
+                  {!hasTitleBlock && renderActionControls()}
+                </div>
               )}
             </div>
           )}
         </div>
       )}
 
-      <div className="w-full overflow-x-auto">
+      <div className={`w-full overflow-x-auto ${!hasHeader ? 'rounded-t-xl' : ''} ${!hasFooter ? 'rounded-b-xl' : ''}`}>
         <table className="w-full text-left border-collapse">
           <thead className={stickyHeader ? 'sticky top-0 z-20' : undefined}>
-            <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900">
+            <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/50">
               {columns.map((col) => {
                 const isSorted = activeSortColumn?.key === col.key;
                 const ariaSort = col.sortable
@@ -317,9 +520,9 @@ export function DataTable<T>({
                     key={col.key}
                     scope="col"
                     aria-sort={ariaSort}
-                    className={`${headerPad} text-xs font-semibold text-slate-600 dark:text-slate-400 whitespace-nowrap ${alignClass(col.align)} ${
+                    className={`${headerPad} text-[11px] font-semibold tracking-[0.02em] text-slate-500 dark:text-slate-400 whitespace-nowrap ${alignClass(col.align)} ${
                       col.sticky
-                        ? 'sticky left-0 z-20 bg-slate-50 dark:bg-slate-900'
+                        ? 'sticky left-0 z-20 bg-slate-50 dark:bg-slate-950'
                         : ''
                     } ${col.headerClassName ?? col.className ?? ''}`}
                   >
@@ -427,41 +630,135 @@ export function DataTable<T>({
         </table>
       </div>
 
-      {paginationEnabled && !loading && (
-        <div className="px-4 sm:px-5 py-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-          <p className="tabular-nums">
-            Showing <span className="font-medium text-slate-800 dark:text-slate-200">{startIdx + 1}</span>
-            –
-            <span className="font-medium text-slate-800 dark:text-slate-200">
-              {Math.min(startIdx + pageSize, totalRows)}
-            </span>{' '}
-            of <span className="font-medium text-slate-800 dark:text-slate-200">{totalRows}</span>
-          </p>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={currentPage <= 1}
-              aria-label="Previous page"
-              className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-              <span>Prev</span>
-            </button>
-            <span className="px-2 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
-              {currentPage} / {totalPages}
-            </span>
-            <button
-              type="button"
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              disabled={currentPage >= totalPages}
-              aria-label="Next page"
-              className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
-            >
-              <span>Next</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
+      {hasFooter && (
+        <div className="px-4 sm:px-5 py-2.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/45 dark:bg-slate-950/30 rounded-b-xl flex flex-col sm:grid sm:grid-cols-[1fr_auto_1fr] sm:items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+          {paginationEnabled ? (
+            <div className="flex flex-wrap items-center gap-3 sm:justify-self-start min-w-0">
+              <div className="inline-flex items-center gap-2">
+                <label
+                  htmlFor={rowsPerPageSelectId}
+                  className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap"
+                >
+                  Rows per page
+                </label>
+                <div className="relative inline-flex items-center">
+                  <select
+                    id={rowsPerPageSelectId}
+                    aria-label="Rows per page"
+                    value={effectivePageSize}
+                    onChange={(e) => {
+                      const nextSize = Number(e.target.value);
+                      if (Number.isFinite(nextSize) && nextSize > 0) {
+                        setSelectedPageSize(nextSize);
+                        setPage(1);
+                      }
+                    }}
+                    className="h-8 pl-2.5 pr-7 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium tabular-nums text-slate-800 dark:text-slate-200 appearance-none cursor-pointer hover:border-slate-300 dark:hover:border-slate-600 focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22] transition-colors"
+                  >
+                    {resolvedPageSizeOptions.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2"
+                    aria-hidden="true"
+                  />
+                </div>
+              </div>
+
+              <span
+                className="hidden sm:inline-block h-4 w-px bg-slate-200 dark:bg-slate-700/80"
+                aria-hidden="true"
+              />
+
+              <p className="tabular-nums whitespace-nowrap">
+                {totalRows === 0 ? (
+                  <>
+                    Showing{' '}
+                    <span className="font-medium text-slate-800 dark:text-slate-200">0</span>{' '}
+                    {formattedCountLabel}
+                  </>
+                ) : (
+                  <>
+                    Showing{' '}
+                    <span className="font-medium text-slate-800 dark:text-slate-200">
+                      {startIdx + 1}–{endIdx}
+                    </span>{' '}
+                    of{' '}
+                    <span className="font-medium text-slate-800 dark:text-slate-200">
+                      {totalRows}
+                    </span>{' '}
+                    {formattedCountLabel}
+                  </>
+                )}
+                {typeof totalUnfilteredCount === 'number' && totalUnfilteredCount > totalRows && (
+                  <>
+                    {' '}
+                    <span className="text-slate-400 dark:text-slate-500">
+                      (filtered from {totalUnfilteredCount})
+                    </span>
+                  </>
+                )}
+              </p>
+            </div>
+          ) : (
+            <p className="tabular-nums sm:col-span-3">
+              Showing{' '}
+              <span className="font-medium text-slate-800 dark:text-slate-200">{totalRows}</span>{' '}
+              {formattedCountLabel}
+              {typeof totalUnfilteredCount === 'number' && totalUnfilteredCount > totalRows && (
+                <>
+                  {' '}
+                  <span className="text-slate-400 dark:text-slate-500">
+                    (filtered from {totalUnfilteredCount})
+                  </span>
+                </>
+              )}
+            </p>
+          )}
+
+          {paginationEnabled && (
+            <>
+              <nav
+                aria-label="Table pagination"
+                className="inline-flex items-center justify-center gap-1.5 sm:justify-self-center"
+              >
+                <button
+                  type="button"
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={currentPage <= 1}
+                  aria-label="Previous page"
+                  title="Previous page"
+                  className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white disabled:dark:hover:bg-slate-900 disabled:hover:border-slate-200 disabled:dark:hover:border-slate-700 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                >
+                  <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={currentPage >= totalPages}
+                  aria-label="Next page"
+                  title="Next page"
+                  className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white disabled:dark:hover:bg-slate-900 disabled:hover:border-slate-200 disabled:dark:hover:border-slate-700 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                >
+                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </nav>
+
+              <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap text-center sm:text-right sm:justify-self-end">
+                Page{' '}
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  {currentPage}
+                </span>{' '}
+                of{' '}
+                <span className="font-medium text-slate-700 dark:text-slate-300">
+                  {totalPages}
+                </span>
+              </span>
+            </>
+          )}
         </div>
       )}
     </div>

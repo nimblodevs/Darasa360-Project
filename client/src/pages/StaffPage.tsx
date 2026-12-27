@@ -32,13 +32,13 @@ const STATUS_LABEL: Record<StaffStatus, string> = {
 };
 
 export function StaffPage() {
-  const { activeContext, contexts, hasPermission } = useAuth();
+  const { user, activeContext, contexts, hasPermission } = useAuth();
   const { notify } = useToast();
 
   const [schools, setSchools] = useState<SchoolRecord[]>([]);
   const [selectedSchoolId, setSelectedSchoolId] = useState('');
   const [campuses, setCampuses] = useState<CampusRecord[]>([]);
-  const [staffList, setStaffList] = useState<StaffWithAssignments[]>([]);
+  const [staffList, setStaffList] = useState<Array<StaffWithAssignments & { tenantName?: string; schoolName?: string }>>([]);
   const [classes, setClasses] = useState<ClassRecord[]>([]);
   const [subjects, setSubjects] = useState<SubjectRecord[]>([]);
   const [academicYears, setAcademicYears] = useState<AcademicYearRecord[]>([]);
@@ -81,11 +81,30 @@ export function StaffPage() {
     roleType: 'CLASS_TEACHER' as TeacherAssignmentRole,
   });
 
-  const canManage = !activeContext || hasPermission('staff.manage');
+  const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
+  const isPlatformAllMode = isPlatformAdmin && !activeContext?.tenantId;
+  const isAllSchools = isPlatformAllMode && (!selectedSchoolId || selectedSchoolId === 'ALL');
+  const canManage = isPlatformAdmin || !activeContext || hasPermission('staff.manage');
 
   useEffect(() => {
     let cancelled = false;
     async function loadSchools() {
+      if (isPlatformAllMode) {
+        try {
+          const res = await apiFetch<{ schools: SchoolRecord[] }>('/platform/schools');
+          if (cancelled) return;
+          setSchools(res.schools);
+          setSelectedSchoolId((prev) => {
+            if (prev && (prev === 'ALL' || res.schools.some((s) => s.id === prev))) return prev;
+            return 'ALL';
+          });
+        } catch (err) {
+          if (!cancelled) {
+            notify('error', err instanceof Error ? err.message : 'Unable to load schools.');
+          }
+        }
+        return;
+      }
       const tenantId = activeContext?.tenantId;
       if (!tenantId) {
         setSchools([]);
@@ -128,16 +147,38 @@ export function StaffPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeContext?.tenantId, activeContext?.schoolId, contexts]);
+  }, [activeContext?.tenantId, activeContext?.schoolId, contexts, isPlatformAllMode, notify]);
 
   const selectedSchool = useMemo(
-    () => schools.find((s) => s.id === selectedSchoolId) ?? null,
+    () => (selectedSchoolId === 'ALL' ? null : schools.find((s) => s.id === selectedSchoolId) ?? null),
     [schools, selectedSchoolId]
   );
   const isStandalone = selectedSchool?.operatingModel === 'STANDALONE';
 
   const loadData = useCallback(async () => {
-    if (!selectedSchoolId) return;
+    if (isPlatformAllMode && (!selectedSchoolId || selectedSchoolId === 'ALL')) {
+      setLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (search.trim()) params.set('search', search.trim());
+        if (statusFilter !== 'ALL') params.set('status', statusFilter);
+        const staffRes = await apiFetch<{
+          staff: Array<StaffWithAssignments & { tenantName?: string; schoolName?: string }>;
+        }>(`/platform/staff?${params.toString()}`);
+        setStaffList(staffRes.staff);
+        setCampuses([]);
+        setClasses([]);
+        setSubjects([]);
+        setAcademicYears([]);
+        setSelectedStaff((prev) => (prev ? staffRes.staff.find((s) => s.id === prev.id) ?? null : null));
+      } catch (err) {
+        notify('error', err instanceof Error ? err.message : 'Unable to load platform staff directory.');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+    if (!selectedSchoolId || selectedSchoolId === 'ALL') return;
     setLoading(true);
     try {
       const params = new URLSearchParams();
@@ -164,7 +205,7 @@ export function StaffPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedSchoolId, search, statusFilter, campusFilter, notify]);
+  }, [selectedSchoolId, search, statusFilter, campusFilter, notify, isPlatformAllMode]);
 
   useEffect(() => {
     loadData();
@@ -344,8 +385,10 @@ export function StaffPage() {
     }
   };
 
-  const columns = useMemo<ColumnDef<StaffWithAssignments>[]>(() => {
-    const cols: ColumnDef<StaffWithAssignments>[] = [
+  const columns = useMemo<
+    ColumnDef<StaffWithAssignments & { tenantName?: string; schoolName?: string }>[]
+  >(() => {
+    const cols: ColumnDef<StaffWithAssignments & { tenantName?: string; schoolName?: string }>[] = [
       {
         key: 'name',
         header: 'Staff Member',
@@ -367,7 +410,21 @@ export function StaffPage() {
         ),
       },
     ];
-    if (!isStandalone) {
+    if (isAllSchools) {
+      cols.push({
+        key: 'school',
+        header: 'School',
+        render: (row) => (
+          <div>
+            <p className="text-xs font-medium text-slate-800 dark:text-slate-200">{row.schoolName ?? '—'}</p>
+            {row.tenantName && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">{row.tenantName}</p>
+            )}
+          </div>
+        ),
+      });
+    }
+    if (!isStandalone || isAllSchools) {
       cols.push({
         key: 'campus',
         header: 'Campus',
@@ -388,20 +445,21 @@ export function StaffPage() {
       }
     );
     return cols;
-  }, [isStandalone]);
+  }, [isStandalone, isAllSchools]);
 
   return (
     <AppShell
       title="Staff"
       actions={
         <div className="flex items-center gap-2">
-          {schools.length > 1 && (
+          {(schools.length > 1 || isPlatformAllMode) && (
             <select
               aria-label="Select school"
               value={selectedSchoolId}
               onChange={(e) => setSelectedSchoolId(e.target.value)}
               className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
             >
+              {isPlatformAllMode && <option value="ALL">All schools (all organizations)</option>}
               {schools.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -409,7 +467,7 @@ export function StaffPage() {
               ))}
             </select>
           )}
-          {canManage && selectedSchoolId && (
+          {canManage && selectedSchoolId && !isAllSchools && (
             <button
               type="button"
               onClick={() => {
@@ -425,7 +483,7 @@ export function StaffPage() {
         </div>
       }
     >
-      {!selectedSchool ? (
+      {!selectedSchool && !isAllSchools ? (
         <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 text-center">
           <Briefcase className="w-8 h-8 text-slate-400 mx-auto" />
           <h2 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -495,9 +553,13 @@ export function StaffPage() {
               loading={loading}
               onRowClick={openDrawer}
               emptyTitle="No staff profiles yet"
-              emptyDescription="Add faculty and administrative staff or load realistic sample records."
+              emptyDescription={
+                isAllSchools
+                  ? 'No staff records exist across organizations yet. Select a specific school to add faculty or administrative staff.'
+                  : 'Add faculty and administrative staff or load realistic sample records.'
+              }
               emptyAction={
-                canManage ? (
+                canManage && !isAllSchools ? (
                   <button
                     type="button"
                     onClick={handleSeedSample}
@@ -517,10 +579,15 @@ export function StaffPage() {
       {/* Add Staff Modal */}
       {addOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50">
-          <div className="w-full max-w-lg rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">Add Staff Member</h3>
-              <button type="button" onClick={() => setAddOpen(false)} aria-label="Close modal" className="p-1 text-slate-400 hover:text-slate-700">
+          <div className="w-full max-w-lg rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl overflow-hidden">
+            <div className="px-5 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex items-center justify-between gap-4">
+              <h3 className="font-display text-base font-semibold text-white">Add Staff Member</h3>
+              <button
+                type="button"
+                onClick={() => setAddOpen(false)}
+                aria-label="Close modal"
+                className="w-8 h-8 -mr-1 inline-flex items-center justify-center rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition-colors focus-visible:outline-2 focus-visible:outline-white shrink-0"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -647,18 +714,23 @@ export function StaffPage() {
       {selectedStaff && (
         <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/40">
           <div className="w-full max-w-lg h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col">
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4">
+            <div className="px-6 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex items-start justify-between gap-4">
               <div>
-                <p className="font-mono text-xs text-slate-500 dark:text-slate-400">{selectedStaff.staffNumber}</p>
-                <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+                <p className="font-mono text-xs text-emerald-100">{selectedStaff.staffNumber}</p>
+                <h2 className="font-display text-lg font-semibold text-white">
                   {selectedStaff.fullName}
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-emerald-100/90">
                   {selectedStaff.email}
                   {!isStandalone && selectedStaff.campusName ? ` · ${selectedStaff.campusName}` : ''}
                 </p>
               </div>
-              <button type="button" onClick={() => setSelectedStaff(null)} aria-label="Close drawer" className="p-1 text-slate-400 hover:text-slate-700">
+              <button
+                type="button"
+                onClick={() => setSelectedStaff(null)}
+                aria-label="Close drawer"
+                className="w-8 h-8 -mr-1 inline-flex items-center justify-center rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition-colors focus-visible:outline-2 focus-visible:outline-white shrink-0"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>

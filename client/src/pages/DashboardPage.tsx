@@ -13,7 +13,12 @@ import {
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
-import type { AuditLogRecord, CampusRecord, TenantRecord } from '../../../shared/types.ts';
+import type {
+  AuditLogRecord,
+  CampusRecord,
+  PlatformOverviewStats,
+  TenantRecord,
+} from '../../../shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { InfoCard } from '../components/InfoCard.tsx';
 import { getSchoolsBranchAccess, useAuth } from '../lib/authContext.tsx';
@@ -145,7 +150,10 @@ export function DashboardPage() {
   const [showPermissions, setShowPermissions] = useState(false);
   const [data, setData] = useState<DashboardData>(EMPTY_DATA);
 
-  const canReadAudit = !activeContext || hasPermission('audit.read');
+  const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
+  const [platformOverview, setPlatformOverview] = useState<PlatformOverviewStats | null>(null);
+
+  const canReadAudit = isPlatformAdmin || !activeContext || hasPermission('audit.read');
   const canReadStudents = Boolean(activeContext?.schoolId) && hasPermission('student.read');
   const canReadAcademics = Boolean(activeContext?.schoolId) && hasPermission('academic.read');
   const canReadStaff = Boolean(activeContext?.schoolId) && hasPermission('staff.read');
@@ -158,6 +166,22 @@ export function DashboardPage() {
       const schoolId = activeContext?.schoolId ?? null;
 
       if (!tenantId && !schoolId) {
+        if (isPlatformAdmin) {
+          setLoading(true);
+          try {
+            const [ovRes, auditRes] = await Promise.all([
+              apiFetch<{ stats: PlatformOverviewStats }>('/platform/overview').catch(() => null),
+              apiFetch<{ items: AuditLogRecord[]; total: number }>('/audit-logs?limit=6&offset=0').catch(() => null),
+            ]);
+            if (cancelled) return;
+            setPlatformOverview(ovRes?.stats ?? null);
+            setData({ ...EMPTY_DATA, recentLogs: auditRes?.items ?? [] });
+          } finally {
+            if (!cancelled) setLoading(false);
+          }
+          return;
+        }
+        setPlatformOverview(null);
         setData(EMPTY_DATA);
         setLoading(false);
         return;
@@ -212,6 +236,7 @@ export function DashboardPage() {
     canReadStudents,
     canReadStaff,
     canReadAudit,
+    isPlatformAdmin,
   ]);
 
   const handleSeedSample = async () => {
@@ -332,7 +357,16 @@ export function DashboardPage() {
       ? effectiveRoleKeys.map(formatRoleLabel).join(', ')
       : null;
 
-  const primaryAction = !activeContext ? (
+  const primaryAction = !activeContext && isPlatformAdmin ? (
+    <button
+      type="button"
+      onClick={() => navigate('/app/users')}
+      className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+    >
+      <UserPlus className="w-3.5 h-3.5" />
+      <span>Manage users</span>
+    </button>
+  ) : !activeContext ? (
     <button
       type="button"
       onClick={() => navigate('/app/organizations/new')}
@@ -462,32 +496,59 @@ export function DashboardPage() {
           path: schoolsOrBranchesPath,
         },
       ]
-    : [
-        {
-          label: 'Organizations',
-          value: String(uniqueTenantCount),
-          hint: uniqueTenantCount === 0 ? 'None created yet' : 'Active school groups',
-          path: '/app/organization',
-        },
-        {
-          label: 'Schools',
-          value: String(uniqueSchoolCount),
-          hint: uniqueSchoolCount === 0 ? 'Created inside an organization' : 'Across your workspace',
-          path: schoolsOrBranchesPath,
-        },
-        {
-          label: 'Access contexts',
-          value: String(contexts.length),
-          hint: 'Tenant, school, or campus roles',
-          path: '/app/memberships',
-        },
-        {
-          label: 'Permissions',
-          value: String(permissions.length),
-          hint: effectiveScope ? `${effectiveScope} scope active` : 'Assigned after setup',
-          path: '/app/roles',
-        },
-      ];
+    : isPlatformAdmin && platformOverview
+      ? [
+          {
+            label: 'Organizations',
+            value: String(platformOverview.organizations),
+            hint: `${platformOverview.schools} schools · ${platformOverview.branches} branches`,
+            path: '/app/organization',
+          },
+          {
+            label: 'Users',
+            value: String(platformOverview.users),
+            hint: `${platformOverview.activeUsers} active · ${platformOverview.memberships} memberships`,
+            path: '/app/users',
+          },
+          {
+            label: 'Staff & Students',
+            value: `${platformOverview.staff} / ${platformOverview.students}`,
+            hint: 'Total across all schools',
+            path: '/app/staff',
+          },
+          {
+            label: 'Roles & Permissions',
+            value: `${platformOverview.roles} / ${platformOverview.permissions}`,
+            hint: 'Platform RBAC catalog',
+            path: '/app/roles',
+          },
+        ]
+      : [
+          {
+            label: 'Organizations',
+            value: String(uniqueTenantCount),
+            hint: uniqueTenantCount === 0 ? 'None created yet' : 'Active school groups',
+            path: '/app/organization',
+          },
+          {
+            label: 'Schools',
+            value: String(uniqueSchoolCount),
+            hint: uniqueSchoolCount === 0 ? 'Created inside an organization' : 'Across your workspace',
+            path: schoolsOrBranchesPath,
+          },
+          {
+            label: 'Access contexts',
+            value: String(contexts.length),
+            hint: 'Tenant, school, or campus roles',
+            path: '/app/memberships',
+          },
+          {
+            label: 'Permissions',
+            value: String(permissions.length),
+            hint: effectiveScope ? `${effectiveScope} scope active` : 'Assigned after setup',
+            path: '/app/roles',
+          },
+        ];
 
   return (
     <AppShell title="Overview" actions={primaryAction}>
@@ -529,7 +590,9 @@ export function DashboardPage() {
                 <h2 className="mt-1 font-display text-2xl sm:text-[26px] font-bold tracking-tight text-slate-900 dark:text-slate-100 leading-tight break-words">
                   {activeContext
                     ? `${entityName}${activeContext.campusName ? ` — ${activeContext.campusName}` : ''}`
-                    : 'Set up your first organization'}
+                    : isPlatformAdmin
+                      ? 'Platform Administration Console'
+                      : 'Set up your first organization'}
                 </h2>
 
                 {activeContext ? (
@@ -556,6 +619,10 @@ export function DashboardPage() {
                       </>
                     )}
                   </div>
+                ) : isPlatformAdmin ? (
+                  <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
+                    Oversee all organizations, schools, branches, staff, students, users, roles, permissions, and memberships across the entire platform.
+                  </p>
                 ) : (
                   <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
                     Your account is ready. Create an organization and your first school, or load a
@@ -598,6 +665,23 @@ export function DashboardPage() {
                     ? 'Core setup complete'
                     : `Next: ${checklistSteps[nextStepIdx]?.label}`}
                 </p>
+              </div>
+            ) : isPlatformAdmin ? (
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => navigate('/app/organization')}
+                  className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors whitespace-nowrap shrink-0"
+                >
+                  All organizations
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/app/users')}
+                  className="h-9 px-4 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                >
+                  All users
+                </button>
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-3 shrink-0">

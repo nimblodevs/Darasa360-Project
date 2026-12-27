@@ -57,8 +57,12 @@ export function SchoolsPage() {
   const [addBranchSchoolId, setAddBranchSchoolId] = useState<string | null>(null);
   const [updatingStructure, setUpdatingStructure] = useState(false);
 
+  const [platformTenants, setPlatformTenants] = useState<Array<{ id: string; name: string; slug: string }>>([]);
+  const [orgFilter, setOrgFilter] = useState<string>('ALL');
+
   const tenantId = activeContext?.tenantId ?? contexts[0]?.tenantId ?? null;
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
+  const isPlatformAllMode = isPlatformAdmin && !tenantId;
 
   const tenantContexts = useMemo(() => {
     const map = new Map<string, (typeof contexts)[number]>();
@@ -71,6 +75,23 @@ export function SchoolsPage() {
   }, [contexts]);
 
   const loadTenantAndSchools = useCallback(async () => {
+    if (isPlatformAllMode) {
+      setLoadingSchools(true);
+      try {
+        const res = await apiFetch<{
+          schools: Array<SchoolOption & { tenantName?: string }>;
+          tenants: Array<{ id: string; name: string; slug: string }>;
+        }>('/platform/schools');
+        setTenantDetails(null);
+        setSchools(res.schools);
+        setPlatformTenants(res.tenants);
+      } catch (err) {
+        notify('error', err instanceof Error ? err.message : 'Unable to load schools.');
+      } finally {
+        setLoadingSchools(false);
+      }
+      return;
+    }
     if (!tenantId) {
       setTenantDetails(null);
       setSchools([]);
@@ -91,7 +112,7 @@ export function SchoolsPage() {
     } finally {
       setLoadingSchools(false);
     }
-  }, [tenantId, notify]);
+  }, [tenantId, isPlatformAllMode, notify]);
 
   useEffect(() => {
     void loadTenantAndSchools();
@@ -100,13 +121,14 @@ export function SchoolsPage() {
   const filteredSchools = useMemo(() => {
     const q = schoolSearch.trim().toLowerCase();
     return schools.filter((s) => {
+      if (isPlatformAllMode && orgFilter !== 'ALL' && s.tenantId !== orgFilter) return false;
       if (modelFilter !== 'ALL' && s.operatingModel !== modelFilter) return false;
       const effectiveType: SchoolType = s.schoolType ?? 'PRIVATE';
       if (typeFilter !== 'ALL' && effectiveType !== typeFilter) return false;
       if (!q) return true;
       return s.name.toLowerCase().includes(q) || s.code.toLowerCase().includes(q);
     });
-  }, [schools, schoolSearch, modelFilter, typeFilter]);
+  }, [schools, schoolSearch, modelFilter, typeFilter, isPlatformAllMode, orgFilter]);
 
   const stats = useMemo(() => {
     const active = schools.filter((s) => s.status === 'ACTIVE').length;
@@ -148,7 +170,9 @@ export function SchoolsPage() {
     }
   };
 
-  const orgDisplayName = tenantDetails?.name ?? activeContext?.tenantName ?? 'Active organization';
+  const orgDisplayName = isPlatformAllMode
+    ? 'All organizations'
+    : tenantDetails?.name ?? activeContext?.tenantName ?? 'Active organization';
 
   const pageActions = tenantId ? (
     <>
@@ -203,7 +227,7 @@ export function SchoolsPage() {
             {canViewBranches ? 'Go to branches' : 'Back to overview'}
           </button>
         </section>
-      ) : !tenantId ? (
+      ) : !tenantId && !isPlatformAllMode ? (
         <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 sm:p-12 text-center">
           <div className="w-12 h-12 rounded-xl bg-[#228B22]/10 text-[#228B22] dark:text-[#4ade80] flex items-center justify-center mx-auto">
             <GraduationCap className="w-6 h-6" />
@@ -250,21 +274,29 @@ export function SchoolsPage() {
                     {orgDisplayName}
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    <span
-                      className={
-                        activeStructure === 'MULTIPLE'
-                          ? 'text-[#1B6E1B] dark:text-[#4ade80] font-medium'
-                          : 'text-[#D94E35] dark:text-[#FF8A75] font-medium'
-                      }
-                    >
-                      {activeStructure === 'MULTIPLE'
-                        ? 'Multiple schools allowed'
-                        : 'Single-school organization'}
-                    </span>
-                    {tenantDetails?.slug && (
+                    {isPlatformAllMode ? (
+                      <span className="text-[#1B6E1B] dark:text-[#4ade80] font-medium">
+                        Schools across all organizations
+                      </span>
+                    ) : (
                       <>
-                        <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
-                        <span className="font-mono">/{tenantDetails.slug}</span>
+                        <span
+                          className={
+                            activeStructure === 'MULTIPLE'
+                              ? 'text-[#1B6E1B] dark:text-[#4ade80] font-medium'
+                              : 'text-[#D94E35] dark:text-[#FF8A75] font-medium'
+                          }
+                        >
+                          {activeStructure === 'MULTIPLE'
+                            ? 'Multiple schools allowed'
+                            : 'Single-school organization'}
+                        </span>
+                        {tenantDetails?.slug && (
+                          <>
+                            <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
+                            <span className="font-mono">/{tenantDetails.slug}</span>
+                          </>
+                        )}
                       </>
                     )}
                   </p>
@@ -275,7 +307,7 @@ export function SchoolsPage() {
                 {tenantContexts.length > 1 && (
                   <select
                     aria-label="Switch organization"
-                    value={tenantId}
+                    value={tenantId ?? ''}
                     onChange={(e) => {
                       const target = tenantContexts.find((c) => c.tenantId === e.target.value);
                       if (target) void switchContext(target);
@@ -380,6 +412,22 @@ export function SchoolsPage() {
                 })}
               </div>
 
+              {isPlatformAllMode && platformTenants.length > 0 && (
+                <select
+                  aria-label="Filter by organization"
+                  value={orgFilter}
+                  onChange={(e) => setOrgFilter(e.target.value)}
+                  className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                >
+                  <option value="ALL">All organizations</option>
+                  {platformTenants.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
               <select
                 aria-label="Filter by school type"
                 value={typeFilter}
@@ -442,8 +490,14 @@ export function SchoolsPage() {
                         <p className="font-medium text-slate-900 dark:text-slate-100 truncate">
                           {s.name}
                         </p>
-                        <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {s.code}
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          <span className="font-mono">{s.code}</span>
+                          {isPlatformAllMode && 'tenantName' in s && typeof (s as { tenantName?: unknown }).tenantName === 'string' && (
+                            <>
+                              <span className="mx-1 text-slate-300 dark:text-slate-700">·</span>
+                              <span>{(s as { tenantName: string }).tenantName}</span>
+                            </>
+                          )}
                         </p>
                       </div>
                     </div>

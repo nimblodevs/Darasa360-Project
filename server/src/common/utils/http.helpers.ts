@@ -106,7 +106,7 @@ export function resolveSchoolScopeAndPermission(
   memberships: AuthorizedContextsReader
 ): { tenantId: string; allowedCampusIds: string[] | null } {
   const { tenantId } = authz.assertSchoolAccess(ctx, schoolId);
-  if (ctx.isDevRoleOverride) {
+  if (ctx.isPlatformAdmin || ctx.isDevRoleOverride) {
     if (!ctx.permissions.includes(permission)) {
       throw new ApiError(403, 'FORBIDDEN_PERMISSION', `Missing required permission: ${permission}`);
     }

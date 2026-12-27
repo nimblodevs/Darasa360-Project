@@ -4,9 +4,12 @@ import {
   ArrowRight,
   Building2,
   Check,
+  ChevronDown,
   ChevronRight,
+  Crosshair,
   GitBranch,
   ImagePlus,
+  Loader2,
   LogOut,
   MapPin,
   Menu,
@@ -27,6 +30,7 @@ import type {
   SchoolType,
   TenantRecord,
 } from '../../../shared/types.ts';
+import { KENYA_COUNTIES, getSubCountiesForCounty } from '../../../shared/kenyaLocations.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { useAuth } from '../lib/authContext.tsx';
@@ -42,6 +46,22 @@ interface DraftSchool {
   operatingModel: OperatingModel;
   schoolType: SchoolType;
   defaultCampusName: string;
+  county: string;
+  subCounty: string;
+  location: string;
+  latitude: number | null;
+  longitude: number | null;
+  locating: boolean;
+  locationError: string | null;
+  nearestLandmark: string;
+  poAddress: string;
+  phoneNumber: string;
+  email: string;
+  website: string;
+  registrationNumber: string;
+  nemisNumber: string;
+  knecCentreNumber: string;
+  establishedYear: string;
 }
 
 interface CreateOrganizationResult {
@@ -58,6 +78,22 @@ function makeDraftSchool(): DraftSchool {
     operatingModel: 'STANDALONE',
     schoolType: 'PRIVATE',
     defaultCampusName: '',
+    county: '',
+    subCounty: '',
+    location: '',
+    latitude: null,
+    longitude: null,
+    locating: false,
+    locationError: null,
+    nearestLandmark: '',
+    poAddress: '',
+    phoneNumber: '',
+    email: '',
+    website: '',
+    registrationNumber: '',
+    nemisNumber: '',
+    knecCentreNumber: '',
+    establishedYear: '',
   };
 }
 
@@ -92,6 +128,7 @@ function suggestSchoolCode(name: string): string {
 
 const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const CODE_REGEX = /^[A-Za-z0-9_-]+$/;
+const REG_CODE_REGEX = /^[A-Za-z0-9/_-]+$/;
 const ALLOWED_LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const MAX_LOGO_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_LOGO_DIMENSION = 384;
@@ -251,7 +288,22 @@ export function CreateOrganizationPage() {
   const validateSchoolRow = (d: DraftSchool) => {
     const name = d.name.trim();
     const code = d.code.trim().toUpperCase();
-    const errors: { name?: string; code?: string; campus?: string } = {};
+    const email = d.email.trim();
+    const website = d.website.trim();
+    const nemis = d.nemisNumber.trim();
+    const knec = d.knecCentreNumber.trim();
+    const yearRaw = d.establishedYear.trim();
+    const currentYear = new Date().getFullYear();
+    const errors: {
+      name?: string;
+      code?: string;
+      campus?: string;
+      email?: string;
+      website?: string;
+      nemisNumber?: string;
+      knecCentreNumber?: string;
+      establishedYear?: string;
+    } = {};
 
     if (name.length < 2) {
       errors.name = 'Enter at least 2 characters.';
@@ -265,6 +317,24 @@ export function CreateOrganizationPage() {
     }
     if (d.defaultCampusName.trim().length === 1) {
       errors.campus = 'Use at least 2 characters or leave blank.';
+    }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      errors.email = 'Enter a valid email address.';
+    }
+    if (website && !/^https?:\/\/.+/i.test(website)) {
+      errors.website = 'Start with http:// or https://';
+    }
+    if (nemis && !REG_CODE_REGEX.test(nemis)) {
+      errors.nemisNumber = 'Use letters, numbers, slashes, or hyphens.';
+    }
+    if (knec && !REG_CODE_REGEX.test(knec)) {
+      errors.knecCentreNumber = 'Use letters, numbers, slashes, or hyphens.';
+    }
+    if (yearRaw) {
+      const parsed = Number(yearRaw);
+      if (!/^\d{4}$/.test(yearRaw) || parsed < 1800 || parsed > currentYear) {
+        errors.establishedYear = `Enter a year between 1800 and ${currentYear}.`;
+      }
     }
     return errors;
   };
@@ -285,6 +355,12 @@ export function CreateOrganizationPage() {
         const next = { ...row, ...patch };
         if (patch.name !== undefined && !row.codeTouched && patch.code === undefined) {
           next.code = suggestSchoolCode(patch.name);
+        }
+        if (patch.county !== undefined && patch.county !== row.county) {
+          const validSubs = getSubCountiesForCounty(patch.county);
+          if (!validSubs.includes(next.subCounty)) {
+            next.subCounty = '';
+          }
         }
         return next;
       })
@@ -309,6 +385,38 @@ export function CreateOrganizationPage() {
       code: suggestSchoolCode(trimmed),
       codeTouched: false,
     });
+  };
+
+  const handleCaptureLocation = (key: string) => {
+    if (!navigator.geolocation) {
+      handleUpdateDraft(key, {
+        locationError: 'Location services are not supported in this browser.',
+      });
+      return;
+    }
+    handleUpdateDraft(key, { locating: true, locationError: null });
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const lat = Number(position.coords.latitude.toFixed(6));
+        const lng = Number(position.coords.longitude.toFixed(6));
+        handleUpdateDraft(key, {
+          latitude: lat,
+          longitude: lng,
+          locating: false,
+          locationError: null,
+        });
+      },
+      (err) => {
+        const message =
+          err.code === err.PERMISSION_DENIED
+            ? 'Location permission denied. Allow location access to capture coordinates.'
+            : err.code === err.TIMEOUT
+              ? 'Timed out while fetching location. Please try again.'
+              : 'Unable to determine your current location.';
+        handleUpdateDraft(key, { locating: false, locationError: message });
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
   };
 
   const handleLogoFile = async (file: File | undefined) => {
@@ -356,6 +464,20 @@ export function CreateOrganizationPage() {
       operatingModel: OperatingModel;
       schoolType: SchoolType;
       defaultCampusName?: string;
+      county?: string;
+      subCounty?: string;
+      location?: string;
+      latitude?: number;
+      longitude?: number;
+      nearestLandmark?: string;
+      poAddress?: string;
+      phoneNumber?: string;
+      email?: string;
+      website?: string;
+      registrationNumber?: string;
+      nemisNumber?: string;
+      knecCentreNumber?: string;
+      establishedYear?: number;
     }> = [];
 
     if (setupSchoolsNow) {
@@ -371,6 +493,21 @@ export function CreateOrganizationPage() {
         operatingModel: s.operatingModel,
         schoolType: s.schoolType,
         ...(s.defaultCampusName.trim() ? { defaultCampusName: s.defaultCampusName.trim() } : {}),
+        ...(s.county.trim() ? { county: s.county.trim() } : {}),
+        ...(s.subCounty.trim() ? { subCounty: s.subCounty.trim() } : {}),
+        ...(s.location.trim() ? { location: s.location.trim() } : {}),
+        ...(typeof s.latitude === 'number' && typeof s.longitude === 'number'
+          ? { latitude: s.latitude, longitude: s.longitude }
+          : {}),
+        ...(s.nearestLandmark.trim() ? { nearestLandmark: s.nearestLandmark.trim() } : {}),
+        ...(s.poAddress.trim() ? { poAddress: s.poAddress.trim() } : {}),
+        ...(s.phoneNumber.trim() ? { phoneNumber: s.phoneNumber.trim() } : {}),
+        ...(s.email.trim() ? { email: s.email.trim().toLowerCase() } : {}),
+        ...(s.website.trim() ? { website: s.website.trim() } : {}),
+        ...(s.registrationNumber.trim() ? { registrationNumber: s.registrationNumber.trim() } : {}),
+        ...(s.nemisNumber.trim() ? { nemisNumber: s.nemisNumber.trim().toUpperCase() } : {}),
+        ...(s.knecCentreNumber.trim() ? { knecCentreNumber: s.knecCentreNumber.trim().toUpperCase() } : {}),
+        ...(s.establishedYear.trim() ? { establishedYear: Number(s.establishedYear.trim()) } : {}),
       }));
     }
 
@@ -871,13 +1008,15 @@ export function CreateOrganizationPage() {
                   <div className="space-y-4">
                     {draftSchools.map((draft, idx) => {
                       const errs = showStep2Errors ? validateSchoolRow(draft) : {};
+                      const subCounties = getSubCountiesForCounty(draft.county);
+                      const idPrefix = `school-${draft.key}`;
                       return (
                         <div
                           key={draft.key}
-                          className="border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4 bg-slate-50/50 dark:bg-slate-950/40"
+                          className="border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-6 bg-slate-50/40 dark:bg-slate-950/35"
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 tabular-nums">
+                          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200/80 dark:border-slate-800">
+                            <p className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
                               {structure === 'SINGLE' ? 'School 1' : `School ${idx + 1}`}
                             </p>
                             <div className="flex items-center gap-3">
@@ -887,7 +1026,7 @@ export function CreateOrganizationPage() {
                                   <button
                                     type="button"
                                     onClick={() => handleUseOrgName(draft.key)}
-                                    className="text-xs font-medium text-[#228B22] dark:text-[#4ade80] hover:underline whitespace-nowrap"
+                                    className="text-xs font-medium text-[#228B22] dark:text-[#4ade80] hover:underline whitespace-nowrap shrink-0"
                                   >
                                     Use organization name
                                   </button>
@@ -897,7 +1036,7 @@ export function CreateOrganizationPage() {
                                   type="button"
                                   onClick={() => handleRemoveDraft(draft.key)}
                                   aria-label={`Remove school ${idx + 1}`}
-                                  className="text-xs font-medium text-slate-500 hover:text-[#FF6347] inline-flex items-center gap-1 transition-colors"
+                                  className="text-xs font-medium text-slate-500 hover:text-[#FF6347] inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                   <span>Remove</span>
@@ -906,161 +1045,620 @@ export function CreateOrganizationPage() {
                             </div>
                           </div>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                            <div className="sm:col-span-2">
-                              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                                School name *
-                              </label>
-                              <input
-                                type="text"
-                                autoFocus={idx === 0}
-                                value={draft.name}
-                                onChange={(e) =>
-                                  handleUpdateDraft(draft.key, { name: e.target.value })
-                                }
-                                placeholder={
-                                  structure === 'SINGLE'
-                                    ? 'e.g. Mlimani Academy'
-                                    : 'e.g. Highlands Primary'
-                                }
-                                className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
-                                  errs.name
-                                    ? 'border-red-400 dark:border-red-500'
-                                    : 'border-slate-300 dark:border-slate-700'
-                                }`}
-                              />
-                              {errs.name && (
-                                <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
-                                  {errs.name}
-                                </p>
-                              )}
+                          <div className="space-y-4">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                              <div className="sm:col-span-2">
+                                <label
+                                  htmlFor={`${idPrefix}-name`}
+                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                                >
+                                  School name *
+                                </label>
+                                <input
+                                  id={`${idPrefix}-name`}
+                                  type="text"
+                                  autoFocus={idx === 0}
+                                  value={draft.name}
+                                  onChange={(e) =>
+                                    handleUpdateDraft(draft.key, { name: e.target.value })
+                                  }
+                                  placeholder={
+                                    structure === 'SINGLE'
+                                      ? 'e.g. Mlimani Academy'
+                                      : 'e.g. Highlands Primary'
+                                  }
+                                  className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
+                                    errs.name
+                                      ? 'border-red-400 dark:border-red-500'
+                                      : 'border-slate-300 dark:border-slate-700'
+                                  }`}
+                                />
+                                {errs.name && (
+                                  <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                                    {errs.name}
+                                  </p>
+                                )}
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor={`${idPrefix}-code`}
+                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                                >
+                                  School code *
+                                </label>
+                                <input
+                                  id={`${idPrefix}-code`}
+                                  type="text"
+                                  maxLength={24}
+                                  value={draft.code}
+                                  onChange={(e) =>
+                                    handleUpdateDraft(draft.key, {
+                                      code: e.target.value.toUpperCase(),
+                                      codeTouched: true,
+                                    })
+                                  }
+                                  placeholder="KLB-01"
+                                  className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-xs font-mono tabular-nums uppercase text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
+                                    errs.code
+                                      ? 'border-red-400 dark:border-red-500'
+                                      : 'border-slate-300 dark:border-slate-700'
+                                  }`}
+                                />
+                                {errs.code && (
+                                  <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                                    {errs.code}
+                                  </p>
+                                )}
+                              </div>
                             </div>
 
-                            <div>
-                              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                                School code *
-                              </label>
-                              <input
-                                type="text"
-                                maxLength={24}
-                                value={draft.code}
-                                onChange={(e) =>
-                                  handleUpdateDraft(draft.key, {
-                                    code: e.target.value.toUpperCase(),
-                                    codeTouched: true,
-                                  })
-                                }
-                                placeholder="KLB-01"
-                                className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-xs font-mono uppercase text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
-                                  errs.code
-                                    ? 'border-red-400 dark:border-red-500'
-                                    : 'border-slate-300 dark:border-slate-700'
-                                }`}
-                              />
-                              {errs.code && (
-                                <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
-                                  {errs.code}
-                                </p>
-                              )}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+                              <div>
+                                <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                                  Operating model
+                                </span>
+                                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-200/60 dark:bg-slate-800 rounded-lg">
+                                  {([
+                                    {
+                                      value: 'STANDALONE' as OperatingModel,
+                                      label: 'Standalone',
+                                      icon: MapPin,
+                                    },
+                                    {
+                                      value: 'MULTI_CAMPUS' as OperatingModel,
+                                      label: 'Multi-Campus',
+                                      icon: GitBranch,
+                                    },
+                                  ]).map((opt) => {
+                                    const active = draft.operatingModel === opt.value;
+                                    const Icon = opt.icon;
+                                    return (
+                                      <button
+                                        key={opt.value}
+                                        type="button"
+                                        onClick={() =>
+                                          handleUpdateDraft(draft.key, { operatingModel: opt.value })
+                                        }
+                                        className={`h-8 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                                          active
+                                            ? 'bg-white dark:bg-slate-900 text-[#228B22] dark:text-[#4ade80] shadow-xs'
+                                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                                        }`}
+                                      >
+                                        <Icon className="w-3.5 h-3.5 shrink-0" />
+                                        <span>{opt.label}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              <div>
+                                <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                                  School type
+                                </span>
+                                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-200/60 dark:bg-slate-800 rounded-lg">
+                                  {([
+                                    { value: 'PRIVATE' as SchoolType, label: 'Private' },
+                                    { value: 'PUBLIC' as SchoolType, label: 'Public' },
+                                  ]).map((opt) => {
+                                    const active = draft.schoolType === opt.value;
+                                    return (
+                                      <button
+                                        key={opt.value}
+                                        type="button"
+                                        onClick={() =>
+                                          handleUpdateDraft(draft.key, { schoolType: opt.value })
+                                        }
+                                        className={`h-8 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center transition-colors whitespace-nowrap shrink-0 ${
+                                          active
+                                            ? 'bg-white dark:bg-slate-900 text-[#228B22] dark:text-[#4ade80] shadow-xs'
+                                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                                        }`}
+                                      >
+                                        {opt.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              <div className="sm:col-span-2">
+                                <label
+                                  htmlFor={`${idPrefix}-campus`}
+                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                                >
+                                  Default campus name (optional)
+                                </label>
+                                <input
+                                  id={`${idPrefix}-campus`}
+                                  type="text"
+                                  maxLength={100}
+                                  value={draft.defaultCampusName}
+                                  onChange={(e) =>
+                                    handleUpdateDraft(draft.key, {
+                                      defaultCampusName: e.target.value,
+                                    })
+                                  }
+                                  placeholder="Main Campus"
+                                  className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
+                                    errs.campus
+                                      ? 'border-red-400 dark:border-red-500'
+                                      : 'border-slate-300 dark:border-slate-700'
+                                  }`}
+                                />
+                                {errs.campus && (
+                                  <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                                    {errs.campus}
+                                  </p>
+                                )}
+                              </div>
                             </div>
                           </div>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
-                            <div>
-                              <span className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                                Operating model
-                              </span>
-                              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-200/60 dark:bg-slate-800 rounded-lg">
-                                {([
-                                  {
-                                    value: 'STANDALONE' as OperatingModel,
-                                    label: 'Standalone',
-                                    icon: MapPin,
-                                  },
-                                  {
-                                    value: 'MULTI_CAMPUS' as OperatingModel,
-                                    label: 'Multi-Campus',
-                                    icon: GitBranch,
-                                  },
-                                ]).map((opt) => {
-                                  const active = draft.operatingModel === opt.value;
-                                  const Icon = opt.icon;
-                                  return (
-                                    <button
-                                      key={opt.value}
-                                      type="button"
-                                      onClick={() =>
-                                        handleUpdateDraft(draft.key, { operatingModel: opt.value })
-                                      }
-                                      className={`h-8 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-                                        active
-                                          ? 'bg-white dark:bg-slate-900 text-[#228B22] dark:text-[#4ade80] shadow-xs'
-                                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                                      }`}
-                                    >
-                                      <Icon className="w-3.5 h-3.5 shrink-0" />
-                                      <span>{opt.label}</span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-
-                            <div>
-                              <span className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                                School type
-                              </span>
-                              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-200/60 dark:bg-slate-800 rounded-lg">
-                                {([
-                                  { value: 'PRIVATE' as SchoolType, label: 'Private' },
-                                  { value: 'PUBLIC' as SchoolType, label: 'Public' },
-                                ]).map((opt) => {
-                                  const active = draft.schoolType === opt.value;
-                                  return (
-                                    <button
-                                      key={opt.value}
-                                      type="button"
-                                      onClick={() =>
-                                        handleUpdateDraft(draft.key, { schoolType: opt.value })
-                                      }
-                                      className={`h-8 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center transition-colors whitespace-nowrap ${
-                                        active
-                                          ? 'bg-white dark:bg-slate-900 text-[#228B22] dark:text-[#4ade80] shadow-xs'
-                                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                                      }`}
-                                    >
-                                      {opt.label}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-
-                            <div className="sm:col-span-2">
-                              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                                Default campus name (optional)
-                              </label>
-                              <input
-                                type="text"
-                                maxLength={100}
-                                value={draft.defaultCampusName}
-                                onChange={(e) =>
-                                  handleUpdateDraft(draft.key, {
-                                    defaultCampusName: e.target.value,
-                                  })
-                                }
-                                placeholder="Main Campus"
-                                className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
-                                  errs.campus
-                                    ? 'border-red-400 dark:border-red-500'
-                                    : 'border-slate-300 dark:border-slate-700'
-                                }`}
-                              />
-                              {errs.campus && (
-                                <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
-                                  {errs.campus}
+                          <div className="pt-5 border-t border-slate-200/80 dark:border-slate-800 space-y-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                                  Location &amp; jurisdiction
                                 </p>
-                              )}
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                  Administrative county, sub-county, physical area, and optional GPS coordinates.
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={draft.locating || submitting}
+                                  onClick={() => handleCaptureLocation(draft.key)}
+                                  className="h-8 px-3 text-xs font-medium rounded-lg border border-[#228B22]/40 text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/6 transition-colors inline-flex items-center gap-1.5 disabled:opacity-60 whitespace-nowrap shrink-0"
+                                >
+                                  {draft.locating ? (
+                                    <>
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                      <span>Locating…</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Crosshair className="w-3.5 h-3.5" />
+                                      <span>
+                                        {draft.latitude !== null ? 'Refresh GPS' : 'Use GPS location'}
+                                      </span>
+                                    </>
+                                  )}
+                                </button>
+                                {draft.latitude !== null && !draft.locating && (
+                                  <button
+                                    type="button"
+                                    aria-label={`Clear GPS coordinates for school ${idx + 1}`}
+                                    onClick={() =>
+                                      handleUpdateDraft(draft.key, {
+                                        latitude: null,
+                                        longitude: null,
+                                        locationError: null,
+                                      })
+                                    }
+                                    className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors shrink-0"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                              <div>
+                                <label
+                                  htmlFor={`${idPrefix}-county`}
+                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                                >
+                                  County
+                                </label>
+                                <div className="relative">
+                                  <select
+                                    id={`${idPrefix}-county`}
+                                    value={draft.county}
+                                    onChange={(e) =>
+                                      handleUpdateDraft(draft.key, { county: e.target.value })
+                                    }
+                                    className="w-full h-10 pl-3 pr-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 appearance-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                                  >
+                                    <option value="">Select county</option>
+                                    {KENYA_COUNTIES.map((county) => (
+                                      <option key={county.code} value={county.name}>
+                                        {county.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <ChevronDown
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500"
+                                  />
+                                </div>
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor={`${idPrefix}-sub-county`}
+                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                                >
+                                  Sub-County
+                                </label>
+                                <div className="relative">
+                                  <select
+                                    id={`${idPrefix}-sub-county`}
+                                    value={draft.subCounty}
+                                    disabled={!draft.county}
+                                    onChange={(e) =>
+                                      handleUpdateDraft(draft.key, { subCounty: e.target.value })
+                                    }
+                                    className="w-full h-10 pl-3 pr-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 appearance-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] disabled:bg-slate-100/80 dark:disabled:bg-slate-900/60 disabled:text-slate-400 dark:disabled:text-slate-500 disabled:cursor-not-allowed"
+                                  >
+                                    <option value="">
+                                      {draft.county ? 'Select sub-county' : 'Select a county first'}
+                                    </option>
+                                    {subCounties.map((sub) => (
+                                      <option key={sub} value={sub}>
+                                        {sub}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <ChevronDown
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500"
+                                  />
+                                </div>
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor={`${idPrefix}-location`}
+                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                                >
+                                  Location (area / town)
+                                </label>
+                                <input
+                                  id={`${idPrefix}-location`}
+                                  type="text"
+                                  maxLength={160}
+                                  value={draft.location}
+                                  onChange={(e) =>
+                                    handleUpdateDraft(draft.key, { location: e.target.value })
+                                  }
+                                  placeholder="e.g. Westlands, Parklands"
+                                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                                />
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor={`${idPrefix}-landmark`}
+                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                                >
+                                  Nearest landmark
+                                </label>
+                                <input
+                                  id={`${idPrefix}-landmark`}
+                                  type="text"
+                                  maxLength={160}
+                                  value={draft.nearestLandmark}
+                                  onChange={(e) =>
+                                    handleUpdateDraft(draft.key, {
+                                      nearestLandmark: e.target.value,
+                                    })
+                                  }
+                                  placeholder="e.g. Opposite Sarit Centre"
+                                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                                />
+                              </div>
+                            </div>
+
+                            {(draft.latitude !== null || draft.locationError) && (
+                              <div>
+                                {draft.latitude !== null && draft.longitude !== null && (
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    <div>
+                                      <label
+                                        htmlFor={`${idPrefix}-lat`}
+                                        className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+                                      >
+                                        Latitude
+                                      </label>
+                                      <input
+                                        id={`${idPrefix}-lat`}
+                                        type="text"
+                                        readOnly
+                                        value={draft.latitude.toFixed(6)}
+                                        className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-950/60 text-xs font-mono tabular-nums text-slate-700 dark:text-slate-300 focus:outline-none cursor-default"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label
+                                        htmlFor={`${idPrefix}-lng`}
+                                        className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+                                      >
+                                        Longitude
+                                      </label>
+                                      <input
+                                        id={`${idPrefix}-lng`}
+                                        type="text"
+                                        readOnly
+                                        value={draft.longitude.toFixed(6)}
+                                        className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-950/60 text-xs font-mono tabular-nums text-slate-700 dark:text-slate-300 focus:outline-none cursor-default"
+                                      />
+                                    </div>
+                                  </div>
+                                )}
+                                {draft.locationError && (
+                                  <p className="mt-1.5 text-[11px] text-red-600 dark:text-red-400">
+                                    {draft.locationError}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="pt-5 border-t border-slate-200/80 dark:border-slate-800 space-y-4">
+                            <div>
+                              <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                                Regulatory &amp; examination codes
+                              </p>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                Official Ministry of Education, NEMIS, and KNEC identifiers (optional).
+                              </p>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                              <div>
+                                <label
+                                  htmlFor={`${idPrefix}-nemis`}
+                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                                >
+                                  NEMIS Number
+                                </label>
+                                <input
+                                  id={`${idPrefix}-nemis`}
+                                  type="text"
+                                  maxLength={40}
+                                  value={draft.nemisNumber}
+                                  onChange={(e) =>
+                                    handleUpdateDraft(draft.key, {
+                                      nemisNumber: e.target.value.toUpperCase(),
+                                    })
+                                  }
+                                  placeholder="e.g. SCH/047/00123"
+                                  className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-xs font-mono tabular-nums uppercase text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
+                                    errs.nemisNumber
+                                      ? 'border-red-400 dark:border-red-500'
+                                      : 'border-slate-300 dark:border-slate-700'
+                                  }`}
+                                />
+                                {errs.nemisNumber ? (
+                                  <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                                    {errs.nemisNumber}
+                                  </p>
+                                ) : (
+                                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                                    Institution code issued in NEMIS.
+                                  </p>
+                                )}
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor={`${idPrefix}-knec`}
+                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                                >
+                                  KNEC Centre Number
+                                </label>
+                                <input
+                                  id={`${idPrefix}-knec`}
+                                  type="text"
+                                  maxLength={32}
+                                  value={draft.knecCentreNumber}
+                                  onChange={(e) =>
+                                    handleUpdateDraft(draft.key, {
+                                      knecCentreNumber: e.target.value.toUpperCase(),
+                                    })
+                                  }
+                                  placeholder="e.g. 20401001"
+                                  className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-xs font-mono tabular-nums uppercase text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
+                                    errs.knecCentreNumber
+                                      ? 'border-red-400 dark:border-red-500'
+                                      : 'border-slate-300 dark:border-slate-700'
+                                  }`}
+                                />
+                                {errs.knecCentreNumber ? (
+                                  <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                                    {errs.knecCentreNumber}
+                                  </p>
+                                ) : (
+                                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                                    Examination centre code for national assessments.
+                                  </p>
+                                )}
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor={`${idPrefix}-reg`}
+                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                                >
+                                  Registration / MoE number
+                                </label>
+                                <input
+                                  id={`${idPrefix}-reg`}
+                                  type="text"
+                                  maxLength={80}
+                                  value={draft.registrationNumber}
+                                  onChange={(e) =>
+                                    handleUpdateDraft(draft.key, {
+                                      registrationNumber: e.target.value,
+                                    })
+                                  }
+                                  placeholder="e.g. MOE/NRB/00421"
+                                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                                />
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor={`${idPrefix}-year`}
+                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                                >
+                                  Year established
+                                </label>
+                                <input
+                                  id={`${idPrefix}-year`}
+                                  type="text"
+                                  inputMode="numeric"
+                                  maxLength={4}
+                                  value={draft.establishedYear}
+                                  onChange={(e) =>
+                                    handleUpdateDraft(draft.key, {
+                                      establishedYear: e.target.value.replace(/\D/g, '').slice(0, 4),
+                                    })
+                                  }
+                                  placeholder={`e.g. ${new Date().getFullYear() - 10}`}
+                                  className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
+                                    errs.establishedYear
+                                      ? 'border-red-400 dark:border-red-500'
+                                      : 'border-slate-300 dark:border-slate-700'
+                                  }`}
+                                />
+                                {errs.establishedYear && (
+                                  <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                                    {errs.establishedYear}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="pt-5 border-t border-slate-200/80 dark:border-slate-800 space-y-4">
+                            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              Contact &amp; address
+                            </p>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                              <div>
+                                <label
+                                  htmlFor={`${idPrefix}-phone`}
+                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                                >
+                                  Phone number
+                                </label>
+                                <input
+                                  id={`${idPrefix}-phone`}
+                                  type="tel"
+                                  maxLength={40}
+                                  value={draft.phoneNumber}
+                                  onChange={(e) =>
+                                    handleUpdateDraft(draft.key, { phoneNumber: e.target.value })
+                                  }
+                                  placeholder="e.g. +254 712 345 678"
+                                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                                />
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor={`${idPrefix}-email`}
+                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                                >
+                                  School email
+                                </label>
+                                <input
+                                  id={`${idPrefix}-email`}
+                                  type="email"
+                                  maxLength={255}
+                                  value={draft.email}
+                                  onChange={(e) =>
+                                    handleUpdateDraft(draft.key, { email: e.target.value })
+                                  }
+                                  placeholder="e.g. info@mlimaniacademy.ac.ke"
+                                  className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
+                                    errs.email
+                                      ? 'border-red-400 dark:border-red-500'
+                                      : 'border-slate-300 dark:border-slate-700'
+                                  }`}
+                                />
+                                {errs.email && (
+                                  <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                                    {errs.email}
+                                  </p>
+                                )}
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor={`${idPrefix}-po-address`}
+                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                                >
+                                  Postal / physical address
+                                </label>
+                                <input
+                                  id={`${idPrefix}-po-address`}
+                                  type="text"
+                                  maxLength={160}
+                                  value={draft.poAddress}
+                                  onChange={(e) =>
+                                    handleUpdateDraft(draft.key, { poAddress: e.target.value })
+                                  }
+                                  placeholder="e.g. 419 - 01001 Kalimoni"
+                                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                                />
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor={`${idPrefix}-website`}
+                                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                                >
+                                  Website (optional)
+                                </label>
+                                <input
+                                  id={`${idPrefix}-website`}
+                                  type="url"
+                                  maxLength={200}
+                                  value={draft.website}
+                                  onChange={(e) =>
+                                    handleUpdateDraft(draft.key, { website: e.target.value })
+                                  }
+                                  placeholder="https://mlimaniacademy.ac.ke"
+                                  className={`w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] ${
+                                    errs.website
+                                      ? 'border-red-400 dark:border-red-500'
+                                      : 'border-slate-300 dark:border-slate-700'
+                                  }`}
+                                />
+                                {errs.website && (
+                                  <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                                    {errs.website}
+                                  </p>
+                                )}
+                              </div>
                             </div>
                           </div>
                         </div>
@@ -1259,21 +1857,57 @@ export function CreateOrganizationPage() {
                 Skipped — add schools after creation.
               </p>
             ) : (
-              <ul className="space-y-2">
-                {draftSchools.map((d, i) => (
-                  <li
-                    key={d.key}
-                    className="text-xs flex items-baseline justify-between gap-2 text-slate-700 dark:text-slate-300"
-                  >
-                    <span className="truncate font-medium">
-                      {d.name.trim() || `School ${i + 1}`}
-                    </span>
-                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
-                      {d.code.trim().toUpperCase() || '—'} ·{' '}
-                      {d.operatingModel === 'MULTI_CAMPUS' ? 'Multi' : 'Single'}
-                    </span>
-                  </li>
-                ))}
+              <ul className="space-y-2.5">
+                {draftSchools.map((d, i) => {
+                  const jurisdiction = [d.subCounty.trim(), d.county.trim()]
+                    .filter(Boolean)
+                    .join(', ');
+                  const locationLine = [jurisdiction, d.location.trim()]
+                    .filter(Boolean)
+                    .join(' · ');
+                  const regulatoryLine = [
+                    d.nemisNumber.trim() ? `NEMIS ${d.nemisNumber.trim().toUpperCase()}` : '',
+                    d.knecCentreNumber.trim() ? `KNEC ${d.knecCentreNumber.trim().toUpperCase()}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+                  const contactLine = [
+                    d.nearestLandmark.trim(),
+                    d.poAddress.trim(),
+                    d.phoneNumber.trim(),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+
+                  return (
+                    <li key={d.key} className="text-xs text-slate-700 dark:text-slate-300 space-y-0.5">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="truncate font-medium">
+                          {d.name.trim() || `School ${i + 1}`}
+                        </span>
+                        <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                          {d.code.trim().toUpperCase() || '—'} ·{' '}
+                          {d.operatingModel === 'MULTI_CAMPUS' ? 'Multi' : 'Single'}
+                        </span>
+                      </div>
+                      {locationLine && (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {locationLine}
+                        </p>
+                      )}
+                      {regulatoryLine && (
+                        <p className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400 truncate">
+                          {regulatoryLine}
+                        </p>
+                      )}
+                      {contactLine && (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {contactLine}
+                        </p>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
@@ -1523,7 +2157,7 @@ export function CreateOrganizationPage() {
         {/* Main Column */}
         <div className="flex-1 min-w-0 flex flex-col">
           {/* Navbar */}
-          <header className="h-16 sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+          <header className="h-16 sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm px-4 sm:px-5 lg:px-6 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
@@ -1571,13 +2205,13 @@ export function CreateOrganizationPage() {
           </header>
 
           {/* Main Workspace */}
-          <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-7 sm:py-9">
+          <main className="flex-1 w-full px-4 sm:px-5 lg:px-6 py-7 sm:py-9">
             {pageContent}
           </main>
 
           {/* Footer */}
           <footer className="mt-auto border-t border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/60">
-            <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+            <div className="w-full px-4 sm:px-5 lg:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
               <p className="whitespace-nowrap">
                 &copy; {new Date().getFullYear()} Darasa360
                 <span aria-hidden="true" className="mx-2 text-slate-300 dark:text-slate-700">·</span>

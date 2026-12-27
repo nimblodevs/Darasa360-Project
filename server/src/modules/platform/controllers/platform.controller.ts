@@ -1,0 +1,1044 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Inject,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  platformSchoolMembershipSchema,
+  platformTenantMembershipSchema,
+  updateMembershipSchema,
+  updateMembershipStatusSchema,
+  updateRolePermissionsSchema,
+  updateUserStatusSchema,
+} from '../../../../../shared/schemas.ts';
+import type {
+  PlatformBranchItem,
+  PlatformMembershipSummary,
+  PlatformOverviewStats,
+  PlatformRoleItem,
+  PlatformSchoolItem,
+  PlatformTenantMembershipItem,
+  PlatformUserSummary,
+  StaffWithAssignments,
+  StudentSummaryStats,
+  StudentWithGuardians,
+} from '../../../../../shared/types.ts';
+import { generateUuid } from '../../../core/crypto.ts';
+import type { DarasaDatabase, DbSchoolMembershipRow } from '../../../core/db.ts';
+import { ApiError } from '../../../core/errors.ts';
+import type { AuditService } from '../../audit/public.ts';
+import type { AuthzService } from '../../authz/public.ts';
+import type { IdentityService } from '../../identity/public.ts';
+import type { MembershipService } from '../../memberships/public.ts';
+import {
+  LOCKED_PLATFORM_ADMIN_PERMISSIONS,
+  LOCKED_TENANT_ADMIN_PERMISSIONS,
+  type RbacService,
+} from '../../rbac/public.ts';
+import type { TenancyService } from '../../tenancy/public.ts';
+import { JwtAuthGuard } from '../../../common/guards/auth.guard.ts';
+import { getAuthContext, type AuthFastifyRequest } from '../../../common/utils/http.helpers.ts';
+import { TOKENS } from '../../../common/constants/tokens.ts';
+
+@Controller('platform')
+@UseGuards(JwtAuthGuard)
+export class PlatformController {
+  constructor(
+    @Inject(TOKENS.DB) private readonly db: DarasaDatabase,
+    @Inject(TOKENS.AUTHZ) private readonly authz: AuthzService,
+    @Inject(TOKENS.TENANCY) private readonly tenancy: TenancyService,
+    @Inject(TOKENS.IDENTITY) private readonly identity: IdentityService,
+    @Inject(TOKENS.MEMBERSHIPS) private readonly memberships: MembershipService,
+    @Inject(TOKENS.RBAC) private readonly rbac: RbacService,
+    @Inject(TOKENS.AUDIT) private readonly audit: AuditService
+  ) {}
+
+  private withPlatformRead<T>(userId: string, fn: () => T): T {
+    return this.db.withRls(
+      { currentTenantId: null, currentUserId: userId, systemBypass: true },
+      fn
+    );
+  }
+
+  private buildPlatformMembershipSummary(m: DbSchoolMembershipRow): PlatformMembershipSummary {
+    const user = this.db.tables.users.find((u) => u.id === m.userId && u.deletedAt === null);
+    const tenant = this.db.tables.tenants.find((t) => t.id === m.tenantId && t.deletedAt === null);
+    const school = this.db.tables.schools.find((s) => s.id === m.schoolId && s.deletedAt === null);
+    const campusIds = this.db.tables.campusMemberships
+      .filter((cm) => cm.schoolMembershipId === m.id && cm.deletedAt === null)
+      .map((cm) => cm.campusId);
+    const campuses = this.db.tables.campuses
+      .filter((c) => campusIds.includes(c.id) && c.deletedAt === null)
+      .map((c) => ({ id: c.id, name: c.name, code: c.code, isDefault: c.isDefault }));
+    const roles = this.rbac
+      .getRolesForMembership(m.id)
+      .map((r) => ({ id: r.id, key: r.key, name: r.name, scopeDefault: r.scopeDefault }));
+
+    return {
+      id: m.id,
+      tenantId: m.tenantId,
+      tenantName: tenant?.name ?? 'Unknown Organization',
+      tenantSlug: tenant?.slug ?? '',
+      schoolId: m.schoolId,
+      schoolName: school?.name ?? 'Unknown School',
+      schoolCode: school?.code ?? '',
+      userId: m.userId,
+      userEmail: user?.email ?? 'unknown',
+      userFullName: user?.fullName ?? 'Unknown User',
+      scope: m.scope,
+      status: m.status,
+      campuses,
+      roles,
+      createdAt: m.createdAt,
+    };
+  }
+
+  private buildRoleItems(): PlatformRoleItem[] {
+    const tenantsById = new Map(
+      this.db.tables.tenants.filter((t) => t.deletedAt === null).map((t) => [t.id, t])
+    );
+    const activeMembershipIds = new Set(
+      this.db.tables.schoolMemberships.filter((m) => m.deletedAt === null).map((m) => m.id)
+    );
+    const permsById = new Map(this.db.tables.permissions.map((p) => [p.id, p.key]));
+
+    return this.db.tables.roles
+      .map((role) => {
+        const permissions = this.db.tables.rolePermissions
+          .filter((rp) => rp.roleId === role.id)
+          .map((rp) => permsById.get(rp.permissionId))
+          .filter((k): k is string => Boolean(k))
+          .sort();
+        const assignedCount = this.db.tables.membershipRoles.filter(
+          (mr) => mr.roleId === role.id && activeMembershipIds.has(mr.schoolMembershipId)
+        ).length;
+        const tenant = role.tenantId ? tenantsById.get(role.tenantId) : null;
+        return {
+          ...role,
+          tenantName: tenant?.name ?? null,
+          permissions,
+          isCustomized: false,
+          assignedCount,
+        };
+      })
+      .sort((a, b) => {
+        if (a.isSystem !== b.isSystem) return a.isSystem ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+  }
+
+  @Get('overview')
+  getOverview(@Req() req: AuthFastifyRequest): { stats: PlatformOverviewStats } {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+
+    const stats = this.withPlatformRead(ctx.userId, (): PlatformOverviewStats => {
+      const tenants = this.db.tables.tenants.filter((t) => t.deletedAt === null);
+      const schools = this.db.tables.schools.filter((s) => s.deletedAt === null);
+      const branches = this.db.tables.campuses.filter((c) => c.deletedAt === null);
+      const users = this.db.tables.users.filter((u) => u.deletedAt === null);
+      const staff = this.db.tables.staffProfiles.filter((s) => s.deletedAt === null);
+      const students = this.db.tables.students.filter((s) => s.deletedAt === null);
+      const schoolMemberships = this.db.tables.schoolMemberships.filter(
+        (m) => m.deletedAt === null
+      );
+      const tenantMemberships = this.db.tables.tenantMemberships.filter(
+        (m) => m.deletedAt === null
+      );
+
+      return {
+        organizations: tenants.length,
+        schools: schools.length,
+        branches: branches.length,
+        activeBranches: branches.filter((b) => b.status === 'ACTIVE').length,
+        suspendedBranches: branches.filter((b) => b.status === 'SUSPENDED').length,
+        inactiveBranches: branches.filter((b) => b.status === 'INACTIVE').length,
+        users: users.length,
+        activeUsers: users.filter((u) => u.status === 'ACTIVE').length,
+        staff: staff.length,
+        students: students.length,
+        roles: this.db.tables.roles.length,
+        permissions: this.db.tables.permissions.length,
+        memberships: schoolMemberships.length + tenantMemberships.length,
+      };
+    });
+
+    return { stats };
+  }
+
+  @Get('schools')
+  listAllSchools(@Query() rawQuery: Record<string, unknown>, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+    const tenantFilter =
+      typeof rawQuery.tenantId === 'string' && rawQuery.tenantId && rawQuery.tenantId !== 'ALL'
+        ? rawQuery.tenantId
+        : null;
+    const statusFilter =
+      rawQuery.status === 'ACTIVE' || rawQuery.status === 'INACTIVE' || rawQuery.status === 'SUSPENDED'
+        ? rawQuery.status
+        : null;
+    const search = typeof rawQuery.search === 'string' ? rawQuery.search.trim().toLowerCase() : '';
+
+    return this.withPlatformRead(ctx.userId, () => {
+      const tenants = this.db.tables.tenants
+        .filter((t) => t.deletedAt === null)
+        .map((t) => ({ id: t.id, name: t.name, slug: t.slug }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const tenantsById = new Map(tenants.map((t) => [t.id, t]));
+
+      const schools: PlatformSchoolItem[] = this.db.tables.schools
+        .filter((s) => s.deletedAt === null)
+        .filter((s) => (!tenantFilter ? true : s.tenantId === tenantFilter))
+        .filter((s) => (!statusFilter ? true : s.status === statusFilter))
+        .filter((s) => {
+          if (!search) return true;
+          const tenantName = tenantsById.get(s.tenantId)?.name ?? '';
+          return (
+            s.name.toLowerCase().includes(search) ||
+            s.code.toLowerCase().includes(search) ||
+            tenantName.toLowerCase().includes(search)
+          );
+        })
+        .map((s) => {
+          const tenant = tenantsById.get(s.tenantId);
+          const campusCount = this.db.tables.campuses.filter(
+            (c) => c.schoolId === s.id && c.tenantId === s.tenantId && c.deletedAt === null
+          ).length;
+          return {
+            ...s,
+            tenantName: tenant?.name ?? 'Unknown Organization',
+            tenantSlug: tenant?.slug ?? '',
+            campusCount,
+          };
+        })
+        .sort((a, b) => {
+          if (a.tenantName !== b.tenantName) return a.tenantName.localeCompare(b.tenantName);
+          return a.name.localeCompare(b.name);
+        });
+
+      return { schools, tenants };
+    });
+  }
+
+  @Get('branches')
+  listAllBranches(@Query() rawQuery: Record<string, unknown>, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+    const tenantFilter =
+      typeof rawQuery.tenantId === 'string' && rawQuery.tenantId && rawQuery.tenantId !== 'ALL'
+        ? rawQuery.tenantId
+        : null;
+    const schoolFilter =
+      typeof rawQuery.schoolId === 'string' && rawQuery.schoolId && rawQuery.schoolId !== 'ALL'
+        ? rawQuery.schoolId
+        : null;
+    const statusFilter =
+      rawQuery.status === 'ACTIVE' || rawQuery.status === 'INACTIVE' || rawQuery.status === 'SUSPENDED'
+        ? rawQuery.status
+        : null;
+    const search = typeof rawQuery.search === 'string' ? rawQuery.search.trim().toLowerCase() : '';
+
+    return this.withPlatformRead(ctx.userId, () => {
+      const tenants = this.db.tables.tenants
+        .filter((t) => t.deletedAt === null)
+        .map((t) => ({ id: t.id, name: t.name, slug: t.slug }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const tenantsById = new Map(tenants.map((t) => [t.id, t]));
+
+      const allSchools = this.db.tables.schools.filter((s) => s.deletedAt === null);
+      const schoolsById = new Map(allSchools.map((s) => [s.id, s]));
+
+      const schools = allSchools
+        .filter((s) => (!tenantFilter ? true : s.tenantId === tenantFilter))
+        .map((s) => ({
+          ...s,
+          tenantName: tenantsById.get(s.tenantId)?.name ?? 'Unknown Organization',
+          tenantSlug: tenantsById.get(s.tenantId)?.slug ?? '',
+          campusCount: this.db.tables.campuses.filter(
+            (c) => c.schoolId === s.id && c.deletedAt === null
+          ).length,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+
+      const branches: PlatformBranchItem[] = this.db.tables.campuses
+        .filter((c) => c.deletedAt === null)
+        .filter((c) => (!tenantFilter ? true : c.tenantId === tenantFilter))
+        .filter((c) => (!schoolFilter ? true : c.schoolId === schoolFilter))
+        .filter((c) => (!statusFilter ? true : c.status === statusFilter))
+        .map((c) => {
+          const tenant = tenantsById.get(c.tenantId);
+          const school = schoolsById.get(c.schoolId);
+          return {
+            ...c,
+            county: c.county ?? (c.isDefault ? school?.county ?? null : null),
+            subCounty: c.subCounty ?? (c.isDefault ? school?.subCounty ?? null : null),
+            email: c.email ?? (c.isDefault ? school?.email ?? null : null),
+            tenantName: tenant?.name ?? 'Unknown Organization',
+            tenantSlug: tenant?.slug ?? '',
+            schoolName: school?.name ?? 'Unknown School',
+            schoolCode: school?.code ?? '',
+          };
+        })
+        .filter((b) => {
+          if (!search) return true;
+          return (
+            b.name.toLowerCase().includes(search) ||
+            b.code.toLowerCase().includes(search) ||
+            b.schoolName.toLowerCase().includes(search) ||
+            b.tenantName.toLowerCase().includes(search) ||
+            (b.county ?? '').toLowerCase().includes(search) ||
+            (b.subCounty ?? '').toLowerCase().includes(search)
+          );
+        })
+        .sort((a, b) => {
+          if (a.tenantName !== b.tenantName) return a.tenantName.localeCompare(b.tenantName);
+          if (a.schoolName !== b.schoolName) return a.schoolName.localeCompare(b.schoolName);
+          if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+          return a.name.localeCompare(b.name);
+        });
+
+      return { branches, schools, tenants };
+    });
+  }
+
+  @Get('staff')
+  listAllStaff(@Query() rawQuery: Record<string, unknown>, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+    const tenantFilter =
+      typeof rawQuery.tenantId === 'string' && rawQuery.tenantId && rawQuery.tenantId !== 'ALL'
+        ? rawQuery.tenantId
+        : null;
+    const schoolFilter =
+      typeof rawQuery.schoolId === 'string' && rawQuery.schoolId && rawQuery.schoolId !== 'ALL'
+        ? rawQuery.schoolId
+        : null;
+    const statusFilter =
+      rawQuery.status === 'ACTIVE' || rawQuery.status === 'ON_LEAVE' || rawQuery.status === 'INACTIVE'
+        ? rawQuery.status
+        : null;
+    const search = typeof rawQuery.search === 'string' ? rawQuery.search.trim().toLowerCase() : '';
+
+    return this.withPlatformRead(ctx.userId, () => {
+      const tenantsById = new Map(
+        this.db.tables.tenants.filter((t) => t.deletedAt === null).map((t) => [t.id, t])
+      );
+      const schoolsById = new Map(
+        this.db.tables.schools.filter((s) => s.deletedAt === null).map((s) => [s.id, s])
+      );
+      const campusesById = new Map(
+        this.db.tables.campuses.filter((c) => c.deletedAt === null).map((c) => [c.id, c])
+      );
+      const yearsById = new Map(
+        this.db.tables.academicYears.filter((y) => y.deletedAt === null).map((y) => [y.id, y])
+      );
+      const classesById = new Map(
+        this.db.tables.classes.filter((c) => c.deletedAt === null).map((c) => [c.id, c])
+      );
+      const subjectsById = new Map(
+        this.db.tables.subjects.filter((s) => s.deletedAt === null).map((s) => [s.id, s])
+      );
+
+      const staff: Array<StaffWithAssignments & { tenantName: string; schoolName: string }> =
+        this.db.tables.staffProfiles
+          .filter((sp) => sp.deletedAt === null)
+          .filter((sp) => (!tenantFilter ? true : sp.tenantId === tenantFilter))
+          .filter((sp) => (!schoolFilter ? true : sp.schoolId === schoolFilter))
+          .filter((sp) => (!statusFilter ? true : sp.status === statusFilter))
+          .filter((sp) => {
+            if (!search) return true;
+            return (
+              sp.fullName.toLowerCase().includes(search) ||
+              sp.email.toLowerCase().includes(search) ||
+              sp.staffNumber.toLowerCase().includes(search) ||
+              sp.designation.toLowerCase().includes(search) ||
+              (sp.department ?? '').toLowerCase().includes(search)
+            );
+          })
+          .map((sp) => {
+            const assignments = this.db.tables.teacherAssignments
+              .filter((ta) => ta.staffId === sp.id && ta.deletedAt === null)
+              .map((ta) => ({
+                ...ta,
+                campusName: campusesById.get(ta.campusId)?.name,
+                staffName: sp.fullName,
+                academicYearName: yearsById.get(ta.academicYearId)?.name,
+                className: classesById.get(ta.classId)?.name,
+                subjectName: ta.subjectId ? subjectsById.get(ta.subjectId)?.name ?? null : null,
+              }));
+            return {
+              ...sp,
+              campusName: campusesById.get(sp.campusId)?.name,
+              tenantName: tenantsById.get(sp.tenantId)?.name ?? 'Unknown Organization',
+              schoolName: schoolsById.get(sp.schoolId)?.name ?? 'Unknown School',
+              assignments,
+            };
+          })
+          .sort((a, b) => a.fullName.localeCompare(b.fullName));
+
+      return { staff };
+    });
+  }
+
+  @Get('students')
+  listAllStudents(@Query() rawQuery: Record<string, unknown>, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+    const tenantFilter =
+      typeof rawQuery.tenantId === 'string' && rawQuery.tenantId && rawQuery.tenantId !== 'ALL'
+        ? rawQuery.tenantId
+        : null;
+    const schoolFilter =
+      typeof rawQuery.schoolId === 'string' && rawQuery.schoolId && rawQuery.schoolId !== 'ALL'
+        ? rawQuery.schoolId
+        : null;
+    const statusFilter =
+      rawQuery.status === 'ACTIVE' ||
+      rawQuery.status === 'GRADUATED' ||
+      rawQuery.status === 'TRANSFERRED' ||
+      rawQuery.status === 'WITHDRAWN'
+        ? rawQuery.status
+        : null;
+    const search = typeof rawQuery.search === 'string' ? rawQuery.search.trim().toLowerCase() : '';
+
+    return this.withPlatformRead(ctx.userId, () => {
+      const tenantsById = new Map(
+        this.db.tables.tenants.filter((t) => t.deletedAt === null).map((t) => [t.id, t])
+      );
+      const schoolsById = new Map(
+        this.db.tables.schools.filter((s) => s.deletedAt === null).map((s) => [s.id, s])
+      );
+      const campusesById = new Map(
+        this.db.tables.campuses.filter((c) => c.deletedAt === null).map((c) => [c.id, c])
+      );
+      const guardiansById = new Map(
+        this.db.tables.guardians.filter((g) => g.deletedAt === null).map((g) => [g.id, g])
+      );
+
+      const scopedAll = this.db.tables.students
+        .filter((s) => s.deletedAt === null)
+        .filter((s) => (!tenantFilter ? true : s.tenantId === tenantFilter))
+        .filter((s) => (!schoolFilter ? true : s.schoolId === schoolFilter));
+
+      const stats: StudentSummaryStats = {
+        total: scopedAll.length,
+        active: scopedAll.filter((s) => s.status === 'ACTIVE').length,
+        graduated: scopedAll.filter((s) => s.status === 'GRADUATED').length,
+        transferred: scopedAll.filter((s) => s.status === 'TRANSFERRED').length,
+        withdrawn: scopedAll.filter((s) => s.status === 'WITHDRAWN').length,
+        guardiansLinked: this.db.tables.studentGuardians.filter(
+          (sg) =>
+            sg.deletedAt === null &&
+            (!tenantFilter || sg.tenantId === tenantFilter) &&
+            (!schoolFilter || sg.schoolId === schoolFilter)
+        ).length,
+      };
+
+      const students: Array<StudentWithGuardians & { tenantName: string; schoolName: string }> =
+        scopedAll
+          .filter((s) => (!statusFilter ? true : s.status === statusFilter))
+          .filter((s) => {
+            if (!search) return true;
+            const fullName = `${s.firstName} ${s.middleName ?? ''} ${s.lastName}`.toLowerCase();
+            return (
+              fullName.includes(search) ||
+              s.admissionNumber.toLowerCase().includes(search) ||
+              s.gradeLevel.toLowerCase().includes(search)
+            );
+          })
+          .map((s) => {
+            const guardians = this.db.tables.studentGuardians
+              .filter((sg) => sg.studentId === s.id && sg.deletedAt === null)
+              .map((sg) => {
+                const g = guardiansById.get(sg.guardianId);
+                if (!g) return null;
+                return {
+                  linkId: sg.id,
+                  guardianId: g.id,
+                  fullName: g.fullName,
+                  phone: g.phone,
+                  email: g.email,
+                  occupation: g.occupation,
+                  relationship: sg.relationship,
+                  isPrimary: sg.isPrimary,
+                  isEmergencyContact: sg.isEmergencyContact,
+                };
+              })
+              .filter((item): item is NonNullable<typeof item> => item !== null);
+            return {
+              ...s,
+              campusName: campusesById.get(s.campusId)?.name,
+              tenantName: tenantsById.get(s.tenantId)?.name ?? 'Unknown Organization',
+              schoolName: schoolsById.get(s.schoolId)?.name ?? 'Unknown School',
+              guardians,
+            };
+          })
+          .sort((a, b) => a.admissionNumber.localeCompare(b.admissionNumber));
+
+      return { students, total: students.length, stats };
+    });
+  }
+
+  @Get('roles')
+  listAllRoles(@Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+
+    return this.withPlatformRead(ctx.userId, () => ({
+      roles: this.buildRoleItems(),
+      permissions: this.rbac.listPermissions(),
+      lockedTenantAdminPermissions: LOCKED_TENANT_ADMIN_PERMISSIONS,
+      lockedPlatformAdminPermissions: LOCKED_PLATFORM_ADMIN_PERMISSIONS,
+    }));
+  }
+
+  @Patch('roles/:roleId/permissions')
+  updateGlobalRolePermissions(
+    @Param('roleId') roleId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+    const body = updateRolePermissionsSchema.parse(rawBody);
+
+    return this.db.transaction(() => {
+      const role = this.rbac.getRoleById(roleId);
+      if (!role) {
+        throw new ApiError(404, 'ROLE_NOT_FOUND', 'Role not found.');
+      }
+
+      const allPerms = this.rbac.listPermissions();
+      const permByKey = new Map(allPerms.map((p) => [p.key, p]));
+      const uniqueKeys = Array.from(new Set(body.permissionKeys));
+      const invalid = uniqueKeys.filter((k) => !permByKey.has(k));
+      if (invalid.length > 0) {
+        throw new ApiError(
+          400,
+          'INVALID_PERMISSION',
+          `Unknown permission key(s): ${invalid.join(', ')}`
+        );
+      }
+
+      const nextSet = new Set(uniqueKeys);
+      if (role.key === 'platform_admin') {
+        const missing = LOCKED_PLATFORM_ADMIN_PERMISSIONS.filter((k) => !nextSet.has(k));
+        if (missing.length > 0) {
+          throw new ApiError(
+            400,
+            'LOCKED_PERMISSIONS',
+            `Cannot remove core Platform Administrator permissions: ${missing.join(', ')}`
+          );
+        }
+      }
+      if (role.key === 'tenant_admin') {
+        const missing = LOCKED_TENANT_ADMIN_PERMISSIONS.filter((k) => !nextSet.has(k));
+        if (missing.length > 0) {
+          throw new ApiError(
+            400,
+            'LOCKED_PERMISSIONS',
+            `Cannot remove core Organization Administrator permissions: ${missing.join(', ')}`
+          );
+        }
+      }
+
+      const permIds = uniqueKeys.map((k) => permByKey.get(k)!.id);
+      this.db.setRolePermissionsDirect(role.id, permIds);
+
+      this.audit.record({
+        tenantId: role.tenantId ?? null,
+        schoolId: null,
+        campusId: null,
+        actorUserId: ctx.userId,
+        action: 'platform.role.permissions.updated',
+        entityType: 'role',
+        entityId: role.id,
+        metadata: {
+          roleKey: role.key,
+          totalPermissions: uniqueKeys.length,
+        },
+        correlationId: req.correlationId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      });
+
+      const updated = this.buildRoleItems().find((r) => r.id === role.id)!;
+      return { role: updated };
+    });
+  }
+
+  @Get('memberships')
+  listAllMemberships(@Query() rawQuery: Record<string, unknown>, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+    const tenantFilter =
+      typeof rawQuery.tenantId === 'string' && rawQuery.tenantId && rawQuery.tenantId !== 'ALL'
+        ? rawQuery.tenantId
+        : null;
+    const schoolFilter =
+      typeof rawQuery.schoolId === 'string' && rawQuery.schoolId && rawQuery.schoolId !== 'ALL'
+        ? rawQuery.schoolId
+        : null;
+
+    return this.withPlatformRead(ctx.userId, () => {
+      const memberships = this.db.tables.schoolMemberships
+        .filter((m) => m.deletedAt === null)
+        .filter((m) => (!tenantFilter ? true : m.tenantId === tenantFilter))
+        .filter((m) => (!schoolFilter ? true : m.schoolId === schoolFilter))
+        .map((m) => this.buildPlatformMembershipSummary(m))
+        .sort((a, b) => {
+          if (a.tenantName !== b.tenantName) return a.tenantName.localeCompare(b.tenantName);
+          if (a.schoolName !== b.schoolName) return a.schoolName.localeCompare(b.schoolName);
+          return a.userFullName.localeCompare(b.userFullName);
+        });
+
+      const tenants = this.db.tables.tenants
+        .filter((t) => t.deletedAt === null)
+        .map((t) => ({ id: t.id, name: t.name, slug: t.slug }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const schools = this.db.tables.schools
+        .filter((s) => s.deletedAt === null)
+        .map((s) => ({ id: s.id, tenantId: s.tenantId, name: s.name, code: s.code }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const campuses = this.db.tables.campuses
+        .filter((c) => c.deletedAt === null)
+        .map((c) => ({
+          id: c.id,
+          tenantId: c.tenantId,
+          schoolId: c.schoolId,
+          name: c.name,
+          code: c.code,
+          isDefault: c.isDefault,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const roles = this.buildRoleItems();
+
+      return { memberships, tenants, schools, campuses, roles };
+    });
+  }
+
+  @Get('users')
+  listAllUsers(@Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+
+    return this.withPlatformRead(ctx.userId, () => {
+      const tenantsById = new Map(
+        this.db.tables.tenants.filter((t) => t.deletedAt === null).map((t) => [t.id, t])
+      );
+
+      const users: PlatformUserSummary[] = this.db.tables.users
+        .filter((u) => u.deletedAt === null)
+        .map((u) => {
+          const tenantMemberships: PlatformTenantMembershipItem[] = this.db.tables.tenantMemberships
+            .filter((tm) => tm.userId === u.id && tm.deletedAt === null)
+            .map((tm) => {
+              const t = tenantsById.get(tm.tenantId);
+              return {
+                id: tm.id,
+                tenantId: tm.tenantId,
+                tenantName: t?.name ?? 'Unknown Organization',
+                tenantSlug: t?.slug ?? '',
+                status: tm.status,
+                createdAt: tm.createdAt,
+              };
+            })
+            .sort((a, b) => a.tenantName.localeCompare(b.tenantName));
+
+          const schoolMemberships: PlatformMembershipSummary[] = this.db.tables.schoolMemberships
+            .filter((sm) => sm.userId === u.id && sm.deletedAt === null)
+            .map((sm) => this.buildPlatformMembershipSummary(sm))
+            .sort((a, b) => a.schoolName.localeCompare(b.schoolName));
+
+          return {
+            id: u.id,
+            email: u.email,
+            fullName: u.fullName,
+            status: u.status,
+            isPlatformAdmin: Boolean(u.isPlatformAdmin),
+            emailVerified: Boolean(u.emailVerified),
+            twoFactorEnabled: Boolean(u.twoFactorEnabled),
+            tenantMemberships,
+            schoolMemberships,
+            createdAt: u.createdAt,
+            updatedAt: u.updatedAt,
+          };
+        })
+        .sort((a, b) => a.fullName.localeCompare(b.fullName));
+
+      const tenants = Array.from(tenantsById.values())
+        .map((t) => ({ id: t.id, name: t.name, slug: t.slug }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const schools = this.db.tables.schools
+        .filter((s) => s.deletedAt === null)
+        .map((s) => ({ id: s.id, tenantId: s.tenantId, name: s.name, code: s.code }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const campuses = this.db.tables.campuses
+        .filter((c) => c.deletedAt === null)
+        .map((c) => ({
+          id: c.id,
+          tenantId: c.tenantId,
+          schoolId: c.schoolId,
+          name: c.name,
+          code: c.code,
+          isDefault: c.isDefault,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const roles = this.buildRoleItems();
+
+      return { users, tenants, schools, campuses, roles };
+    });
+  }
+
+  @Patch('users/:userId/status')
+  updateUserStatus(
+    @Param('userId') userId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+    const body = updateUserStatusSchema.parse(rawBody);
+
+    if (userId === ctx.userId && body.status !== 'ACTIVE') {
+      throw new ApiError(
+        400,
+        'CANNOT_DISABLE_SELF',
+        'You cannot suspend or deactivate your own administrator account.'
+      );
+    }
+
+    return this.db.transaction(() => {
+      const target = this.identity.findRawById(userId);
+      if (!target) {
+        throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+      }
+      const updated = this.db.updateUser(userId, { status: body.status });
+      if (!updated) {
+        throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+      }
+      this.audit.record({
+        tenantId: null,
+        schoolId: null,
+        campusId: null,
+        actorUserId: ctx.userId,
+        action: 'platform.user.status.updated',
+        entityType: 'user',
+        entityId: userId,
+        metadata: { previousStatus: target.status, status: body.status },
+        correlationId: req.correlationId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      });
+      return { user: this.identity.getSafeUser(userId) };
+    });
+  }
+
+  @Post('users/:userId/tenant-memberships')
+  @HttpCode(201)
+  addUserTenantMembership(
+    @Param('userId') userId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+    const body = platformTenantMembershipSchema.parse(rawBody);
+
+    const target = this.identity.findRawById(userId);
+    if (!target) throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+    const tenant = this.tenancy.getTenantById(body.tenantId);
+    if (!tenant) throw new ApiError(404, 'TENANT_NOT_FOUND', 'Organization not found.');
+
+    const membership = this.db.transaction(() =>
+      this.memberships.addTenantMembership({
+        tenantId: tenant.id,
+        userId: target.id,
+        actorUserId: ctx.userId,
+        correlationId: req.correlationId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      })
+    );
+    return {
+      membership: {
+        id: membership.id,
+        tenantId: tenant.id,
+        tenantName: tenant.name,
+        tenantSlug: tenant.slug,
+        status: membership.status,
+        createdAt: membership.createdAt,
+      },
+    };
+  }
+
+  @Patch('users/:userId/tenant-memberships/:membershipId')
+  updateUserTenantMembership(
+    @Param('userId') userId: string,
+    @Param('membershipId') membershipId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+    const body = updateMembershipStatusSchema.parse(rawBody);
+
+    return this.db.transaction(() => {
+      const existing = this.db.tables.tenantMemberships.find(
+        (m) => m.id === membershipId && m.userId === userId && m.deletedAt === null
+      );
+      if (!existing) {
+        throw new ApiError(404, 'MEMBERSHIP_NOT_FOUND', 'Organization membership not found.');
+      }
+      const updated = this.db.updateTenantMembership(existing.id, { status: body.status });
+      this.audit.record({
+        tenantId: existing.tenantId,
+        schoolId: null,
+        campusId: null,
+        actorUserId: ctx.userId,
+        action: 'platform.tenant_membership.updated',
+        entityType: 'tenant_membership',
+        entityId: existing.id,
+        metadata: { userId, previousStatus: existing.status, status: body.status },
+        correlationId: req.correlationId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      });
+      return { membership: updated };
+    });
+  }
+
+  @Delete('users/:userId/tenant-memberships/:membershipId')
+  removeUserTenantMembership(
+    @Param('userId') userId: string,
+    @Param('membershipId') membershipId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+
+    return this.db.transaction(() => {
+      const existing = this.db.tables.tenantMemberships.find(
+        (m) => m.id === membershipId && m.userId === userId && m.deletedAt === null
+      );
+      if (!existing) {
+        throw new ApiError(404, 'MEMBERSHIP_NOT_FOUND', 'Organization membership not found.');
+      }
+      this.db.softDeleteTenantMembership(existing.id);
+      this.audit.record({
+        tenantId: existing.tenantId,
+        schoolId: null,
+        campusId: null,
+        actorUserId: ctx.userId,
+        action: 'platform.tenant_membership.removed',
+        entityType: 'tenant_membership',
+        entityId: existing.id,
+        metadata: { userId },
+        correlationId: req.correlationId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      });
+      return { ok: true };
+    });
+  }
+
+  @Post('users/:userId/school-memberships')
+  @HttpCode(201)
+  addUserSchoolMembership(
+    @Param('userId') userId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+    const body = platformSchoolMembershipSchema.parse(rawBody);
+
+    const target = this.identity.findRawById(userId);
+    if (!target) throw new ApiError(404, 'USER_NOT_FOUND', 'User account not found.');
+    const school = this.tenancy.getSchoolById(body.schoolId);
+    if (!school) throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'School not found.');
+
+    const summary = this.db.transaction(() =>
+      this.memberships.addSchoolMembership({
+        tenantId: school.tenantId,
+        schoolId: school.id,
+        userId: target.id,
+        scope: body.scope,
+        campusIds: body.campusIds,
+        roleKey: body.roleKey,
+        actorUserId: ctx.userId,
+        correlationId: req.correlationId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      })
+    );
+
+    const row = this.memberships.getSchoolMembershipById(summary.id);
+    return {
+      membership: row ? this.buildPlatformMembershipSummary(row) : summary,
+    };
+  }
+
+  @Patch('memberships/:membershipId')
+  updateSchoolMembership(
+    @Param('membershipId') membershipId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+    const body = updateMembershipSchema.parse(rawBody);
+
+    return this.db.transaction(() => {
+      const existing = this.memberships.getSchoolMembershipById(membershipId);
+      if (!existing) {
+        throw new ApiError(404, 'MEMBERSHIP_NOT_FOUND', 'Membership not found.');
+      }
+
+      const targetSchool = body.schoolId
+        ? this.tenancy.getSchoolById(body.schoolId)
+        : this.tenancy.getSchoolById(existing.schoolId);
+      if (!targetSchool) {
+        throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'Target school not found.');
+      }
+
+      const nextScope = body.scope ?? existing.scope;
+      const nextStatus = body.status ?? existing.status;
+
+      const updated = this.db.updateSchoolMembership(existing.id, {
+        tenantId: targetSchool.tenantId,
+        schoolId: targetSchool.id,
+        scope: nextScope,
+        status: nextStatus,
+      });
+      if (!updated) {
+        throw new ApiError(404, 'MEMBERSHIP_NOT_FOUND', 'Membership not found.');
+      }
+
+      const schoolChanged = targetSchool.id !== existing.schoolId;
+      if (nextScope === 'SCHOOL') {
+        this.db.replaceCampusMemberships(
+          updated.id,
+          targetSchool.tenantId,
+          targetSchool.id,
+          []
+        );
+      } else if (body.campusIds !== undefined || schoolChanged) {
+        let targetCampusIds = body.campusIds ?? [];
+        if (targetCampusIds.length === 0) {
+          const def = this.tenancy.getDefaultCampus(targetSchool.tenantId, targetSchool.id);
+          if (def) targetCampusIds = [def.id];
+        }
+        this.db.replaceCampusMemberships(
+          updated.id,
+          targetSchool.tenantId,
+          targetSchool.id,
+          targetCampusIds
+        );
+      }
+
+      if (body.roleIds !== undefined) {
+        const uniqueRoleIds = Array.from(new Set(body.roleIds));
+        const validRoles = uniqueRoleIds.map((rid) => {
+          const r = this.rbac.getRoleById(rid);
+          if (!r || (r.tenantId != null && r.tenantId !== targetSchool.tenantId)) {
+            throw new ApiError(
+              400,
+              'INVALID_ROLE',
+              'One or more selected roles are not valid for the target organization.'
+            );
+          }
+          return r;
+        });
+
+        const existingRoleLinks = this.db.tables.membershipRoles.filter(
+          (mr) => mr.schoolMembershipId === updated.id
+        );
+        const existingRoleIds = new Set(existingRoleLinks.map((mr) => mr.roleId));
+        const nextRoleIds = new Set(validRoles.map((r) => r.id));
+
+        for (const oldLink of existingRoleLinks) {
+          if (!nextRoleIds.has(oldLink.roleId)) {
+            this.db.deleteMembershipRole(updated.id, oldLink.roleId);
+          }
+        }
+        const now = new Date().toISOString();
+        for (const role of validRoles) {
+          if (!existingRoleIds.has(role.id)) {
+            this.db.insertMembershipRole({
+              id: generateUuid(),
+              schoolMembershipId: updated.id,
+              roleId: role.id,
+              grantedBy: ctx.userId,
+              grantedAt: now,
+            });
+          }
+        }
+      }
+
+      this.audit.record({
+        tenantId: updated.tenantId,
+        schoolId: updated.schoolId,
+        campusId: null,
+        actorUserId: ctx.userId,
+        action: 'platform.membership.updated',
+        entityType: 'school_membership',
+        entityId: updated.id,
+        metadata: {
+          userId: updated.userId,
+          schoolId: updated.schoolId,
+          scope: updated.scope,
+          status: updated.status,
+          campusCount: body.campusIds?.length,
+          roleCount: body.roleIds?.length,
+        },
+        correlationId: req.correlationId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      });
+
+      return { membership: this.buildPlatformMembershipSummary(updated) };
+    });
+  }
+
+  @Delete('memberships/:membershipId')
+  removeSchoolMembership(
+    @Param('membershipId') membershipId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+
+    return this.db.transaction(() => {
+      const existing = this.memberships.getSchoolMembershipById(membershipId);
+      if (!existing) {
+        throw new ApiError(404, 'MEMBERSHIP_NOT_FOUND', 'Membership not found.');
+      }
+      this.db.softDeleteSchoolMembership(existing.id);
+      this.audit.record({
+        tenantId: existing.tenantId,
+        schoolId: existing.schoolId,
+        campusId: null,
+        actorUserId: ctx.userId,
+        action: 'platform.membership.removed',
+        entityType: 'school_membership',
+        entityId: existing.id,
+        metadata: { userId: existing.userId },
+        correlationId: req.correlationId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      });
+      return { ok: true };
+    });
+  }
+}

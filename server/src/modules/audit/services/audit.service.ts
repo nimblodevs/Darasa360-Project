@@ -17,7 +17,7 @@ export interface RecordAuditInput {
 }
 
 export interface AuditQueryInput {
-  tenantId: string;
+  tenantId: string | null;
   schoolId: string | null;
   campusIds: string[] | null;
   action?: string;
@@ -80,7 +80,7 @@ export class AuditService {
 
   public query(input: AuditQueryInput): { items: AuditLogRecord[]; total: number } {
     return this.db.withRls(
-      { currentTenantId: input.tenantId, currentUserId: null },
+      { currentTenantId: input.tenantId, currentUserId: null, systemBypass: input.tenantId === null },
       () => {
         const usersById = new Map(this.db.tables.users.map((u) => [u.id, u.email]));
         const searchLower = input.search?.toLowerCase().trim() ?? '';

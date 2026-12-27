@@ -5,11 +5,13 @@ import { DataTable } from '../components/DataTable.tsx';
 import { useAuth } from '../lib/authContext.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useToast } from '../components/ToastProvider.tsx';
+import { useRouter } from '../lib/router.tsx';
 
 type RoleWithPerms = RoleRecord & { permissions: string[] };
 
 export function MembershipsPage() {
-  const { activeContext, contexts } = useAuth();
+  const { user, activeContext, contexts } = useAuth();
+  const { navigate } = useRouter();
   const { notify } = useToast();
 
   const [schools, setSchools] = useState<SchoolRecord[]>([]);
@@ -27,13 +29,30 @@ export function MembershipsPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const tenantId = activeContext?.tenantId ?? contexts[0]?.tenantId ?? null;
+  const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
+  const isPlatformAllMode = isPlatformAdmin && !tenantId;
 
   const loadBase = useCallback(async () => {
     try {
-      const roleRes = await apiFetch<{ roles: RoleWithPerms[] }>('/rbac/roles');
+      const roleRes = await apiFetch<{ roles: RoleWithPerms[] }>(
+        isPlatformAdmin ? '/platform/roles' : '/rbac/roles'
+      );
       setRoles(roleRes.roles);
     } catch {
       // ignore if unauthorized
+    }
+    if (isPlatformAllMode) {
+      try {
+        const schRes = await apiFetch<{ schools: SchoolRecord[] }>('/platform/schools');
+        setSchools(schRes.schools);
+        setSelectedSchoolId((prev) => {
+          if (prev && (prev === 'ALL' || schRes.schools.some((s) => s.id === prev))) return prev;
+          return 'ALL';
+        });
+      } catch (err) {
+        notify('error', err instanceof Error ? err.message : 'Unable to load schools.');
+      }
+      return;
     }
     if (!tenantId) return;
     try {
@@ -49,9 +68,23 @@ export function MembershipsPage() {
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to load schools.');
     }
-  }, [tenantId, activeContext?.schoolId, notify]);
+  }, [tenantId, activeContext?.schoolId, notify, isPlatformAdmin, isPlatformAllMode]);
 
   const loadSchoolData = useCallback(async () => {
+    if (isPlatformAllMode && (!selectedSchoolId || selectedSchoolId === 'ALL')) {
+      setLoading(true);
+      try {
+        const mRes = await apiFetch<{ memberships: MembershipSummary[] }>('/platform/memberships');
+        setMemberships(mRes.memberships);
+        setCampuses([]);
+      } catch (err) {
+        notify('error', err instanceof Error ? err.message : 'Unable to load memberships.');
+        setMemberships([]);
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
     if (!selectedSchoolId) {
       setMemberships([]);
       setCampuses([]);
@@ -72,7 +105,7 @@ export function MembershipsPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedSchoolId, notify]);
+  }, [selectedSchoolId, notify, isPlatformAllMode]);
 
   useEffect(() => {
     void loadBase();
@@ -121,7 +154,20 @@ export function MembershipsPage() {
   const selectedSchool = schools.find((s) => s.id === selectedSchoolId) ?? null;
 
   return (
-    <AppShell title="Memberships">
+    <AppShell
+      title="Memberships"
+      actions={
+        isPlatformAdmin ? (
+          <button
+            type="button"
+            onClick={() => navigate('/app/users')}
+            className="h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+          >
+            Manage users &amp; change memberships
+          </button>
+        ) : undefined
+      }
+    >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
         <p className="text-sm text-slate-600 dark:text-slate-400">
           Assign school-wide or campus-scoped memberships and granular RBAC roles.
@@ -133,6 +179,7 @@ export function MembershipsPage() {
             onChange={(e) => setSelectedSchoolId(e.target.value)}
             className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
           >
+            {isPlatformAllMode && <option value="ALL">All schools (all organizations)</option>}
             {schools.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name} ({s.code})
@@ -207,7 +254,7 @@ export function MembershipsPage() {
         ]}
       />
 
-      {selectedSchoolId && (
+      {selectedSchoolId && selectedSchoolId !== 'ALL' && (
         <form
           onSubmit={handleAddMembership}
           className="mt-5 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-5"

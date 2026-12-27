@@ -143,3 +143,64 @@ export async function apiFetch<T>(
 
   return (await res.json()) as T;
 }
+
+export async function apiFetchBlob(
+  path: string,
+  options: RequestInit & { retryOn401?: boolean } = {}
+): Promise<{ blob: Blob; filename: string | null }> {
+  const { retryOn401 = true, ...fetchInit } = options;
+  const headers = new Headers(fetchInit.headers);
+
+  if (accessTokenMemory) {
+    headers.set('Authorization', `Bearer ${accessTokenMemory}`);
+  }
+  if (activeContextHeaderMemory) {
+    headers.set('x-darasa-context', activeContextHeaderMemory);
+  }
+  if (activeRoleHeaderMemory) {
+    headers.set('x-darasa-active-role', activeRoleHeaderMemory);
+  }
+
+  const res = await fetch(`/api/v1${path}`, { ...fetchInit, headers });
+
+  if (res.status === 401 && retryOn401 && refreshTokenMemory) {
+    const refreshed = await tryRefreshTokens();
+    if (refreshed) {
+      return apiFetchBlob(path, { ...options, retryOn401: false });
+    }
+  }
+
+  if (!res.ok) {
+    let payload: ErrorEnvelope | null = null;
+    try {
+      payload = (await res.json()) as ErrorEnvelope;
+    } catch {
+      // ignore non-JSON error
+    }
+    throw new ApiClientError(
+      res.status,
+      payload?.error?.code ?? `HTTP_${res.status}`,
+      payload?.error?.message ?? 'Export failed. Please try again.',
+      payload?.error?.correlationId ?? ''
+    );
+  }
+
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const match = disposition.match(/filename="([^"]+)"/i);
+  const filename = match ? match[1] : null;
+  const blob = await res.blob();
+  return { blob, filename };
+}
+
+export function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.rel = 'noopener';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+

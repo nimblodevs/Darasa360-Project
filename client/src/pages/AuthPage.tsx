@@ -101,11 +101,18 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
 
       notify(
         'success',
-        outcome.hasOrganization
-          ? 'Signed in successfully.'
-          : 'Signed in. Create your organization to get started.'
+        outcome.isPlatformAdmin
+          ? 'Signed in as Platform Administrator.'
+          : outcome.hasOrganization
+            ? 'Signed in successfully.'
+            : 'Signed in. Create your organization to get started.'
       );
-      navigate(outcome.hasOrganization ? '/app/dashboard' : '/app/organizations/new', true);
+      navigate(
+        outcome.hasOrganization || outcome.isPlatformAdmin
+          ? '/app/dashboard'
+          : '/app/organizations/new',
+        true
+      );
     } catch (err) {
       if (err instanceof ApiClientError && err.code === 'EMAIL_NOT_VERIFIED') {
         setPendingVerificationEmail(email.trim());
@@ -256,13 +263,13 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
                 htmlFor="auth-email"
                 className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
               >
-                Email address
+                {isRegister ? 'Email address' : 'Email'}
               </label>
               <input
                 id="auth-email"
-                type="email"
+                type={isRegister ? 'email' : 'text'}
                 required
-                autoComplete="email"
+                autoComplete={isRegister ? 'email' : 'username'}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="name@school.ac.ke"

@@ -47,7 +47,9 @@ export class AuthzService {
     const isDevMode = this.config?.get().nodeEnv === 'development';
     const normalizedRequestedRole =
       isDevMode && input.requestedRoleKey ? input.requestedRoleKey.trim().toLowerCase() : null;
-    const isPlatformAdmin = this.isPlatformAdminUser(user.email, user.emailVerified);
+    const isPlatformAdmin =
+      this.isPlatformAdminUser(user.email, user.emailVerified) ||
+      Boolean(user.isPlatformAdmin && user.emailVerified);
     const contexts = this.memberships.getAuthorizedContextsForUser(input.userId);
 
     const authorizedSchoolIds = Array.from(
@@ -169,8 +171,8 @@ export class AuthzService {
     );
 
     if (!matched) {
-      // In development only, a switched Platform Admin can inspect any valid tenant/school/campus.
-      if (isDevMode && normalizedRequestedRole === 'platform_admin') {
+      // Verified Platform Admins (and dev-mode overrides) can inspect any valid tenant/school/campus.
+      if (isPlatformAdmin || (isDevMode && normalizedRequestedRole === 'platform_admin')) {
         const tenant = this.tenancy.getTenantById(input.requestedTenantId);
         if (tenant) {
           const requestedSchool = input.requestedSchoolId
@@ -193,7 +195,7 @@ export class AuthzService {
             fullName: user.fullName,
             twoFactorEnabled: user.twoFactorEnabled,
             isPlatformAdmin: true,
-            isDevRoleOverride: true,
+            isDevRoleOverride: !isPlatformAdmin && isDevMode && normalizedRequestedRole === 'platform_admin',
             tenantId: tenant.id,
             schoolId: requestedSchool?.id ?? null,
             campusId: validCampus?.id ?? null,
@@ -328,7 +330,7 @@ export class AuthzService {
   }
 
   public assertTenantAccess(ctx: RequestAuthContext, tenantId: string): void {
-    if (ctx.isDevRoleOverride && ctx.isPlatformAdmin) return;
+    if (ctx.isPlatformAdmin) return;
     const contexts = this.memberships.getAuthorizedContextsForUser(ctx.userId);
     const allowed = contexts.some((c) => c.tenantId === tenantId);
     if (!allowed) {
@@ -341,7 +343,7 @@ export class AuthzService {
     if (!school) {
       throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'School not found.');
     }
-    if (ctx.isDevRoleOverride && ctx.isPlatformAdmin) {
+    if (ctx.isPlatformAdmin) {
       return { tenantId: school.tenantId };
     }
     const contexts = this.memberships.getAuthorizedContextsForUser(ctx.userId);
@@ -364,7 +366,7 @@ export class AuthzService {
     if (!campus) {
       throw new ApiError(404, 'CAMPUS_NOT_FOUND', 'Campus not found.');
     }
-    if (ctx.isDevRoleOverride && ctx.isPlatformAdmin) {
+    if (ctx.isPlatformAdmin) {
       return { tenantId: campus.tenantId, schoolId: campus.schoolId };
     }
     const contexts = this.memberships.getAuthorizedContextsForUser(ctx.userId);

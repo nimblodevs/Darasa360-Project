@@ -9,6 +9,7 @@ function toSafeUser(row: DbUserRow): SafeUser {
     email: row.email,
     fullName: row.fullName,
     status: row.status,
+    isPlatformAdmin: Boolean(row.isPlatformAdmin),
     emailVerified: Boolean(row.emailVerified),
     emailVerifiedAt: row.emailVerifiedAt ?? null,
     twoFactorEnabled: Boolean(row.twoFactorEnabled),

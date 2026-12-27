@@ -32,6 +32,7 @@ interface NavItem {
   path: string;
   icon: React.ComponentType<{ className?: string }>;
   permission?: string;
+  platformAdminOnly?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -42,6 +43,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Organization', path: '/app/organization', icon: Landmark },
   { label: 'Schools', path: '/app/schools', icon: Building2 },
   { label: 'Branches', path: '/app/branches', icon: GitBranch },
+  { label: 'Users', path: '/app/users', icon: UserCircle2, platformAdminOnly: true },
   { label: 'Memberships', path: '/app/memberships', icon: Users },
   { label: 'Roles', path: '/app/roles', icon: Shield },
   { label: 'Permissions', path: '/app/permissions', icon: KeyRound },
@@ -149,10 +151,36 @@ export function AppShell({
     }))
   );
 
+  const [platformTenants, setPlatformTenants] = useState<
+    Array<{ id: string; name: string; slug: string }>
+  >([]);
+
+  useEffect(() => {
+    if (!user?.isPlatformAdmin) {
+      setPlatformTenants([]);
+      return;
+    }
+    let cancelled = false;
+    apiFetch<{ tenants: Array<{ id: string; name: string; slug: string }> }>('/platform/tenants')
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.tenants)) {
+          setPlatformTenants(res.tenants);
+        }
+      })
+      .catch(() => {
+        // ignore if unreachable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.isPlatformAdmin, activeContext?.tenantId]);
+
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
-    apiFetch<{ roles: Array<{ key: string; name: string; scopeDefault: ScopeLevel }> }>('/rbac/roles')
+    apiFetch<{ roles: Array<{ key: string; name: string; scopeDefault: ScopeLevel }> }>(
+      user.isPlatformAdmin ? '/platform/roles' : '/rbac/roles'
+    )
       .then((res) => {
         if (!cancelled && Array.isArray(res.roles) && res.roles.length > 0) {
           setAvailableRoles(res.roles);
@@ -267,14 +295,40 @@ export function AppShell({
   );
 
   const visibleNav = NAV_ITEMS.filter((item) => {
+    if (item.platformAdminOnly) return Boolean(user?.isPlatformAdmin);
     if (item.path === '/app/schools') return canViewSchools;
     if (item.path === '/app/branches') return canViewBranches;
     if (!item.permission) return true;
+    if (user?.isPlatformAdmin) return true;
     // Always keep Audit Logs accessible for clarity if user has no tenant yet,
     // or strictly gate when inside an active context.
     if (!activeContext) return true;
     return hasPermission(item.permission);
   });
+
+  const switcherContexts = useMemo<AuthorizedContext[]>(() => {
+    if (!user?.isPlatformAdmin || platformTenants.length === 0) return contexts;
+    const seenTenants = new Set(contexts.map((c) => c.tenantId));
+    const extras: AuthorizedContext[] = platformTenants
+      .filter((t) => !seenTenants.has(t.id))
+      .map((t) => ({
+        key: `TENANT:${t.id}`,
+        scope: 'TENANT',
+        tenantId: t.id,
+        tenantName: t.name,
+        schoolId: null,
+        schoolName: null,
+        schoolCode: null,
+        operatingModel: null,
+        campusId: null,
+        campusName: null,
+        campusCode: null,
+        isDefaultCampus: false,
+        roleKeys: ['platform_admin'],
+        permissions: [],
+      }));
+    return [...contexts, ...extras];
+  }, [user?.isPlatformAdmin, platformTenants, contexts]);
 
   const handleSwitch = async (ctx: AuthorizedContext, nextRoleKey?: string) => {
     setContextMenuOpen(false);
@@ -413,7 +467,7 @@ export function AppShell({
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-16 sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+        <header className="h-16 sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm px-4 sm:px-5 lg:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -466,12 +520,12 @@ export function AppShell({
                       Switch workspace
                     </div>
                     <div className="max-h-64 overflow-y-auto">
-                      {contexts.length === 0 ? (
+                      {switcherContexts.length === 0 ? (
                         <div className="p-3 text-xs text-slate-500 dark:text-slate-400">
                           No authorized contexts yet.
                         </div>
                       ) : (
-                        contexts.map((ctx) => {
+                        switcherContexts.map((ctx) => {
                           const isSelected = activeContext?.key === ctx.key;
                           return (
                             <button
@@ -700,7 +754,7 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+        <main className="flex-1 w-full px-4 sm:px-5 lg:px-6 py-6 sm:py-8">
           {actions && (
             <div className="mb-5 flex flex-wrap items-center justify-end gap-2">
               {actions}
@@ -710,7 +764,7 @@ export function AppShell({
         </main>
 
         <footer className="mt-auto border-t border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/50">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+          <div className="w-full px-4 sm:px-5 lg:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
             <p className="whitespace-nowrap">
               &copy; {new Date().getFullYear()} Darasa360
               <span aria-hidden="true" className="mx-2 text-slate-300 dark:text-slate-700">·</span>

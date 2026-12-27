@@ -58,6 +58,20 @@ export interface SchoolRecord {
   code: string;
   operatingModel: OperatingModel;
   schoolType?: SchoolType;
+  email?: string | null;
+  phoneNumber?: string | null;
+  poAddress?: string | null;
+  website?: string | null;
+  registrationNumber?: string | null;
+  nemisNumber?: string | null;
+  knecCentreNumber?: string | null;
+  establishedYear?: number | null;
+  county?: string | null;
+  subCounty?: string | null;
+  location?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  nearestLandmark?: string | null;
   status: RecordStatus;
   createdAt: string;
   updatedAt: string;
@@ -70,10 +84,13 @@ export interface CampusRecord {
   schoolId: string;
   name: string;
   code: string;
+  county?: string | null;
+  subCounty?: string | null;
   location?: string | null;
   latitude?: number | null;
   longitude?: number | null;
   nearestLandmark?: string | null;
+  email?: string | null;
   phoneNumber?: string | null;
   poAddress?: string | null;
   isDefault: boolean;
@@ -120,6 +137,69 @@ export interface MembershipSummary {
   campuses: Array<{ id: string; name: string; code: string; isDefault: boolean }>;
   roles: Array<{ id: string; key: string; name: string; scopeDefault: ScopeLevel }>;
   createdAt: string;
+}
+
+export interface PlatformMembershipSummary extends MembershipSummary {
+  tenantName: string;
+  tenantSlug: string;
+  schoolName: string;
+  schoolCode: string;
+}
+
+export interface PlatformTenantMembershipItem {
+  id: string;
+  tenantId: string;
+  tenantName: string;
+  tenantSlug: string;
+  status: RecordStatus;
+  createdAt: string;
+}
+
+export interface PlatformUserSummary {
+  id: string;
+  email: string;
+  fullName: string;
+  status: RecordStatus;
+  isPlatformAdmin: boolean;
+  emailVerified: boolean;
+  twoFactorEnabled: boolean;
+  tenantMemberships: PlatformTenantMembershipItem[];
+  schoolMemberships: PlatformMembershipSummary[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PlatformOverviewStats {
+  organizations: number;
+  schools: number;
+  branches: number;
+  activeBranches: number;
+  suspendedBranches: number;
+  inactiveBranches: number;
+  users: number;
+  activeUsers: number;
+  staff: number;
+  students: number;
+  roles: number;
+  permissions: number;
+  memberships: number;
+}
+
+export interface PlatformSchoolItem extends SchoolRecord {
+  tenantName: string;
+  tenantSlug: string;
+  campusCount: number;
+}
+
+export interface PlatformBranchItem extends CampusRecord {
+  tenantName: string;
+  tenantSlug: string;
+  schoolName: string;
+  schoolCode: string;
+}
+
+export interface PlatformRoleItem extends RoleWithPermissions {
+  tenantName?: string | null;
 }
 
 export interface AuthorizedContext {

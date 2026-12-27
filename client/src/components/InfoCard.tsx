@@ -10,6 +10,7 @@ export interface InfoCardItem {
   tone?: InfoCardTone;
   valueVariant?: 'numeric' | 'text';
   icon?: React.ComponentType<{ className?: string }>;
+  active?: boolean;
   onClick?: () => void;
 }
 
@@ -21,10 +22,17 @@ const VALUE_TONE_CLASS: Record<InfoCardTone, string> = {
 };
 
 const ICON_TONE_CLASS: Record<InfoCardTone, string> = {
-  default: 'text-slate-400 dark:text-slate-500 bg-slate-100 dark:bg-slate-800',
+  default: 'text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800',
   positive: 'text-[#1B6E1B] dark:text-[#4ade80] bg-[#228B22]/10 dark:bg-[#228B22]/20',
   warning: 'text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/15',
   danger: 'text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-500/15',
+};
+
+const ACTIVE_BAR_CLASS: Record<InfoCardTone, string> = {
+  default: 'bg-[#1B6E1B] dark:bg-[#4ade80]',
+  positive: 'bg-[#1B6E1B] dark:bg-[#4ade80]',
+  warning: 'bg-amber-600 dark:bg-amber-400',
+  danger: 'bg-red-600 dark:bg-red-400',
 };
 
 /**
@@ -121,57 +129,94 @@ export function InfoCardStrip({
   loading?: boolean;
   className?: string;
 }) {
+  const isFive = items.length === 5;
+  const gridColsClass = isFive ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-2 sm:grid-cols-4';
   const wrapperClasses = embedded
-    ? `border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-4 ${className}`
-    : `rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 grid grid-cols-2 sm:grid-cols-4 overflow-hidden ${className}`;
+    ? `border-t border-slate-200/80 dark:border-slate-800 grid ${gridColsClass} ${className}`
+    : `rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 grid ${gridColsClass} overflow-hidden ${className}`;
 
   return (
     <div className={wrapperClasses}>
       {items.map((item, idx) => {
         const tone = item.tone ?? 'default';
-        const borderClasses = [
-          idx % 2 === 1 ? 'border-l border-slate-100 dark:border-slate-800' : '',
-          idx >= 2 ? 'border-t border-slate-100 dark:border-slate-800 sm:border-t-0' : '',
-          idx === 2 ? 'sm:border-l sm:border-slate-100 sm:dark:border-slate-800' : '',
-        ]
-          .filter(Boolean)
-          .join(' ');
+        const Icon = item.icon;
+        const borderClasses = isFive
+          ? [
+              idx === 4 ? 'col-span-2 sm:col-span-1' : '',
+              idx % 2 === 1 && idx < 4 ? 'border-l border-slate-100 dark:border-slate-800' : '',
+              idx >= 2 ? 'border-t border-slate-100 dark:border-slate-800 sm:border-t-0' : '',
+              idx > 0 ? 'sm:border-l sm:border-slate-100 sm:dark:border-slate-800' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')
+          : [
+              idx % 2 === 1 ? 'border-l border-slate-100 dark:border-slate-800' : '',
+              idx >= 2 ? 'border-t border-slate-100 dark:border-slate-800 sm:border-t-0' : '',
+              idx === 2 ? 'sm:border-l sm:border-slate-100 sm:dark:border-slate-800' : '',
+            ]
+              .filter(Boolean)
+              .join(' ');
 
         const inner = (
           <>
-            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 leading-snug truncate">
-              {item.label}
-            </p>
-            {loading ? (
-              <div className="mt-1.5 h-6 w-12 rounded bg-slate-100 dark:bg-slate-800 animate-pulse" />
-            ) : item.valueVariant === 'text' ? (
-              <p
-                className={`mt-1 font-display text-base font-semibold tracking-tight leading-snug truncate ${VALUE_TONE_CLASS[tone]}`}
-              >
-                {item.value}
-              </p>
-            ) : (
-              <p
-                className={`mt-1 font-mono text-xl font-semibold tracking-tight leading-tight tabular-nums ${VALUE_TONE_CLASS[tone]}`}
-              >
-                {item.value}
-              </p>
-            )}
-            {item.hint !== undefined && item.hint !== null && item.hint !== '' && (
-              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {item.hint}
-              </p>
+            <div className="flex items-center gap-3.5 min-w-0">
+              {Icon && (
+                <span
+                  className={`w-9 h-9 rounded-lg inline-flex items-center justify-center shrink-0 transition-transform duration-150 ${
+                    item.onClick ? 'group-hover:scale-105' : ''
+                  } ${ICON_TONE_CLASS[tone]}`}
+                  aria-hidden="true"
+                >
+                  <Icon className="w-4 h-4" />
+                </span>
+              )}
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium tracking-[0.01em] text-slate-500 dark:text-slate-400 leading-snug truncate">
+                  {item.label}
+                </p>
+                {loading ? (
+                  <div className="mt-1.5 h-6 w-12 rounded-md bg-slate-100 dark:bg-slate-800 animate-pulse" />
+                ) : item.valueVariant === 'text' ? (
+                  <p
+                    className={`mt-1 font-display text-base font-semibold tracking-tight leading-snug truncate ${VALUE_TONE_CLASS[tone]}`}
+                  >
+                    {item.value}
+                  </p>
+                ) : (
+                  <p
+                    className={`mt-1 font-mono text-2xl font-semibold tracking-tight leading-none tabular-nums ${VALUE_TONE_CLASS[tone]}`}
+                  >
+                    {item.value}
+                  </p>
+                )}
+                {item.hint !== undefined && item.hint !== null && item.hint !== '' && (
+                  <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 truncate leading-none tabular-nums">
+                    {item.hint}
+                  </p>
+                )}
+              </div>
+            </div>
+            {item.active && (
+              <span
+                aria-hidden="true"
+                className={`absolute inset-x-0 bottom-0 h-[2px] ${ACTIVE_BAR_CLASS[tone]}`}
+              />
             )}
           </>
         );
+
+        const activeSurface = item.active
+          ? 'bg-slate-50/90 dark:bg-slate-800/50'
+          : 'bg-white dark:bg-slate-900';
 
         if (item.onClick) {
           return (
             <button
               key={item.label}
               type="button"
+              aria-pressed={item.active}
               onClick={item.onClick}
-              className={`px-5 py-3.5 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#228B22] ${borderClasses}`}
+              className={`group relative flex items-center px-5 py-4 text-left transition-colors duration-150 cursor-pointer hover:bg-slate-50/90 dark:hover:bg-slate-800/45 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#228B22] ${activeSurface} ${borderClasses}`}
             >
               {inner}
             </button>
@@ -179,7 +224,10 @@ export function InfoCardStrip({
         }
 
         return (
-          <div key={item.label} className={`px-5 py-3.5 ${borderClasses}`}>
+          <div
+            key={item.label}
+            className={`relative flex items-center px-5 py-4 ${activeSurface} ${borderClasses}`}
+          >
             {inner}
           </div>
         );

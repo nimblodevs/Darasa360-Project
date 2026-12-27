@@ -185,7 +185,7 @@ export class RbacController {
         tenantId: ctx.tenantId!,
         roleId,
         permissionKeys: body.permissionKeys,
-        actorIsTenantScope: ctx.scope === 'TENANT',
+        actorIsTenantScope: Boolean(ctx.isPlatformAdmin || ctx.scope === 'TENANT'),
         actorIsPlatformAdmin: Boolean(ctx.isPlatformAdmin),
         actorUserId: ctx.userId,
         correlationId: req.correlationId,
@@ -219,7 +219,7 @@ export class RbacController {
       this.rbac.resetRolePermissions({
         tenantId: ctx.tenantId!,
         roleId,
-        actorIsTenantScope: ctx.scope === 'TENANT',
+        actorIsTenantScope: Boolean(ctx.isPlatformAdmin || ctx.scope === 'TENANT'),
         actorIsPlatformAdmin: Boolean(ctx.isPlatformAdmin),
         actorUserId: ctx.userId,
         correlationId: req.correlationId,
@@ -266,7 +266,7 @@ export class RbacController {
         'Only platform administrators can assign the Platform Administrator role.'
       );
     }
-    if (body.roleKey === 'tenant_admin' && ctx.scope !== 'TENANT') {
+    if (body.roleKey === 'tenant_admin' && !ctx.isPlatformAdmin && ctx.scope !== 'TENANT') {
       throw new ApiError(
         403,
         'FORBIDDEN_SCOPE',
@@ -327,7 +327,7 @@ export class RbacController {
         'Only platform administrators can assign the Platform Administrator role.'
       );
     }
-    if (targetRole?.key === 'tenant_admin' && ctx.scope !== 'TENANT') {
+    if (targetRole?.key === 'tenant_admin' && !ctx.isPlatformAdmin && ctx.scope !== 'TENANT') {
       throw new ApiError(
         403,
         'FORBIDDEN_SCOPE',
@@ -370,7 +370,7 @@ export class RbacController {
         'Only platform administrators can remove the Platform Administrator role.'
       );
     }
-    if (targetRole?.key === 'tenant_admin' && ctx.scope !== 'TENANT') {
+    if (targetRole?.key === 'tenant_admin' && !ctx.isPlatformAdmin && ctx.scope !== 'TENANT') {
       throw new ApiError(
         403,
         'FORBIDDEN_SCOPE',
@@ -396,15 +396,15 @@ export class RbacController {
   @Get('audit-logs')
   queryAuditLogs(@Query() rawQuery: unknown, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
-    if (!ctx.tenantId) {
+    if (!ctx.tenantId && !ctx.isPlatformAdmin) {
       return { items: [], total: 0 };
     }
     this.authz.assertPermission(ctx, 'audit.read');
     const query = auditQuerySchema.parse(rawQuery);
     return this.audit.query({
-      tenantId: ctx.tenantId,
-      schoolId: ctx.scope === 'TENANT' ? null : ctx.schoolId,
-      campusIds: ctx.scope === 'CAMPUS' && ctx.campusId ? [ctx.campusId] : null,
+      tenantId: ctx.isPlatformAdmin && !ctx.tenantId ? null : ctx.tenantId,
+      schoolId: ctx.isPlatformAdmin || ctx.scope === 'TENANT' ? null : ctx.schoolId,
+      campusIds: !ctx.isPlatformAdmin && ctx.scope === 'CAMPUS' && ctx.campusId ? [ctx.campusId] : null,
       action: query.action,
       entityType: query.entityType,
       search: query.search,

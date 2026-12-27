@@ -76,7 +76,7 @@ function statusTextClass(status: StudentStatus): string {
 }
 
 export function StudentsPage() {
-  const { activeContext, contexts, hasPermission } = useAuth();
+  const { user, activeContext, contexts, hasPermission } = useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
 
@@ -84,7 +84,7 @@ export function StudentsPage() {
   const [selectedSchoolId, setSelectedSchoolId] = useState<string>('');
   const [campuses, setCampuses] = useState<CampusRecord[]>([]);
 
-  const [students, setStudents] = useState<StudentWithGuardians[]>([]);
+  const [students, setStudents] = useState<Array<StudentWithGuardians & { tenantName?: string; schoolName?: string }>>([]);
   const [total, setTotal] = useState(0);
   const [stats, setStats] = useState<StudentSummaryStats>({
     total: 0,
@@ -152,10 +152,13 @@ export function StudentsPage() {
   });
 
   const activeTenantId = activeContext?.tenantId ?? null;
+  const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
+  const isPlatformAllMode = isPlatformAdmin && !activeTenantId;
+  const isAllSchools = isPlatformAllMode && (!selectedSchoolId || selectedSchoolId === 'ALL');
 
   // Derive effective permissions for the currently selected school
   const schoolPermissions = useMemo(() => {
-    if (!selectedSchoolId || !activeTenantId) return new Set<string>();
+    if (!selectedSchoolId || selectedSchoolId === 'ALL' || !activeTenantId) return new Set<string>();
     const perms = new Set<string>();
     for (const ctx of contexts) {
       if (
@@ -168,12 +171,12 @@ export function StudentsPage() {
     return perms;
   }, [contexts, activeTenantId, selectedSchoolId]);
 
-  const canCreate = schoolPermissions.has('student.create') || hasPermission('student.create');
-  const canUpdate = schoolPermissions.has('student.update') || hasPermission('student.update');
-  const canDelete = schoolPermissions.has('student.delete') || hasPermission('student.delete');
+  const canCreate = isPlatformAdmin || schoolPermissions.has('student.create') || hasPermission('student.create');
+  const canUpdate = isPlatformAdmin || schoolPermissions.has('student.update') || hasPermission('student.update');
+  const canDelete = isPlatformAdmin || schoolPermissions.has('student.delete') || hasPermission('student.delete');
 
   const selectedSchool = useMemo(
-    () => schools.find((s) => s.id === selectedSchoolId) ?? null,
+    () => (selectedSchoolId === 'ALL' ? null : schools.find((s) => s.id === selectedSchoolId) ?? null),
     [schools, selectedSchoolId]
   );
 
@@ -181,6 +184,18 @@ export function StudentsPage() {
   const isMultiCampus = selectedSchool?.operatingModel === 'MULTI_CAMPUS';
 
   const loadSchools = useCallback(async () => {
+    if (isPlatformAllMode) {
+      try {
+        const data = await apiFetch<{ schools: SchoolWithCount[] }>('/platform/schools');
+        setSchools(data.schools);
+        setSelectedSchoolId((prev) =>
+          prev && (prev === 'ALL' || data.schools.some((s) => s.id === prev)) ? prev : 'ALL'
+        );
+      } catch (err) {
+        notify('error', err instanceof Error ? err.message : 'Failed to load schools.');
+      }
+      return;
+    }
     if (!activeTenantId) {
       setSchools([]);
       setSelectedSchoolId('');
@@ -205,10 +220,10 @@ export function StudentsPage() {
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Failed to load schools.');
     }
-  }, [activeTenantId, activeContext?.schoolId, notify]);
+  }, [activeTenantId, activeContext?.schoolId, notify, isPlatformAllMode]);
 
   const loadCampuses = useCallback(async () => {
-    if (!selectedSchoolId) {
+    if (!selectedSchoolId || selectedSchoolId === 'ALL') {
       setCampuses([]);
       return;
     }
@@ -228,7 +243,30 @@ export function StudentsPage() {
   }, [selectedSchoolId]);
 
   const loadStudents = useCallback(async () => {
-    if (!selectedSchoolId) {
+    if (isPlatformAllMode && (!selectedSchoolId || selectedSchoolId === 'ALL')) {
+      setLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (search.trim()) params.set('search', search.trim());
+        if (statusFilter !== 'ALL') params.set('status', statusFilter);
+        const data = await apiFetch<{
+          students: Array<StudentWithGuardians & { tenantName?: string; schoolName?: string }>;
+          total: number;
+          stats: StudentSummaryStats;
+        }>(`/platform/students?${params.toString()}`);
+        setStudents(data.students);
+        setTotal(data.total);
+        setStats(data.stats);
+      } catch (err) {
+        notify('error', err instanceof Error ? err.message : 'Failed to load platform students.');
+        setStudents([]);
+        setTotal(0);
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+    if (!selectedSchoolId || selectedSchoolId === 'ALL') {
       setStudents([]);
       setTotal(0);
       return;
@@ -258,7 +296,7 @@ export function StudentsPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedSchoolId, search, statusFilter, campusFilter, isMultiCampus, notify]);
+  }, [selectedSchoolId, search, statusFilter, campusFilter, isMultiCampus, notify, isPlatformAllMode]);
 
   useEffect(() => {
     void loadSchools();
@@ -481,8 +519,8 @@ export function StudentsPage() {
     }
   };
 
-  const columns: ColumnDef<StudentWithGuardians>[] = useMemo(() => {
-    const base: ColumnDef<StudentWithGuardians>[] = [
+  const columns: ColumnDef<StudentWithGuardians & { tenantName?: string; schoolName?: string }>[] = useMemo(() => {
+    const base: ColumnDef<StudentWithGuardians & { tenantName?: string; schoolName?: string }>[] = [
       {
         key: 'admissionNumber',
         header: 'Admission No.',
@@ -518,7 +556,26 @@ export function StudentsPage() {
       },
     ];
 
-    if (isMultiCampus) {
+    if (isAllSchools) {
+      base.push({
+        key: 'school',
+        header: 'School',
+        render: (row) => (
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+              {row.schoolName ?? '—'}
+            </p>
+            {row.tenantName && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                {row.tenantName}
+              </p>
+            )}
+          </div>
+        ),
+      });
+    }
+
+    if (isMultiCampus || isAllSchools) {
       base.push({
         key: 'campus',
         header: 'Campus',
@@ -566,9 +623,9 @@ export function StudentsPage() {
     );
 
     return base;
-  }, [isMultiCampus]);
+  }, [isMultiCampus, isAllSchools]);
 
-  if (!activeContext) {
+  if (!activeContext && !isPlatformAdmin) {
     return (
       <AppShell title="Students">
         <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 text-center">
@@ -594,7 +651,7 @@ export function StudentsPage() {
     <AppShell
       title="Students"
       actions={
-        selectedSchoolId && canCreate ? (
+        selectedSchoolId && !isAllSchools && canCreate ? (
           <button
             type="button"
             onClick={() => setEnrollOpen(true)}
@@ -610,18 +667,20 @@ export function StudentsPage() {
       <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-slate-200 dark:border-slate-800">
         <div>
           <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-            {selectedSchool ? selectedSchool.name : 'Student Directory'}
+            {isAllSchools ? 'All Organizations' : selectedSchool ? selectedSchool.name : 'Student Directory'}
           </h2>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            {selectedSchool
-              ? `${selectedSchool.code} · ${
-                  selectedSchool.operatingModel === 'MULTI_CAMPUS' ? 'Multi-Campus' : 'Standalone'
-                } · ${total} matching record${total === 1 ? '' : 's'}`
-              : 'Choose a school to inspect student enrollment and guardians.'}
+            {isAllSchools
+              ? `Platform-wide student directory · ${total} matching record${total === 1 ? '' : 's'}`
+              : selectedSchool
+                ? `${selectedSchool.code} · ${
+                    selectedSchool.operatingModel === 'MULTI_CAMPUS' ? 'Multi-Campus' : 'Standalone'
+                  } · ${total} matching record${total === 1 ? '' : 's'}`
+                : 'Choose a school to inspect student enrollment and guardians.'}
           </p>
         </div>
 
-        {schools.length > 1 && (
+        {(schools.length > 1 || isPlatformAllMode) && (
           <div className="flex items-center gap-2">
             <label htmlFor="school-select" className="text-xs font-medium text-slate-500 dark:text-slate-400">
               School
@@ -632,6 +691,7 @@ export function StudentsPage() {
               onChange={(e) => setSelectedSchoolId(e.target.value)}
               className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
             >
+              {isPlatformAllMode && <option value="ALL">All schools (all organizations)</option>}
               {schools.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name} ({s.code})
@@ -725,10 +785,12 @@ export function StudentsPage() {
           emptyDescription={
             search || statusFilter !== 'ALL' || campusFilter !== 'ALL'
               ? 'Adjust your search or status filter to view more student records.'
-              : 'Enroll your first student or load a realistic sample roster to explore guardian links and status tracking.'
+              : isAllSchools
+                ? 'No student records exist across organizations yet. Select a specific school to enroll students.'
+                : 'Enroll your first student or load a realistic sample roster to explore guardian links and status tracking.'
           }
           emptyAction={
-            !search && statusFilter === 'ALL' && campusFilter === 'ALL' && canCreate ? (
+            !isAllSchools && !search && statusFilter === 'ALL' && campusFilter === 'ALL' && canCreate ? (
               <div className="flex flex-wrap items-center justify-center gap-2.5">
                 <button
                   type="button"
@@ -759,16 +821,16 @@ export function StudentsPage() {
           aria-modal="true"
           aria-labelledby="enroll-modal-title"
         >
-          <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl">
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <div className="w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl">
+            <div className="px-6 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex items-center justify-between gap-4 shrink-0">
               <div>
                 <h3
                   id="enroll-modal-title"
-                  className="font-display text-base font-semibold text-slate-900 dark:text-slate-100"
+                  className="font-display text-base font-semibold text-white"
                 >
                   Enroll student
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                <p className="text-xs text-emerald-100/90 mt-0.5">
                   {selectedSchool?.name}
                 </p>
               </div>
@@ -776,13 +838,13 @@ export function StudentsPage() {
                 type="button"
                 onClick={() => setEnrollOpen(false)}
                 aria-label="Close enrollment dialog"
-                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                className="w-8 h-8 -mr-1 inline-flex items-center justify-center rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition-colors focus-visible:outline-2 focus-visible:outline-white shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleEnroll} className="p-6 space-y-4">
+            <form onSubmit={handleEnroll} className="p-6 space-y-4 overflow-y-auto flex-1">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
@@ -970,25 +1032,25 @@ export function StudentsPage() {
         >
           <div className="flex-1" onClick={() => setSelectedStudent(null)} aria-hidden="true" />
           <div className="relative w-full max-w-xl h-full overflow-y-auto bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col">
-            <div className="sticky top-0 z-10 px-6 py-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4">
+            <div className="sticky top-0 z-10 px-6 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex items-start justify-between gap-4">
               <div className="min-w-0">
                 <h3
                   id="student-detail-title"
-                  className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100 truncate"
+                  className="font-display text-lg font-semibold text-white truncate"
                 >
                   {formatStudentName(selectedStudent)}
                 </h3>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                  {selectedStudent.admissionNumber}
+                <p className="mt-0.5 text-xs text-emerald-100/90 font-mono tabular-nums">
+                  <span className="text-white">{selectedStudent.admissionNumber}</span>
                   {selectedStudent.nationalNemisUpi ? ` · ${selectedStudent.nationalNemisUpi}` : ''}
-                  {` · `}<span className={`font-sans ${statusTextClass(selectedStudent.status)}`}>{STATUS_LABEL[selectedStudent.status]}</span>
+                  {` · `}<span className="font-sans font-medium text-white">{STATUS_LABEL[selectedStudent.status]}</span>
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedStudent(null)}
                 aria-label="Close student profile"
-                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                className="w-8 h-8 -mr-1 inline-flex items-center justify-center rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition-colors focus-visible:outline-2 focus-visible:outline-white shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>

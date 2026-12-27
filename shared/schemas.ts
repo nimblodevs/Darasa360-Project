@@ -15,7 +15,16 @@ export const registerSchema = z.object({
 });
 
 export const loginSchema = z.object({
-  email: z.string().trim().email('Enter a valid email address').max(255).toLowerCase(),
+  email: z
+    .string()
+    .trim()
+    .min(1, 'Email or username is required')
+    .max(255)
+    .toLowerCase()
+    .refine(
+      (value) => value === 'admin' || z.string().email().safeParse(value).success,
+      'Enter a valid email address'
+    ),
   password: z.string().min(1, 'Password is required').max(128),
   twoFactorCode: z.string().trim().min(6).max(16).optional(),
 });
@@ -69,6 +78,94 @@ export const createSchoolSchema = z.object({
   operatingModel: z.enum(['STANDALONE', 'MULTI_CAMPUS']),
   schoolType: z.enum(['PRIVATE', 'PUBLIC']).optional().default('PRIVATE'),
   defaultCampusName: z.string().trim().min(2).max(100).optional(),
+  email: z.string().trim().email('Enter a valid school email').max(255).toLowerCase().nullable().optional().or(z.literal('')),
+  phoneNumber: z
+    .string()
+    .trim()
+    .max(40, 'Phone number must be 40 characters or fewer')
+    .nullable()
+    .optional(),
+  poAddress: z
+    .string()
+    .trim()
+    .max(160, 'Address must be 160 characters or fewer')
+    .nullable()
+    .optional(),
+  website: z
+    .string()
+    .trim()
+    .max(200, 'Website URL must be 200 characters or fewer')
+    .regex(/^https?:\/\/.+/i, 'Website must start with http:// or https://')
+    .nullable()
+    .optional()
+    .or(z.literal('')),
+  registrationNumber: z
+    .string()
+    .trim()
+    .max(80, 'Registration number must be 80 characters or fewer')
+    .nullable()
+    .optional(),
+  nemisNumber: z
+    .string()
+    .trim()
+    .max(40, 'NEMIS number must be 40 characters or fewer')
+    .regex(/^[A-Za-z0-9/_-]*$/, 'Use letters, numbers, slashes, or hyphens')
+    .transform((v) => (v ? v.toUpperCase() : v))
+    .nullable()
+    .optional(),
+  knecCentreNumber: z
+    .string()
+    .trim()
+    .max(32, 'KNEC centre number must be 32 characters or fewer')
+    .regex(/^[A-Za-z0-9/_-]*$/, 'Use letters, numbers, slashes, or hyphens')
+    .transform((v) => (v ? v.toUpperCase() : v))
+    .nullable()
+    .optional(),
+  establishedYear: z
+    .number()
+    .int('Year must be a whole number')
+    .min(1800, 'Enter a valid year')
+    .max(new Date().getFullYear(), 'Year cannot be in the future')
+    .nullable()
+    .optional(),
+  county: z
+    .string()
+    .trim()
+    .max(80, 'County must be 80 characters or fewer')
+    .nullable()
+    .optional(),
+  subCounty: z
+    .string()
+    .trim()
+    .max(80, 'Sub-county must be 80 characters or fewer')
+    .nullable()
+    .optional(),
+  location: z
+    .string()
+    .trim()
+    .max(160, 'Location must be 160 characters or fewer')
+    .nullable()
+    .optional(),
+  latitude: z
+    .number()
+    .finite()
+    .min(-90, 'Latitude must be between -90 and 90')
+    .max(90, 'Latitude must be between -90 and 90')
+    .nullable()
+    .optional(),
+  longitude: z
+    .number()
+    .finite()
+    .min(-180, 'Longitude must be between -180 and 180')
+    .max(180, 'Longitude must be between -180 and 180')
+    .nullable()
+    .optional(),
+  nearestLandmark: z
+    .string()
+    .trim()
+    .max(160, 'Nearest landmark must be 160 characters or fewer')
+    .nullable()
+    .optional(),
 });
 
 const orgLogoDataUrlSchema = z
@@ -135,6 +232,47 @@ export const updateSchoolSchema = z.object({
   name: z.string().trim().min(2).max(140).optional(),
   operatingModel: z.enum(['STANDALONE', 'MULTI_CAMPUS']).optional(),
   schoolType: z.enum(['PRIVATE', 'PUBLIC']).optional(),
+  email: z.string().trim().email('Enter a valid school email').max(255).toLowerCase().nullable().optional().or(z.literal('')),
+  phoneNumber: z.string().trim().max(40).nullable().optional(),
+  poAddress: z.string().trim().max(160).nullable().optional(),
+  website: z
+    .string()
+    .trim()
+    .max(200)
+    .regex(/^https?:\/\/.+/i, 'Website must start with http:// or https://')
+    .nullable()
+    .optional()
+    .or(z.literal('')),
+  registrationNumber: z.string().trim().max(80).nullable().optional(),
+  nemisNumber: z
+    .string()
+    .trim()
+    .max(40, 'NEMIS number must be 40 characters or fewer')
+    .regex(/^[A-Za-z0-9/_-]*$/, 'Use letters, numbers, slashes, or hyphens')
+    .transform((v) => (v ? v.toUpperCase() : v))
+    .nullable()
+    .optional(),
+  knecCentreNumber: z
+    .string()
+    .trim()
+    .max(32, 'KNEC centre number must be 32 characters or fewer')
+    .regex(/^[A-Za-z0-9/_-]*$/, 'Use letters, numbers, slashes, or hyphens')
+    .transform((v) => (v ? v.toUpperCase() : v))
+    .nullable()
+    .optional(),
+  establishedYear: z
+    .number()
+    .int()
+    .min(1800)
+    .max(new Date().getFullYear())
+    .nullable()
+    .optional(),
+  county: z.string().trim().max(80).nullable().optional(),
+  subCounty: z.string().trim().max(80).nullable().optional(),
+  location: z.string().trim().max(160).nullable().optional(),
+  latitude: z.number().finite().min(-90).max(90).nullable().optional(),
+  longitude: z.number().finite().min(-180).max(180).nullable().optional(),
+  nearestLandmark: z.string().trim().max(160).nullable().optional(),
   status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional(),
 });
 
@@ -147,6 +285,18 @@ export const createCampusSchema = z.object({
     .max(24)
     .regex(/^[A-Za-z0-9_-]+$/, 'Use letters, numbers, hyphens, or underscores')
     .transform((v) => v.toUpperCase()),
+  county: z
+    .string()
+    .trim()
+    .max(80, 'County must be 80 characters or fewer')
+    .nullable()
+    .optional(),
+  subCounty: z
+    .string()
+    .trim()
+    .max(80, 'Sub-county must be 80 characters or fewer')
+    .nullable()
+    .optional(),
   location: z.string().trim().max(160, 'Location must be 160 characters or fewer').nullable().optional(),
   latitude: z.number().finite().min(-90, 'Latitude must be between -90 and 90').max(90, 'Latitude must be between -90 and 90').nullable().optional(),
   longitude: z.number().finite().min(-180, 'Longitude must be between -180 and 180').max(180, 'Longitude must be between -180 and 180').nullable().optional(),
@@ -156,6 +306,15 @@ export const createCampusSchema = z.object({
     .max(160, 'Nearest landmark must be 160 characters or fewer')
     .nullable()
     .optional(),
+  email: z
+    .string()
+    .trim()
+    .email('Enter a valid email address')
+    .max(255)
+    .toLowerCase()
+    .nullable()
+    .optional()
+    .or(z.literal('')),
   phoneNumber: z
     .string()
     .trim()
@@ -165,13 +324,25 @@ export const createCampusSchema = z.object({
   poAddress: z
     .string()
     .trim()
-    .max(160, 'P.O. Address must be 160 characters or fewer')
+    .max(160, 'Address must be 160 characters or fewer')
     .nullable()
     .optional(),
 });
 
 export const updateCampusSchema = z.object({
   name: z.string().trim().min(2).max(100).optional(),
+  county: z
+    .string()
+    .trim()
+    .max(80, 'County must be 80 characters or fewer')
+    .nullable()
+    .optional(),
+  subCounty: z
+    .string()
+    .trim()
+    .max(80, 'Sub-county must be 80 characters or fewer')
+    .nullable()
+    .optional(),
   location: z.string().trim().max(160, 'Location must be 160 characters or fewer').nullable().optional(),
   latitude: z.number().finite().min(-90, 'Latitude must be between -90 and 90').max(90, 'Latitude must be between -90 and 90').nullable().optional(),
   longitude: z.number().finite().min(-180, 'Longitude must be between -180 and 180').max(180, 'Longitude must be between -180 and 180').nullable().optional(),
@@ -181,6 +352,15 @@ export const updateCampusSchema = z.object({
     .max(160, 'Nearest landmark must be 160 characters or fewer')
     .nullable()
     .optional(),
+  email: z
+    .string()
+    .trim()
+    .email('Enter a valid email address')
+    .max(255)
+    .toLowerCase()
+    .nullable()
+    .optional()
+    .or(z.literal('')),
   phoneNumber: z
     .string()
     .trim()
@@ -190,10 +370,17 @@ export const updateCampusSchema = z.object({
   poAddress: z
     .string()
     .trim()
-    .max(160, 'P.O. Address must be 160 characters or fewer')
+    .max(160, 'Address must be 160 characters or fewer')
     .nullable()
     .optional(),
-  status: z.enum(['ACTIVE', 'INACTIVE']).optional(),
+  status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional(),
+});
+
+export const branchExportQuerySchema = z.object({
+  format: z.enum(['csv', 'xlsx']).default('csv'),
+  schoolId: z.string().trim().max(80).optional(),
+  status: z.enum(['ALL', 'ACTIVE', 'SUSPENDED', 'INACTIVE']).optional().default('ALL'),
+  search: z.string().trim().max(120).optional(),
 });
 
 export const createMembershipSchema = z.object({
@@ -209,6 +396,33 @@ export const assignRoleSchema = z.object({
   roleKey: z.string().trim().min(2).max(60).optional(),
 }).refine((val) => Boolean(val.roleId || val.roleKey), {
   message: 'Either roleId or roleKey is required',
+});
+
+export const updateUserStatusSchema = z.object({
+  status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']),
+});
+
+export const platformTenantMembershipSchema = z.object({
+  tenantId: z.string().uuid(),
+});
+
+export const updateMembershipStatusSchema = z.object({
+  status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']),
+});
+
+export const platformSchoolMembershipSchema = z.object({
+  schoolId: z.string().uuid(),
+  scope: z.enum(['SCHOOL', 'CAMPUS']),
+  campusIds: z.array(z.string().uuid()).optional(),
+  roleKey: z.string().trim().min(2).max(60),
+});
+
+export const updateMembershipSchema = z.object({
+  schoolId: z.string().uuid().optional(),
+  scope: z.enum(['SCHOOL', 'CAMPUS']).optional(),
+  status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional(),
+  campusIds: z.array(z.string().uuid()).optional(),
+  roleIds: z.array(z.string().uuid()).max(20).optional(),
 });
 
 export const switchContextSchema = z.object({

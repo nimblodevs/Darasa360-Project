@@ -67,24 +67,37 @@ export function RolesPage() {
   });
 
   const tenantId = activeContext?.tenantId ?? contexts[0]?.tenantId ?? null;
-  const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
-  const isTenantAdmin = (serverContext?.scope ?? activeContext?.scope) === 'TENANT';
-  const canManageRoles = hasPermission('membership.role.assign');
+  const isPlatformAdmin = Boolean(serverContext?.isPlatformAdmin ?? user?.isPlatformAdmin);
+  const isTenantAdmin = isPlatformAdmin || (serverContext?.scope ?? activeContext?.scope) === 'TENANT';
+  const canManageRoles = isPlatformAdmin || hasPermission('membership.role.assign');
 
   const loadRoles = useCallback(async () => {
     try {
       const res = await apiFetch<{
         roles: RoleWithPermissions[];
         permissions: Array<{ key: string }>;
-      }>('/rbac/roles');
+      }>(isPlatformAdmin ? '/platform/roles' : '/rbac/roles');
       setRoles(res.roles);
       setTotalPermissions(res.permissions.length);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to load roles.');
     }
-  }, [notify]);
+  }, [notify, isPlatformAdmin]);
 
   const loadSchools = useCallback(async () => {
+    if (isPlatformAdmin && !tenantId) {
+      try {
+        const res = await apiFetch<{ schools: SchoolRecord[] }>('/platform/schools');
+        setSchools(res.schools);
+        setSelectedSchoolId((prev) => {
+          if (prev && (prev === 'ALL' || res.schools.some((s) => s.id === prev))) return prev;
+          return 'ALL';
+        });
+      } catch (err) {
+        notify('error', err instanceof Error ? err.message : 'Unable to load schools.');
+      }
+      return;
+    }
     if (!tenantId) {
       setSchools([]);
       setSelectedSchoolId('');
@@ -103,9 +116,22 @@ export function RolesPage() {
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to load schools.');
     }
-  }, [tenantId, activeContext?.schoolId, notify]);
+  }, [tenantId, activeContext?.schoolId, notify, isPlatformAdmin]);
 
   const loadMemberships = useCallback(async () => {
+    if (isPlatformAdmin && (!selectedSchoolId || selectedSchoolId === 'ALL')) {
+      setLoading(true);
+      try {
+        const res = await apiFetch<{ memberships: MembershipSummary[] }>('/platform/memberships');
+        setMemberships(res.memberships);
+      } catch (err) {
+        notify('error', err instanceof Error ? err.message : 'Unable to load platform memberships.');
+        setMemberships([]);
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
     if (!selectedSchoolId) {
       setMemberships([]);
       return;
@@ -122,7 +148,7 @@ export function RolesPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedSchoolId, notify]);
+  }, [selectedSchoolId, notify, isPlatformAdmin]);
 
   useEffect(() => {
     void loadRoles();
@@ -137,10 +163,10 @@ export function RolesPage() {
     () =>
       roles.filter(
         (r) =>
-          (isPlatformAdmin || r.key !== 'platform_admin') &&
-          (isTenantAdmin || r.key !== 'tenant_admin')
+          isTenantAdmin ||
+          r.key !== 'tenant_admin'
       ),
-    [roles, isPlatformAdmin, isTenantAdmin]
+    [roles, isTenantAdmin]
   );
 
   const filteredMemberships = useMemo(() => {
@@ -464,7 +490,7 @@ export function RolesPage() {
             <KeyRound className="w-3 h-3" />
             <span>Permissions</span>
           </button>
-          {canManageRoles && (
+          {canManageRoles && Boolean(tenantId) && (
             <>
               <button
                 type="button"
@@ -504,7 +530,7 @@ export function RolesPage() {
     },
   ];
 
-  if (!activeContext) {
+  if (!activeContext && !isPlatformAdmin) {
     return (
       <AppShell title="Roles">
         <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 text-center">
@@ -539,7 +565,7 @@ export function RolesPage() {
             <span>Permissions</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
-          {canManageRoles && (
+          {canManageRoles && Boolean(tenantId) && (
             <button
               type="button"
               onClick={() => openCreateModal()}
@@ -603,6 +629,9 @@ export function RolesPage() {
               onChange={(e) => setSelectedSchoolId(e.target.value)}
               className="h-9 px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
             >
+              {isPlatformAdmin && !tenantId && (
+                <option value="ALL">All schools (all organizations)</option>
+              )}
               {schools.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name} ({s.code})
@@ -656,18 +685,11 @@ export function RolesPage() {
       </div>
 
       {/* Helper footer note */}
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+      <div className="mt-5 text-xs text-slate-500 dark:text-slate-400">
         <p>
           Assign roles to members here, then configure fine-grained capabilities for each role on the Permissions page.
+          {isPlatformAdmin && !tenantId && ' Switch into a specific organization from the sidebar to create or edit custom tenant roles.'}
         </p>
-        <button
-          type="button"
-          onClick={() => navigate('/app/permissions')}
-          className="inline-flex items-center gap-1 font-medium text-[#228B22] dark:text-[#4ade80] hover:underline"
-        >
-          <span>Open Permissions editor</span>
-          <ArrowRight className="w-3.5 h-3.5" />
-        </button>
       </div>
 
       {/* Create / Edit Role Modal */}
@@ -678,11 +700,11 @@ export function RolesPage() {
           aria-modal="true"
           aria-labelledby="role-modal-title"
         >
-          <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl">
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl overflow-hidden">
+            <div className="px-6 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex items-center justify-between gap-4">
               <h3
                 id="role-modal-title"
-                className="font-display text-base font-semibold text-slate-900 dark:text-slate-100"
+                className="font-display text-base font-semibold text-white"
               >
                 {editingRole ? 'Edit custom role' : 'Create custom role'}
               </h3>
@@ -690,7 +712,7 @@ export function RolesPage() {
                 type="button"
                 onClick={() => setRoleModalOpen(false)}
                 aria-label="Close role dialog"
-                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                className="w-8 h-8 -mr-1 inline-flex items-center justify-center rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition-colors focus-visible:outline-2 focus-visible:outline-white shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>

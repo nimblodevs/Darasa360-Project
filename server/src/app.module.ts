@@ -10,6 +10,7 @@ import { HealthModule } from './health/health.module.ts';
 import { AcademicsModule } from './modules/academics/academics.module.ts';
 import { AuthModule } from './modules/auth/auth.module.ts';
 import { IdentityModule } from './modules/identity/identity.module.ts';
+import { PlatformModule } from './modules/platform/platform.module.ts';
 import { RbacModule } from './modules/rbac/rbac.module.ts';
 import { StaffModule } from './modules/staff/staff.module.ts';
 import { StudentsModule } from './modules/students/students.module.ts';
@@ -39,6 +40,7 @@ export class AppModule {
         AuthModule,
         IdentityModule,
         TenancyModule,
+        PlatformModule,
         RbacModule,
         StudentsModule,
         AcademicsModule,

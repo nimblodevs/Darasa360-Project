@@ -24,7 +24,7 @@ export interface PendingTwoFactor {
 
 export type LoginOutcome =
   | { status: 'two_factor_required'; email: string }
-  | { status: 'authenticated'; hasOrganization: boolean };
+  | { status: 'authenticated'; hasOrganization: boolean; isPlatformAdmin: boolean };
 
 interface AuthContextValue {
   user: SafeUser | null;
@@ -46,7 +46,7 @@ interface AuthContextValue {
   clearLastConfirmedEmail: () => void;
   toggleTheme: () => void;
   login: (email: string, password: string, twoFactorCode?: string) => Promise<LoginOutcome>;
-  verifyTwoFactorLogin: (code: string) => Promise<{ hasOrganization: boolean }>;
+  verifyTwoFactorLogin: (code: string) => Promise<{ hasOrganization: boolean; isPlatformAdmin: boolean }>;
   register: (input: {
     email: string;
     password: string;
@@ -190,7 +190,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(me.user);
       setPendingTwoFactor(null);
       setLastConfirmedEmail(null);
-      return ctxRes.contexts.length > 0;
+      return {
+        hasOrganization: ctxRes.contexts.length > 0,
+        isPlatformAdmin: Boolean(me.user.isPlatformAdmin),
+      };
     },
     [applyContext]
   );
@@ -250,8 +253,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return { status: 'two_factor_required', email: res.email };
         }
 
-        const hasOrganization = await hydrateAuthenticatedSession(res);
-        return { status: 'authenticated', hasOrganization };
+        const { hasOrganization, isPlatformAdmin } = await hydrateAuthenticatedSession(res);
+        return { status: 'authenticated', hasOrganization, isPlatformAdmin };
       } finally {
         setLoading(false);
       }
@@ -260,7 +263,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const verifyTwoFactorLogin = useCallback(
-    async (code: string): Promise<{ hasOrganization: boolean }> => {
+    async (code: string): Promise<{ hasOrganization: boolean; isPlatformAdmin: boolean }> => {
       if (!pendingTwoFactor) {
         throw new Error('Your verification session expired. Please sign in again.');
       }
@@ -278,8 +281,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             code: code.trim(),
           }),
         });
-        const hasOrganization = await hydrateAuthenticatedSession(res);
-        return { hasOrganization };
+        return await hydrateAuthenticatedSession(res);
       } finally {
         setLoading(false);
       }

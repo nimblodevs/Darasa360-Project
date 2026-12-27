@@ -25,7 +25,7 @@ import {
   type TenantRecord,
   type TermRecord,
 } from '../../../shared/types.ts';
-import { generateUuid } from './crypto.ts';
+import { generateUuid, hashPassword } from './crypto.ts';
 
 export interface DbUserRow {
   id: string;
@@ -33,6 +33,7 @@ export interface DbUserRow {
   passwordHash: string;
   fullName: string;
   status: RecordStatus;
+  isPlatformAdmin?: boolean;
   emailVerified: boolean;
   emailVerifiedAt: string | null;
   emailVerificationTokenHash: string | null;
@@ -247,6 +248,7 @@ export class DarasaDatabase {
     this.persistPath = options?.persistPath ?? null;
     this.state = this.loadInitialState();
     this.seedSystemRbac();
+    this.seedPlatformAdmin();
     this.flushIfNeeded();
   }
 
@@ -259,6 +261,7 @@ export class DarasaDatabase {
         const base = { ...createEmptyState(), ...parsed };
         base.users = (base.users ?? []).map((u) => ({
           ...u,
+          isPlatformAdmin: Boolean(u.isPlatformAdmin),
           emailVerified: u.emailVerified ?? true,
           emailVerifiedAt: u.emailVerifiedAt ?? null,
           emailVerificationTokenHash: u.emailVerificationTokenHash ?? null,
@@ -350,6 +353,39 @@ export class DarasaDatabase {
         }
       }
     }
+  }
+
+  private seedPlatformAdmin(): void {
+    const adminEmail = (process.env.PLATFORM_ADMIN_EMAIL || 'admin').trim().toLowerCase();
+    const adminPassword = process.env.PLATFORM_ADMIN_PASSWORD || 'admin123';
+    const existing = this.state.users.find(
+      (u) => u.email.toLowerCase() === adminEmail && u.deletedAt === null
+    );
+    const now = new Date().toISOString();
+    if (existing) {
+      existing.isPlatformAdmin = true;
+      existing.emailVerified = true;
+      existing.emailVerifiedAt = existing.emailVerifiedAt ?? now;
+      return;
+    }
+    this.state.users.push({
+      id: generateUuid(),
+      email: adminEmail,
+      passwordHash: hashPassword(adminPassword),
+      fullName: 'Platform Administrator',
+      status: 'ACTIVE',
+      isPlatformAdmin: true,
+      emailVerified: true,
+      emailVerifiedAt: now,
+      emailVerificationTokenHash: null,
+      emailVerificationExpiresAt: null,
+      twoFactorEnabled: false,
+      twoFactorSecretEncrypted: null,
+      twoFactorRecoveryCodesHash: [],
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    });
   }
 
   public withRls<T>(ctx: RlsSessionContext, fn: () => T): T {
@@ -736,6 +772,162 @@ export class DarasaDatabase {
     this.state.campusMemberships.push(row);
     this.flushIfNeeded();
     return row;
+  }
+
+  public updateTenantMembership(
+    id: string,
+    patch: Partial<Pick<DbTenantMembershipRow, 'status'>>
+  ): DbTenantMembershipRow | null {
+    const idx = this.state.tenantMemberships.findIndex(
+      (m) => m.id === id && m.deletedAt === null
+    );
+    if (idx === -1) return null;
+    const updated: DbTenantMembershipRow = {
+      ...this.state.tenantMemberships[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.state.tenantMemberships[idx] = updated;
+    this.flushIfNeeded();
+    return updated;
+  }
+
+  public softDeleteTenantMembership(id: string): DbTenantMembershipRow | null {
+    const idx = this.state.tenantMemberships.findIndex(
+      (m) => m.id === id && m.deletedAt === null
+    );
+    if (idx === -1) return null;
+    const now = new Date().toISOString();
+    const updated: DbTenantMembershipRow = {
+      ...this.state.tenantMemberships[idx],
+      status: 'INACTIVE',
+      updatedAt: now,
+      deletedAt: now,
+    };
+    this.state.tenantMemberships[idx] = updated;
+    this.flushIfNeeded();
+    return updated;
+  }
+
+  public updateSchoolMembership(
+    id: string,
+    patch: Partial<Pick<DbSchoolMembershipRow, 'tenantId' | 'schoolId' | 'scope' | 'status'>>
+  ): DbSchoolMembershipRow | null {
+    const idx = this.state.schoolMemberships.findIndex(
+      (m) => m.id === id && m.deletedAt === null
+    );
+    if (idx === -1) return null;
+    const current = this.state.schoolMemberships[idx];
+    const nextTenantId = patch.tenantId ?? current.tenantId;
+    const nextSchoolId = patch.schoolId ?? current.schoolId;
+    const schoolMatch = this.state.schools.find(
+      (s) => s.id === nextSchoolId && s.tenantId === nextTenantId && s.deletedAt === null
+    );
+    if (!schoolMatch) {
+      throw new DbConstraintError(
+        'fk_school_memberships_school_tenant',
+        'Composite FK violation: (school_id, tenant_id) does not match any school.'
+      );
+    }
+    if (
+      nextSchoolId !== current.schoolId &&
+      this.state.schoolMemberships.some(
+        (m) =>
+          m.id !== id &&
+          m.schoolId === nextSchoolId &&
+          m.userId === current.userId &&
+          m.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError(
+        'uq_school_memberships_school_user',
+        'User already holds a membership in this school.'
+      );
+    }
+    const updated: DbSchoolMembershipRow = {
+      ...current,
+      ...patch,
+      tenantId: nextTenantId,
+      schoolId: nextSchoolId,
+      updatedAt: new Date().toISOString(),
+    };
+    this.state.schoolMemberships[idx] = updated;
+    this.flushIfNeeded();
+    return updated;
+  }
+
+  public softDeleteSchoolMembership(id: string): DbSchoolMembershipRow | null {
+    const idx = this.state.schoolMemberships.findIndex(
+      (m) => m.id === id && m.deletedAt === null
+    );
+    if (idx === -1) return null;
+    const now = new Date().toISOString();
+    const updated: DbSchoolMembershipRow = {
+      ...this.state.schoolMemberships[idx],
+      status: 'INACTIVE',
+      updatedAt: now,
+      deletedAt: now,
+    };
+    this.state.schoolMemberships[idx] = updated;
+    for (let i = 0; i < this.state.campusMemberships.length; i += 1) {
+      if (
+        this.state.campusMemberships[i].schoolMembershipId === id &&
+        this.state.campusMemberships[i].deletedAt === null
+      ) {
+        this.state.campusMemberships[i] = {
+          ...this.state.campusMemberships[i],
+          deletedAt: now,
+        };
+      }
+    }
+    this.state.membershipRoles = this.state.membershipRoles.filter(
+      (mr) => mr.schoolMembershipId !== id
+    );
+    this.flushIfNeeded();
+    return updated;
+  }
+
+  public replaceCampusMemberships(
+    schoolMembershipId: string,
+    tenantId: string,
+    schoolId: string,
+    campusIds: string[]
+  ): void {
+    const now = new Date().toISOString();
+    const unique = Array.from(new Set(campusIds));
+    for (const campusId of unique) {
+      const campusMatch = this.state.campuses.find(
+        (c) =>
+          c.id === campusId &&
+          c.schoolId === schoolId &&
+          c.tenantId === tenantId &&
+          c.deletedAt === null
+      );
+      if (!campusMatch) {
+        throw new DbConstraintError(
+          'fk_campus_memberships_campus_scope',
+          'One or more selected branches do not belong to the target school.'
+        );
+      }
+    }
+    for (let i = 0; i < this.state.campusMemberships.length; i += 1) {
+      const cm = this.state.campusMemberships[i];
+      if (cm.schoolMembershipId === schoolMembershipId && cm.deletedAt === null) {
+        this.state.campusMemberships[i] = { ...cm, deletedAt: now };
+      }
+    }
+    for (const campusId of unique) {
+      this.state.campusMemberships.push({
+        id: generateUuid(),
+        schoolMembershipId,
+        campusId,
+        tenantId,
+        schoolId,
+        createdAt: now,
+        deletedAt: null,
+      });
+    }
+    this.flushIfNeeded();
   }
 
   public insertMembershipRole(row: DbMembershipRoleRow): DbMembershipRoleRow {

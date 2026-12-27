@@ -203,6 +203,20 @@ export class TenancyService {
     operatingModel: OperatingModel;
     schoolType?: SchoolType;
     defaultCampusName?: string;
+    email?: string | null;
+    phoneNumber?: string | null;
+    poAddress?: string | null;
+    website?: string | null;
+    registrationNumber?: string | null;
+    nemisNumber?: string | null;
+    knecCentreNumber?: string | null;
+    establishedYear?: number | null;
+    county?: string | null;
+    subCounty?: string | null;
+    location?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
+    nearestLandmark?: string | null;
     actorUserId: string;
     correlationId: string;
     ip?: string | null;
@@ -235,6 +249,25 @@ export class TenancyService {
       throw new ApiError(409, 'SCHOOL_CODE_EXISTS', `School code "${code}" already exists in this tenant.`);
     }
 
+    const hasCoords =
+      typeof input.latitude === 'number' && typeof input.longitude === 'number';
+    const latitude = hasCoords ? Number(input.latitude!.toFixed(6)) : null;
+    const longitude = hasCoords ? Number(input.longitude!.toFixed(6)) : null;
+    const formattedCoords = hasCoords ? `${latitude!.toFixed(6)}, ${longitude!.toFixed(6)}` : null;
+    const location = input.location?.trim() || formattedCoords;
+    const nearestLandmark = input.nearestLandmark?.trim() || null;
+    const phoneNumber = input.phoneNumber?.trim() || null;
+    const poAddress = input.poAddress?.trim() || null;
+    const email = input.email?.trim().toLowerCase() || null;
+    const website = input.website?.trim() || null;
+    const registrationNumber = input.registrationNumber?.trim() || null;
+    const nemisNumber = input.nemisNumber?.trim().toUpperCase() || null;
+    const knecCentreNumber = input.knecCentreNumber?.trim().toUpperCase() || null;
+    const county = input.county?.trim() || null;
+    const subCounty = input.subCounty?.trim() || null;
+    const establishedYear =
+      typeof input.establishedYear === 'number' ? Math.trunc(input.establishedYear) : null;
+
     const school = this.db.insertSchool({
       id: generateUuid(),
       tenantId: input.tenantId,
@@ -242,6 +275,20 @@ export class TenancyService {
       code,
       operatingModel: input.operatingModel,
       schoolType: input.schoolType ?? 'PRIVATE',
+      email,
+      phoneNumber,
+      poAddress,
+      website,
+      registrationNumber,
+      nemisNumber,
+      knecCentreNumber,
+      establishedYear,
+      county,
+      subCounty,
+      location,
+      latitude,
+      longitude,
+      nearestLandmark,
       status: 'ACTIVE',
       createdAt: now,
       updatedAt: now,
@@ -256,6 +303,15 @@ export class TenancyService {
         input.defaultCampusName?.trim() ||
         (input.operatingModel === 'STANDALONE' ? `${school.name} (Main)` : 'Main Campus'),
       code: 'MAIN',
+      county,
+      subCounty,
+      location,
+      latitude,
+      longitude,
+      nearestLandmark,
+      email,
+      phoneNumber,
+      poAddress,
       isDefault: true,
       status: 'ACTIVE',
       createdAt: now,
@@ -277,6 +333,16 @@ export class TenancyService {
         operatingModel: school.operatingModel,
         schoolType: school.schoolType ?? 'PRIVATE',
         defaultCampusId: defaultCampus.id,
+        location: school.location,
+        county: school.county,
+        subCounty: school.subCounty,
+        nearestLandmark: school.nearestLandmark,
+        phoneNumber: school.phoneNumber,
+        poAddress: school.poAddress,
+        email: school.email,
+        registrationNumber: school.registrationNumber,
+        nemisNumber: school.nemisNumber,
+        knecCentreNumber: school.knecCentreNumber,
       },
       correlationId: input.correlationId,
       ip: input.ip,
@@ -324,6 +390,20 @@ export class TenancyService {
     name?: string;
     operatingModel?: OperatingModel;
     schoolType?: SchoolType;
+    email?: string | null;
+    phoneNumber?: string | null;
+    poAddress?: string | null;
+    website?: string | null;
+    registrationNumber?: string | null;
+    nemisNumber?: string | null;
+    knecCentreNumber?: string | null;
+    establishedYear?: number | null;
+    county?: string | null;
+    subCounty?: string | null;
+    location?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
+    nearestLandmark?: string | null;
     status?: RecordStatus;
     actorUserId: string;
     correlationId: string;
@@ -356,6 +436,34 @@ export class TenancyService {
     if (input.name !== undefined) patch.name = input.name.trim();
     if (input.operatingModel !== undefined) patch.operatingModel = input.operatingModel;
     if (input.schoolType !== undefined) patch.schoolType = input.schoolType;
+    if (input.email !== undefined) patch.email = input.email?.trim().toLowerCase() || null;
+    if (input.phoneNumber !== undefined) patch.phoneNumber = input.phoneNumber?.trim() || null;
+    if (input.poAddress !== undefined) patch.poAddress = input.poAddress?.trim() || null;
+    if (input.website !== undefined) patch.website = input.website?.trim() || null;
+    if (input.registrationNumber !== undefined) patch.registrationNumber = input.registrationNumber?.trim() || null;
+    if (input.nemisNumber !== undefined) patch.nemisNumber = input.nemisNumber?.trim().toUpperCase() || null;
+    if (input.knecCentreNumber !== undefined) patch.knecCentreNumber = input.knecCentreNumber?.trim().toUpperCase() || null;
+    if (input.county !== undefined) patch.county = input.county?.trim() || null;
+    if (input.subCounty !== undefined) patch.subCounty = input.subCounty?.trim() || null;
+    if (input.establishedYear !== undefined) {
+      patch.establishedYear =
+        typeof input.establishedYear === 'number' ? Math.trunc(input.establishedYear) : null;
+    }
+    if (input.location !== undefined) patch.location = input.location?.trim() || null;
+    if (input.latitude !== undefined) {
+      patch.latitude = typeof input.latitude === 'number' ? Number(input.latitude.toFixed(6)) : null;
+    }
+    if (input.longitude !== undefined) {
+      patch.longitude = typeof input.longitude === 'number' ? Number(input.longitude.toFixed(6)) : null;
+    }
+    if (
+      input.location === undefined &&
+      typeof patch.latitude === 'number' &&
+      typeof patch.longitude === 'number'
+    ) {
+      patch.location = `${patch.latitude.toFixed(6)}, ${patch.longitude.toFixed(6)}`;
+    }
+    if (input.nearestLandmark !== undefined) patch.nearestLandmark = input.nearestLandmark?.trim() || null;
     if (input.status !== undefined) patch.status = input.status;
 
     const updated = this.db.updateSchool(input.schoolId, input.tenantId, patch);
@@ -385,10 +493,13 @@ export class TenancyService {
     schoolId: string;
     name: string;
     code: string;
+    county?: string | null;
+    subCounty?: string | null;
     location?: string | null;
     latitude?: number | null;
     longitude?: number | null;
     nearestLandmark?: string | null;
+    email?: string | null;
     phoneNumber?: string | null;
     poAddress?: string | null;
     actorUserId: string;
@@ -422,6 +533,8 @@ export class TenancyService {
     const longitude = hasCoords ? Number(input.longitude!.toFixed(6)) : null;
     const formattedCoords = hasCoords ? `${latitude!.toFixed(6)}, ${longitude!.toFixed(6)}` : null;
 
+    const email = input.email?.trim().toLowerCase() || null;
+
     const now = new Date().toISOString();
     const campus = this.db.insertCampus({
       id: generateUuid(),
@@ -429,10 +542,13 @@ export class TenancyService {
       schoolId: school.id,
       name: input.name.trim(),
       code,
+      county: input.county?.trim() || null,
+      subCounty: input.subCounty?.trim() || null,
       location: input.location?.trim() || formattedCoords,
       latitude,
       longitude,
       nearestLandmark: input.nearestLandmark?.trim() || null,
+      email,
       phoneNumber: input.phoneNumber?.trim() || null,
       poAddress: input.poAddress?.trim() || null,
       isDefault: false,
@@ -453,10 +569,13 @@ export class TenancyService {
       metadata: {
         name: campus.name,
         code: campus.code,
+        county: campus.county,
+        subCounty: campus.subCounty,
         location: campus.location,
         latitude: campus.latitude,
         longitude: campus.longitude,
         nearestLandmark: campus.nearestLandmark,
+        email: campus.email,
         phoneNumber: campus.phoneNumber,
         poAddress: campus.poAddress,
       },
@@ -512,10 +631,13 @@ export class TenancyService {
     schoolId: string;
     campusId: string;
     name?: string;
+    county?: string | null;
+    subCounty?: string | null;
     location?: string | null;
     latitude?: number | null;
     longitude?: number | null;
     nearestLandmark?: string | null;
+    email?: string | null;
     phoneNumber?: string | null;
     poAddress?: string | null;
     status?: RecordStatus;
@@ -524,8 +646,37 @@ export class TenancyService {
     ip?: string | null;
     userAgent?: string | null;
   }): CampusRecord {
+    const existing = this.getCampusById(input.campusId);
+    if (!existing || existing.tenantId !== input.tenantId || existing.schoolId !== input.schoolId) {
+      throw new ApiError(404, 'CAMPUS_NOT_FOUND', 'Campus not found in authorized scope.');
+    }
+
+    if (input.status === 'INACTIVE' || input.status === 'SUSPENDED') {
+      if (existing.isDefault) {
+        throw new ApiError(
+          409,
+          'CANNOT_DEACTIVATE_DEFAULT_CAMPUS',
+          'A school must retain its active default operational campus.'
+        );
+      }
+      if (input.status === 'INACTIVE') {
+        const activeAssignments = this.db.tables.campusMemberships.filter(
+          (cm) => cm.campusId === existing.id && cm.deletedAt === null
+        );
+        if (activeAssignments.length > 0) {
+          throw new ApiError(
+            409,
+            'CAMPUS_HAS_DEPENDENTS',
+            `Cannot deactivate campus while ${activeAssignments.length} active membership assignment(s) depend on it.`
+          );
+        }
+      }
+    }
+
     const patch: Partial<CampusRecord> = {};
     if (input.name !== undefined) patch.name = input.name.trim();
+    if (input.county !== undefined) patch.county = input.county?.trim() || null;
+    if (input.subCounty !== undefined) patch.subCounty = input.subCounty?.trim() || null;
     if (input.location !== undefined) patch.location = input.location?.trim() || null;
     if (input.latitude !== undefined) {
       patch.latitude = typeof input.latitude === 'number' ? Number(input.latitude.toFixed(6)) : null;
@@ -541,6 +692,7 @@ export class TenancyService {
       patch.location = `${patch.latitude.toFixed(6)}, ${patch.longitude.toFixed(6)}`;
     }
     if (input.nearestLandmark !== undefined) patch.nearestLandmark = input.nearestLandmark?.trim() || null;
+    if (input.email !== undefined) patch.email = input.email?.trim().toLowerCase() || null;
     if (input.phoneNumber !== undefined) patch.phoneNumber = input.phoneNumber?.trim() || null;
     if (input.poAddress !== undefined) patch.poAddress = input.poAddress?.trim() || null;
     if (input.status !== undefined) patch.status = input.status;
@@ -555,10 +707,22 @@ export class TenancyService {
       schoolId: input.schoolId,
       campusId: updated.id,
       actorUserId: input.actorUserId,
-      action: 'campus.updated',
+      action:
+        input.status && input.status !== existing.status
+          ? input.status === 'ACTIVE'
+            ? 'campus.activated'
+            : input.status === 'SUSPENDED'
+              ? 'campus.suspended'
+              : 'campus.deactivated'
+          : 'campus.updated',
       entityType: 'campus',
       entityId: updated.id,
-      metadata: patch,
+      metadata: {
+        ...patch,
+        ...(input.status && input.status !== existing.status
+          ? { previousStatus: existing.status }
+          : {}),
+      },
       correlationId: input.correlationId,
       ip: input.ip,
       userAgent: input.userAgent,

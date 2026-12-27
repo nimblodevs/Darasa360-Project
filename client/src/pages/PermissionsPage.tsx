@@ -70,18 +70,19 @@ export function PermissionsPage() {
   const [resetting, setResetting] = useState(false);
 
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
-  const isTenantAdmin = (serverContext?.scope ?? activeContext?.scope) === 'TENANT';
-  const canEdit = hasPermission('membership.role.assign');
+  const isTenantAdmin = isPlatformAdmin || (serverContext?.scope ?? activeContext?.scope) === 'TENANT';
+  const canEdit = isPlatformAdmin || hasPermission('membership.role.assign');
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
+      const endpoint = isPlatformAdmin ? '/platform/roles' : '/rbac/roles';
       const res = await apiFetch<{
         roles: RoleWithPermissions[];
         permissions: PermissionRecord[];
         lockedTenantAdminPermissions: string[];
         lockedPlatformAdminPermissions?: string[];
-      }>('/rbac/roles');
+      }>(endpoint);
       setRoles(res.roles);
       setPermissions(res.permissions);
       setLockedTenantAdminPerms(res.lockedTenantAdminPermissions ?? []);
@@ -98,7 +99,7 @@ export function PermissionsPage() {
     } finally {
       setLoading(false);
     }
-  }, [notify]);
+  }, [notify, isPlatformAdmin, activeContext]);
 
   useEffect(() => {
     void loadData();
@@ -180,8 +181,11 @@ export function PermissionsPage() {
     if (!selectedRole || !diff.dirty) return;
     setSaving(true);
     try {
+      const endpoint = isPlatformAdmin
+        ? `/platform/roles/${selectedRole.id}/permissions`
+        : `/rbac/roles/${selectedRole.id}/permissions`;
       const res = await apiFetch<{ role: RoleWithPermissions }>(
-        `/rbac/roles/${selectedRole.id}/permissions`,
+        endpoint,
         {
           method: 'PATCH',
           body: JSON.stringify({ permissionKeys: Array.from(draftPerms).sort() }),
@@ -227,8 +231,11 @@ export function PermissionsPage() {
     if (next.has(permKey)) next.delete(permKey);
     else next.add(permKey);
     try {
+      const endpoint = isPlatformAdmin
+        ? `/platform/roles/${role.id}/permissions`
+        : `/rbac/roles/${role.id}/permissions`;
       const res = await apiFetch<{ role: RoleWithPermissions }>(
-        `/rbac/roles/${role.id}/permissions`,
+        endpoint,
         {
           method: 'PATCH',
           body: JSON.stringify({ permissionKeys: Array.from(next).sort() }),
@@ -242,7 +249,7 @@ export function PermissionsPage() {
     }
   };
 
-  if (!activeContext) {
+  if (!activeContext && !isPlatformAdmin) {
     return (
       <AppShell title="Permissions">
         <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 text-center">
@@ -321,7 +328,7 @@ export function PermissionsPage() {
                 Select Role
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                {roles.length} roles in {activeContext.tenantName}
+                {roles.length} roles in {activeContext ? activeContext.tenantName : 'all organizations'}
               </p>
             </div>
             <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -391,7 +398,7 @@ export function PermissionsPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {selectedRole.isSystem && selectedRole.isCustomized && roleCanBeEdited && (
+                    {activeContext && selectedRole.isSystem && selectedRole.isCustomized && roleCanBeEdited && (
                       <button
                         type="button"
                         onClick={() => setResetConfirmOpen(true)}
