@@ -17,11 +17,12 @@ import { MembershipService, MEMBERSHIPS_CONTRACT } from '../modules/memberships/
 import { RbacService, RBAC_CONTRACT } from '../modules/rbac/index.ts';
 import { StaffService, STAFF_CONTRACT } from '../modules/staff/index.ts';
 import { StudentsService, STUDENTS_CONTRACT } from '../modules/students/index.ts';
+import { AdmissionsService, ADMISSIONS_CONTRACT } from '../modules/admissions/index.ts';
 import { OrganizationsService, ORGANIZATIONS_CONTRACT } from '../modules/organizations/index.ts';
 import { MailService, MAIL_CONTRACT } from '../modules/mail/index.ts';
 import { DarasaDatabase } from './db.ts';
 import { SlidingWindowRateLimiter } from './rateLimiter.ts';
-import { seedDemoDataIfEmpty } from './seed.ts';
+import { seedDemoApplicantsIfEmpty, seedDemoDataIfEmpty } from './seed.ts';
 import { PostgresClient } from '../database/postgres.client.ts';
 
 const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -39,6 +40,7 @@ export interface DarasaRuntime {
   authz: AuthzService;
   auth: AuthService;
   students: StudentsService;
+  admissions: AdmissionsService;
   academics: AcademicsService;
   staff: StaffService;
   mail: MailService;
@@ -55,6 +57,7 @@ export function createDarasaRuntime(): DarasaRuntime {
   const db = new DarasaDatabase({ persistPath });
   if (cfg.nodeEnv !== 'production') {
     seedDemoDataIfEmpty(db);
+    seedDemoApplicantsIfEmpty(db);
   }
   const postgres = cfg.databaseUrl ? new PostgresClient(cfg.databaseUrl) : null;
   const events = new DomainEventBus();
@@ -67,6 +70,7 @@ export function createDarasaRuntime(): DarasaRuntime {
   const mail = new MailService(config);
   const auth = new AuthService(db, config, identity, organizations, memberships, audit, events, mail);
   const students = new StudentsService(db, organizations, audit, events);
+  const admissions = new AdmissionsService(db, organizations, audit, events);
   const academics = new AcademicsService(db, organizations, audit, events);
   const staff = new StaffService(db, organizations, audit, events);
 
@@ -103,6 +107,7 @@ export function createDarasaRuntime(): DarasaRuntime {
     authz,
     auth,
     students,
+    admissions,
     academics,
     staff,
     mail,
@@ -128,6 +133,7 @@ export class CoreModule {
       { provide: TOKENS.AUTHZ, useValue: runtime.authz },
       { provide: TOKENS.AUTH, useValue: runtime.auth },
       { provide: TOKENS.STUDENTS, useValue: runtime.students },
+      { provide: TOKENS.ADMISSIONS, useValue: runtime.admissions },
       { provide: TOKENS.ACADEMICS, useValue: runtime.academics },
       { provide: TOKENS.STAFF, useValue: runtime.staff },
       { provide: TOKENS.MAIL, useValue: runtime.mail },
@@ -142,6 +148,7 @@ export class CoreModule {
       { provide: AUTHZ_CONTRACT, useValue: runtime.authz },
       { provide: AUTH_CONTRACT, useValue: runtime.auth },
       { provide: STUDENTS_CONTRACT, useValue: runtime.students },
+      { provide: ADMISSIONS_CONTRACT, useValue: runtime.admissions },
       { provide: ACADEMICS_CONTRACT, useValue: runtime.academics },
       { provide: STAFF_CONTRACT, useValue: runtime.staff },
       { provide: MAIL_CONTRACT, useValue: runtime.mail },
@@ -162,6 +169,7 @@ export class CoreModule {
         TOKENS.AUTHZ,
         TOKENS.AUTH,
         TOKENS.STUDENTS,
+        TOKENS.ADMISSIONS,
         TOKENS.ACADEMICS,
         TOKENS.STAFF,
         TOKENS.MAIL,
@@ -176,6 +184,7 @@ export class CoreModule {
         AUTHZ_CONTRACT,
         AUTH_CONTRACT,
         STUDENTS_CONTRACT,
+        ADMISSIONS_CONTRACT,
         ACADEMICS_CONTRACT,
         STAFF_CONTRACT,
         MAIL_CONTRACT,

@@ -1,0 +1,115 @@
+import type { OperatingModel } from '../../common/types/domain.ts';
+import type { Gender, GuardianRelationship } from '../students/index.ts';
+
+export type ApplicantStatus =
+  | 'SUBMITTED'
+  | 'UNDER_REVIEW'
+  | 'INTERVIEW_SCHEDULED'
+  | 'WAITLISTED'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'WITHDRAWN'
+  | 'ENROLLED';
+
+export type ApplicationSource = 'ONLINE' | 'WALK_IN' | 'TRANSFER';
+
+export type ApplicantWorkflowAction =
+  | 'SUBMITTED'
+  | 'STARTED_REVIEW'
+  | 'RECOMMENDED'
+  | 'SCHEDULED_INTERVIEW'
+  | 'WAITLISTED'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'WITHDRAWN'
+  | 'REOPENED'
+  | 'REASSIGNED_BRANCH'
+  | 'ENROLLED'
+  | 'NOTE_ADDED';
+
+export interface ApplicantGuardianRecord {
+  id: string;
+  fullName: string;
+  phone: string;
+  email: string | null;
+  occupation: string | null;
+  relationship: GuardianRelationship;
+  isPrimary: boolean;
+  isEmergencyContact: boolean;
+}
+
+export interface ApplicantWorkflowEvent {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string;
+  applicantId: string;
+  action: ApplicantWorkflowAction;
+  fromStatus: ApplicantStatus | null;
+  toStatus: ApplicantStatus;
+  comment: string | null;
+  metadata?: Record<string, unknown>;
+  actorUserId: string | null;
+  actorName: string | null;
+  actorEmail: string | null;
+  createdAt: string;
+}
+
+export interface ApplicantRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string;
+  alternateCampusId: string | null;
+  applicationNumber: string;
+  firstName: string;
+  middleName: string | null;
+  lastName: string;
+  dateOfBirth: string;
+  gender: Gender;
+  targetGradeLevel: string;
+  preferredStream: string | null;
+  academicYearId: string | null;
+  previousSchool: string | null;
+  nationalNemisUpi: string | null;
+  medicalNotes: string | null;
+  source: ApplicationSource;
+  status: ApplicantStatus;
+  interviewDate: string | null;
+  interviewLocation: string | null;
+  recommendedByUserId: string | null;
+  recommendedByName: string | null;
+  recommendedAt: string | null;
+  reviewedByUserId: string | null;
+  reviewedByName: string | null;
+  decisionReason: string | null;
+  decidedAt: string | null;
+  convertedStudentId: string | null;
+  convertedAdmissionNumber: string | null;
+  enrolledAt: string | null;
+  guardians: ApplicantGuardianRecord[];
+  createdByUserId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface ApplicantWithDetails extends ApplicantRecord {
+  schoolName?: string;
+  operatingModel?: OperatingModel;
+  campusName?: string;
+  alternateCampusName?: string | null;
+  academicYearName?: string | null;
+}
+
+export interface ApplicantSummaryStats {
+  total: number;
+  submitted: number;
+  underReview: number;
+  interviewScheduled: number;
+  waitlisted: number;
+  approved: number;
+  rejected: number;
+  withdrawn: number;
+  enrolled: number;
+}

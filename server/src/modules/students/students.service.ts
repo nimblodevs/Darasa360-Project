@@ -14,6 +14,17 @@ import type { DomainEventBus } from '../../core/eventBus.ts';
 import type { AuditService } from '../audit/index.ts';
 import type { OrganizationsService } from '../organizations/index.ts';
 import { assertValidMpesaPhone } from '../../common/utils/phone.ts';
+import { computeInclusiveDays } from '../../common/utils/medical.ts';
+import type {
+  LeaveRecordStatus,
+  LeaveRecordType,
+  MedicalHistoryEntry,
+  MedicalHistoryStatus,
+  MedicalLeaveRecord,
+  MedicalRecordCategory,
+  MedicalRecordSeverity,
+  MedicalSummaryResponse,
+} from '../../common/types/domain.ts';
 
 export interface ListStudentsInput {
   organizationId: string;
@@ -994,5 +1005,465 @@ export class StudentsService {
     });
 
     return { createdCount };
+  }
+
+  // ---- Student Medical Notes, Medical History & Sick Off / Leave ----
+  public getMedicalSummary(
+    organizationId: string,
+    schoolId: string,
+    allowedCampusIds: string[] | null,
+    studentId: string,
+    includeArchived = false
+  ): MedicalSummaryResponse {
+    const existing = this.getStudentScoped(
+      organizationId,
+      schoolId,
+      allowedCampusIds,
+      studentId,
+      includeArchived
+    );
+    if (!existing) {
+      throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student record not found in your scope.');
+    }
+    return this.db.withRls({ currentOrganizationId: organizationId, currentUserId: null }, () => {
+      const history = this.db
+        .selectMedicalHistory()
+        .filter((e) => e.schoolId === schoolId && e.subjectType === 'STUDENT' && e.subjectId === studentId)
+        .sort((a, b) => {
+          const d = b.recordedDate.localeCompare(a.recordedDate);
+          return d !== 0 ? d : b.createdAt.localeCompare(a.createdAt);
+        });
+      const leaves = this.db
+        .selectMedicalLeaves()
+        .filter((l) => l.schoolId === schoolId && l.subjectType === 'STUDENT' && l.subjectId === studentId)
+        .sort((a, b) => {
+          const d = b.startDate.localeCompare(a.startDate);
+          return d !== 0 ? d : b.createdAt.localeCompare(a.createdAt);
+        });
+      return {
+        medicalNotes: existing.medicalNotes ?? null,
+        history,
+        leaves,
+      };
+    });
+  }
+
+  public updateMedicalNotes(
+    input: StudentActionMeta & { medicalNotes: string | null }
+  ): { medicalNotes: string | null } {
+    const existing = this.getStudentScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      input.studentId
+    );
+    if (!existing) {
+      throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student record not found in your scope.');
+    }
+    const cleaned = input.medicalNotes?.trim() || null;
+    this.db.transaction(() => {
+      const row = this.db.updateStudent(input.studentId, input.schoolId, input.organizationId, {
+        medicalNotes: cleaned,
+      });
+      if (!row) {
+        throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student record not found.');
+      }
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: row.campusId,
+        actorUserId: input.actorUserId,
+        action: 'student.medical_notes_updated',
+        entityType: 'student',
+        entityId: row.id,
+        metadata: { admissionNumber: row.admissionNumber, hasNotes: Boolean(cleaned) },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+    });
+    return { medicalNotes: cleaned };
+  }
+
+  public addMedicalHistory(
+    input: StudentActionMeta & {
+      actorName: string | null;
+      data: {
+        category: MedicalRecordCategory;
+        title: string;
+        recordedDate: string;
+        severity: MedicalRecordSeverity;
+        status: MedicalHistoryStatus;
+        providerName?: string | null;
+        details?: string | null;
+      };
+    }
+  ): MedicalHistoryEntry {
+    const existing = this.getStudentScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      input.studentId
+    );
+    if (!existing) {
+      throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student record not found in your scope.');
+    }
+    const now = new Date().toISOString();
+    return this.db.transaction(() => {
+      const entry = this.db.insertMedicalHistory({
+        id: generateUuid(),
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: existing.campusId,
+        subjectType: 'STUDENT',
+        subjectId: existing.id,
+        category: input.data.category,
+        title: input.data.title.trim(),
+        recordedDate: input.data.recordedDate,
+        severity: input.data.severity,
+        status: input.data.status,
+        providerName: input.data.providerName?.trim() || null,
+        details: input.data.details?.trim() || null,
+        recordedByUserId: input.actorUserId,
+        recordedByName: input.actorName,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      });
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: existing.campusId,
+        actorUserId: input.actorUserId,
+        action: 'student.medical_history_added',
+        entityType: 'student',
+        entityId: existing.id,
+        metadata: {
+          entryId: entry.id,
+          category: entry.category,
+          title: entry.title,
+          severity: entry.severity,
+        },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+      return entry;
+    });
+  }
+
+  public updateMedicalHistory(
+    input: StudentActionMeta & {
+      entryId: string;
+      patch: {
+        category?: MedicalRecordCategory;
+        title?: string;
+        recordedDate?: string;
+        severity?: MedicalRecordSeverity;
+        status?: MedicalHistoryStatus;
+        providerName?: string | null;
+        details?: string | null;
+      };
+    }
+  ): MedicalHistoryEntry {
+    const existing = this.getStudentScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      input.studentId
+    );
+    if (!existing) {
+      throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student record not found in your scope.');
+    }
+    return this.db.transaction(() => {
+      const updated = this.db.updateMedicalHistory(
+        input.entryId,
+        input.schoolId,
+        input.organizationId,
+        'STUDENT',
+        existing.id,
+        {
+          ...(input.patch.category !== undefined ? { category: input.patch.category } : {}),
+          ...(input.patch.title !== undefined ? { title: input.patch.title.trim() } : {}),
+          ...(input.patch.recordedDate !== undefined ? { recordedDate: input.patch.recordedDate } : {}),
+          ...(input.patch.severity !== undefined ? { severity: input.patch.severity } : {}),
+          ...(input.patch.status !== undefined ? { status: input.patch.status } : {}),
+          ...(input.patch.providerName !== undefined
+            ? { providerName: input.patch.providerName?.trim() || null }
+            : {}),
+          ...(input.patch.details !== undefined
+            ? { details: input.patch.details?.trim() || null }
+            : {}),
+        }
+      );
+      if (!updated) {
+        throw new ApiError(404, 'MEDICAL_ENTRY_NOT_FOUND', 'Medical history entry not found.');
+      }
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: existing.campusId,
+        actorUserId: input.actorUserId,
+        action: 'student.medical_history_updated',
+        entityType: 'student',
+        entityId: existing.id,
+        metadata: {
+          entryId: updated.id,
+          title: updated.title,
+          status: updated.status,
+          severity: updated.severity,
+        },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+      return updated;
+    });
+  }
+
+  public removeMedicalHistory(input: StudentActionMeta & { entryId: string }): void {
+    const existing = this.getStudentScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      input.studentId
+    );
+    if (!existing) {
+      throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student record not found in your scope.');
+    }
+    this.db.transaction(() => {
+      const removed = this.db.softDeleteMedicalHistory(
+        input.entryId,
+        input.schoolId,
+        input.organizationId,
+        'STUDENT',
+        existing.id
+      );
+      if (!removed) {
+        throw new ApiError(404, 'MEDICAL_ENTRY_NOT_FOUND', 'Medical history entry not found.');
+      }
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: existing.campusId,
+        actorUserId: input.actorUserId,
+        action: 'student.medical_history_removed',
+        entityType: 'student',
+        entityId: existing.id,
+        metadata: { entryId: removed.id, title: removed.title },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+    });
+  }
+
+  public addMedicalLeave(
+    input: StudentActionMeta & {
+      actorName: string | null;
+      data: {
+        leaveType: LeaveRecordType;
+        startDate: string;
+        endDate: string;
+        status: LeaveRecordStatus;
+        reason: string;
+        facilityOrDoctor?: string | null;
+        referenceNumber?: string | null;
+        notes?: string | null;
+        approvedByName?: string | null;
+      };
+    }
+  ): MedicalLeaveRecord {
+    const existing = this.getStudentScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      input.studentId
+    );
+    if (!existing) {
+      throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student record not found in your scope.');
+    }
+    if (input.data.endDate < input.data.startDate) {
+      throw new ApiError(400, 'VALIDATION_ERROR', 'End date cannot be earlier than start date.');
+    }
+    const now = new Date().toISOString();
+    const daysCount = computeInclusiveDays(input.data.startDate, input.data.endDate);
+    return this.db.transaction(() => {
+      const leave = this.db.insertMedicalLeave({
+        id: generateUuid(),
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: existing.campusId,
+        subjectType: 'STUDENT',
+        subjectId: existing.id,
+        leaveType: input.data.leaveType,
+        startDate: input.data.startDate,
+        endDate: input.data.endDate,
+        daysCount,
+        status: input.data.status,
+        reason: input.data.reason.trim(),
+        facilityOrDoctor: input.data.facilityOrDoctor?.trim() || null,
+        referenceNumber: input.data.referenceNumber?.trim() || null,
+        notes: input.data.notes?.trim() || null,
+        approvedByName: input.data.approvedByName?.trim() || null,
+        recordedByUserId: input.actorUserId,
+        recordedByName: input.actorName,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      });
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: existing.campusId,
+        actorUserId: input.actorUserId,
+        action: 'student.leave_recorded',
+        entityType: 'student',
+        entityId: existing.id,
+        metadata: {
+          leaveId: leave.id,
+          leaveType: leave.leaveType,
+          startDate: leave.startDate,
+          endDate: leave.endDate,
+          daysCount: leave.daysCount,
+          status: leave.status,
+        },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+      return leave;
+    });
+  }
+
+  public updateMedicalLeave(
+    input: StudentActionMeta & {
+      leaveId: string;
+      patch: {
+        leaveType?: LeaveRecordType;
+        startDate?: string;
+        endDate?: string;
+        status?: LeaveRecordStatus;
+        reason?: string;
+        facilityOrDoctor?: string | null;
+        referenceNumber?: string | null;
+        notes?: string | null;
+        approvedByName?: string | null;
+      };
+    }
+  ): MedicalLeaveRecord {
+    const existing = this.getStudentScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      input.studentId
+    );
+    if (!existing) {
+      throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student record not found in your scope.');
+    }
+    const current = this.db.tables.medicalLeaveRecords.find(
+      (l) =>
+        l.id === input.leaveId &&
+        l.schoolId === input.schoolId &&
+        l.organizationId === input.organizationId &&
+        l.subjectType === 'STUDENT' &&
+        l.subjectId === existing.id &&
+        l.deletedAt === null
+    );
+    if (!current) {
+      throw new ApiError(404, 'LEAVE_RECORD_NOT_FOUND', 'Sick off / leave record not found.');
+    }
+    const nextStart = input.patch.startDate ?? current.startDate;
+    const nextEnd = input.patch.endDate ?? current.endDate;
+    if (nextEnd < nextStart) {
+      throw new ApiError(400, 'VALIDATION_ERROR', 'End date cannot be earlier than start date.');
+    }
+    const daysCount = computeInclusiveDays(nextStart, nextEnd);
+    return this.db.transaction(() => {
+      const updated = this.db.updateMedicalLeave(
+        input.leaveId,
+        input.schoolId,
+        input.organizationId,
+        'STUDENT',
+        existing.id,
+        {
+          ...(input.patch.leaveType !== undefined ? { leaveType: input.patch.leaveType } : {}),
+          ...(input.patch.startDate !== undefined ? { startDate: input.patch.startDate } : {}),
+          ...(input.patch.endDate !== undefined ? { endDate: input.patch.endDate } : {}),
+          daysCount,
+          ...(input.patch.status !== undefined ? { status: input.patch.status } : {}),
+          ...(input.patch.reason !== undefined ? { reason: input.patch.reason.trim() } : {}),
+          ...(input.patch.facilityOrDoctor !== undefined
+            ? { facilityOrDoctor: input.patch.facilityOrDoctor?.trim() || null }
+            : {}),
+          ...(input.patch.referenceNumber !== undefined
+            ? { referenceNumber: input.patch.referenceNumber?.trim() || null }
+            : {}),
+          ...(input.patch.notes !== undefined ? { notes: input.patch.notes?.trim() || null } : {}),
+          ...(input.patch.approvedByName !== undefined
+            ? { approvedByName: input.patch.approvedByName?.trim() || null }
+            : {}),
+        }
+      );
+      if (!updated) {
+        throw new ApiError(404, 'LEAVE_RECORD_NOT_FOUND', 'Sick off / leave record not found.');
+      }
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: existing.campusId,
+        actorUserId: input.actorUserId,
+        action: 'student.leave_updated',
+        entityType: 'student',
+        entityId: existing.id,
+        metadata: {
+          leaveId: updated.id,
+          leaveType: updated.leaveType,
+          status: updated.status,
+          daysCount: updated.daysCount,
+        },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+      return updated;
+    });
+  }
+
+  public removeMedicalLeave(input: StudentActionMeta & { leaveId: string }): void {
+    const existing = this.getStudentScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      input.studentId
+    );
+    if (!existing) {
+      throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student record not found in your scope.');
+    }
+    this.db.transaction(() => {
+      const removed = this.db.softDeleteMedicalLeave(
+        input.leaveId,
+        input.schoolId,
+        input.organizationId,
+        'STUDENT',
+        existing.id
+      );
+      if (!removed) {
+        throw new ApiError(404, 'LEAVE_RECORD_NOT_FOUND', 'Sick off / leave record not found.');
+      }
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: existing.campusId,
+        actorUserId: input.actorUserId,
+        action: 'student.leave_removed',
+        entityType: 'student',
+        entityId: existing.id,
+        metadata: { leaveId: removed.id, leaveType: removed.leaveType },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+    });
   }
 }

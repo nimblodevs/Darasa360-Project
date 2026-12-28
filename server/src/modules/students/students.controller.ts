@@ -25,6 +25,13 @@ import type { ConfigService } from '../../config/config.service.ts';
 import type { DarasaDatabase } from '../../core/db.ts';
 import { ApiError } from '../../core/errors.ts';
 import { assertValidMpesaPhone } from '../../common/utils/phone.ts';
+import {
+  createMedicalHistorySchema,
+  createMedicalLeaveSchema,
+  medicalNotesSchema,
+  updateMedicalHistorySchema,
+  updateMedicalLeaveSchema,
+} from '../../common/utils/medical.ts';
 import type { AuthzService } from '../authz/index.ts';
 import type { MembershipService } from '../memberships/index.ts';
 import {
@@ -571,5 +578,276 @@ export class StudentsController {
       userAgent: ctx.userAgent,
     });
     return { student };
+  }
+
+  @Get('students/:studentId/medical')
+  getStudentMedical(@Param('studentId') studentId: string, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const raw = this.students.getStudentById(studentId, true);
+    if (!raw) throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'student.read',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this student campus scope.');
+    }
+    const allowArchived = canViewArchivedRecords(ctx, organizationId, this.memberships);
+    if (raw.deletedAt !== null && !allowArchived) {
+      throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+    }
+    return this.students.getMedicalSummary(
+      organizationId,
+      raw.schoolId,
+      allowedCampusIds,
+      raw.id,
+      allowArchived
+    );
+  }
+
+  @Patch('students/:studentId/medical/notes')
+  updateStudentMedicalNotes(
+    @Param('studentId') studentId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.students.getStudentById(studentId);
+    if (!raw) throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'student.update',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this student campus scope.');
+    }
+    const body = medicalNotesSchema.parse(rawBody);
+    return this.students.updateMedicalNotes({
+      organizationId,
+      schoolId: raw.schoolId,
+      studentId: raw.id,
+      allowedCampusIds,
+      medicalNotes: body.medicalNotes,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+  }
+
+  @Post('students/:studentId/medical/history')
+  @HttpCode(201)
+  addStudentMedicalHistory(
+    @Param('studentId') studentId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.students.getStudentById(studentId);
+    if (!raw) throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'student.update',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this student campus scope.');
+    }
+    const body = createMedicalHistorySchema.parse(rawBody);
+    const entry = this.students.addMedicalHistory({
+      organizationId,
+      schoolId: raw.schoolId,
+      studentId: raw.id,
+      allowedCampusIds,
+      actorUserId: ctx.userId,
+      actorName: ctx.fullName || ctx.email,
+      data: body,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { entry };
+  }
+
+  @Patch('students/:studentId/medical/history/:entryId')
+  updateStudentMedicalHistory(
+    @Param('studentId') studentId: string,
+    @Param('entryId') entryId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.students.getStudentById(studentId);
+    if (!raw) throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'student.update',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this student campus scope.');
+    }
+    const body = updateMedicalHistorySchema.parse(rawBody);
+    const entry = this.students.updateMedicalHistory({
+      organizationId,
+      schoolId: raw.schoolId,
+      studentId: raw.id,
+      entryId,
+      allowedCampusIds,
+      patch: body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { entry };
+  }
+
+  @Delete('students/:studentId/medical/history/:entryId')
+  removeStudentMedicalHistory(
+    @Param('studentId') studentId: string,
+    @Param('entryId') entryId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.students.getStudentById(studentId);
+    if (!raw) throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'student.update',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this student campus scope.');
+    }
+    this.students.removeMedicalHistory({
+      organizationId,
+      schoolId: raw.schoolId,
+      studentId: raw.id,
+      entryId,
+      allowedCampusIds,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { ok: true };
+  }
+
+  @Post('students/:studentId/medical/leaves')
+  @HttpCode(201)
+  addStudentMedicalLeave(
+    @Param('studentId') studentId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.students.getStudentById(studentId);
+    if (!raw) throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'student.update',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this student campus scope.');
+    }
+    const body = createMedicalLeaveSchema.parse(rawBody);
+    const leave = this.students.addMedicalLeave({
+      organizationId,
+      schoolId: raw.schoolId,
+      studentId: raw.id,
+      allowedCampusIds,
+      actorUserId: ctx.userId,
+      actorName: ctx.fullName || ctx.email,
+      data: body,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { leave };
+  }
+
+  @Patch('students/:studentId/medical/leaves/:leaveId')
+  updateStudentMedicalLeave(
+    @Param('studentId') studentId: string,
+    @Param('leaveId') leaveId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.students.getStudentById(studentId);
+    if (!raw) throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'student.update',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this student campus scope.');
+    }
+    const body = updateMedicalLeaveSchema.parse(rawBody);
+    const leave = this.students.updateMedicalLeave({
+      organizationId,
+      schoolId: raw.schoolId,
+      studentId: raw.id,
+      leaveId,
+      allowedCampusIds,
+      patch: body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { leave };
+  }
+
+  @Delete('students/:studentId/medical/leaves/:leaveId')
+  removeStudentMedicalLeave(
+    @Param('studentId') studentId: string,
+    @Param('leaveId') leaveId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.students.getStudentById(studentId);
+    if (!raw) throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'student.update',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this student campus scope.');
+    }
+    this.students.removeMedicalLeave({
+      organizationId,
+      schoolId: raw.schoolId,
+      studentId: raw.id,
+      leaveId,
+      allowedCampusIds,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { ok: true };
   }
 }

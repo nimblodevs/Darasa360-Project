@@ -1,0 +1,1106 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  ClipboardCheck,
+  Clock,
+  Eye,
+  GraduationCap,
+  Plus,
+  UserPlus,
+  Users,
+  XCircle,
+} from 'lucide-react';
+import type {
+  ApplicantStatus,
+  ApplicantSummaryStats,
+  ApplicantWithDetails,
+  ApplicationSource,
+  CampusRecord,
+  Gender,
+  GuardianRelationship,
+  SchoolRecord,
+} from '@shared/types.ts';
+import { AppShell } from '../components/AppShell.tsx';
+import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
+import { DatePicker } from '../components/DatePicker.tsx';
+import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
+import { FormModal } from '../components/FormModal.tsx';
+import { InfoCardStrip } from '../components/InfoCard.tsx';
+import { useToast } from '../components/ToastProvider.tsx';
+import {
+  APPLICANT_STATUS_LABEL,
+  APPLICANT_STATUS_OPTIONS,
+  APPLICATION_SOURCE_LABEL,
+  applicantStatusTextClass,
+  formatApplicantName,
+  formatShortDate,
+  getApplicantInitials,
+} from '../components/admissions/applicantUtils.ts';
+import { apiFetch } from '../lib/api.ts';
+import { useAuth } from '../lib/authContext.tsx';
+import { useRouter } from '../lib/router.tsx';
+
+const EMPTY_STATS: ApplicantSummaryStats = {
+  total: 0,
+  submitted: 0,
+  underReview: 0,
+  interviewScheduled: 0,
+  waitlisted: 0,
+  approved: 0,
+  rejected: 0,
+  withdrawn: 0,
+  enrolled: 0,
+};
+
+type QuickAction = 'START_REVIEW' | 'APPROVE' | 'REJECT' | 'WAITLIST';
+
+export function ApplicantsPage() {
+  const { user, activeContext, hasPermission } = useAuth();
+  const { navigate } = useRouter();
+  const { notify } = useToast();
+
+  const [schools, setSchools] = useState<SchoolRecord[]>([]);
+  const [selectedSchoolId, setSelectedSchoolId] = useState('');
+  const [campuses, setCampuses] = useState<CampusRecord[]>([]);
+
+  const [applicants, setApplicants] = useState<ApplicantWithDetails[]>([]);
+  const [stats, setStats] = useState<ApplicantSummaryStats>(EMPTY_STATS);
+  const [loading, setLoading] = useState(false);
+
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | ApplicantStatus>('ALL');
+  const [campusFilter, setCampusFilter] = useState('ALL');
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [createForm, setCreateForm] = useState({
+    campusId: '',
+    alternateCampusId: '',
+    firstName: '',
+    middleName: '',
+    lastName: '',
+    dateOfBirth: '2014-05-10',
+    gender: 'FEMALE' as Gender,
+    targetGradeLevel: 'Grade 5',
+    preferredStream: '',
+    previousSchool: '',
+    nationalNemisUpi: '',
+    source: 'WALK_IN' as ApplicationSource,
+    medicalNotes: '',
+    notes: '',
+    guardianName: '',
+    guardianPhone: '',
+    guardianEmail: '',
+    guardianOccupation: '',
+    guardianRelationship: 'MOTHER' as GuardianRelationship,
+  });
+
+  const [actionTarget, setActionTarget] = useState<{
+    applicant: ApplicantWithDetails;
+    action: QuickAction;
+  } | null>(null);
+  const [actionComment, setActionComment] = useState('');
+  const [submittingAction, setSubmittingAction] = useState(false);
+
+  const [enrollTarget, setEnrollTarget] = useState<ApplicantWithDetails | null>(null);
+  const [enrolling, setEnrolling] = useState(false);
+  const [enrollForm, setEnrollForm] = useState({
+    admissionNumber: '',
+    campusId: '',
+    gradeLevel: '',
+    stream: 'East',
+  });
+
+  const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
+  const canCreate = isPlatformAdmin || hasPermission('application.create');
+  const canReview = isPlatformAdmin || hasPermission('application.review');
+  const canApprove = isPlatformAdmin || hasPermission('application.approve');
+  const canEnroll = isPlatformAdmin || hasPermission('application.enroll');
+
+  const selectedSchool = useMemo(
+    () => schools.find((s) => s.id === selectedSchoolId) ?? null,
+    [schools, selectedSchoolId]
+  );
+  const isMultiCampus = selectedSchool?.operatingModel === 'MULTI_CAMPUS';
+
+  // Load accessible schools
+  useEffect(() => {
+    let active = true;
+    const loadSchools = async () => {
+      try {
+        const res = await apiFetch<{ schools: SchoolRecord[] }>('/schools');
+        if (!active) return;
+        const list = res.schools ?? [];
+        setSchools(list);
+        const preferred =
+          (activeContext?.schoolId && list.some((s) => s.id === activeContext.schoolId)
+            ? activeContext.schoolId
+            : list[0]?.id) ?? '';
+        setSelectedSchoolId(preferred);
+      } catch {
+        if (active) setSchools([]);
+      }
+    };
+    void loadSchools();
+    return () => {
+      active = false;
+    };
+  }, [activeContext?.schoolId]);
+
+  // Load active campuses for selected school
+  useEffect(() => {
+    if (!selectedSchoolId) {
+      setCampuses([]);
+      return;
+    }
+    let active = true;
+    apiFetch<{ campuses: CampusRecord[] }>(`/schools/${selectedSchoolId}/campuses`)
+      .then((res) => {
+        if (!active) return;
+        const activeList = (res.campuses ?? []).filter((c) => c.status === 'ACTIVE');
+        setCampuses(activeList);
+        const def = activeList.find((c) => c.isDefault) ?? activeList[0];
+        setCreateForm((prev) => ({
+          ...prev,
+          campusId:
+            prev.campusId && activeList.some((c) => c.id === prev.campusId)
+              ? prev.campusId
+              : (def?.id ?? ''),
+        }));
+      })
+      .catch(() => {
+        if (active) setCampuses([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedSchoolId]);
+
+  const loadApplicants = useCallback(async () => {
+    if (!selectedSchoolId) return;
+    setLoading(true);
+    try {
+      const params = new URLSearchParams();
+      params.set('limit', '150');
+      if (statusFilter !== 'ALL') params.set('status', statusFilter);
+      if (campusFilter !== 'ALL' && isMultiCampus) params.set('campusId', campusFilter);
+      if (search.trim()) params.set('search', search.trim());
+      const res = await apiFetch<{
+        items: ApplicantWithDetails[];
+        stats: ApplicantSummaryStats;
+      }>(`/schools/${selectedSchoolId}/applicants?${params.toString()}`);
+      setApplicants(res.items ?? []);
+      setStats(res.stats ?? EMPTY_STATS);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to load applicants.');
+      setApplicants([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedSchoolId, statusFilter, campusFilter, isMultiCampus, search, notify]);
+
+  useEffect(() => {
+    void loadApplicants();
+  }, [loadApplicants]);
+
+  const handleCreateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedSchoolId) return;
+    setCreating(true);
+    try {
+      const payload: Record<string, unknown> = {
+        firstName: createForm.firstName.trim(),
+        middleName: createForm.middleName.trim() || null,
+        lastName: createForm.lastName.trim(),
+        dateOfBirth: createForm.dateOfBirth,
+        gender: createForm.gender,
+        targetGradeLevel: createForm.targetGradeLevel.trim(),
+        preferredStream: createForm.preferredStream.trim() || null,
+        previousSchool: createForm.previousSchool.trim() || null,
+        nationalNemisUpi: createForm.nationalNemisUpi.trim() || null,
+        source: createForm.source,
+        medicalNotes: createForm.medicalNotes.trim() || null,
+        notes: createForm.notes.trim() || null,
+      };
+      if (isMultiCampus && createForm.campusId) {
+        payload.campusId = createForm.campusId;
+        if (createForm.alternateCampusId) {
+          payload.alternateCampusId = createForm.alternateCampusId;
+        }
+      }
+      if (createForm.guardianName.trim() && createForm.guardianPhone.trim()) {
+        payload.guardian = {
+          fullName: createForm.guardianName.trim(),
+          phone: createForm.guardianPhone.trim(),
+          email: createForm.guardianEmail.trim() || '',
+          occupation: createForm.guardianOccupation.trim() || null,
+          relationship: createForm.guardianRelationship,
+          isPrimary: true,
+          isEmergencyContact: true,
+        };
+      }
+      const res = await apiFetch<{ applicant: ApplicantWithDetails }>(
+        `/schools/${selectedSchoolId}/applicants`,
+        { method: 'POST', body: JSON.stringify(payload) }
+      );
+      notify('success', `Application ${res.applicant.applicationNumber} submitted.`);
+      setCreateOpen(false);
+      setCreateForm((prev) => ({
+        ...prev,
+        firstName: '',
+        middleName: '',
+        lastName: '',
+        preferredStream: '',
+        previousSchool: '',
+        nationalNemisUpi: '',
+        medicalNotes: '',
+        notes: '',
+        alternateCampusId: '',
+        guardianName: '',
+        guardianPhone: '',
+        guardianEmail: '',
+        guardianOccupation: '',
+      }));
+      void loadApplicants();
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to submit application.');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleQuickActionSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!actionTarget) return;
+    setSubmittingAction(true);
+    try {
+      await apiFetch(`/applicants/${actionTarget.applicant.id}/transition`, {
+        method: 'POST',
+        body: JSON.stringify({
+          action: actionTarget.action,
+          comment: actionComment.trim() || null,
+        }),
+      });
+      notify(
+        'success',
+        actionTarget.action === 'APPROVE'
+          ? 'Slot approved.'
+          : actionTarget.action === 'REJECT'
+            ? 'Application rejected.'
+            : actionTarget.action === 'WAITLIST'
+              ? 'Applicant placed on waitlist.'
+              : 'Review started.'
+      );
+      setActionTarget(null);
+      setActionComment('');
+      void loadApplicants();
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to update application.');
+    } finally {
+      setSubmittingAction(false);
+    }
+  };
+
+  const openEnrollModal = (row: ApplicantWithDetails) => {
+    const code = (selectedSchool?.code ?? 'ADM').replace(/[^A-Z0-9]/g, '').slice(0, 4) || 'ADM';
+    const year = new Date().getFullYear();
+    const numSuffix = row.applicationNumber.split('-').pop() ?? '001';
+    setEnrollForm({
+      admissionNumber: `${code}-${year}-${numSuffix}`,
+      campusId: row.campusId,
+      gradeLevel: row.targetGradeLevel,
+      stream: row.preferredStream || 'East',
+    });
+    setEnrollTarget(row);
+  };
+
+  const handleEnrollSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!enrollTarget) return;
+    setEnrolling(true);
+    try {
+      const res = await apiFetch<{
+        student: { id: string; admissionNumber: string };
+      }>(`/applicants/${enrollTarget.id}/enroll`, {
+        method: 'POST',
+        body: JSON.stringify({
+          admissionNumber: enrollForm.admissionNumber.trim().toUpperCase(),
+          ...(isMultiCampus ? { campusId: enrollForm.campusId } : {}),
+          gradeLevel: enrollForm.gradeLevel.trim(),
+          stream: enrollForm.stream.trim(),
+        }),
+      });
+      notify('success', `Enrolled as ${res.student.admissionNumber}. Opening student profile…`);
+      setEnrollTarget(null);
+      navigate(`/app/students/${res.student.id}`);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to enroll applicant.');
+    } finally {
+      setEnrolling(false);
+    }
+  };
+
+  const columns: ColumnDef<ApplicantWithDetails>[] = useMemo(() => {
+    const base: ColumnDef<ApplicantWithDetails>[] = [
+      {
+        key: 'applicationNumber',
+        header: 'Application No.',
+        sortable: true,
+        sortValue: (row) => row.applicationNumber.toLowerCase(),
+        render: (row) => (
+          <span className="font-mono text-xs font-medium tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
+            {row.applicationNumber}
+          </span>
+        ),
+      },
+      {
+        key: 'name',
+        header: 'Applicant',
+        sortable: true,
+        sortValue: (row) => formatApplicantName(row).toLowerCase(),
+        render: (row) => {
+          const fullName = formatApplicantName(row);
+          return (
+            <div className="flex items-center gap-3 min-w-0">
+              <span
+                aria-hidden="true"
+                className="w-8 h-8 rounded-lg bg-[#228B22]/10 dark:bg-[#228B22]/20 text-[#1B6E1B] dark:text-[#4ade80] font-display text-[11px] font-bold inline-flex items-center justify-center shrink-0"
+              >
+                {getApplicantInitials(fullName)}
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                  {fullName}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                  {APPLICATION_SOURCE_LABEL[row.source]}
+                  {row.previousSchool ? ` · ${row.previousSchool}` : ''}
+                </p>
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        key: 'grade',
+        header: 'Target Slot',
+        sortable: true,
+        sortValue: (row) => row.targetGradeLevel.toLowerCase(),
+        render: (row) => (
+          <div className="whitespace-nowrap">
+            <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
+              {row.targetGradeLevel}
+              {row.preferredStream ? ` · ${row.preferredStream}` : ''}
+            </p>
+            {isMultiCampus && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                {row.campusName ?? 'Branch'}
+                {row.alternateCampusName ? ` (alt: ${row.alternateCampusName})` : ''}
+              </p>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: 'guardian',
+        header: 'Guardian',
+        render: (row) => {
+          const g = row.guardians[0];
+          if (!g) {
+            return <span className="text-xs text-slate-400">None listed</span>;
+          }
+          return (
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+                {g.fullName}
+              </p>
+              <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                {g.phone}
+              </p>
+            </div>
+          );
+        },
+      },
+      {
+        key: 'status',
+        header: 'Status',
+        sortable: true,
+        sortValue: (row) => row.status,
+        render: (row) => (
+          <div className="whitespace-nowrap">
+            <span className={`text-xs ${applicantStatusTextClass(row.status)}`}>
+              {APPLICANT_STATUS_LABEL[row.status]}
+            </span>
+            {row.convertedAdmissionNumber && (
+              <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
+                {row.convertedAdmissionNumber}
+              </p>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: 'submitted',
+        header: 'Submitted',
+        sortable: true,
+        sortValue: (row) => row.createdAt,
+        render: (row) => (
+          <span className="font-mono text-xs tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
+            {formatShortDate(row.createdAt)}
+          </span>
+        ),
+      },
+      {
+        key: 'actions',
+        header: 'Actions',
+        render: (row) => (
+          <div
+            className="flex items-center justify-end gap-1.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => navigate(`/app/applicants/${row.id}`)}
+              title="View applicant"
+              aria-label={`View ${formatApplicantName(row)}`}
+              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              <Eye className="w-3.5 h-3.5" />
+            </button>
+            {canReview && row.status === 'SUBMITTED' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActionComment('');
+                  setActionTarget({ applicant: row, action: 'START_REVIEW' });
+                }}
+                title="Start review"
+                aria-label={`Start review for ${formatApplicantName(row)}`}
+                className="p-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 transition-colors"
+              >
+                <ClipboardCheck className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {canApprove &&
+              ['SUBMITTED', 'UNDER_REVIEW', 'INTERVIEW_SCHEDULED', 'WAITLISTED'].includes(
+                row.status
+              ) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionComment('');
+                      setActionTarget({ applicant: row, action: 'APPROVE' });
+                    }}
+                    title="Approve slot"
+                    aria-label={`Approve ${formatApplicantName(row)}`}
+                    className="p-1.5 rounded-lg text-[#228B22] dark:text-[#4ade80] hover:bg-[#228B22]/10 transition-colors"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionComment('');
+                      setActionTarget({ applicant: row, action: 'REJECT' });
+                    }}
+                    title="Reject application"
+                    aria-label={`Reject ${formatApplicantName(row)}`}
+                    className="p-1.5 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
+                  >
+                    <XCircle className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
+            {canEnroll && row.status === 'APPROVED' && (
+              <button
+                type="button"
+                onClick={() => openEnrollModal(row)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors whitespace-nowrap"
+              >
+                <GraduationCap className="w-3.5 h-3.5" />
+                <span>Enroll</span>
+              </button>
+            )}
+          </div>
+        ),
+      },
+    ];
+    return base;
+  }, [isMultiCampus, canReview, canApprove, canEnroll, navigate]);
+
+  const pendingReviewCount = stats.submitted + stats.underReview + stats.interviewScheduled;
+
+  return (
+    <AppShell
+      title="Applicants"
+      breadcrumb={
+        selectedSchool
+          ? `${selectedSchool.name} · ${
+              selectedSchool.operatingModel === 'MULTI_CAMPUS' ? 'Multi-Branch' : 'Standalone'
+            }`
+          : undefined
+      }
+      actions={
+        canCreate && selectedSchoolId ? (
+          <button
+            type="button"
+            onClick={() => setCreateOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>New application</span>
+          </button>
+        ) : undefined
+      }
+    >
+      <div className="space-y-5">
+        <InfoCardStrip
+          items={[
+            {
+              label: 'Total Applicants',
+              value: stats.total,
+              icon: Users,
+              hint: isMultiCampus ? 'Across authorized branches' : 'Standalone school queue',
+            },
+            {
+              label: 'In Review Pipeline',
+              value: pendingReviewCount,
+              icon: Clock,
+              hint: `${stats.submitted} new · ${stats.underReview} review · ${stats.interviewScheduled} interview`,
+            },
+            {
+              label: 'Waitlisted',
+              value: stats.waitlisted,
+              icon: ClipboardCheck,
+              hint: 'Holding for slot availability',
+            },
+            {
+              label: 'Approved',
+              value: stats.approved,
+              icon: CheckCircle2,
+              hint: 'Ready to enroll as students',
+            },
+            {
+              label: 'Enrolled',
+              value: stats.enrolled,
+              icon: UserPlus,
+              hint: 'Converted to student registry',
+            },
+          ]}
+        />
+
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 overflow-x-auto max-w-full">
+              {APPLICANT_STATUS_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setStatusFilter(opt.value)}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    statusFilter === opt.value
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {schools.length > 1 && (
+                <select
+                  aria-label="Filter by school"
+                  value={selectedSchoolId}
+                  onChange={(e) => {
+                    setSelectedSchoolId(e.target.value);
+                    setCampusFilter('ALL');
+                  }}
+                  className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300"
+                >
+                  {schools.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {isMultiCampus && campuses.length > 1 && (
+                <select
+                  aria-label="Filter by branch"
+                  value={campusFilter}
+                  onChange={(e) => setCampusFilter(e.target.value)}
+                  className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300"
+                >
+                  <option value="ALL">All branches</option>
+                  {campuses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          </div>
+
+          <DataTable
+            columns={columns}
+            rows={applicants}
+            rowKey={(row) => row.id}
+            loading={loading}
+            searchPlaceholder="Search application no., name, grade, or guardian..."
+            searchValue={search}
+            onSearchChange={setSearch}
+            emptyTitle="No applicants found"
+            emptyDescription={
+              statusFilter !== 'ALL' || search.trim()
+                ? 'Try clearing your filters to see all applications.'
+                : 'Submit a new slot application to start the admissions approval workflow.'
+            }
+            onRowClick={(row) => navigate(`/app/applicants/${row.id}`)}
+          />
+        </div>
+      </div>
+
+      {/* New Application Modal */}
+      <FormModal
+        open={createOpen}
+        title="New student slot application"
+        subtitle={
+          selectedSchool
+            ? `${selectedSchool.name}${
+                isMultiCampus ? ' · Select target branch' : ' · Standalone school'
+              }`
+            : undefined
+        }
+        maxWidthClass="max-w-2xl"
+        busy={creating}
+        onClose={() => setCreateOpen(false)}
+      >
+        <form onSubmit={handleCreateSubmit} className="space-y-4">
+          {isMultiCampus && campuses.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pb-3 border-b border-slate-100 dark:border-slate-800">
+              <div>
+                <FormFieldLabel htmlFor="app-campus" label="Target branch" required />
+                <select
+                  id="app-campus"
+                  required
+                  value={createForm.campusId}
+                  onChange={(e) => setCreateForm((f) => ({ ...f, campusId: e.target.value }))}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                >
+                  {campuses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <FormFieldLabel htmlFor="app-alt-campus" label="Alternate branch (optional)" optional />
+                <select
+                  id="app-alt-campus"
+                  value={createForm.alternateCampusId}
+                  onChange={(e) =>
+                    setCreateForm((f) => ({ ...f, alternateCampusId: e.target.value }))
+                  }
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                >
+                  <option value="">None</option>
+                  {campuses
+                    .filter((c) => c.id !== createForm.campusId)
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <FormFieldLabel htmlFor="app-first" label="First name" required />
+              <input
+                id="app-first"
+                type="text"
+                required
+                value={createForm.firstName}
+                onChange={(e) => setCreateForm((f) => ({ ...f, firstName: e.target.value }))}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <FormFieldLabel htmlFor="app-mid" label="Middle name" optional />
+              <input
+                id="app-mid"
+                type="text"
+                value={createForm.middleName}
+                onChange={(e) => setCreateForm((f) => ({ ...f, middleName: e.target.value }))}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <FormFieldLabel htmlFor="app-last" label="Last name" required />
+              <input
+                id="app-last"
+                type="text"
+                required
+                value={createForm.lastName}
+                onChange={(e) => setCreateForm((f) => ({ ...f, lastName: e.target.value }))}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <FormFieldLabel label="Date of birth" required />
+              <DatePicker
+                required
+                value={createForm.dateOfBirth}
+                ariaLabel="Date of birth"
+                onChange={(val) => setCreateForm((f) => ({ ...f, dateOfBirth: val }))}
+              />
+            </div>
+            <div>
+              <FormFieldLabel htmlFor="app-gender" label="Gender" required />
+              <select
+                id="app-gender"
+                value={createForm.gender}
+                onChange={(e) =>
+                  setCreateForm((f) => ({ ...f, gender: e.target.value as Gender }))
+                }
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              >
+                <option value="FEMALE">Female</option>
+                <option value="MALE">Male</option>
+                <option value="OTHER">Other</option>
+              </select>
+            </div>
+            <div>
+              <FormFieldLabel htmlFor="app-source" label="Application source" required />
+              <select
+                id="app-source"
+                value={createForm.source}
+                onChange={(e) =>
+                  setCreateForm((f) => ({ ...f, source: e.target.value as ApplicationSource }))
+                }
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              >
+                <option value="WALK_IN">Walk-in</option>
+                <option value="ONLINE">Online</option>
+                <option value="TRANSFER">Transfer</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <FormFieldLabel htmlFor="app-grade" label="Target grade" required />
+              <input
+                id="app-grade"
+                type="text"
+                required
+                value={createForm.targetGradeLevel}
+                onChange={(e) =>
+                  setCreateForm((f) => ({ ...f, targetGradeLevel: e.target.value }))
+                }
+                placeholder="e.g. Grade 5"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <FormFieldLabel htmlFor="app-stream" label="Preferred stream" optional />
+              <input
+                id="app-stream"
+                type="text"
+                value={createForm.preferredStream}
+                onChange={(e) =>
+                  setCreateForm((f) => ({ ...f, preferredStream: e.target.value }))
+                }
+                placeholder="e.g. East"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <FormFieldLabel htmlFor="app-prev" label="Previous school" optional />
+              <input
+                id="app-prev"
+                type="text"
+                value={createForm.previousSchool}
+                onChange={(e) =>
+                  setCreateForm((f) => ({ ...f, previousSchool: e.target.value }))
+                }
+                placeholder="Optional"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+            <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Primary guardian contact (optional)
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <FormFieldLabel htmlFor="app-gname" label="Guardian full name" optional />
+                <input
+                  id="app-gname"
+                  type="text"
+                  value={createForm.guardianName}
+                  onChange={(e) =>
+                    setCreateForm((f) => ({ ...f, guardianName: e.target.value }))
+                  }
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <FormFieldLabel htmlFor="app-gphone" label="Phone number" optional />
+                <input
+                  id="app-gphone"
+                  type="tel"
+                  placeholder="+254 712 345 678"
+                  value={createForm.guardianPhone}
+                  onChange={(e) =>
+                    setCreateForm((f) => ({ ...f, guardianPhone: e.target.value }))
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <FormFieldLabel htmlFor="app-gemail" label="Email" optional />
+                <input
+                  id="app-gemail"
+                  type="email"
+                  value={createForm.guardianEmail}
+                  onChange={(e) =>
+                    setCreateForm((f) => ({ ...f, guardianEmail: e.target.value }))
+                  }
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <FormFieldLabel htmlFor="app-grel" label="Relationship" optional />
+                <select
+                  id="app-grel"
+                  value={createForm.guardianRelationship}
+                  onChange={(e) =>
+                    setCreateForm((f) => ({
+                      ...f,
+                      guardianRelationship: e.target.value as GuardianRelationship,
+                    }))
+                  }
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                >
+                  <option value="MOTHER">Mother</option>
+                  <option value="FATHER">Father</option>
+                  <option value="GUARDIAN">Guardian</option>
+                  <option value="SPONSOR">Sponsor</option>
+                  <option value="OTHER">Other</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <FormFieldLabel htmlFor="app-notes" label="Application notes" optional />
+            <textarea
+              id="app-notes"
+              rows={2}
+              value={createForm.notes}
+              onChange={(e) => setCreateForm((f) => ({ ...f, notes: e.target.value }))}
+              placeholder="Admissions remarks, slot priority, or documents received..."
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              disabled={creating}
+              onClick={() => setCreateOpen(false)}
+              className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={creating}
+              className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
+            >
+              {creating ? 'Submitting…' : 'Submit application'}
+            </button>
+          </div>
+        </form>
+      </FormModal>
+
+      {/* Quick Workflow Decision Modal */}
+      <FormModal
+        open={Boolean(actionTarget)}
+        title={
+          actionTarget?.action === 'APPROVE'
+            ? 'Approve slot application'
+            : actionTarget?.action === 'REJECT'
+              ? 'Reject application'
+              : actionTarget?.action === 'WAITLIST'
+                ? 'Place on waitlist'
+                : 'Start application review'
+        }
+        subtitle={
+          actionTarget
+            ? `${formatApplicantName(actionTarget.applicant)} · ${actionTarget.applicant.applicationNumber}`
+            : undefined
+        }
+        maxWidthClass="max-w-lg"
+        busy={submittingAction}
+        onClose={() => setActionTarget(null)}
+      >
+        <form onSubmit={handleQuickActionSubmit} className="space-y-4">
+          <div>
+            <FormFieldLabel
+              htmlFor="app-action-comment"
+              label={
+                actionTarget?.action === 'REJECT' ? 'Reason for rejection' : 'Decision / review note'
+              }
+              required={actionTarget?.action === 'REJECT'}
+              optional={actionTarget?.action !== 'REJECT'}
+            />
+            <textarea
+              id="app-action-comment"
+              rows={3}
+              required={actionTarget?.action === 'REJECT'}
+              value={actionComment}
+              onChange={(e) => setActionComment(e.target.value)}
+              placeholder={
+                actionTarget?.action === 'APPROVE'
+                  ? 'Optional approval notes or onboarding instructions...'
+                  : actionTarget?.action === 'REJECT'
+                    ? 'Explain why this application is being declined...'
+                    : 'Add context for the admissions team...'
+              }
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+            />
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              disabled={submittingAction}
+              onClick={() => setActionTarget(null)}
+              className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submittingAction}
+              className={`px-4 py-2 text-xs font-semibold rounded-lg text-white disabled:opacity-60 ${
+                actionTarget?.action === 'REJECT'
+                  ? 'bg-red-600 hover:bg-red-700'
+                  : 'bg-[#228B22] hover:bg-[#1B6E1B]'
+              }`}
+            >
+              {submittingAction ? 'Saving…' : 'Confirm'}
+            </button>
+          </div>
+        </form>
+      </FormModal>
+
+      {/* Enroll Applicant Modal */}
+      <FormModal
+        open={Boolean(enrollTarget)}
+        title="Enroll approved applicant"
+        subtitle={
+          enrollTarget
+            ? `${formatApplicantName(enrollTarget)} · ${enrollTarget.applicationNumber}`
+            : undefined
+        }
+        maxWidthClass="max-w-lg"
+        busy={enrolling}
+        onClose={() => setEnrollTarget(null)}
+      >
+        <form onSubmit={handleEnrollSubmit} className="space-y-4">
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            This creates an active student record, copies guardian contacts and medical notes, and
+            links the student back to this application.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <FormFieldLabel htmlFor="enr-adm" label="Admission number" required />
+              <input
+                id="enr-adm"
+                type="text"
+                required
+                value={enrollForm.admissionNumber}
+                onChange={(e) =>
+                  setEnrollForm((f) => ({ ...f, admissionNumber: e.target.value }))
+                }
+                className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            {isMultiCampus && campuses.length > 0 && (
+              <div>
+                <FormFieldLabel htmlFor="enr-campus" label="Enrolling branch" required />
+                <select
+                  id="enr-campus"
+                  required
+                  value={enrollForm.campusId}
+                  onChange={(e) => setEnrollForm((f) => ({ ...f, campusId: e.target.value }))}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                >
+                  {campuses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div>
+              <FormFieldLabel htmlFor="enr-grade" label="Grade level" required />
+              <input
+                id="enr-grade"
+                type="text"
+                required
+                value={enrollForm.gradeLevel}
+                onChange={(e) => setEnrollForm((f) => ({ ...f, gradeLevel: e.target.value }))}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <FormFieldLabel htmlFor="enr-stream" label="Stream" required />
+              <input
+                id="enr-stream"
+                type="text"
+                required
+                value={enrollForm.stream}
+                onChange={(e) => setEnrollForm((f) => ({ ...f, stream: e.target.value }))}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              disabled={enrolling}
+              onClick={() => setEnrollTarget(null)}
+              className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={enrolling}
+              className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
+            >
+              {enrolling ? 'Enrolling…' : 'Confirm & enroll student'}
+            </button>
+          </div>
+        </form>
+      </FormModal>
+    </AppShell>
+  );
+}

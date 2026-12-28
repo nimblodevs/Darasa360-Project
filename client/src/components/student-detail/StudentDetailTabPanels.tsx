@@ -57,8 +57,28 @@ const ACTIVITY_ACTION_LABEL: Record<string, string> = {
   'student.restored': 'Student reactivated',
   'student.guardian_linked': 'Guardian linked',
   'student.guardian_unlinked': 'Guardian removed',
+  'student.medical_notes_updated': 'Medical notes updated',
+  'student.medical_history_added': 'Medical history entry added',
+  'student.medical_history_updated': 'Medical history entry updated',
+  'student.medical_history_removed': 'Medical history entry removed',
+  'student.leave_recorded': 'Sick off / leave recorded',
+  'student.leave_updated': 'Sick off / leave updated',
+  'student.leave_removed': 'Sick off / leave removed',
   'enrollment.placed': 'Placed in class',
   'enrollment.transitioned': 'Enrollment status changed',
+  'staff.created': 'Staff profile created',
+  'staff.updated': 'Staff profile updated',
+  'staff.deleted': 'Staff archived',
+  'staff.restored': 'Staff reactivated',
+  'staff.assigned': 'Teacher assigned',
+  'staff.assignment_removed': 'Teaching assignment removed',
+  'staff.medical_notes_updated': 'Medical notes updated',
+  'staff.medical_history_added': 'Medical history entry added',
+  'staff.medical_history_updated': 'Medical history entry updated',
+  'staff.medical_history_removed': 'Medical history entry removed',
+  'staff.leave_recorded': 'Sick off / leave recorded',
+  'staff.leave_updated': 'Sick off / leave updated',
+  'staff.leave_removed': 'Sick off / leave removed',
 };
 
 function formatDate(value: string | null | undefined): string {
@@ -98,32 +118,83 @@ function enrollmentStatusClass(status: StudentEnrollmentRecord['status']): strin
   return 'text-slate-700 dark:text-slate-300 font-medium';
 }
 
+type ActivityCategory = 'profile' | 'status' | 'guardians' | 'enrollment' | 'assignments' | 'medical';
+
 function describeActivity(item: StudentActivityItem): {
   title: string;
-  category: 'profile' | 'status' | 'guardians' | 'enrollment';
+  category: ActivityCategory;
   detail?: string;
   reason?: string;
 } {
   const meta = item.metadata ?? {};
   const reason = typeof meta.reason === 'string' && meta.reason.trim() ? meta.reason.trim() : undefined;
 
-  if (item.action === 'student.updated') {
+  if (
+    item.action === 'student.medical_notes_updated' ||
+    item.action === 'staff.medical_notes_updated'
+  ) {
+    return {
+      title: 'Medical & support notes updated',
+      category: 'medical',
+      detail: meta.hasNotes === false ? 'Notes cleared' : undefined,
+    };
+  }
+
+  if (item.action.includes('.medical_history_')) {
+    const titleText = typeof meta.title === 'string' ? meta.title : undefined;
+    const cat =
+      typeof meta.category === 'string' ? meta.category.toLowerCase().replace(/_/g, ' ') : undefined;
+    const st = typeof meta.status === 'string' ? meta.status.toLowerCase() : undefined;
+    return {
+      title: ACTIVITY_ACTION_LABEL[item.action] ?? 'Medical history updated',
+      category: 'medical',
+      detail: [titleText, cat, st].filter(Boolean).join(' · ') || undefined,
+    };
+  }
+
+  if (item.action.includes('.leave_')) {
+    const lType =
+      typeof meta.leaveType === 'string'
+        ? meta.leaveType.toLowerCase().replace(/_/g, ' ')
+        : undefined;
+    const dateRange =
+      typeof meta.startDate === 'string' && typeof meta.endDate === 'string'
+        ? `${formatDate(meta.startDate)} – ${formatDate(meta.endDate)}`
+        : undefined;
+    const days =
+      typeof meta.daysCount === 'number'
+        ? `${meta.daysCount} day${meta.daysCount === 1 ? '' : 's'}`
+        : undefined;
+    const st = typeof meta.status === 'string' ? meta.status.toLowerCase() : undefined;
+    return {
+      title: ACTIVITY_ACTION_LABEL[item.action] ?? 'Sick off / leave updated',
+      category: 'medical',
+      detail: [lType, dateRange, days, st].filter(Boolean).join(' · ') || undefined,
+      reason,
+    };
+  }
+
+  if (item.action === 'student.updated' || item.action === 'staff.updated') {
+    const isStaff = item.action === 'staff.updated';
+    const subject = isStaff ? 'Staff' : 'Student';
     const newStatus = typeof meta.status === 'string' ? meta.status : undefined;
     if (reason || (typeof meta.previousStatus === 'string' && newStatus && meta.previousStatus !== newStatus)) {
       const from = typeof meta.previousStatus === 'string' ? meta.previousStatus : undefined;
       const to = newStatus;
       const statusTitle =
         to === 'SUSPENDED'
-          ? 'Student suspended'
+          ? `${subject} suspended`
           : to === 'INACTIVE'
-            ? 'Student deactivated'
-            : to === 'ACTIVE'
-              ? 'Student activated'
-              : 'Student status updated';
+            ? `${subject} deactivated`
+            : to === 'ON_LEAVE'
+              ? `${subject} marked on leave`
+              : to === 'ACTIVE'
+                ? `${subject} activated`
+                : `${subject} status updated`;
       return {
         title: statusTitle,
         category: 'status',
-        detail: from && to ? `${from.toLowerCase()} to ${to.toLowerCase()}` : undefined,
+        detail: from && to ? `${from.toLowerCase().replace(/_/g, ' ')} to ${to.toLowerCase().replace(/_/g, ' ')}` : undefined,
         reason,
       };
     }
@@ -133,27 +204,32 @@ function describeActivity(item: StudentActivityItem): {
         ? meta.updatedFields
         : undefined;
     return {
-      title: 'Student profile updated',
+      title: `${subject} profile updated`,
       category: 'profile',
       detail: changedKeys ? `Fields updated: ${changedKeys}` : undefined,
       reason,
     };
   }
 
-  if (item.action === 'student.deleted') {
+  if (item.action === 'student.deleted' || item.action === 'staff.deleted') {
     return {
-      title: 'Student archived',
+      title: item.action === 'staff.deleted' ? 'Staff archived' : 'Student archived',
       category: 'status',
-      detail: typeof meta.admissionNumber === 'string' ? `Admission ${meta.admissionNumber}` : undefined,
+      detail:
+        typeof meta.staffNumber === 'string'
+          ? `Staff no. ${meta.staffNumber}`
+          : typeof meta.admissionNumber === 'string'
+            ? `Admission ${meta.admissionNumber}`
+            : undefined,
       reason,
     };
   }
 
-  if (item.action === 'student.restored') {
+  if (item.action === 'student.restored' || item.action === 'staff.restored') {
     return {
-      title: 'Student reactivated',
+      title: item.action === 'staff.restored' ? 'Staff reactivated' : 'Student reactivated',
       category: 'status',
-      detail: 'Returned to active roster',
+      detail: 'Returned to active directory',
       reason,
     };
   }
@@ -177,6 +253,20 @@ function describeActivity(item: StudentActivityItem): {
     };
   }
 
+  if (item.entityType === 'teacher_assignment' || item.action.startsWith('staff.assign')) {
+    const cls = typeof meta.className === 'string' ? meta.className : undefined;
+    const subj = typeof meta.subjectName === 'string' ? meta.subjectName : undefined;
+    const role =
+      typeof meta.roleType === 'string'
+        ? meta.roleType.toLowerCase().replace(/_/g, ' ')
+        : undefined;
+    return {
+      title: ACTIVITY_ACTION_LABEL[item.action] ?? 'Teaching assignment updated',
+      category: 'assignments',
+      detail: [cls, subj, role].filter(Boolean).join(' · ') || undefined,
+    };
+  }
+
   if (item.entityType === 'student_enrollment') {
     const cls = typeof meta.className === 'string' ? meta.className : undefined;
     const yr = typeof meta.academicYearName === 'string' ? meta.academicYearName : undefined;
@@ -193,7 +283,11 @@ function describeActivity(item: StudentActivityItem): {
     title: ACTIVITY_ACTION_LABEL[item.action] ?? item.action.replace(/[._]/g, ' '),
     category: 'profile',
     detail:
-      typeof meta.admissionNumber === 'string' ? `Admission ${meta.admissionNumber}` : undefined,
+      typeof meta.staffNumber === 'string'
+        ? `Staff no. ${meta.staffNumber}`
+        : typeof meta.admissionNumber === 'string'
+          ? `Admission ${meta.admissionNumber}`
+          : undefined,
     reason,
   };
 }
@@ -776,13 +870,31 @@ export function DocumentsTabPanel({ student }: { student: StudentWithGuardians }
 export function ActivityTabPanel({
   items,
   loading,
+  variant = 'student',
 }: {
   items: StudentActivityItem[];
   loading: boolean;
+  variant?: 'student' | 'staff';
 }) {
-  const [filter, setFilter] = useState<'all' | 'profile' | 'status' | 'guardians' | 'enrollment'>(
-    'all'
-  );
+  const [filter, setFilter] = useState<'all' | ActivityCategory>('all');
+
+  const filterOptions: ReadonlyArray<readonly ['all' | ActivityCategory, string]> =
+    variant === 'staff'
+      ? [
+          ['all', 'All'],
+          ['status', 'Status'],
+          ['profile', 'Profile'],
+          ['assignments', 'Assignments'],
+          ['medical', 'Medical & Leave'],
+        ]
+      : [
+          ['all', 'All'],
+          ['status', 'Status'],
+          ['profile', 'Profile'],
+          ['guardians', 'Guardians'],
+          ['enrollment', 'Enrollment'],
+          ['medical', 'Medical & Leave'],
+        ];
 
   const enriched = useMemo(
     () => items.map((item) => ({ item, ...describeActivity(item) })),
@@ -802,20 +914,14 @@ export function ActivityTabPanel({
             Activity & Audit Trail
           </h3>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Chronological history of profile updates, status changes, guardian links, and placements
+            {variant === 'staff'
+              ? 'Chronological history of profile updates, status changes, assignments, and medical or leave records'
+              : 'Chronological history of profile updates, status changes, guardian links, placements, and medical records'}
           </p>
         </div>
 
         <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 overflow-x-auto">
-          {(
-            [
-              ['all', 'All'],
-              ['status', 'Status'],
-              ['profile', 'Profile'],
-              ['guardians', 'Guardians'],
-              ['enrollment', 'Enrollment'],
-            ] as const
-          ).map(([key, label]) => (
+          {filterOptions.map(([key, label]) => (
             <button
               key={key}
               type="button"
@@ -851,7 +957,9 @@ export function ActivityTabPanel({
             No activity recorded{filter !== 'all' ? ' for this category' : ''}
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Changes to this student&apos;s profile, status, or guardians are logged automatically.
+            {variant === 'staff'
+              ? 'Changes to this staff member’s profile, status, assignments, or medical records are logged automatically.'
+              : 'Changes to this student’s profile, status, guardians, or medical records are logged automatically.'}
           </p>
         </div>
       ) : (

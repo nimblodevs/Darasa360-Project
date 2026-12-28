@@ -21,6 +21,7 @@ export interface StaffProfileRecord {
   designation: string;
   employmentType: EmploymentType;
   status: StaffStatus;
+  medicalNotes?: string | null;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;

@@ -102,6 +102,24 @@ export interface SchoolDocumentRecord {
   uploadedAt: string;
 }
 
+export type CampusDocumentType =
+  | 'REGISTRATION_CERTIFICATE'
+  | 'BUSINESS_PERMIT'
+  | 'SAFETY_CERTIFICATE'
+  | 'OWNERSHIP_OR_LEASE_PROOF'
+  | 'HEALTH_INSPECTION'
+  | 'OTHER';
+
+export interface CampusDocumentRecord {
+  id: string;
+  type: CampusDocumentType;
+  name: string;
+  mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+  sizeBytes: number;
+  dataUrl: string;
+  uploadedAt: string;
+}
+
 export interface SchoolRecord {
   id: string;
   organizationId: string;
@@ -111,6 +129,9 @@ export interface SchoolRecord {
   schoolType?: SchoolType;
   isInitial?: boolean;
   logoUrl?: string | null;
+  motto?: string | null;
+  vision?: string | null;
+  mission?: string | null;
   email?: string | null;
   phoneNumber?: string | null;
   emailVerifiedAt?: string | null;
@@ -141,6 +162,9 @@ export interface CampusRecord {
   name: string;
   code: string;
   logoUrl?: string | null;
+  motto?: string | null;
+  vision?: string | null;
+  mission?: string | null;
   county?: string | null;
   subCounty?: string | null;
   location?: string | null;
@@ -152,6 +176,7 @@ export interface CampusRecord {
   emailVerifiedAt?: string | null;
   phoneVerifiedAt?: string | null;
   poAddress?: string | null;
+  documents?: CampusDocumentRecord[];
   isDefault: boolean;
   status: RecordStatus;
   createdAt: string;
@@ -389,6 +414,8 @@ export interface StudentRecord {
   status: StudentStatus;
   nationalNemisUpi: string | null;
   medicalNotes: string | null;
+  sourceApplicationId?: string | null;
+  sourceApplicationNumber?: string | null;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
@@ -408,6 +435,119 @@ export interface StudentSummaryStats {
   suspended?: number;
   guardiansLinked: number;
   archived?: number;
+}
+
+export type ApplicantStatus =
+  | 'SUBMITTED'
+  | 'UNDER_REVIEW'
+  | 'INTERVIEW_SCHEDULED'
+  | 'WAITLISTED'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'WITHDRAWN'
+  | 'ENROLLED';
+
+export type ApplicationSource = 'ONLINE' | 'WALK_IN' | 'TRANSFER';
+
+export type ApplicantWorkflowAction =
+  | 'SUBMITTED'
+  | 'STARTED_REVIEW'
+  | 'RECOMMENDED'
+  | 'SCHEDULED_INTERVIEW'
+  | 'WAITLISTED'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'WITHDRAWN'
+  | 'REOPENED'
+  | 'REASSIGNED_BRANCH'
+  | 'ENROLLED'
+  | 'NOTE_ADDED';
+
+export interface ApplicantGuardianRecord {
+  id: string;
+  fullName: string;
+  phone: string;
+  email: string | null;
+  occupation: string | null;
+  relationship: GuardianRelationship;
+  isPrimary: boolean;
+  isEmergencyContact: boolean;
+}
+
+export interface ApplicantWorkflowEvent {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string;
+  applicantId: string;
+  action: ApplicantWorkflowAction;
+  fromStatus: ApplicantStatus | null;
+  toStatus: ApplicantStatus;
+  comment: string | null;
+  metadata?: Record<string, unknown>;
+  actorUserId: string | null;
+  actorName: string | null;
+  actorEmail: string | null;
+  createdAt: string;
+}
+
+export interface ApplicantRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string;
+  alternateCampusId: string | null;
+  applicationNumber: string;
+  firstName: string;
+  middleName: string | null;
+  lastName: string;
+  dateOfBirth: string;
+  gender: Gender;
+  targetGradeLevel: string;
+  preferredStream: string | null;
+  academicYearId: string | null;
+  previousSchool: string | null;
+  nationalNemisUpi: string | null;
+  medicalNotes: string | null;
+  source: ApplicationSource;
+  status: ApplicantStatus;
+  interviewDate: string | null;
+  interviewLocation: string | null;
+  recommendedByUserId: string | null;
+  recommendedByName: string | null;
+  recommendedAt: string | null;
+  reviewedByUserId: string | null;
+  reviewedByName: string | null;
+  decisionReason: string | null;
+  decidedAt: string | null;
+  convertedStudentId: string | null;
+  convertedAdmissionNumber: string | null;
+  enrolledAt: string | null;
+  guardians: ApplicantGuardianRecord[];
+  createdByUserId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface ApplicantWithDetails extends ApplicantRecord {
+  schoolName?: string;
+  operatingModel?: OperatingModel;
+  campusName?: string;
+  alternateCampusName?: string | null;
+  academicYearName?: string | null;
+}
+
+export interface ApplicantSummaryStats {
+  total: number;
+  submitted: number;
+  underReview: number;
+  interviewScheduled: number;
+  waitlisted: number;
+  approved: number;
+  rejected: number;
+  withdrawn: number;
+  enrolled: number;
 }
 
 export type CurriculumCode = 'CBE' | 'IGCSE';
@@ -556,6 +696,7 @@ export interface StaffProfileRecord {
   designation: string;
   employmentType: EmploymentType;
   status: StaffStatus;
+  medicalNotes?: string | null;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
@@ -584,6 +725,84 @@ export interface StaffWithAssignments extends StaffProfileRecord {
   assignments: TeacherAssignmentRecord[];
 }
 
+export type MedicalSubjectType = 'STUDENT' | 'STAFF';
+
+export type MedicalRecordCategory =
+  | 'ALLERGY'
+  | 'CHRONIC_CONDITION'
+  | 'MEDICATION'
+  | 'VACCINATION'
+  | 'INJURY'
+  | 'CLINIC_VISIT'
+  | 'SURGERY'
+  | 'OTHER';
+
+export type MedicalRecordSeverity = 'LOW' | 'MODERATE' | 'HIGH' | 'CRITICAL';
+
+export type MedicalHistoryStatus = 'ACTIVE' | 'RESOLVED' | 'MONITORING';
+
+export interface MedicalHistoryEntry {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string;
+  subjectType: MedicalSubjectType;
+  subjectId: string;
+  category: MedicalRecordCategory;
+  title: string;
+  recordedDate: string;
+  severity: MedicalRecordSeverity;
+  status: MedicalHistoryStatus;
+  providerName: string | null;
+  details: string | null;
+  recordedByUserId: string | null;
+  recordedByName: string | null;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export type LeaveRecordType =
+  | 'SICK_OFF'
+  | 'MEDICAL_LEAVE'
+  | 'INJURY_RECOVERY'
+  | 'COMPASSIONATE'
+  | 'PERSONAL_LEAVE'
+  | 'MATERNITY_PATERNITY'
+  | 'OTHER';
+
+export type LeaveRecordStatus = 'PENDING' | 'APPROVED' | 'ACTIVE' | 'COMPLETED' | 'CANCELLED';
+
+export interface MedicalLeaveRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string;
+  subjectType: MedicalSubjectType;
+  subjectId: string;
+  leaveType: LeaveRecordType;
+  startDate: string;
+  endDate: string;
+  daysCount: number;
+  status: LeaveRecordStatus;
+  reason: string;
+  facilityOrDoctor: string | null;
+  referenceNumber: string | null;
+  notes: string | null;
+  approvedByName: string | null;
+  recordedByUserId: string | null;
+  recordedByName: string | null;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface MedicalSummaryResponse {
+  medicalNotes: string | null;
+  history: MedicalHistoryEntry[];
+  leaves: MedicalLeaveRecord[];
+}
+
 export const SYSTEM_PERMISSIONS: Array<{
   key: string;
   resource: string;
@@ -610,6 +829,11 @@ export const SYSTEM_PERMISSIONS: Array<{
   { key: 'student.create', resource: 'student', action: 'create', description: 'Enroll new students' },
   { key: 'student.update', resource: 'student', action: 'update', description: 'Update student profiles and guardians' },
   { key: 'student.delete', resource: 'student', action: 'delete', description: 'Archive (soft-delete) student records' },
+  { key: 'application.read', resource: 'application', action: 'read', description: 'View student slot applications and workflow history' },
+  { key: 'application.create', resource: 'application', action: 'create', description: 'Submit walk-in or staff-assisted student applications' },
+  { key: 'application.review', resource: 'application', action: 'review', description: 'Screen, interview, waitlist, or recommend student applications' },
+  { key: 'application.approve', resource: 'application', action: 'approve', description: 'Approve, reject, withdraw, or reassign branch for applications' },
+  { key: 'application.enroll', resource: 'application', action: 'enroll', description: 'Convert approved applicants into enrolled students' },
   { key: 'academic.read', resource: 'academic', action: 'read', description: 'View academic years, terms, curricula, classes, and subjects' },
   { key: 'academic.manage', resource: 'academic', action: 'manage', description: 'Configure academic years, terms, curricula, classes, subjects, and enrollments' },
   { key: 'staff.read', resource: 'staff', action: 'read', description: 'View staff directory and teacher assignments' },
@@ -648,6 +872,11 @@ export const SYSTEM_ROLES: Array<{
       'student.create',
       'student.update',
       'student.delete',
+      'application.read',
+      'application.create',
+      'application.review',
+      'application.approve',
+      'application.enroll',
       'academic.read',
       'academic.manage',
       'staff.read',
@@ -677,6 +906,11 @@ export const SYSTEM_ROLES: Array<{
       'student.create',
       'student.update',
       'student.delete',
+      'application.read',
+      'application.create',
+      'application.review',
+      'application.approve',
+      'application.enroll',
       'academic.read',
       'academic.manage',
       'staff.read',
@@ -703,6 +937,11 @@ export const SYSTEM_ROLES: Array<{
       'student.create',
       'student.update',
       'student.delete',
+      'application.read',
+      'application.create',
+      'application.review',
+      'application.approve',
+      'application.enroll',
       'academic.read',
       'academic.manage',
       'staff.read',
@@ -723,6 +962,10 @@ export const SYSTEM_ROLES: Array<{
       'student.read',
       'student.create',
       'student.update',
+      'application.read',
+      'application.create',
+      'application.review',
+      'application.enroll',
       'academic.read',
       'academic.manage',
       'staff.read',
@@ -733,7 +976,7 @@ export const SYSTEM_ROLES: Array<{
     key: 'teacher',
     name: 'Teacher',
     scopeDefault: 'CAMPUS',
-    permissionKeys: ['school.read', 'campus.read', 'student.read', 'academic.read', 'staff.read'],
+    permissionKeys: ['school.read', 'campus.read', 'student.read', 'application.read', 'academic.read', 'staff.read'],
   },
   {
     key: 'bursar',

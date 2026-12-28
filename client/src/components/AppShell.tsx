@@ -5,7 +5,10 @@ import {
   Building2,
   Check,
   ChevronDown,
+  ClipboardList,
   FileCode2,
+  FilePlus2,
+  FolderPlus,
   GitBranch,
   Globe,
   GraduationCap,
@@ -20,7 +23,9 @@ import {
   Settings,
   Shield,
   ShieldCheck,
+  UserCheck,
   UserCircle2,
+  UserCog,
   UserRound,
   Users,
   X,
@@ -33,21 +38,38 @@ import { useToast } from './ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { SYSTEM_ROLES, type AuthorizedContext, type ScopeLevel } from '@shared/types.ts';
 
+type DetailNavKind = 'applicant' | 'student' | 'staff' | 'user';
+
 interface NavItem {
   label: string;
   path: string;
   icon: React.ComponentType<{ className?: string }>;
   permission?: string;
   platformAdminOnly?: boolean;
-  detailKind?: 'student' | 'staff';
+  detailKind?: DetailNavKind;
 }
 
+const LAST_APPLICANT_ID_KEY = 'darasa360:lastApplicantId';
 const LAST_STUDENT_ID_KEY = 'darasa360:lastStudentId';
 const LAST_STAFF_ID_KEY = 'darasa360:lastStaffId';
+const LAST_USER_ID_KEY = 'darasa360:lastUserId';
 
 const NAV_ITEMS: NavItem[] = [
   { label: 'Overview', path: '/app/dashboard', icon: LayoutDashboard },
   { label: 'Academics', path: '/app/academics', icon: BookOpen, permission: 'academic.read' },
+  {
+    label: 'Applicants',
+    path: '/app/applicants',
+    icon: ClipboardList,
+    permission: 'application.read',
+  },
+  {
+    label: 'Applicant Details',
+    path: '/app/applicants/details',
+    icon: UserCheck,
+    permission: 'application.read',
+    detailKind: 'applicant',
+  },
   { label: 'Students', path: '/app/students', icon: GraduationCap, permission: 'student.read' },
   {
     label: 'Student Details',
@@ -65,9 +87,18 @@ const NAV_ITEMS: NavItem[] = [
     detailKind: 'staff',
   },
   { label: 'Organization', path: '/app/organization', icon: Landmark, permission: 'organization.read' },
+  { label: 'Create Organization', path: '/app/organizations/new', icon: FolderPlus },
   { label: 'Schools', path: '/app/schools', icon: Building2 },
+  { label: 'Create School', path: '/app/schools/new', icon: FilePlus2 },
   { label: 'Branches', path: '/app/branches', icon: GitBranch },
   { label: 'Users & Memberships', path: '/app/users', icon: Users, permission: 'membership.read' },
+  {
+    label: 'User Details',
+    path: '/app/users/details',
+    icon: UserCog,
+    permission: 'membership.read',
+    detailKind: 'user',
+  },
   { label: 'Roles', path: '/app/roles', icon: Shield, permission: 'membership.role.assign' },
   { label: 'Permissions', path: '/app/permissions', icon: KeyRound, permission: 'membership.role.assign' },
   { label: 'Audit Logs', path: '/app/audit', icon: ScrollText, permission: 'audit.read' },
@@ -481,7 +512,7 @@ export function AppShell({
 
   const visibleNav = NAV_ITEMS.filter((item) => {
     if (item.platformAdminOnly) return Boolean(user?.isPlatformAdmin);
-    if (item.path === '/app/schools') return canViewSchools;
+    if (item.path === '/app/schools' || item.path === '/app/schools/new') return canViewSchools;
     if (item.path === '/app/branches') return canViewBranches;
     if (!item.permission) return true;
     if (user?.isPlatformAdmin) return true;
@@ -831,24 +862,59 @@ export function AppShell({
 
   useEffect(() => {
     try {
+      const applicantMatch = path.match(/^\/app\/applicants\/([^/]+)$/);
+      if (applicantMatch && applicantMatch[1] !== 'details') {
+        localStorage.setItem(LAST_APPLICANT_ID_KEY, decodeURIComponent(applicantMatch[1]));
+      }
       const studentMatch = path.match(/^\/app\/students\/([^/]+)$/);
-      if (studentMatch && studentMatch[1] !== 'details') {
+      if (studentMatch && studentMatch[1] !== 'details' && studentMatch[1] !== 'applicants') {
         localStorage.setItem(LAST_STUDENT_ID_KEY, decodeURIComponent(studentMatch[1]));
       }
       const staffMatch = path.match(/^\/app\/staff\/([^/]+)$/);
       if (staffMatch && staffMatch[1] !== 'details') {
         localStorage.setItem(LAST_STAFF_ID_KEY, decodeURIComponent(staffMatch[1]));
       }
+      const userMatch = path.match(/^\/app\/users\/([^/]+)$/);
+      if (userMatch && userMatch[1] !== 'details') {
+        localStorage.setItem(LAST_USER_ID_KEY, decodeURIComponent(userMatch[1]));
+      }
     } catch {
       // ignore storage errors
     }
   }, [path]);
 
-  const handleOpenDetailNav = async (kind: 'student' | 'staff') => {
+  const handleOpenDetailNav = async (kind: DetailNavKind) => {
     setSidebarOpen(false);
-    const storageKey = kind === 'student' ? LAST_STUDENT_ID_KEY : LAST_STAFF_ID_KEY;
-    const baseRoute = kind === 'student' ? '/app/students' : '/app/staff';
-    const detailRegex = kind === 'student' ? /^\/app\/students\/[^/]+$/ : /^\/app\/staff\/[^/]+$/;
+    const configByKind: Record<
+      DetailNavKind,
+      { storageKey: string; baseRoute: string; detailRegex: RegExp; emptyMessage: string }
+    > = {
+      applicant: {
+        storageKey: LAST_APPLICANT_ID_KEY,
+        baseRoute: '/app/applicants',
+        detailRegex: /^\/app\/applicants\/(?!details$)[^/]+$/,
+        emptyMessage: 'No applicant records available yet. Select an applicant from the list.',
+      },
+      student: {
+        storageKey: LAST_STUDENT_ID_KEY,
+        baseRoute: '/app/students',
+        detailRegex: /^\/app\/students\/(?!details$|applicants$)[^/]+$/,
+        emptyMessage: 'No student records available yet. Select a student from the list.',
+      },
+      staff: {
+        storageKey: LAST_STAFF_ID_KEY,
+        baseRoute: '/app/staff',
+        detailRegex: /^\/app\/staff\/(?!details$)[^/]+$/,
+        emptyMessage: 'No staff records available yet. Select a staff member from the list.',
+      },
+      user: {
+        storageKey: LAST_USER_ID_KEY,
+        baseRoute: '/app/users',
+        detailRegex: /^\/app\/users\/(?!details$)[^/]+$/,
+        emptyMessage: 'No user records available yet. Select a user from the list.',
+      },
+    };
+    const { storageKey, baseRoute, detailRegex, emptyMessage } = configByKind[kind];
 
     if (detailRegex.test(path)) {
       return;
@@ -861,13 +927,15 @@ export function AppShell({
       rememberedId = null;
     }
 
-    if (rememberedId) {
+    if (rememberedId && kind !== 'user') {
       try {
-        await apiFetch(
-          kind === 'student'
-            ? `/students/${encodeURIComponent(rememberedId)}`
-            : `/staff/${encodeURIComponent(rememberedId)}`
-        );
+        const endpoint =
+          kind === 'applicant'
+            ? `/applicants/${encodeURIComponent(rememberedId)}`
+            : kind === 'student'
+              ? `/students/${encodeURIComponent(rememberedId)}`
+              : `/staff/${encodeURIComponent(rememberedId)}`;
+        await apiFetch(endpoint);
         navigate(`${baseRoute}/${encodeURIComponent(rememberedId)}`);
         return;
       } catch {
@@ -877,7 +945,27 @@ export function AppShell({
 
     try {
       let targetId: string | null = null;
-      if (kind === 'student') {
+      if (kind === 'user') {
+        const data = await apiFetch<{ users?: Array<{ id: string }> }>('/users/directory');
+        const list = data.users ?? [];
+        if (rememberedId && list.some((u) => u.id === rememberedId)) {
+          targetId = rememberedId;
+        } else {
+          targetId = list[0]?.id ?? null;
+        }
+      } else if (kind === 'applicant') {
+        let schoolId = activeContext?.schoolId ?? null;
+        if (!schoolId) {
+          const schoolRes = await apiFetch<{ schools?: Array<{ id: string }> }>('/schools');
+          schoolId = schoolRes.schools?.[0]?.id ?? null;
+        }
+        if (schoolId) {
+          const data = await apiFetch<{ items?: Array<{ id: string }> }>(
+            `/schools/${encodeURIComponent(schoolId)}/applicants?limit=1`
+          );
+          targetId = data.items?.[0]?.id ?? null;
+        }
+      } else if (kind === 'student') {
         if (activeContext?.schoolId) {
           const data = await apiFetch<{ items?: Array<{ id: string }>; students?: Array<{ id: string }> }>(
             `/schools/${encodeURIComponent(activeContext.schoolId)}/students?limit=1`
@@ -925,12 +1013,7 @@ export function AppShell({
       // fall back to roster page below
     }
 
-    notify(
-      'error',
-      kind === 'student'
-        ? 'No student records available yet. Select a student from the list.'
-        : 'No staff records available yet. Select a staff member from the list.'
-    );
+    notify('error', emptyMessage);
     navigate(baseRoute);
   };
 
@@ -958,15 +1041,22 @@ export function AppShell({
         {visibleNav.map((item) => {
           const Icon = item.icon;
           const active =
-            item.detailKind === 'student'
-              ? /^\/app\/students\/[^/]+$/.test(path)
-              : item.detailKind === 'staff'
-                ? /^\/app\/staff\/[^/]+$/.test(path)
-                : path === item.path ||
-                  (item.path === '/app/organization' && path === '/app/organizations/new') ||
-                  (item.path === '/app/schools' &&
-                    (path.startsWith('/app/schools/') || path === '/app/organizations')) ||
-                  (item.path === '/app/users' && path === '/app/memberships');
+            item.detailKind === 'applicant'
+              ? (/^\/app\/applicants\/[^/]+$/.test(path) && path !== '/app/applicants/details') ||
+                /^\/app\/students\/applicants\/[^/]+$/.test(path)
+              : item.detailKind === 'student'
+                ? /^\/app\/students\/[^/]+$/.test(path) &&
+                  path !== '/app/students/applicants' &&
+                  path !== '/app/students/details'
+                : item.detailKind === 'staff'
+                  ? /^\/app\/staff\/[^/]+$/.test(path) && path !== '/app/staff/details'
+                  : item.detailKind === 'user'
+                    ? /^\/app\/users\/[^/]+$/.test(path) && path !== '/app/users/details'
+                    : item.path === '/app/applicants'
+                      ? path === '/app/applicants' || path === '/app/students/applicants'
+                      : path === item.path ||
+                        (item.path === '/app/schools' && path === '/app/organizations') ||
+                        (item.path === '/app/users' && path === '/app/memberships');
           const isDetailItem = Boolean(item.detailKind);
           return (
             <button

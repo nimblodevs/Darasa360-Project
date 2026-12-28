@@ -27,6 +27,7 @@ export const updateStaffSchema = z.object({
   designation: z.string().trim().min(2).max(80).optional(),
   employmentType: z.enum(['PERMANENT', 'CONTRACT', 'PART_TIME', 'INTERN']).optional(),
   status: z.enum(['ACTIVE', 'ON_LEAVE', 'SUSPENDED', 'INACTIVE']).optional(),
+  medicalNotes: z.string().trim().max(2000, 'Medical notes must be 2000 characters or fewer').optional().nullable(),
   reason: z.string().trim().max(500, 'Reason must be 500 characters or fewer').optional(),
   phoneVerificationToken: z.string().trim().min(1).max(1024).optional(),
 });

@@ -24,6 +24,7 @@ import type {
   ClassRecord,
   Gender,
   GuardianRelationship,
+  MedicalSummaryResponse,
   StudentEnrollmentRecord,
   StudentStatus,
   StudentWithGuardians,
@@ -34,6 +35,8 @@ import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DatePicker } from '../components/DatePicker.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
+import { FormModal } from '../components/FormModal.tsx';
+import { MedicalTabPanel, summarizeMedical } from '../components/MedicalTabPanel.tsx';
 import {
   AcademicTabPanel,
   ActivityTabPanel,
@@ -64,6 +67,8 @@ type StudentDetailTab =
   | 'overview'
   | 'guardians'
   | 'academic'
+  | 'medical'
+  | 'leave'
   | 'cocurricular'
   | 'transport'
   | 'fees'
@@ -74,6 +79,8 @@ const VALID_TABS = new Set<StudentDetailTab>([
   'overview',
   'guardians',
   'academic',
+  'medical',
+  'leave',
   'cocurricular',
   'transport',
   'fees',
@@ -211,6 +218,12 @@ const EMPTY_ACADEMIC: StudentAcademicContext = {
   enrollments: [],
 };
 
+const EMPTY_MEDICAL: MedicalSummaryResponse = {
+  medicalNotes: null,
+  history: [],
+  leaves: [],
+};
+
 export function StudentDetailPage({ studentId }: { studentId: string }) {
   const { user, activeContext, activeRoleKey, serverContext, contexts, hasPermission } = useAuth();
   const { navigate } = useRouter();
@@ -219,6 +232,8 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
   const [student, setStudent] = useState<StudentDetailRecord | null>(null);
   const [campuses, setCampuses] = useState<CampusRecord[]>([]);
   const [academic, setAcademic] = useState<StudentAcademicContext>(EMPTY_ACADEMIC);
+  const [medical, setMedical] = useState<MedicalSummaryResponse>(EMPTY_MEDICAL);
+  const [medicalLoading, setMedicalLoading] = useState(false);
   const [activity, setActivity] = useState<StudentActivityItem[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -354,6 +369,26 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
     }
   }, []);
 
+  const loadMedical = useCallback(async (id: string, fallbackNotes: string | null) => {
+    setMedicalLoading(true);
+    try {
+      const res = await apiFetch<MedicalSummaryResponse>(`/students/${id}/medical`);
+      setMedical({
+        medicalNotes: res.medicalNotes ?? null,
+        history: res.history ?? [],
+        leaves: res.leaves ?? [],
+      });
+    } catch {
+      setMedical({
+        medicalNotes: fallbackNotes,
+        history: [],
+        leaves: [],
+      });
+    } finally {
+      setMedicalLoading(false);
+    }
+  }, []);
+
   const loadStudent = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -390,13 +425,14 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
           .sort((a, b) => (b.enrolledAt ?? '').localeCompare(a.enrolledAt ?? '')),
       });
       void loadActivity(res.student.id);
+      void loadMedical(res.student.id, res.student.medicalNotes ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load student profile.');
       setStudent(null);
     } finally {
       setLoading(false);
     }
-  }, [studentId, hydrateEditForm, loadActivity]);
+  }, [studentId, hydrateEditForm, loadActivity, loadMedical]);
 
   useEffect(() => {
     void loadStudent();
@@ -447,6 +483,7 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
         organizationName: student.organizationName,
       };
       setStudent(updated);
+      setMedical((prev) => ({ ...prev, medicalNotes: updated.medicalNotes ?? null }));
       hydrateEditForm(updated);
       setIsEditing(false);
       void loadActivity(student.id);
@@ -627,10 +664,14 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
   const activeEnrollment =
     academic.enrollments.find((e) => e.status === 'ENROLLED') ?? academic.enrollments[0] ?? null;
 
+  const medicalSummary = useMemo(() => summarizeMedical(medical), [medical]);
+
   const tabs: Array<{ id: StudentDetailTab; label: string; count?: number }> = [
     { id: 'overview', label: 'Overview' },
     { id: 'guardians', label: 'Parent/Guardian', count: student?.guardians.length ?? 0 },
     { id: 'academic', label: 'Academic', count: academic.enrollments.length },
+    { id: 'medical', label: 'Medical', count: medical.history.length },
+    { id: 'leave', label: 'Sick Off & Leave', count: medical.leaves.length },
     { id: 'cocurricular', label: 'Co-curricular' },
     { id: 'transport', label: 'Transport' },
     { id: 'fees', label: 'Fees' },
@@ -1360,20 +1401,54 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                 {/* Right Rail */}
                 <aside className="space-y-6">
                   <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-                    <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2">
-                      <HeartPulse className="w-4 h-4 text-slate-400" />
-                      <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        Medical & Support Notes
-                      </h3>
+                    <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <HeartPulse className="w-4 h-4 text-slate-400 shrink-0" />
+                        <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          Medical & Support Notes
+                        </h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('medical')}
+                        className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline whitespace-nowrap shrink-0"
+                      >
+                        Open medical
+                      </button>
                     </div>
-                    <div className="px-5 py-4 text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-                      {student.medicalNotes ? (
-                        <p className="whitespace-pre-wrap">{student.medicalNotes}</p>
-                      ) : (
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          No medical or support notes recorded for this student.
-                        </p>
-                      )}
+                    <div className="px-5 py-4 space-y-3">
+                      <div className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                        {student.medicalNotes ? (
+                          <p className="whitespace-pre-wrap">{student.medicalNotes}</p>
+                        ) : (
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            No medical or support notes recorded for this student.
+                          </p>
+                        )}
+                      </div>
+                      <dl className="pt-3 border-t border-slate-100 dark:border-slate-800/80 grid grid-cols-2 gap-3 text-xs">
+                        <div>
+                          <dt className="text-slate-500 dark:text-slate-400">History entries</dt>
+                          <dd className="mt-0.5 font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                            {medicalSummary.historyTotal}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-slate-500 dark:text-slate-400">Active sick off</dt>
+                          <dd className="mt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('leave')}
+                              className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] transition-colors"
+                            >
+                              {medicalSummary.activeLeavesCount}
+                              <span className="font-sans font-normal text-slate-500 dark:text-slate-400 ml-1">
+                                ({medical.leaves.length} total)
+                              </span>
+                            </button>
+                          </dd>
+                        </div>
+                      </dl>
                     </div>
                   </section>
 
@@ -1397,6 +1472,24 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                           <dt className="text-slate-500 dark:text-slate-400">Organization</dt>
                           <dd className="text-slate-700 dark:text-slate-300 text-right truncate">
                             {student.organizationName}
+                          </dd>
+                        </div>
+                      )}
+                      {student.sourceApplicationId && student.sourceApplicationNumber && (
+                        <div className="px-5 py-3 flex items-center justify-between gap-3">
+                          <dt className="text-slate-500 dark:text-slate-400">Application</dt>
+                          <dd className="text-right">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                navigate(
+                                  `/app/applicants/${encodeURIComponent(student.sourceApplicationId!)}`
+                                )
+                              }
+                              className="font-mono font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline"
+                            >
+                              {student.sourceApplicationNumber}
+                            </button>
                           </dd>
                         </div>
                       )}
@@ -1471,179 +1564,17 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                     <button
                       type="button"
                       onClick={() => {
-                        setGuardianFormOpen((open) => !open);
                         guardianPhoneOtp.reset();
                         guardianEmailOtp.reset();
+                        setGuardianFormOpen(true);
                       }}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[#228B22]/40 text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/5 transition-colors whitespace-nowrap"
                     >
-                      {guardianFormOpen ? (
-                        <X className="w-3.5 h-3.5" />
-                      ) : (
-                        <UserPlus className="w-3.5 h-3.5" />
-                      )}
-                      <span>{guardianFormOpen ? 'Cancel' : 'Add guardian'}</span>
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>Add guardian</span>
                     </button>
                   )}
                 </div>
-
-                {guardianFormOpen && (
-                  <form
-                    onSubmit={handleLinkGuardian}
-                    className="p-5 bg-slate-50/70 dark:bg-slate-800/30 border-b border-slate-200 dark:border-slate-800 space-y-4"
-                  >
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <FormFieldLabel htmlFor="gd-name" label="Full name" required />
-                        <input
-                          id="gd-name"
-                          type="text"
-                          required
-                          value={guardianForm.fullName}
-                          onChange={(e) =>
-                            setGuardianForm((f) => ({ ...f, fullName: e.target.value }))
-                          }
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                        />
-                      </div>
-                      <div>
-                        <FormFieldLabel htmlFor="gd-rel" label="Relationship" required />
-                        <select
-                          id="gd-rel"
-                          value={guardianForm.relationship}
-                          onChange={(e) =>
-                            setGuardianForm((f) => ({
-                              ...f,
-                              relationship: e.target.value as GuardianRelationship,
-                            }))
-                          }
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                        >
-                          {(Object.keys(RELATIONSHIP_LABEL) as GuardianRelationship[]).map(
-                            (key) => (
-                              <option key={key} value={key}>
-                                {RELATIONSHIP_LABEL[key]}
-                              </option>
-                            )
-                          )}
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <VerifiedContactField
-                        id="gd-phone"
-                        label="Phone number"
-                        type="tel"
-                        placeholder="+254 712 345 678"
-                        maxLength={24}
-                        required
-                        showVerify={verificationPolicy.requirePhone}
-                        canVerify={guardianPhoneOtp.canVerify}
-                        verified={guardianPhoneOtp.verified}
-                        otpSent={guardianPhoneOtp.otpSent}
-                        otp={guardianPhoneOtp.otp}
-                        otpSending={guardianPhoneOtp.otpSending}
-                        otpVerifying={guardianPhoneOtp.otpVerifying}
-                        otpError={guardianPhoneOtp.otpError}
-                        otpPreview={guardianPhoneOtp.otpPreview}
-                        previewHint="Use preview code for testing"
-                        cooldownRemaining={guardianPhoneOtp.cooldownRemaining}
-                        checking={guardianPhoneOtp.checking}
-                        availabilityError={guardianPhoneOtp.availabilityError}
-                        otpAriaLabel="Guardian phone verification code"
-                        verifiedLabel="Phone verified"
-                        value={guardianForm.phone}
-                        onChange={(val) => setGuardianForm((f) => ({ ...f, phone: val }))}
-                        onSendOtp={guardianPhoneOtp.sendOtp}
-                        onOtpChange={guardianPhoneOtp.setOtp}
-                        onConfirmOtp={guardianPhoneOtp.confirmOtp}
-                      />
-                      <VerifiedContactField
-                        id="gd-email"
-                        label="Email address"
-                        type="email"
-                        placeholder="guardian@example.com"
-                        maxLength={255}
-                        required={false}
-                        showVerify={
-                          verificationPolicy.requireEmail && Boolean(guardianForm.email.trim())
-                        }
-                        canVerify={guardianEmailOtp.canVerify}
-                        verified={guardianEmailOtp.verified}
-                        otpSent={guardianEmailOtp.otpSent}
-                        otp={guardianEmailOtp.otp}
-                        otpSending={guardianEmailOtp.otpSending}
-                        otpVerifying={guardianEmailOtp.otpVerifying}
-                        otpError={guardianEmailOtp.otpError}
-                        otpPreview={guardianEmailOtp.otpPreview}
-                        previewHint="Use preview code for testing"
-                        cooldownRemaining={guardianEmailOtp.cooldownRemaining}
-                        checking={guardianEmailOtp.checking}
-                        availabilityError={guardianEmailOtp.availabilityError}
-                        otpAriaLabel="Guardian email verification code"
-                        verifiedLabel="Email verified"
-                        value={guardianForm.email}
-                        onChange={(val) => setGuardianForm((f) => ({ ...f, email: val }))}
-                        onSendOtp={guardianEmailOtp.sendOtp}
-                        onOtpChange={guardianEmailOtp.setOtp}
-                        onConfirmOtp={guardianEmailOtp.confirmOtp}
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
-                      <div>
-                        <FormFieldLabel htmlFor="gd-occ" label="Occupation" optional />
-                        <input
-                          id="gd-occ"
-                          type="text"
-                          value={guardianForm.occupation}
-                          onChange={(e) =>
-                            setGuardianForm((f) => ({ ...f, occupation: e.target.value }))
-                          }
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                        />
-                      </div>
-                      <div className="flex flex-wrap items-center gap-5 pt-4">
-                        <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
-                          <input
-                            type="checkbox"
-                            checked={guardianForm.isPrimary}
-                            onChange={(e) =>
-                              setGuardianForm((f) => ({ ...f, isPrimary: e.target.checked }))
-                            }
-                            className="accent-[#228B22]"
-                          />
-                          Primary contact
-                        </label>
-                        <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
-                          <input
-                            type="checkbox"
-                            checked={guardianForm.isEmergencyContact}
-                            onChange={(e) =>
-                              setGuardianForm((f) => ({
-                                ...f,
-                                isEmergencyContact: e.target.checked,
-                              }))
-                            }
-                            className="accent-[#228B22]"
-                          />
-                          Emergency contact
-                        </label>
-                      </div>
-                    </div>
-
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="submit"
-                        disabled={linkingGuardian}
-                        className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
-                      >
-                        {linkingGuardian ? 'Linking…' : 'Link guardian'}
-                      </button>
-                    </div>
-                  </form>
-                )}
 
                 {student.guardians.length === 0 ? (
                   <p className="px-5 py-10 text-sm text-slate-500 dark:text-slate-400 text-center">
@@ -1743,6 +1674,52 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
               />
             )}
 
+            {activeTab === 'medical' && (
+              <MedicalTabPanel
+                subjectType="STUDENT"
+                subjectId={student.id}
+                subjectName={fullName}
+                medical={medical}
+                loading={medicalLoading}
+                canEdit={effectiveCanUpdate}
+                sections="medical"
+                onMedicalChange={(next) => {
+                  setMedical(next);
+                  setStudent((prev) =>
+                    prev ? { ...prev, medicalNotes: next.medicalNotes } : prev
+                  );
+                  setEditForm((prev) => ({
+                    ...prev,
+                    medicalNotes: next.medicalNotes ?? '',
+                  }));
+                }}
+                onActivityChanged={() => void loadActivity(student.id)}
+              />
+            )}
+
+            {activeTab === 'leave' && (
+              <MedicalTabPanel
+                subjectType="STUDENT"
+                subjectId={student.id}
+                subjectName={fullName}
+                medical={medical}
+                loading={medicalLoading}
+                canEdit={effectiveCanUpdate}
+                sections="leave"
+                onMedicalChange={(next) => {
+                  setMedical(next);
+                  setStudent((prev) =>
+                    prev ? { ...prev, medicalNotes: next.medicalNotes } : prev
+                  );
+                  setEditForm((prev) => ({
+                    ...prev,
+                    medicalNotes: next.medicalNotes ?? '',
+                  }));
+                }}
+                onActivityChanged={() => void loadActivity(student.id)}
+              />
+            )}
+
             {activeTab === 'cocurricular' && <CocurricularTabPanel />}
 
             {activeTab === 'transport' && (
@@ -1759,7 +1736,7 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
             {activeTab === 'documents' && <DocumentsTabPanel student={student} />}
 
             {activeTab === 'activity' && (
-              <ActivityTabPanel items={activity} loading={activityLoading} />
+              <ActivityTabPanel items={activity} loading={activityLoading} variant="student" />
             )}
           </div>
         </div>
@@ -1826,6 +1803,181 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
         onConfirm={handleConfirmStatus}
         onCancel={() => setStatusTarget(null)}
       />
+      <FormModal
+        open={guardianFormOpen}
+        title="Add guardian"
+        subtitle={fullName}
+        maxWidthClass="max-w-xl"
+        busy={linkingGuardian}
+        onClose={() => {
+          setGuardianFormOpen(false);
+          guardianPhoneOtp.reset();
+          guardianEmailOtp.reset();
+        }}
+      >
+        <form onSubmit={handleLinkGuardian} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <FormFieldLabel htmlFor="gd-name" label="Full name" required />
+              <input
+                id="gd-name"
+                type="text"
+                required
+                value={guardianForm.fullName}
+                onChange={(e) =>
+                  setGuardianForm((f) => ({ ...f, fullName: e.target.value }))
+                }
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+              />
+            </div>
+            <div>
+              <FormFieldLabel htmlFor="gd-rel" label="Relationship" required />
+              <select
+                id="gd-rel"
+                value={guardianForm.relationship}
+                onChange={(e) =>
+                  setGuardianForm((f) => ({
+                    ...f,
+                    relationship: e.target.value as GuardianRelationship,
+                  }))
+                }
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              >
+                {(Object.keys(RELATIONSHIP_LABEL) as GuardianRelationship[]).map((key) => (
+                  <option key={key} value={key}>
+                    {RELATIONSHIP_LABEL[key]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <VerifiedContactField
+              id="gd-phone"
+              label="Phone number"
+              type="tel"
+              placeholder="+254 712 345 678"
+              maxLength={24}
+              required
+              showVerify={verificationPolicy.requirePhone}
+              canVerify={guardianPhoneOtp.canVerify}
+              verified={guardianPhoneOtp.verified}
+              otpSent={guardianPhoneOtp.otpSent}
+              otp={guardianPhoneOtp.otp}
+              otpSending={guardianPhoneOtp.otpSending}
+              otpVerifying={guardianPhoneOtp.otpVerifying}
+              otpError={guardianPhoneOtp.otpError}
+              otpPreview={guardianPhoneOtp.otpPreview}
+              previewHint="Use preview code for testing"
+              cooldownRemaining={guardianPhoneOtp.cooldownRemaining}
+              checking={guardianPhoneOtp.checking}
+              availabilityError={guardianPhoneOtp.availabilityError}
+              otpAriaLabel="Guardian phone verification code"
+              verifiedLabel="Phone verified"
+              value={guardianForm.phone}
+              onChange={(val) => setGuardianForm((f) => ({ ...f, phone: val }))}
+              onSendOtp={guardianPhoneOtp.sendOtp}
+              onOtpChange={guardianPhoneOtp.setOtp}
+              onConfirmOtp={guardianPhoneOtp.confirmOtp}
+            />
+            <VerifiedContactField
+              id="gd-email"
+              label="Email address"
+              type="email"
+              placeholder="guardian@example.com"
+              maxLength={255}
+              required={false}
+              showVerify={
+                verificationPolicy.requireEmail && Boolean(guardianForm.email.trim())
+              }
+              canVerify={guardianEmailOtp.canVerify}
+              verified={guardianEmailOtp.verified}
+              otpSent={guardianEmailOtp.otpSent}
+              otp={guardianEmailOtp.otp}
+              otpSending={guardianEmailOtp.otpSending}
+              otpVerifying={guardianEmailOtp.otpVerifying}
+              otpError={guardianEmailOtp.otpError}
+              otpPreview={guardianEmailOtp.otpPreview}
+              previewHint="Use preview code for testing"
+              cooldownRemaining={guardianEmailOtp.cooldownRemaining}
+              checking={guardianEmailOtp.checking}
+              availabilityError={guardianEmailOtp.availabilityError}
+              otpAriaLabel="Guardian email verification code"
+              verifiedLabel="Email verified"
+              value={guardianForm.email}
+              onChange={(val) => setGuardianForm((f) => ({ ...f, email: val }))}
+              onSendOtp={guardianEmailOtp.sendOtp}
+              onOtpChange={guardianEmailOtp.setOtp}
+              onConfirmOtp={guardianEmailOtp.confirmOtp}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+            <div>
+              <FormFieldLabel htmlFor="gd-occ" label="Occupation" optional />
+              <input
+                id="gd-occ"
+                type="text"
+                value={guardianForm.occupation}
+                onChange={(e) =>
+                  setGuardianForm((f) => ({ ...f, occupation: e.target.value }))
+                }
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-5 pt-4">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={guardianForm.isPrimary}
+                  onChange={(e) =>
+                    setGuardianForm((f) => ({ ...f, isPrimary: e.target.checked }))
+                  }
+                  className="accent-[#228B22]"
+                />
+                Primary contact
+              </label>
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={guardianForm.isEmergencyContact}
+                  onChange={(e) =>
+                    setGuardianForm((f) => ({
+                      ...f,
+                      isEmergencyContact: e.target.checked,
+                    }))
+                  }
+                  className="accent-[#228B22]"
+                />
+                Emergency contact
+              </label>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              disabled={linkingGuardian}
+              onClick={() => {
+                setGuardianFormOpen(false);
+                guardianPhoneOtp.reset();
+                guardianEmailOtp.reset();
+              }}
+              className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={linkingGuardian}
+              className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
+            >
+              {linkingGuardian ? 'Linking…' : 'Link guardian'}
+            </button>
+          </div>
+        </form>
+      </FormModal>
     </AppShell>
   );
 }

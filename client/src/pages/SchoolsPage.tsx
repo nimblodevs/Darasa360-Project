@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import {
   Building2,
   CheckCircle2,
+  FileText,
   GitBranch,
   GraduationCap,
   MapPin,
@@ -240,6 +241,7 @@ export function SchoolsPage() {
       return (
         s.name.toLowerCase().includes(q) ||
         s.code.toLowerCase().includes(q) ||
+        (s.motto ?? '').toLowerCase().includes(q) ||
         (s.organizationName ?? '').toLowerCase().includes(q) ||
         (s.county ?? '').toLowerCase().includes(q) ||
         (s.subCounty ?? '').toLowerCase().includes(q) ||
@@ -664,6 +666,11 @@ export function SchoolsPage() {
                           </>
                         )}
                       </p>
+                      {s.motto && (
+                        <p className="text-[11px] italic text-slate-500 dark:text-slate-400 truncate max-w-[240px] mt-0.5">
+                          &ldquo;{s.motto}&rdquo;
+                        </p>
+                      )}
                     </div>
                   </div>
                 ),
@@ -788,6 +795,22 @@ export function SchoolsPage() {
                   return (
                     <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-slate-300">
                       {count}
+                    </span>
+                  );
+                },
+              },
+              {
+                key: 'documents',
+                header: 'Docs',
+                align: 'right',
+                sortable: true,
+                sortValue: (s) => s.documents?.length ?? 0,
+                render: (s) => {
+                  const count = s.documents?.length ?? 0;
+                  return (
+                    <span className="inline-flex items-center justify-end gap-1 font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                      <FileText className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                      <span>{count}</span>
                     </span>
                   );
                 },

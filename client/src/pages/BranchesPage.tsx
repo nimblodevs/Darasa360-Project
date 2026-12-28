@@ -4,6 +4,7 @@ import {
   Building2,
   CheckCircle2,
   CirclePause,
+  FileText,
   GitBranch,
   PauseCircle,
   Plus,
@@ -84,7 +85,7 @@ function SchoolLogoThumb({ logoUrl, name }: { logoUrl?: string | null; name: str
 }
 
 export function BranchesPage() {
-  const { user, activeContext, activeRoleKey, contexts, refreshContexts, switchContext } =
+  const { user, activeContext, activeRoleKey, contexts, refreshContexts, switchContext, hasPermission } =
     useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
@@ -204,6 +205,7 @@ export function BranchesPage() {
       return (
         b.name.toLowerCase().includes(q) ||
         b.code.toLowerCase().includes(q) ||
+        (b.motto ?? '').toLowerCase().includes(q) ||
         b.schoolName.toLowerCase().includes(q) ||
         (b.county ?? '').toLowerCase().includes(q) ||
         (b.subCounty ?? '').toLowerCase().includes(q) ||
@@ -596,6 +598,11 @@ export function BranchesPage() {
                     <div className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">
                       {b.code}
                     </div>
+                    {b.motto && (
+                      <div className="text-[11px] italic text-slate-500 dark:text-slate-400 truncate max-w-[220px] mt-0.5">
+                        &ldquo;{b.motto}&rdquo;
+                      </div>
+                    )}
                   </div>
                 ),
               },
@@ -695,6 +702,22 @@ export function BranchesPage() {
                 },
               },
               {
+                key: 'documents',
+                header: 'Docs',
+                align: 'right',
+                sortable: true,
+                sortValue: (b) => b.documents?.length ?? 0,
+                render: (b) => {
+                  const count = b.documents?.length ?? 0;
+                  return (
+                    <span className="inline-flex items-center justify-end gap-1 font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                      <FileText className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                      <span>{count}</span>
+                    </span>
+                  );
+                },
+              },
+              {
                 key: 'status',
                 header: 'Status',
                 render: (b) => (
@@ -783,6 +806,7 @@ export function BranchesPage() {
       <BranchDetailModal
         branch={selectedBranch}
         initialMode={detailMode}
+        canManageDocuments={isPlatformAdmin || hasPermission('campus.update')}
         hqContacts={selectedBranchHqContacts}
         suppressEscape={Boolean(statusAction)}
         onClose={() => setSelectedBranch(null)}

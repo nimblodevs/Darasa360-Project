@@ -7,7 +7,7 @@ import {
   Pencil,
   X,
 } from 'lucide-react';
-import type { CampusRecord } from '@shared/types.ts';
+import type { CampusDocumentType, CampusRecord } from '@shared/types.ts';
 import { KENYA_COUNTIES, getSubCountiesForCounty } from '@shared/kenyaLocations.ts';
 import { apiFetch } from '../lib/api.ts';
 import { normalizePhoneForComparison } from '../lib/schoolFormUtils.ts';
@@ -15,11 +15,22 @@ import {
   useContactOtpVerification,
   useContactVerificationPolicy,
 } from '../lib/useContactVerification.ts';
+import { DocumentPreviewModal, type DocumentPreviewItem } from './DocumentPreviewModal.tsx';
+import { EntityDocumentsSection, type EntityDocumentTypeOption } from './EntityDocumentsSection.tsx';
 import { FormFieldLabel } from './FormFieldLabel.tsx';
 import { EntityLogoHeaderBadge, LogoUploadAvatar } from './LogoUploadAvatar.tsx';
 import { useToast } from './ToastProvider.tsx';
 import { VerifiedBadgeIcon } from './VerifiedBadgeIcon.tsx';
 import { VerifiedContactField } from './VerifiedContactField.tsx';
+
+const CAMPUS_DOC_TYPE_OPTIONS: EntityDocumentTypeOption[] = [
+  { value: 'REGISTRATION_CERTIFICATE', label: 'Branch Registration Certificate' },
+  { value: 'BUSINESS_PERMIT', label: 'County Business Permit' },
+  { value: 'SAFETY_CERTIFICATE', label: 'Fire & Safety Certificate' },
+  { value: 'OWNERSHIP_OR_LEASE_PROOF', label: 'Title Deed / Lease Agreement' },
+  { value: 'HEALTH_INSPECTION', label: 'Public Health Inspection Report' },
+  { value: 'OTHER', label: 'Other supporting document' },
+] satisfies Array<{ value: CampusDocumentType; label: string }>;
 
 export type BranchDetailRecord = CampusRecord & {
   schoolName: string;
@@ -92,6 +103,7 @@ function CopyValueButton({ label, copied, onClick, showText = false }: CopyValue
 interface BranchDetailModalProps {
   branch: BranchDetailRecord | null;
   initialMode?: 'view' | 'edit';
+  canManageDocuments?: boolean;
   hqContacts?: {
     email: string;
     phone: string;
@@ -105,6 +117,7 @@ interface BranchDetailModalProps {
 export function BranchDetailModal({
   branch,
   initialMode = 'view',
+  canManageDocuments = false,
   hqContacts,
   onClose,
   onUpdated,
@@ -119,6 +132,9 @@ export function BranchDetailModal({
   const [mode, setMode] = useState<'view' | 'edit'>(initialMode);
   const [name, setName] = useState('');
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [motto, setMotto] = useState('');
+  const [vision, setVision] = useState('');
+  const [mission, setMission] = useState('');
   const [county, setCounty] = useState('');
   const [subCounty, setSubCounty] = useState('');
   const [location, setLocation] = useState('');
@@ -133,6 +149,7 @@ export function BranchDetailModal({
   const [useHqContacts, setUseHqContacts] = useState(false);
   const [saving, setSaving] = useState(false);
   const [copiedField, setCopiedField] = useState<CopyField | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<DocumentPreviewItem | null>(null);
 
   const branchEmailOtp = useContactOtpVerification({
     kind: 'email',
@@ -155,6 +172,9 @@ export function BranchDetailModal({
   const hydrateForm = (target: BranchDetailRecord) => {
     setName(target.name ?? '');
     setLogoUrl(target.logoUrl ?? null);
+    setMotto(target.motto ?? '');
+    setVision(target.vision ?? '');
+    setMission(target.mission ?? '');
     setCounty(target.county ?? '');
     setSubCounty(target.subCounty ?? '');
     setLocation(target.location ?? '');
@@ -177,6 +197,7 @@ export function BranchDetailModal({
     setMode(allowedMode);
     hydrateForm(branch);
     setCopiedField(null);
+    setPreviewDoc(null);
   }, [branch, initialMode]);
 
   useEffect(() => {
@@ -197,7 +218,7 @@ export function BranchDetailModal({
   }, []);
 
   useEffect(() => {
-    if (!branch || suppressEscape) return;
+    if (!branch || suppressEscape || previewDoc) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !saving) {
         if (mode === 'edit' && initialMode === 'view') {
@@ -210,7 +231,7 @@ export function BranchDetailModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [branch, suppressEscape, mode, initialMode, saving, onClose]);
+  }, [branch, suppressEscape, previewDoc, mode, initialMode, saving, onClose]);
 
   const resolvedHq = useMemo(() => {
     const hqEmail = (hqContacts?.email ?? '').trim();
@@ -350,6 +371,9 @@ export function BranchDetailModal({
       const payload = {
         name: trimmedName,
         logoUrl: logoUrl ?? null,
+        motto: motto.trim() || null,
+        vision: vision.trim() || null,
+        mission: mission.trim() || null,
         county: county.trim() || null,
         subCounty: subCounty.trim() || null,
         location: location.trim() || null,
@@ -722,6 +746,71 @@ export function BranchDetailModal({
                   </dl>
                 </section>
               </div>
+
+              {/* Motto, Vision & Mission */}
+              <section className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
+                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Motto, vision &amp; mission
+                </h3>
+                <dl className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                  <div>
+                    <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Motto
+                    </dt>
+                    <dd className="mt-1 text-sm text-slate-800 dark:text-slate-200 leading-relaxed">
+                      {branch.motto ? (
+                        <span className="italic">&ldquo;{branch.motto}&rdquo;</span>
+                      ) : (
+                        <span className="text-slate-400 dark:text-slate-500">Not set</span>
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Vision
+                    </dt>
+                    <dd className="mt-1 text-sm text-slate-800 dark:text-slate-200 leading-relaxed">
+                      {branch.vision || (
+                        <span className="text-slate-400 dark:text-slate-500">Not set</span>
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Mission
+                    </dt>
+                    <dd className="mt-1 text-sm text-slate-800 dark:text-slate-200 leading-relaxed">
+                      {branch.mission || (
+                        <span className="text-slate-400 dark:text-slate-500">Not set</span>
+                      )}
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+
+              {/* Branch Documents */}
+              <EntityDocumentsSection
+                title="Branch documents"
+                emptyDescription="No branch documents uploaded yet."
+                documents={branch.documents ?? []}
+                typeOptions={CAMPUS_DOC_TYPE_OPTIONS}
+                canManage={canManageDocuments}
+                onPreview={setPreviewDoc}
+                onUpload={async (payload) => {
+                  const res = await apiFetch<{ campus: CampusRecord }>(
+                    `/campuses/${branch.id}/documents`,
+                    { method: 'POST', body: JSON.stringify(payload) }
+                  );
+                  await onUpdated(res.campus);
+                }}
+                onDelete={async (documentId) => {
+                  const res = await apiFetch<{ campus: CampusRecord }>(
+                    `/campuses/${branch.id}/documents/${encodeURIComponent(documentId)}`,
+                    { method: 'DELETE' }
+                  );
+                  await onUpdated(res.campus);
+                }}
+              />
 
               {/* Quiet Record Line */}
               <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
@@ -1126,6 +1215,86 @@ export function BranchDetailModal({
                   </div>
                 </div>
               </div>
+
+              {/* Motto, Vision & Mission */}
+              <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-3.5">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Motto, vision &amp; mission
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Optional branch-specific identity statements.
+                  </p>
+                </div>
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label
+                      htmlFor="edit-branch-motto"
+                      className="text-xs font-medium text-slate-700 dark:text-slate-300"
+                    >
+                      Motto
+                    </label>
+                    <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                      {motto.length}/160
+                    </span>
+                  </div>
+                  <input
+                    id="edit-branch-motto"
+                    type="text"
+                    maxLength={160}
+                    value={motto}
+                    onChange={(e) => setMotto(e.target.value)}
+                    placeholder="e.g. Nurturing Tomorrow's Leaders"
+                    className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label
+                        htmlFor="edit-branch-vision"
+                        className="text-xs font-medium text-slate-700 dark:text-slate-300"
+                      >
+                        Vision
+                      </label>
+                      <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                        {vision.length}/500
+                      </span>
+                    </div>
+                    <textarea
+                      id="edit-branch-vision"
+                      rows={3}
+                      maxLength={500}
+                      value={vision}
+                      onChange={(e) => setVision(e.target.value)}
+                      placeholder="The future this branch aspires to shape for learners."
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 resize-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label
+                        htmlFor="edit-branch-mission"
+                        className="text-xs font-medium text-slate-700 dark:text-slate-300"
+                      >
+                        Mission
+                      </label>
+                      <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                        {mission.length}/500
+                      </span>
+                    </div>
+                    <textarea
+                      id="edit-branch-mission"
+                      rows={3}
+                      maxLength={500}
+                      value={mission}
+                      onChange={(e) => setMission(e.target.value)}
+                      placeholder="How this branch delivers quality education every day."
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 resize-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div className="px-6 sm:px-7 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-end gap-2.5 shrink-0">
@@ -1152,6 +1321,7 @@ export function BranchDetailModal({
           </form>
         )}
       </div>
+      <DocumentPreviewModal document={previewDoc} onClose={() => setPreviewDoc(null)} />
     </div>
   );
 }

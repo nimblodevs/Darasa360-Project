@@ -18,11 +18,21 @@ import {
   useContactOtpVerification,
   useContactVerificationPolicy,
 } from '../lib/useContactVerification.ts';
+import { DocumentPreviewModal, type DocumentPreviewItem } from './DocumentPreviewModal.tsx';
+import { EntityDocumentsSection, type EntityDocumentTypeOption } from './EntityDocumentsSection.tsx';
 import { FormFieldLabel } from './FormFieldLabel.tsx';
 import { EntityLogoHeaderBadge, LogoUploadAvatar } from './LogoUploadAvatar.tsx';
 import { useToast } from './ToastProvider.tsx';
 import { VerifiedBadgeIcon } from './VerifiedBadgeIcon.tsx';
 import { VerifiedContactField } from './VerifiedContactField.tsx';
+
+const ORG_DOC_TYPE_OPTIONS: EntityDocumentTypeOption[] = [
+  { value: 'CERTIFICATE_OF_INCORPORATION', label: 'Certificate of Incorporation / Entity Registration' },
+  { value: 'TAX_COMPLIANCE', label: 'KRA PIN / Tax Compliance Certificate' },
+  { value: 'DIRECTOR_ID_COPY', label: 'Director / Authorized Representative ID Copy' },
+  { value: 'CR12_OR_LIST', label: 'CR12 / List of Directors' },
+  { value: 'OTHER', label: 'Other supporting document' },
+];
 
 export type OrganizationDetailRecord = OrganizationRecord & {
   schoolStructure: OrganizationSchoolStructure;
@@ -79,6 +89,7 @@ export function OrganizationDetailModal({
   const [email, setEmail] = useState('');
   const [saving, setSaving] = useState(false);
   const [copiedField, setCopiedField] = useState<'slug' | 'phone' | 'email' | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<DocumentPreviewItem | null>(null);
 
   const orgEmailOtp = useContactOtpVerification({
     kind: 'email',
@@ -123,6 +134,7 @@ export function OrganizationDetailModal({
     setMode(canEdit ? initialMode : 'view');
     hydrateForm(organization);
     setCopiedField(null);
+    setPreviewDoc(null);
   }, [organization, initialMode, canEdit]);
 
   useEffect(() => {
@@ -134,7 +146,7 @@ export function OrganizationDetailModal({
   }, []);
 
   useEffect(() => {
-    if (!organization || suppressEscape) return;
+    if (!organization || suppressEscape || previewDoc) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !saving) {
         if (mode === 'edit' && initialMode === 'view') {
@@ -147,7 +159,7 @@ export function OrganizationDetailModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [organization, suppressEscape, mode, initialMode, saving, onClose]);
+  }, [organization, suppressEscape, previewDoc, mode, initialMode, saving, onClose]);
 
   if (!organization) return null;
 
@@ -531,6 +543,30 @@ export function OrganizationDetailModal({
                   </div>
                 </dl>
               </section>
+
+              {/* Documents */}
+              <EntityDocumentsSection
+                title="Organization documents"
+                emptyDescription="No organization documents uploaded yet."
+                documents={organization.documents ?? []}
+                typeOptions={ORG_DOC_TYPE_OPTIONS}
+                canManage={canEdit}
+                onPreview={setPreviewDoc}
+                onUpload={async (payload) => {
+                  const res = await apiFetch<{ organization: OrganizationRecord }>(
+                    `/organizations/${organization.id}/documents`,
+                    { method: 'POST', body: JSON.stringify(payload) }
+                  );
+                  await onUpdated(res.organization);
+                }}
+                onDelete={async (documentId) => {
+                  const res = await apiFetch<{ organization: OrganizationRecord }>(
+                    `/organizations/${organization.id}/documents/${encodeURIComponent(documentId)}`,
+                    { method: 'DELETE' }
+                  );
+                  await onUpdated(res.organization);
+                }}
+              />
 
               {/* Quiet Record Line */}
               <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
@@ -917,6 +953,7 @@ export function OrganizationDetailModal({
           </form>
         )}
       </div>
+      <DocumentPreviewModal document={previewDoc} onClose={() => setPreviewDoc(null)} />
     </div>
   );
 }

@@ -1,4 +1,6 @@
 import type {
+  CampusDocumentRecord,
+  CampusDocumentType,
   CampusRecord,
   OrganizationDocumentRecord,
   OrganizationDocumentType,
@@ -818,6 +820,9 @@ export class OrganizationsService {
     operatingModel: OperatingModel;
     schoolType?: SchoolType;
     logoUrl?: string | null;
+    motto?: string | null;
+    vision?: string | null;
+    mission?: string | null;
     defaultCampusName?: string;
     email?: string | null;
     phoneNumber?: string | null;
@@ -955,6 +960,9 @@ export class OrganizationsService {
       operatingModel: input.operatingModel,
       schoolType: input.schoolType ?? 'PRIVATE',
       logoUrl: input.logoUrl?.trim() || null,
+      motto: input.motto?.trim() || null,
+      vision: input.vision?.trim() || null,
+      mission: input.mission?.trim() || null,
       isInitial,
       email,
       phoneNumber,
@@ -1085,6 +1093,9 @@ export class OrganizationsService {
     operatingModel?: OperatingModel;
     schoolType?: SchoolType;
     logoUrl?: string | null;
+    motto?: string | null;
+    vision?: string | null;
+    mission?: string | null;
     email?: string | null;
     phoneNumber?: string | null;
     emailVerifiedAt?: string | null;
@@ -1144,6 +1155,9 @@ export class OrganizationsService {
     if (input.operatingModel !== undefined) patch.operatingModel = input.operatingModel;
     if (input.schoolType !== undefined) patch.schoolType = input.schoolType;
     if (input.logoUrl !== undefined) patch.logoUrl = input.logoUrl?.trim() || null;
+    if (input.motto !== undefined) patch.motto = input.motto?.trim() || null;
+    if (input.vision !== undefined) patch.vision = input.vision?.trim() || null;
+    if (input.mission !== undefined) patch.mission = input.mission?.trim() || null;
     if (input.email !== undefined) {
       const nextEmail = input.email?.trim().toLowerCase() || null;
       if (nextEmail) {
@@ -1287,6 +1301,9 @@ export class OrganizationsService {
     name: string;
     code: string;
     logoUrl?: string | null;
+    motto?: string | null;
+    vision?: string | null;
+    mission?: string | null;
     county?: string | null;
     subCounty?: string | null;
     location?: string | null;
@@ -1298,6 +1315,13 @@ export class OrganizationsService {
     emailVerifiedAt?: string | null;
     phoneVerifiedAt?: string | null;
     poAddress?: string | null;
+    documents?: Array<{
+      type: CampusDocumentType;
+      name: string;
+      mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+      sizeBytes: number;
+      dataUrl: string;
+    }>;
     actorUserId: string;
     requestId: string;
     ip?: string | null;
@@ -1335,6 +1359,16 @@ export class OrganizationsService {
       : null;
 
     const now = new Date().toISOString();
+    const documents: CampusDocumentRecord[] = (input.documents ?? []).map((doc) => ({
+      id: generateUuid(),
+      type: doc.type,
+      name: doc.name.trim(),
+      mimeType: doc.mimeType,
+      sizeBytes: doc.sizeBytes,
+      dataUrl: doc.dataUrl,
+      uploadedAt: now,
+    }));
+
     const campus = this.db.insertCampus({
       id: generateUuid(),
       organizationId: school.organizationId,
@@ -1342,6 +1376,9 @@ export class OrganizationsService {
       name: input.name.trim(),
       code,
       logoUrl: input.logoUrl?.trim() || null,
+      motto: input.motto?.trim() || null,
+      vision: input.vision?.trim() || null,
+      mission: input.mission?.trim() || null,
       county: input.county?.trim() || null,
       subCounty: input.subCounty?.trim() || null,
       location: input.location?.trim() || formattedCoords,
@@ -1353,6 +1390,7 @@ export class OrganizationsService {
       emailVerifiedAt: email ? (input.emailVerifiedAt ?? null) : null,
       phoneVerifiedAt: phoneNumber ? (input.phoneVerifiedAt ?? null) : null,
       poAddress: input.poAddress?.trim() || null,
+      ...(documents.length > 0 ? { documents } : {}),
       isDefault: false,
       status: 'ACTIVE',
       createdAt: now,
@@ -1434,6 +1472,9 @@ export class OrganizationsService {
     campusId: string;
     name?: string;
     logoUrl?: string | null;
+    motto?: string | null;
+    vision?: string | null;
+    mission?: string | null;
     county?: string | null;
     subCounty?: string | null;
     location?: string | null;
@@ -1482,6 +1523,9 @@ export class OrganizationsService {
     const patch: Partial<CampusRecord> = {};
     if (input.name !== undefined) patch.name = input.name.trim();
     if (input.logoUrl !== undefined) patch.logoUrl = input.logoUrl?.trim() || null;
+    if (input.motto !== undefined) patch.motto = input.motto?.trim() || null;
+    if (input.vision !== undefined) patch.vision = input.vision?.trim() || null;
+    if (input.mission !== undefined) patch.mission = input.mission?.trim() || null;
     if (input.county !== undefined) patch.county = input.county?.trim() || null;
     if (input.subCounty !== undefined) patch.subCounty = input.subCounty?.trim() || null;
     if (input.location !== undefined) patch.location = input.location?.trim() || null;
@@ -1641,6 +1685,288 @@ export class OrganizationsService {
       payload: { code: updated.code },
     });
 
+    return updated;
+  }
+
+  public addOrganizationDocument(input: {
+    organizationId: string;
+    document: {
+      type: OrganizationDocumentType;
+      name: string;
+      mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+      sizeBytes: number;
+      dataUrl: string;
+    };
+    actorUserId: string;
+    requestId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): OrganizationRecord {
+    const existing = this.getOrganizationById(input.organizationId);
+    if (!existing) {
+      throw new ApiError(404, 'ORGANIZATION_NOT_FOUND', 'Organization not found.');
+    }
+    const current = existing.documents ?? [];
+    if (current.length >= 12) {
+      throw new ApiError(400, 'DOCUMENT_LIMIT_REACHED', 'Maximum of 12 documents allowed per organization.');
+    }
+    const newDoc: OrganizationDocumentRecord = {
+      id: generateUuid(),
+      type: input.document.type,
+      name: input.document.name.trim(),
+      mimeType: input.document.mimeType,
+      sizeBytes: input.document.sizeBytes,
+      dataUrl: input.document.dataUrl,
+      uploadedAt: new Date().toISOString(),
+    };
+    const updated = this.db.updateOrganization(existing.id, {
+      documents: [...current, newDoc],
+    });
+    if (!updated) {
+      throw new ApiError(404, 'ORGANIZATION_NOT_FOUND', 'Organization not found.');
+    }
+    this.audit.record({
+      organizationId: updated.id,
+      schoolId: null,
+      campusId: null,
+      actorUserId: input.actorUserId,
+      action: 'organization.document_added',
+      entityType: 'organization',
+      entityId: updated.id,
+      metadata: { documentId: newDoc.id, documentType: newDoc.type, name: newDoc.name },
+      requestId: input.requestId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
+    return updated;
+  }
+
+  public removeOrganizationDocument(input: {
+    organizationId: string;
+    documentId: string;
+    actorUserId: string;
+    requestId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): OrganizationRecord {
+    const existing = this.getOrganizationById(input.organizationId);
+    if (!existing) {
+      throw new ApiError(404, 'ORGANIZATION_NOT_FOUND', 'Organization not found.');
+    }
+    const current = existing.documents ?? [];
+    const target = current.find((d) => d.id === input.documentId);
+    if (!target) {
+      throw new ApiError(404, 'DOCUMENT_NOT_FOUND', 'Document not found.');
+    }
+    const updated = this.db.updateOrganization(existing.id, {
+      documents: current.filter((d) => d.id !== input.documentId),
+    });
+    if (!updated) {
+      throw new ApiError(404, 'ORGANIZATION_NOT_FOUND', 'Organization not found.');
+    }
+    this.audit.record({
+      organizationId: updated.id,
+      schoolId: null,
+      campusId: null,
+      actorUserId: input.actorUserId,
+      action: 'organization.document_removed',
+      entityType: 'organization',
+      entityId: updated.id,
+      metadata: { documentId: target.id, documentType: target.type, name: target.name },
+      requestId: input.requestId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
+    return updated;
+  }
+
+  public addSchoolDocument(input: {
+    organizationId: string;
+    schoolId: string;
+    document: {
+      type: SchoolDocumentType;
+      name: string;
+      mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+      sizeBytes: number;
+      dataUrl: string;
+    };
+    actorUserId: string;
+    requestId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): SchoolRecord {
+    const existing = this.getSchoolScoped(input.organizationId, input.schoolId);
+    if (!existing) {
+      throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'School not found in active organization scope.');
+    }
+    const current = existing.documents ?? [];
+    if (current.length >= 12) {
+      throw new ApiError(400, 'DOCUMENT_LIMIT_REACHED', 'Maximum of 12 documents allowed per school.');
+    }
+    const newDoc: SchoolDocumentRecord = {
+      id: generateUuid(),
+      type: input.document.type,
+      name: input.document.name.trim(),
+      mimeType: input.document.mimeType,
+      sizeBytes: input.document.sizeBytes,
+      dataUrl: input.document.dataUrl,
+      uploadedAt: new Date().toISOString(),
+    };
+    const updated = this.db.updateSchool(existing.id, input.organizationId, {
+      documents: [...current, newDoc],
+    });
+    if (!updated) {
+      throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'School not found.');
+    }
+    this.audit.record({
+      organizationId: updated.organizationId,
+      schoolId: updated.id,
+      campusId: null,
+      actorUserId: input.actorUserId,
+      action: 'school.document_added',
+      entityType: 'school',
+      entityId: updated.id,
+      metadata: { documentId: newDoc.id, documentType: newDoc.type, name: newDoc.name },
+      requestId: input.requestId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
+    return updated;
+  }
+
+  public removeSchoolDocument(input: {
+    organizationId: string;
+    schoolId: string;
+    documentId: string;
+    actorUserId: string;
+    requestId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): SchoolRecord {
+    const existing = this.getSchoolScoped(input.organizationId, input.schoolId);
+    if (!existing) {
+      throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'School not found in active organization scope.');
+    }
+    const current = existing.documents ?? [];
+    const target = current.find((d) => d.id === input.documentId);
+    if (!target) {
+      throw new ApiError(404, 'DOCUMENT_NOT_FOUND', 'Document not found.');
+    }
+    const updated = this.db.updateSchool(existing.id, input.organizationId, {
+      documents: current.filter((d) => d.id !== input.documentId),
+    });
+    if (!updated) {
+      throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'School not found.');
+    }
+    this.audit.record({
+      organizationId: updated.organizationId,
+      schoolId: updated.id,
+      campusId: null,
+      actorUserId: input.actorUserId,
+      action: 'school.document_removed',
+      entityType: 'school',
+      entityId: updated.id,
+      metadata: { documentId: target.id, documentType: target.type, name: target.name },
+      requestId: input.requestId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
+    return updated;
+  }
+
+  public addCampusDocument(input: {
+    organizationId: string;
+    schoolId: string;
+    campusId: string;
+    document: {
+      type: CampusDocumentType;
+      name: string;
+      mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+      sizeBytes: number;
+      dataUrl: string;
+    };
+    actorUserId: string;
+    requestId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): CampusRecord {
+    const existing = this.getCampusById(input.campusId);
+    if (!existing || existing.organizationId !== input.organizationId || existing.schoolId !== input.schoolId) {
+      throw new ApiError(404, 'CAMPUS_NOT_FOUND', 'Campus not found in authorized scope.');
+    }
+    const current = existing.documents ?? [];
+    if (current.length >= 12) {
+      throw new ApiError(400, 'DOCUMENT_LIMIT_REACHED', 'Maximum of 12 documents allowed per branch.');
+    }
+    const newDoc: CampusDocumentRecord = {
+      id: generateUuid(),
+      type: input.document.type,
+      name: input.document.name.trim(),
+      mimeType: input.document.mimeType,
+      sizeBytes: input.document.sizeBytes,
+      dataUrl: input.document.dataUrl,
+      uploadedAt: new Date().toISOString(),
+    };
+    const updated = this.db.updateCampus(existing.id, existing.schoolId, existing.organizationId, {
+      documents: [...current, newDoc],
+    });
+    if (!updated) {
+      throw new ApiError(404, 'CAMPUS_NOT_FOUND', 'Campus not found.');
+    }
+    this.audit.record({
+      organizationId: updated.organizationId,
+      schoolId: updated.schoolId,
+      campusId: updated.id,
+      actorUserId: input.actorUserId,
+      action: 'campus.document_added',
+      entityType: 'campus',
+      entityId: updated.id,
+      metadata: { documentId: newDoc.id, documentType: newDoc.type, name: newDoc.name },
+      requestId: input.requestId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
+    return updated;
+  }
+
+  public removeCampusDocument(input: {
+    organizationId: string;
+    schoolId: string;
+    campusId: string;
+    documentId: string;
+    actorUserId: string;
+    requestId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): CampusRecord {
+    const existing = this.getCampusById(input.campusId);
+    if (!existing || existing.organizationId !== input.organizationId || existing.schoolId !== input.schoolId) {
+      throw new ApiError(404, 'CAMPUS_NOT_FOUND', 'Campus not found in authorized scope.');
+    }
+    const current = existing.documents ?? [];
+    const target = current.find((d) => d.id === input.documentId);
+    if (!target) {
+      throw new ApiError(404, 'DOCUMENT_NOT_FOUND', 'Document not found.');
+    }
+    const updated = this.db.updateCampus(existing.id, existing.schoolId, existing.organizationId, {
+      documents: current.filter((d) => d.id !== input.documentId),
+    });
+    if (!updated) {
+      throw new ApiError(404, 'CAMPUS_NOT_FOUND', 'Campus not found.');
+    }
+    this.audit.record({
+      organizationId: updated.organizationId,
+      schoolId: updated.schoolId,
+      campusId: updated.id,
+      actorUserId: input.actorUserId,
+      action: 'campus.document_removed',
+      entityType: 'campus',
+      entityId: updated.id,
+      metadata: { documentId: target.id, documentType: target.type, name: target.name },
+      requestId: input.requestId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
     return updated;
   }
 }

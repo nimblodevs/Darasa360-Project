@@ -21,6 +21,7 @@ import { RbacModule } from './modules/rbac/rbac.module.ts';
 import { SettingsModule } from './modules/settings/settings.module.ts';
 import { StaffModule } from './modules/staff/staff.module.ts';
 import { StudentsModule } from './modules/students/students.module.ts';
+import { AdmissionsModule } from './modules/admissions/admissions.module.ts';
 import { SystemModule } from './modules/system/system.module.ts';
 import { OrganizationsModule } from './modules/organizations/organizations.module.ts';
 import { SwaggerModuleConfig } from './swagger/swagger.module.ts';
@@ -58,6 +59,7 @@ export class AppModule {
         RbacModule,
         SettingsModule,
         StudentsModule,
+        AdmissionsModule,
         AcademicsModule,
         StaffModule,
       ],

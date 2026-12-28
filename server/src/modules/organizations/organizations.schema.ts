@@ -71,6 +71,32 @@ export const schoolDocumentSchema = z.object({
     ),
 });
 
+export const campusDocumentSchema = z.object({
+  type: z.enum([
+    'REGISTRATION_CERTIFICATE',
+    'BUSINESS_PERMIT',
+    'SAFETY_CERTIFICATE',
+    'OWNERSHIP_OR_LEASE_PROOF',
+    'HEALTH_INSPECTION',
+    'OTHER',
+  ]),
+  name: z.string().trim().min(1, 'Document filename is required').max(160),
+  mimeType: z.enum(['application/pdf', 'image/png', 'image/jpeg', 'image/webp']),
+  sizeBytes: z
+    .number()
+    .int()
+    .positive('Document file is empty')
+    .max(2 * 1024 * 1024, 'Document must be 2 MB or smaller'),
+  dataUrl: z
+    .string()
+    .trim()
+    .max(2_900_000, 'Document exceeds maximum allowed size (2 MB)')
+    .regex(
+      /^data:(application\/pdf|image\/(png|jpeg|jpg|webp));base64,[A-Za-z0-9+/=]+$/,
+      'Document must be a PDF, PNG, JPG, or WebP file'
+    ),
+});
+
 export const createSchoolSchema = z.object({
   name: z.string().trim().min(2, 'School name is required').max(140),
   code: z
@@ -84,6 +110,9 @@ export const createSchoolSchema = z.object({
   schoolType: z.enum(['PRIVATE', 'PUBLIC']).optional().default('PRIVATE'),
   defaultCampusName: z.string().trim().min(2).max(100).optional(),
   logoUrl: imageDataUrlSchema,
+  motto: z.string().trim().max(160, 'Motto must be 160 characters or fewer').nullable().optional(),
+  vision: z.string().trim().max(500, 'Vision must be 500 characters or fewer').nullable().optional(),
+  mission: z.string().trim().max(500, 'Mission must be 500 characters or fewer').nullable().optional(),
   email: z.string().trim().email('Enter a valid school email').max(255).toLowerCase().nullable().optional().or(z.literal('')),
   phoneNumber: z
     .string()
@@ -401,6 +430,9 @@ export const updateSchoolSchema = z.object({
   operatingModel: z.enum(['STANDALONE', 'MULTI_CAMPUS']).optional(),
   schoolType: z.enum(['PRIVATE', 'PUBLIC']).optional(),
   logoUrl: imageDataUrlSchema,
+  motto: z.string().trim().max(160, 'Motto must be 160 characters or fewer').nullable().optional(),
+  vision: z.string().trim().max(500, 'Vision must be 500 characters or fewer').nullable().optional(),
+  mission: z.string().trim().max(500, 'Mission must be 500 characters or fewer').nullable().optional(),
   email: z.string().trim().email('Enter a valid school email').max(255).toLowerCase().nullable().optional().or(z.literal('')),
   phoneNumber: z.string().trim().max(40).nullable().optional(),
   poAddress: z.string().trim().max(160).nullable().optional(),
@@ -458,6 +490,9 @@ export const createCampusSchema = z.object({
     .regex(/^[A-Za-z0-9_-]+$/, 'Use letters, numbers, hyphens, or underscores')
     .transform((v) => v.toUpperCase()),
   logoUrl: imageDataUrlSchema,
+  motto: z.string().trim().max(160, 'Motto must be 160 characters or fewer').nullable().optional(),
+  vision: z.string().trim().max(500, 'Vision must be 500 characters or fewer').nullable().optional(),
+  mission: z.string().trim().max(500, 'Mission must be 500 characters or fewer').nullable().optional(),
   county: z
     .string()
     .trim()
@@ -500,6 +535,7 @@ export const createCampusSchema = z.object({
     .max(160, 'Address must be 160 characters or fewer')
     .nullable()
     .optional(),
+  documents: z.array(campusDocumentSchema).max(8).optional(),
   emailVerificationToken: z.string().trim().min(1).max(1024).optional(),
   phoneVerificationToken: z.string().trim().min(1).max(1024).optional(),
 });
@@ -507,6 +543,9 @@ export const createCampusSchema = z.object({
 export const updateCampusSchema = z.object({
   name: z.string().trim().min(2).max(100).optional(),
   logoUrl: imageDataUrlSchema,
+  motto: z.string().trim().max(160, 'Motto must be 160 characters or fewer').nullable().optional(),
+  vision: z.string().trim().max(500, 'Vision must be 500 characters or fewer').nullable().optional(),
+  mission: z.string().trim().max(500, 'Mission must be 500 characters or fewer').nullable().optional(),
   county: z
     .string()
     .trim()

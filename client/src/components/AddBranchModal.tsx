@@ -56,6 +56,9 @@ export function AddBranchModal({
   const [branchName, setBranchName] = useState('');
   const [branchCode, setBranchCode] = useState('');
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [motto, setMotto] = useState('');
+  const [vision, setVision] = useState('');
+  const [mission, setMission] = useState('');
   const [codeTouched, setCodeTouched] = useState(false);
   const [latInput, setLatInput] = useState('');
   const [lngInput, setLngInput] = useState('');
@@ -99,6 +102,9 @@ export function AddBranchModal({
     setBranchName('');
     setBranchCode('');
     setLogoUrl(null);
+    setMotto('');
+    setVision('');
+    setMission('');
     setCodeTouched(false);
     setLatInput('');
     setLngInput('');
@@ -305,6 +311,9 @@ export function AddBranchModal({
           name: trimmedName,
           code: trimmedCode,
           ...(logoUrl ? { logoUrl } : {}),
+          ...(motto.trim() ? { motto: motto.trim() } : {}),
+          ...(vision.trim() ? { vision: vision.trim() } : {}),
+          ...(mission.trim() ? { mission: mission.trim() } : {}),
           county: trimmedCounty,
           subCounty: trimmedSubCounty,
           latitude,
@@ -739,6 +748,62 @@ export function AddBranchModal({
                     }}
                     placeholder="e.g. 419 - 01001 Kalimoni"
                     className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800 space-y-3.5">
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <FormFieldLabel htmlFor="campus-motto-input" label="Motto" optional />
+                  <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                    {motto.length}/160
+                  </span>
+                </div>
+                <input
+                  id="campus-motto-input"
+                  type="text"
+                  maxLength={160}
+                  value={motto}
+                  onChange={(e) => setMotto(e.target.value)}
+                  placeholder="e.g. Nurturing Tomorrow's Leaders"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                />
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <FormFieldLabel htmlFor="campus-vision-input" label="Vision" optional />
+                    <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                      {vision.length}/500
+                    </span>
+                  </div>
+                  <textarea
+                    id="campus-vision-input"
+                    rows={2}
+                    maxLength={500}
+                    value={vision}
+                    onChange={(e) => setVision(e.target.value)}
+                    placeholder="The future this branch aspires to shape."
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 resize-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <FormFieldLabel htmlFor="campus-mission-input" label="Mission" optional />
+                    <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                      {mission.length}/500
+                    </span>
+                  </div>
+                  <textarea
+                    id="campus-mission-input"
+                    rows={2}
+                    maxLength={500}
+                    value={mission}
+                    onChange={(e) => setMission(e.target.value)}
+                    placeholder="How this branch delivers quality education."
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 resize-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
                   />
                 </div>
               </div>

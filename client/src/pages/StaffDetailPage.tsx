@@ -5,17 +5,14 @@ import {
   BookOpen,
   Briefcase,
   Check,
-  ClipboardList,
   Copy,
-  Mail,
+  HeartPulse,
   PauseCircle,
   Pencil,
-  Phone,
   Plus,
   Power,
   PowerOff,
   RotateCcw,
-  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
@@ -23,6 +20,7 @@ import type {
   AcademicYearRecord,
   ClassRecord,
   EmploymentType,
+  MedicalSummaryResponse,
   StaffStatus,
   StaffWithAssignments,
   SubjectRecord,
@@ -31,7 +29,12 @@ import type {
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
-import { InfoCardStrip } from '../components/InfoCard.tsx';
+import { FormModal } from '../components/FormModal.tsx';
+import { MedicalTabPanel, summarizeMedical } from '../components/MedicalTabPanel.tsx';
+import {
+  ActivityTabPanel,
+  type StudentActivityItem,
+} from '../components/student-detail/StudentDetailTabPanels.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
 import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
@@ -47,6 +50,25 @@ type StaffDetailRecord = StaffWithAssignments & {
   organizationName?: string;
   schoolName?: string;
 };
+
+type StaffDetailTab = 'overview' | 'assignments' | 'medical' | 'leave' | 'activity';
+
+const VALID_TABS = new Set<StaffDetailTab>([
+  'overview',
+  'assignments',
+  'medical',
+  'leave',
+  'activity',
+]);
+
+function readInitialTab(): StaffDetailTab {
+  if (typeof window === 'undefined') return 'overview';
+  const raw = new URLSearchParams(window.location.search).get('tab');
+  if (raw && VALID_TABS.has(raw as StaffDetailTab)) {
+    return raw as StaffDetailTab;
+  }
+  return 'overview';
+}
 
 const STATUS_LABEL: Record<StaffStatus, string> = {
   ACTIVE: 'Active',
@@ -67,12 +89,6 @@ function statusTextClass(status: StaffStatus): string {
   if (status === 'ON_LEAVE') return 'text-[#FF6347] dark:text-[#FF8A75] font-medium';
   if (status === 'SUSPENDED') return 'text-amber-700 dark:text-amber-400 font-medium';
   return 'text-slate-500 dark:text-slate-400 font-medium';
-}
-
-function statusTone(status: StaffStatus): 'default' | 'positive' | 'warning' | 'danger' {
-  if (status === 'ACTIVE') return 'positive';
-  if (status === 'ON_LEAVE' || status === 'SUSPENDED') return 'warning';
-  return 'danger';
 }
 
 function getInitials(name: string): string {
@@ -130,6 +146,12 @@ function CopyButton({
   );
 }
 
+const EMPTY_MEDICAL: MedicalSummaryResponse = {
+  medicalNotes: null,
+  history: [],
+  leaves: [],
+};
+
 export function StaffDetailPage({ staffId }: { staffId: string }) {
   const { user, activeContext, activeRoleKey, serverContext, contexts, hasPermission } = useAuth();
   const { navigate } = useRouter();
@@ -139,9 +161,14 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
   const [classes, setClasses] = useState<ClassRecord[]>([]);
   const [subjects, setSubjects] = useState<SubjectRecord[]>([]);
   const [academicYears, setAcademicYears] = useState<AcademicYearRecord[]>([]);
+  const [medical, setMedical] = useState<MedicalSummaryResponse>(EMPTY_MEDICAL);
+  const [medicalLoading, setMedicalLoading] = useState(false);
+  const [activity, setActivity] = useState<StudentActivityItem[]>([]);
+  const [activityLoading, setActivityLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [activeTab, setActiveTabState] = useState<StaffDetailTab>(readInitialTab);
 
   const [isEditing, setIsEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -152,6 +179,7 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
     designation: '',
     employmentType: 'PERMANENT' as EmploymentType,
     status: 'ACTIVE' as StaffStatus,
+    medicalNotes: '',
   });
 
   const [assignFormOpen, setAssignFormOpen] = useState(false);
@@ -170,6 +198,19 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
   const [archiving, setArchiving] = useState(false);
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [restoring, setRestoring] = useState(false);
+
+  const setActiveTab = useCallback((tab: StaffDetailTab) => {
+    setActiveTabState(tab);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (tab === 'overview') {
+        url.searchParams.delete('tab');
+      } else {
+        url.searchParams.set('tab', tab);
+      }
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+  }, []);
 
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
   const isDevRoleOverride = Boolean(serverContext?.isDevRoleOverride);
@@ -193,7 +234,15 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
         c.scope === 'ORGANIZATION' &&
         c.roleKeys.includes('organization_admin')
     );
-  }, [isPlatformAdmin, isDevRoleOverride, staff?.organizationId, activeContext, activeRoleKey, serverContext, contexts]);
+  }, [
+    isPlatformAdmin,
+    isDevRoleOverride,
+    staff?.organizationId,
+    activeContext,
+    activeRoleKey,
+    serverContext,
+    contexts,
+  ]);
 
   const verificationPolicy = useContactVerificationPolicy();
   const editPhoneOtp = useContactOtpVerification({
@@ -217,7 +266,40 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
       designation: record.designation,
       employmentType: record.employmentType,
       status: record.status,
+      medicalNotes: record.medicalNotes ?? '',
     });
+  }, []);
+
+  const loadActivity = useCallback(async (id: string) => {
+    setActivityLoading(true);
+    try {
+      const res = await apiFetch<{ items: StudentActivityItem[] }>(`/staff/${id}/activity`);
+      setActivity(res.items ?? []);
+    } catch {
+      setActivity([]);
+    } finally {
+      setActivityLoading(false);
+    }
+  }, []);
+
+  const loadMedical = useCallback(async (id: string, fallbackNotes: string | null) => {
+    setMedicalLoading(true);
+    try {
+      const res = await apiFetch<MedicalSummaryResponse>(`/staff/${id}/medical`);
+      setMedical({
+        medicalNotes: res.medicalNotes ?? null,
+        history: res.history ?? [],
+        leaves: res.leaves ?? [],
+      });
+    } catch {
+      setMedical({
+        medicalNotes: fallbackNotes,
+        history: [],
+        leaves: [],
+      });
+    } finally {
+      setMedicalLoading(false);
+    }
   }, []);
 
   const loadStaff = useCallback(async () => {
@@ -249,13 +331,15 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
         subjectId: acadRes.subjects[0]?.id ?? '',
         roleType: 'CLASS_TEACHER',
       });
+      void loadActivity(res.staff.id);
+      void loadMedical(res.staff.id, res.staff.medicalNotes ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load staff profile.');
       setStaff(null);
     } finally {
       setLoading(false);
     }
-  }, [staffId, hydrateEditForm]);
+  }, [staffId, hydrateEditForm, loadActivity, loadMedical]);
 
   useEffect(() => {
     void loadStaff();
@@ -283,9 +367,8 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
   const subjectTeacherCount = staff
     ? staff.assignments.filter((a) => a.roleType === 'SUBJECT_TEACHER').length
     : 0;
-  const verifiedContactsCount =
-    (staff?.emailVerifiedAt ? 1 : 0) + (staff?.phone && staff?.phoneVerifiedAt ? 1 : 0);
-  const totalContactsCount = staff?.phone ? 2 : 1;
+
+  const medicalSummary = useMemo(() => summarizeMedical(medical), [medical]);
 
   const handleUpdateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -310,6 +393,7 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
           designation: editForm.designation.trim(),
           employmentType: editForm.employmentType,
           status: editForm.status,
+          medicalNotes: editForm.medicalNotes.trim() || null,
           ...(!editPhoneAlreadyVerified && editPhoneOtp.verificationToken
             ? { phoneVerificationToken: editPhoneOtp.verificationToken }
             : {}),
@@ -321,9 +405,11 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
         organizationName: staff.organizationName,
       };
       setStaff(updated);
+      setMedical((prev) => ({ ...prev, medicalNotes: updated.medicalNotes ?? null }));
       hydrateEditForm(updated);
       editPhoneOtp.reset();
       setIsEditing(false);
+      void loadActivity(staff.id);
       notify('success', 'Staff profile updated.');
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to update staff profile.');
@@ -354,6 +440,7 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
         organizationName: prev?.organizationName,
       }));
       setAssignFormOpen(false);
+      void loadActivity(staff.id);
       notify('success', 'Teacher assigned successfully.');
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to assign teacher.');
@@ -375,6 +462,7 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
         schoolName: prev?.schoolName,
         organizationName: prev?.organizationName,
       }));
+      void loadActivity(staff.id);
       notify('success', 'Assignment removed.');
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to remove assignment.');
@@ -401,6 +489,7 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
       };
       setStaff(updated);
       hydrateEditForm(updated);
+      void loadActivity(staff.id);
       notify(
         'success',
         statusTarget === 'SUSPENDED'
@@ -450,6 +539,7 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
       setStaff(updated);
       hydrateEditForm(updated);
       setRestoreOpen(false);
+      void loadActivity(staff.id);
       notify('success', `${staff.fullName} reactivated.`);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to reactivate staff profile.');
@@ -458,399 +548,789 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
     }
   };
 
+  const tabs: Array<{ id: StaffDetailTab; label: string; count?: number }> = [
+    { id: 'overview', label: 'Overview' },
+    { id: 'assignments', label: 'Assignments', count: staff?.assignments.length ?? 0 },
+    { id: 'medical', label: 'Medical', count: medical.history.length },
+    { id: 'leave', label: 'Sick Off & Leave', count: medical.leaves.length },
+    { id: 'activity', label: 'Activity', count: activity.length },
+  ];
+
   return (
-    <AppShell
-      title="Staff Details"
-      actions={
-        <button
-          type="button"
-          onClick={() => navigate('/app/staff')}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back to Staff</span>
-        </button>
-      }
-    >
+    <AppShell title="Staff Details" flushTop>
       {loading ? (
-        <div className="space-y-6 animate-pulse">
+        <div className="px-4 sm:px-5 lg:px-6 pt-4 space-y-6 animate-pulse">
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-900">
-            <div className="h-24 bg-[#1B6E1B]/25 dark:bg-[#143d1d]/60" />
-            <div className="grid grid-cols-2 sm:grid-cols-4 border-t border-slate-200 dark:border-slate-800">
-              {[0, 1, 2, 3].map((idx) => (
-                <div key={idx} className="p-5">
-                  <div className="h-3 w-16 rounded bg-slate-200 dark:bg-slate-800" />
-                  <div className="mt-2.5 h-6 w-24 rounded bg-slate-200 dark:bg-slate-800" />
+            <div className="h-28 bg-[#1B6E1B]/25 dark:bg-[#143d1d]/60" />
+            <div className="grid grid-cols-2 lg:grid-cols-4 border-t border-slate-200 dark:border-slate-800">
+              {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
+                <div key={idx} className="p-4">
+                  <div className="h-2.5 w-16 rounded bg-slate-200 dark:bg-slate-800" />
+                  <div className="mt-2 h-4 w-28 rounded bg-slate-200 dark:bg-slate-800" />
                 </div>
               ))}
             </div>
+            <div className="h-11 border-t border-slate-200 dark:border-slate-800" />
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 h-72 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900" />
-            <div className="h-72 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900" />
+            <div className="lg:col-span-2 h-64 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900" />
+            <div className="h-64 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900" />
           </div>
         </div>
       ) : error || !staff ? (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center">
-          <Briefcase className="w-8 h-8 text-slate-400 mx-auto" />
-          <h2 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-            Staff profile unavailable
-          </h2>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-            {error ?? 'This staff profile could not be found or is outside your current scope.'}
-          </p>
-          <button
-            type="button"
-            onClick={() => navigate('/app/staff')}
-            className="mt-5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors"
-          >
-            Return to Staff
-          </button>
-        </div>
-      ) : (
-        <div className="space-y-6">
-          {/* Breadcrumb */}
-          <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+        <div className="px-4 sm:px-5 lg:px-6 pt-6">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center">
+            <Briefcase className="w-8 h-8 text-slate-400 mx-auto" />
+            <h2 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              Staff profile unavailable
+            </h2>
+            <p className="mt-1 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+              {error ?? 'This staff profile could not be found or is outside your current scope.'}
+            </p>
             <button
               type="button"
               onClick={() => navigate('/app/staff')}
-              className="hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+              className="mt-5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors"
             >
-              Staff
+              Return to Staff
             </button>
-            <span aria-hidden="true">/</span>
-            <span className="text-slate-900 dark:text-slate-100 font-medium truncate">
-              {staff.fullName}
-            </span>
-          </nav>
-
-          {/* Hero Banner & Embedded KPI Strip */}
+          </div>
+        </div>
+      ) : (
+        <div className="px-4 sm:px-5 lg:px-6 pt-4 space-y-6">
+          {/* Upper Section: Unified Identity Banner, Comprehensive Details Grid & Tab Bar */}
           <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-            <div className="px-5 sm:px-6 py-5 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-4 min-w-0">
-                <div className="w-12 h-12 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0">
-                  <span className="font-display text-base font-bold text-[#1B6E1B] dark:text-[#4ade80]">
-                    {getInitials(staff.fullName)}
-                  </span>
-                </div>
-                <div className="min-w-0">
-                  <h2 className="font-display text-xl font-bold tracking-tight text-white truncate">
-                    {staff.fullName}
-                  </h2>
-                  <p className="mt-0.5 text-xs text-emerald-100/90 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span className="font-mono tabular-nums">{staff.staffNumber}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{staff.designation}</span>
-                    {staff.department && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{staff.department}</span>
-                      </>
-                    )}
-                    {staff.deletedAt && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>Archived</span>
-                      </>
-                    )}
-                  </p>
-                </div>
+            {/* Hero Banner */}
+            <div className="px-5 sm:px-6 py-4 sm:py-5 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229]">
+              <div className="mb-3 flex items-center gap-2 text-xs text-emerald-100/85">
+                <button
+                  type="button"
+                  onClick={() => navigate('/app/staff')}
+                  className="inline-flex items-center gap-1 font-medium text-white/95 hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Staff</span>
+                </button>
+                <span aria-hidden="true" className="text-emerald-200/60">
+                  /
+                </span>
+                <span className="text-emerald-100/90 truncate">{staff.fullName}</span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {isArchived ? (
-                  canRestore && (
-                    <button
-                      type="button"
-                      onClick={() => setRestoreOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 transition-colors whitespace-nowrap"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Reactivate</span>
-                    </button>
-                  )
-                ) : (
-                  <>
-                    {effectiveCanManage && (
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-4 min-w-0">
+                  <div className="w-14 h-14 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0">
+                    <span className="font-display text-lg font-bold text-[#1B6E1B] dark:text-[#4ade80]">
+                      {getInitials(staff.fullName)}
+                    </span>
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
+                      {staff.fullName}
+                    </h2>
+                    <p className="mt-1 text-xs text-emerald-100/90 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="font-mono tabular-nums">{staff.staffNumber}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{staff.designation}</span>
+                      {staff.department && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{staff.department}</span>
+                        </>
+                      )}
+                      <span aria-hidden="true">·</span>
+                      <span>{staff.deletedAt ? 'Archived' : STATUS_LABEL[staff.status]}</span>
+                      {staff.campusName && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{staff.campusName}</span>
+                        </>
+                      )}
+                      {staff.schoolName && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{staff.schoolName}</span>
+                        </>
+                      )}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {isArchived ? (
+                    canRestore && (
                       <button
                         type="button"
-                        onClick={() => {
-                          if (isEditing) {
-                            hydrateEditForm(staff);
-                            editPhoneOtp.reset();
-                            setIsEditing(false);
-                          } else {
-                            setIsEditing(true);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 transition-colors whitespace-nowrap"
+                        onClick={() => setRestoreOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 transition-colors whitespace-nowrap shrink-0"
                       >
-                        {isEditing ? <X className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
-                        <span>{isEditing ? 'Cancel edit' : 'Edit profile'}</span>
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Reactivate</span>
                       </button>
-                    )}
-                    {effectiveCanManage && staff.status !== 'ACTIVE' && staff.status !== 'ON_LEAVE' && (
-                      <button
-                        type="button"
-                        onClick={() => setStatusTarget('ACTIVE')}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 text-white transition-colors whitespace-nowrap"
-                      >
-                        <Power className="w-3.5 h-3.5" />
-                        <span>Activate</span>
-                      </button>
-                    )}
-                    {effectiveCanManage && staff.status !== 'SUSPENDED' && (
-                      <button
-                        type="button"
-                        onClick={() => setStatusTarget('SUSPENDED')}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 text-white transition-colors whitespace-nowrap"
-                      >
-                        <PauseCircle className="w-3.5 h-3.5" />
-                        <span>Suspend</span>
-                      </button>
-                    )}
-                    {effectiveCanManage && staff.status !== 'INACTIVE' && (
-                      <button
-                        type="button"
-                        onClick={() => setStatusTarget('INACTIVE')}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 text-white transition-colors whitespace-nowrap"
-                      >
-                        <PowerOff className="w-3.5 h-3.5" />
-                        <span>Deactivate</span>
-                      </button>
-                    )}
-                    {effectiveCanManage && (
-                      <button
-                        type="button"
-                        onClick={() => setArchiveOpen(true)}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-red-200/40 bg-red-500/20 hover:bg-red-500/30 text-white transition-colors whitespace-nowrap"
-                      >
-                        <Archive className="w-3.5 h-3.5" />
-                        <span>Archive</span>
-                      </button>
-                    )}
-                  </>
-                )}
+                    )
+                  ) : (
+                    <>
+                      {effectiveCanManage && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isEditing) {
+                              hydrateEditForm(staff);
+                              editPhoneOtp.reset();
+                              setIsEditing(false);
+                            } else {
+                              setActiveTab('overview');
+                              setIsEditing(true);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          {isEditing ? (
+                            <X className="w-3.5 h-3.5" />
+                          ) : (
+                            <Pencil className="w-3.5 h-3.5" />
+                          )}
+                          <span>{isEditing ? 'Cancel edit' : 'Edit profile'}</span>
+                        </button>
+                      )}
+                      {effectiveCanManage &&
+                        (staff.status === 'SUSPENDED' || staff.status === 'INACTIVE') && (
+                          <button
+                            type="button"
+                            onClick={() => setStatusTarget('ACTIVE')}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 text-white transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <Power className="w-3.5 h-3.5" />
+                            <span>Activate</span>
+                          </button>
+                        )}
+                      {effectiveCanManage && staff.status !== 'SUSPENDED' && (
+                        <button
+                          type="button"
+                          onClick={() => setStatusTarget('SUSPENDED')}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 text-white transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <PauseCircle className="w-3.5 h-3.5" />
+                          <span>Suspend</span>
+                        </button>
+                      )}
+                      {effectiveCanManage && staff.status !== 'INACTIVE' && (
+                        <button
+                          type="button"
+                          onClick={() => setStatusTarget('INACTIVE')}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 text-white transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <PowerOff className="w-3.5 h-3.5" />
+                          <span>Deactivate</span>
+                        </button>
+                      )}
+                      {effectiveCanManage && (
+                        <button
+                          type="button"
+                          onClick={() => setArchiveOpen(true)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-red-200/40 bg-red-500/20 hover:bg-red-500/30 text-white transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <Archive className="w-3.5 h-3.5" />
+                          <span>Archive</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
             </div>
 
-            <InfoCardStrip
-              embedded
-              items={[
-                {
-                  label: 'Status',
-                  value: STATUS_LABEL[staff.status],
-                  valueVariant: 'text',
-                  tone: statusTone(staff.status),
-                  icon: ShieldCheck,
-                  hint: staff.deletedAt ? 'Archived profile' : 'Directory status',
-                },
-                {
-                  label: 'Employment',
-                  value: EMPLOYMENT_LABEL[staff.employmentType],
-                  valueVariant: 'text',
-                  icon: Briefcase,
-                  hint: staff.department ?? 'General faculty',
-                },
-                {
-                  label: 'Assignments',
-                  value: staff.assignments.length,
-                  icon: ClipboardList,
-                  hint:
-                    staff.assignments.length > 0
-                      ? `${classTeacherCount} class · ${subjectTeacherCount} subject`
-                      : 'No active classes',
-                },
-                {
-                  label: 'Contacts verified',
-                  value: `${verifiedContactsCount}/${totalContactsCount}`,
-                  tone: verifiedContactsCount === totalContactsCount ? 'positive' : 'default',
-                  icon: Mail,
-                  hint: staff.phone ? 'Email & phone' : 'Email only',
-                },
-              ]}
-            />
+            {/* Comprehensive Staff Details Grid */}
+            <dl className="grid grid-cols-2 lg:grid-cols-4 border-b border-slate-200 dark:border-slate-800">
+              <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800/80 lg:border-b-0">
+                <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Staff number
+                </dt>
+                <dd className="mt-1 flex items-center gap-1 font-mono text-sm font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                  <span className="truncate">{staff.staffNumber}</span>
+                  <CopyButton
+                    value={staff.staffNumber}
+                    label="staff number"
+                    copiedKey={copiedKey}
+                    copyKey="upper-staff-no"
+                    onCopy={handleCopy}
+                  />
+                </dd>
+              </div>
+
+              <div className="px-5 py-3.5 border-l border-b border-slate-100 dark:border-slate-800/80 lg:border-b-0">
+                <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Designation
+                </dt>
+                <dd className="mt-1 text-sm text-slate-900 dark:text-slate-100 truncate">
+                  {staff.designation}
+                </dd>
+              </div>
+
+              <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800/80 lg:border-l lg:border-b-0">
+                <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Department
+                </dt>
+                <dd className="mt-1 text-sm text-slate-900 dark:text-slate-100 truncate">
+                  {staff.department ?? 'General faculty'}
+                </dd>
+              </div>
+
+              <div className="px-5 py-3.5 border-l border-b border-slate-100 dark:border-slate-800/80 lg:border-b-0">
+                <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Employment type
+                </dt>
+                <dd className="mt-1 text-sm text-slate-900 dark:text-slate-100">
+                  {EMPLOYMENT_LABEL[staff.employmentType]}
+                </dd>
+              </div>
+
+              <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800/80 lg:border-b-0 lg:border-t lg:border-slate-100 lg:dark:border-slate-800/80">
+                <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Campus & status
+                </dt>
+                <dd className="mt-1 text-sm truncate">
+                  <span className={statusTextClass(staff.status)}>
+                    {staff.deletedAt ? 'Archived' : STATUS_LABEL[staff.status]}
+                  </span>
+                  {staff.campusName && (
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      {' '}
+                      · {staff.campusName}
+                    </span>
+                  )}
+                </dd>
+              </div>
+
+              <div className="px-5 py-3.5 border-l border-b border-slate-100 dark:border-slate-800/80 lg:border-b-0 lg:border-t lg:border-slate-100 lg:dark:border-slate-800/80">
+                <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Email
+                </dt>
+                <dd className="mt-1 flex items-center gap-1 text-sm text-slate-900 dark:text-slate-100 min-w-0">
+                  <span className="truncate">{staff.email}</span>
+                  {staff.emailVerifiedAt && (
+                    <VerifiedBadgeIcon
+                      label="Verified email"
+                      verifiedAt={staff.emailVerifiedAt}
+                      className="w-3.5 h-3.5 shrink-0"
+                    />
+                  )}
+                  <CopyButton
+                    value={staff.email}
+                    label="email"
+                    copiedKey={copiedKey}
+                    copyKey="upper-email"
+                    onCopy={handleCopy}
+                  />
+                </dd>
+              </div>
+
+              <div className="px-5 py-3.5 lg:border-l lg:border-t border-slate-100 dark:border-slate-800/80">
+                <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Phone
+                </dt>
+                <dd className="mt-1 flex items-center gap-1 text-sm text-slate-900 dark:text-slate-100">
+                  {staff.phone ? (
+                    <>
+                      <span className="font-mono tabular-nums truncate">{staff.phone}</span>
+                      {staff.phoneVerifiedAt && (
+                        <VerifiedBadgeIcon
+                          label="Verified phone"
+                          verifiedAt={staff.phoneVerifiedAt}
+                          className="w-3.5 h-3.5 shrink-0"
+                        />
+                      )}
+                      <CopyButton
+                        value={staff.phone}
+                        label="phone"
+                        copiedKey={copiedKey}
+                        copyKey="upper-phone"
+                        onCopy={handleCopy}
+                      />
+                    </>
+                  ) : (
+                    <span className="text-slate-500 dark:text-slate-400">Not provided</span>
+                  )}
+                </dd>
+              </div>
+
+              <div className="px-5 py-3.5 border-l lg:border-t border-slate-100 dark:border-slate-800/80">
+                <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Teaching assignments
+                </dt>
+                <dd className="mt-1 text-sm truncate">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('assignments')}
+                    className="text-left text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] transition-colors truncate max-w-full"
+                  >
+                    <span className="font-mono font-medium tabular-nums">
+                      {staff.assignments.length}
+                    </span>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 ml-1">
+                      active
+                    </span>
+                    {staff.assignments.length > 0 && (
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        {classTeacherCount} class · {subjectTeacherCount} subject
+                      </span>
+                    )}
+                  </button>
+                </dd>
+              </div>
+            </dl>
+
+            {/* Primary Navigation Tabs */}
+            <nav
+              aria-label="Staff record sections"
+              role="tablist"
+              className="flex items-center gap-1 px-3 sm:px-5 overflow-x-auto bg-white dark:bg-slate-900"
+            >
+              {tabs.map((tab) => {
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`relative px-3 py-3 text-xs font-medium whitespace-nowrap shrink-0 transition-colors border-b-2 ${
+                      isActive
+                        ? 'border-[#228B22] dark:border-[#4ade80] text-[#1B6E1B] dark:text-[#4ade80]'
+                        : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    {typeof tab.count === 'number' && tab.count > 0 && (
+                      <span className="ml-1.5 font-mono text-[11px] tabular-nums text-slate-400 dark:text-slate-500">
+                        {tab.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
           </section>
 
-          {/* 2-Column Content Layout */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-            {/* Primary Column */}
-            <div className="lg:col-span-2 space-y-6">
-              {/* Staff Profile Section */}
-              <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-                <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Staff Profile
-                  </h3>
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                    Role, department, employment contract, and contact information
-                  </p>
-                </div>
-
-                {isEditing ? (
-                  <form onSubmit={handleUpdateStaff} className="p-5 space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Tab Panels */}
+          <div role="tabpanel">
+            {activeTab === 'overview' && (
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+                <div className="lg:col-span-2 space-y-6">
+                  {/* Editable Profile Details */}
+                  <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                    <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
                       <div>
-                        <FormFieldLabel htmlFor="st-name" label="Full name" required />
-                        <input
-                          id="st-name"
-                          type="text"
-                          required
-                          value={editForm.fullName}
-                          onChange={(e) => setEditForm((f) => ({ ...f, fullName: e.target.value }))}
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                        />
+                        <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          Staff Profile
+                        </h3>
+                        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                          Role, department, employment contract, and contact information
+                        </p>
                       </div>
-                      <div>
-                        <FormFieldLabel htmlFor="st-designation" label="Designation" required />
-                        <input
-                          id="st-designation"
-                          type="text"
-                          required
-                          value={editForm.designation}
-                          onChange={(e) => setEditForm((f) => ({ ...f, designation: e.target.value }))}
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                        />
-                      </div>
+                      {effectiveCanManage && !isEditing && (
+                        <button
+                          type="button"
+                          onClick={() => setIsEditing(true)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                      )}
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                      <div>
-                        <FormFieldLabel htmlFor="st-dept" label="Department" optional />
-                        <input
-                          id="st-dept"
-                          type="text"
-                          value={editForm.department}
-                          onChange={(e) => setEditForm((f) => ({ ...f, department: e.target.value }))}
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    {isEditing ? (
+                      <form onSubmit={handleUpdateStaff} className="p-5 space-y-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div>
+                            <FormFieldLabel htmlFor="st-name" label="Full name" required />
+                            <input
+                              id="st-name"
+                              type="text"
+                              required
+                              value={editForm.fullName}
+                              onChange={(e) =>
+                                setEditForm((f) => ({ ...f, fullName: e.target.value }))
+                              }
+                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                            />
+                          </div>
+                          <div>
+                            <FormFieldLabel htmlFor="st-designation" label="Designation" required />
+                            <input
+                              id="st-designation"
+                              type="text"
+                              required
+                              value={editForm.designation}
+                              onChange={(e) =>
+                                setEditForm((f) => ({ ...f, designation: e.target.value }))
+                              }
+                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                          <div>
+                            <FormFieldLabel htmlFor="st-dept" label="Department" optional />
+                            <input
+                              id="st-dept"
+                              type="text"
+                              value={editForm.department}
+                              onChange={(e) =>
+                                setEditForm((f) => ({ ...f, department: e.target.value }))
+                              }
+                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                            />
+                          </div>
+                          <div>
+                            <FormFieldLabel htmlFor="st-emp" label="Employment type" required />
+                            <select
+                              id="st-emp"
+                              value={editForm.employmentType}
+                              onChange={(e) =>
+                                setEditForm((f) => ({
+                                  ...f,
+                                  employmentType: e.target.value as EmploymentType,
+                                }))
+                              }
+                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                            >
+                              {(Object.keys(EMPLOYMENT_LABEL) as EmploymentType[]).map((key) => (
+                                <option key={key} value={key}>
+                                  {EMPLOYMENT_LABEL[key]}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <FormFieldLabel htmlFor="st-status" label="Status" required />
+                            <select
+                              id="st-status"
+                              value={editForm.status}
+                              onChange={(e) =>
+                                setEditForm((f) => ({
+                                  ...f,
+                                  status: e.target.value as StaffStatus,
+                                }))
+                              }
+                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                            >
+                              {(Object.keys(STATUS_LABEL) as StaffStatus[]).map((key) => (
+                                <option key={key} value={key}>
+                                  {STATUS_LABEL[key]}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <VerifiedContactField
+                          id="st-phone"
+                          label="Phone number"
+                          type="tel"
+                          placeholder="+254 712 345 678"
+                          maxLength={24}
+                          required={false}
+                          showVerify={
+                            verificationPolicy.requirePhone &&
+                            Boolean(editForm.phone.trim()) &&
+                            !editPhoneAlreadyVerified
+                          }
+                          canVerify={editPhoneOtp.canVerify}
+                          verified={editPhoneAlreadyVerified || editPhoneOtp.verified}
+                          otpSent={editPhoneOtp.otpSent}
+                          otp={editPhoneOtp.otp}
+                          otpSending={editPhoneOtp.otpSending}
+                          otpVerifying={editPhoneOtp.otpVerifying}
+                          otpError={editPhoneOtp.otpError}
+                          otpPreview={editPhoneOtp.otpPreview}
+                          previewHint="Use preview code for testing"
+                          cooldownRemaining={editPhoneOtp.cooldownRemaining}
+                          checking={editPhoneOtp.checking}
+                          availabilityError={editPhoneOtp.availabilityError}
+                          otpAriaLabel="Staff phone verification code"
+                          verifiedLabel="Phone verified"
+                          value={editForm.phone}
+                          onChange={(val) => setEditForm((f) => ({ ...f, phone: val }))}
+                          onSendOtp={editPhoneOtp.sendOtp}
+                          onOtpChange={editPhoneOtp.setOtp}
+                          onConfirmOtp={editPhoneOtp.confirmOtp}
                         />
-                      </div>
-                      <div>
-                        <FormFieldLabel htmlFor="st-emp" label="Employment type" required />
-                        <select
-                          id="st-emp"
-                          value={editForm.employmentType}
-                          onChange={(e) =>
-                            setEditForm((f) => ({
-                              ...f,
-                              employmentType: e.target.value as EmploymentType,
-                            }))
-                          }
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                        >
-                          {(Object.keys(EMPLOYMENT_LABEL) as EmploymentType[]).map((key) => (
-                            <option key={key} value={key}>
-                              {EMPLOYMENT_LABEL[key]}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <FormFieldLabel htmlFor="st-status" label="Status" required />
-                        <select
-                          id="st-status"
-                          value={editForm.status}
-                          onChange={(e) =>
-                            setEditForm((f) => ({ ...f, status: e.target.value as StaffStatus }))
-                          }
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                        >
-                          {(Object.keys(STATUS_LABEL) as StaffStatus[]).map((key) => (
-                            <option key={key} value={key}>
-                              {STATUS_LABEL[key]}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
 
-                    <VerifiedContactField
-                      id="st-phone"
-                      label="Phone number"
-                      type="tel"
-                      placeholder="+254 712 345 678"
-                      maxLength={24}
-                      required={false}
-                      showVerify={
-                        verificationPolicy.requirePhone &&
-                        Boolean(editForm.phone.trim()) &&
-                        !editPhoneAlreadyVerified
-                      }
-                      canVerify={editPhoneOtp.canVerify}
-                      verified={editPhoneAlreadyVerified || editPhoneOtp.verified}
-                      otpSent={editPhoneOtp.otpSent}
-                      otp={editPhoneOtp.otp}
-                      otpSending={editPhoneOtp.otpSending}
-                      otpVerifying={editPhoneOtp.otpVerifying}
-                      otpError={editPhoneOtp.otpError}
-                      otpPreview={editPhoneOtp.otpPreview}
-                      previewHint="Use preview code for testing"
-                      cooldownRemaining={editPhoneOtp.cooldownRemaining}
-                      checking={editPhoneOtp.checking}
-                      availabilityError={editPhoneOtp.availabilityError}
-                      otpAriaLabel="Staff phone verification code"
-                      verifiedLabel="Phone verified"
-                      value={editForm.phone}
-                      onChange={(val) => setEditForm((f) => ({ ...f, phone: val }))}
-                      onSendOtp={editPhoneOtp.sendOtp}
-                      onOtpChange={editPhoneOtp.setOtp}
-                      onConfirmOtp={editPhoneOtp.confirmOtp}
-                    />
+                        <div>
+                          <FormFieldLabel
+                            htmlFor="st-medical"
+                            label="Medical & support notes"
+                            optional
+                          />
+                          <textarea
+                            id="st-medical"
+                            rows={3}
+                            maxLength={2000}
+                            value={editForm.medicalNotes}
+                            onChange={(e) =>
+                              setEditForm((f) => ({ ...f, medicalNotes: e.target.value }))
+                            }
+                            className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                            placeholder="Allergies, accessibility considerations, or emergency guidance..."
+                          />
+                        </div>
 
-                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              hydrateEditForm(staff);
+                              editPhoneOtp.reset();
+                              setIsEditing(false);
+                            }}
+                            className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={saving}
+                            className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
+                          >
+                            {saving ? 'Saving…' : 'Save changes'}
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <dl className="grid grid-cols-1 sm:grid-cols-2">
+                        {[
+                          { label: 'Full name', value: staff.fullName },
+                          { label: 'Designation', value: staff.designation },
+                          { label: 'Department', value: staff.department ?? 'Not assigned' },
+                          { label: 'Employment type', value: EMPLOYMENT_LABEL[staff.employmentType] },
+                          { label: 'School', value: staff.schoolName ?? '—' },
+                          { label: 'Campus', value: staff.campusName ?? '—' },
+                          { label: 'Email', value: staff.email },
+                          {
+                            label: 'Status',
+                            value: staff.deletedAt ? 'Archived' : STATUS_LABEL[staff.status],
+                            className: statusTextClass(staff.status),
+                          },
+                        ].map((item, idx) => (
+                          <div
+                            key={item.label}
+                            className={`px-5 py-3.5 ${
+                              idx >= 1
+                                ? 'border-t border-slate-100 dark:border-slate-800/80 sm:border-t-0'
+                                : ''
+                            } ${
+                              idx >= 2
+                                ? 'sm:border-t sm:border-slate-100 sm:dark:border-slate-800/80'
+                                : ''
+                            } ${
+                              idx % 2 === 1
+                                ? 'sm:border-l sm:border-slate-100 sm:dark:border-slate-800/80'
+                                : ''
+                            }`}
+                          >
+                            <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              {item.label}
+                            </dt>
+                            <dd
+                              className={`mt-1 text-sm text-slate-900 dark:text-slate-100 break-words ${
+                                item.className ?? ''
+                              }`}
+                            >
+                              {item.value}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                    )}
+                  </section>
+
+                  {/* Teaching Assignments Snapshot */}
+                  <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                    <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                      <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Teaching Assignments
+                      </h3>
                       <button
                         type="button"
-                        onClick={() => {
-                          hydrateEditForm(staff);
-                          editPhoneOtp.reset();
-                          setIsEditing(false);
-                        }}
-                        className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        onClick={() => setActiveTab('assignments')}
+                        className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline whitespace-nowrap"
                       >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={saving}
-                        className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
-                      >
-                        {saving ? 'Saving…' : 'Save changes'}
+                        Manage all
                       </button>
                     </div>
-                  </form>
-                ) : (
-                  <dl className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 divide-slate-100 dark:divide-slate-800/80">
-                    {[
-                      { label: 'Full name', value: staff.fullName },
-                      { label: 'Designation', value: staff.designation },
-                      { label: 'Department', value: staff.department ?? 'Not assigned' },
-                      { label: 'Employment type', value: EMPLOYMENT_LABEL[staff.employmentType] },
-                      { label: 'Campus', value: staff.campusName ?? '—' },
-                      {
-                        label: 'Status',
-                        value: STATUS_LABEL[staff.status],
-                        className: statusTextClass(staff.status),
-                      },
-                    ].map((item, idx) => (
-                      <div
-                        key={item.label}
-                        className={`px-5 py-3.5 ${
-                          idx >= 2 ? 'sm:border-t sm:border-slate-100 sm:dark:border-slate-800/80' : ''
-                        } ${idx % 2 === 1 ? 'sm:border-l sm:border-slate-100 sm:dark:border-slate-800/80' : ''}`}
+                    {staff.assignments.length === 0 ? (
+                      <p className="px-5 py-6 text-xs text-slate-500 dark:text-slate-400">
+                        No active class or subject assignments yet.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                        {staff.assignments.slice(0, 4).map((a) => (
+                          <div
+                            key={a.id}
+                            className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                                {a.className ?? 'Class'}
+                                {a.subjectName ? ` · ${a.subjectName}` : ''}
+                              </p>
+                              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                                {a.roleType === 'CLASS_TEACHER'
+                                  ? 'Class Teacher'
+                                  : 'Subject Teacher'}
+                                {a.academicYearName ? ` · ${a.academicYearName}` : ''}
+                              </p>
+                            </div>
+                            {a.campusName && (
+                              <span className="text-xs text-slate-500 dark:text-slate-400">
+                                {a.campusName}
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </div>
+
+                {/* Right Rail */}
+                <aside className="space-y-6">
+                  <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                    <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <HeartPulse className="w-4 h-4 text-slate-400 shrink-0" />
+                        <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          Medical & Support Notes
+                        </h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('medical')}
+                        className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline whitespace-nowrap shrink-0"
                       >
-                        <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                          {item.label}
-                        </dt>
-                        <dd className={`mt-1 text-sm text-slate-900 dark:text-slate-100 ${item.className ?? ''}`}>
-                          {item.value}
+                        Open medical
+                      </button>
+                    </div>
+                    <div className="px-5 py-4 space-y-3">
+                      <div className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                        {medical.medicalNotes || staff.medicalNotes ? (
+                          <p className="whitespace-pre-wrap">
+                            {medical.medicalNotes ?? staff.medicalNotes}
+                          </p>
+                        ) : (
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            No medical or support notes recorded for this staff member.
+                          </p>
+                        )}
+                      </div>
+                      <dl className="pt-3 border-t border-slate-100 dark:border-slate-800/80 grid grid-cols-2 gap-3 text-xs">
+                        <div>
+                          <dt className="text-slate-500 dark:text-slate-400">History entries</dt>
+                          <dd className="mt-0.5 font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                            {medicalSummary.historyTotal}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-slate-500 dark:text-slate-400">Active leave</dt>
+                          <dd className="mt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('leave')}
+                              className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] transition-colors"
+                            >
+                              {medicalSummary.activeLeavesCount}
+                              <span className="font-sans font-normal text-slate-500 dark:text-slate-400 ml-1">
+                                ({medical.leaves.length} total)
+                              </span>
+                            </button>
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </section>
+
+                  <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                    <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+                      <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Record Summary
+                      </h3>
+                    </div>
+                    <dl className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                      {staff.schoolName && (
+                        <div className="px-5 py-3 flex items-center justify-between gap-3">
+                          <dt className="text-slate-500 dark:text-slate-400">School</dt>
+                          <dd className="font-medium text-slate-900 dark:text-slate-100 text-right truncate">
+                            {staff.schoolName}
+                          </dd>
+                        </div>
+                      )}
+                      {staff.organizationName && (
+                        <div className="px-5 py-3 flex items-center justify-between gap-3">
+                          <dt className="text-slate-500 dark:text-slate-400">Organization</dt>
+                          <dd className="text-slate-700 dark:text-slate-300 text-right truncate">
+                            {staff.organizationName}
+                          </dd>
+                        </div>
+                      )}
+                      <div className="px-5 py-3 flex items-center justify-between gap-3">
+                        <dt className="text-slate-500 dark:text-slate-400">Created</dt>
+                        <dd className="font-mono tabular-nums text-slate-700 dark:text-slate-300 text-right">
+                          {formatDateTime(staff.createdAt)}
                         </dd>
                       </div>
-                    ))}
-                  </dl>
-                )}
-              </section>
+                      <div className="px-5 py-3 flex items-center justify-between gap-3">
+                        <dt className="text-slate-500 dark:text-slate-400">Updated</dt>
+                        <dd className="font-mono tabular-nums text-slate-700 dark:text-slate-300 text-right">
+                          {formatDateTime(staff.updatedAt)}
+                        </dd>
+                      </div>
+                      {staff.deletedAt && (
+                        <div className="px-5 py-3 flex items-center justify-between gap-3">
+                          <dt className="text-red-600 dark:text-red-400">Archived</dt>
+                          <dd className="font-mono tabular-nums text-red-600 dark:text-red-400 text-right">
+                            {formatDateTime(staff.deletedAt)}
+                          </dd>
+                        </div>
+                      )}
+                    </dl>
+                  </section>
 
-              {/* Teaching Assignments Section */}
+                  <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                    <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+                      <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Quick Actions
+                      </h3>
+                    </div>
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => navigate('/app/academics')}
+                        className="w-full px-5 py-3 flex items-center justify-between gap-2 text-left text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+                      >
+                        <span>Open school Academics</span>
+                        <BookOpen className="w-3.5 h-3.5 text-slate-400" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('activity')}
+                        className="w-full px-5 py-3 flex items-center justify-between gap-2 text-left text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+                      >
+                        <span>Inspect Activity & Audit Trail</span>
+                        <span className="font-mono tabular-nums text-slate-400">
+                          {activity.length}
+                        </span>
+                      </button>
+                    </div>
+                  </section>
+                </aside>
+              </div>
+            )}
+
+            {activeTab === 'assignments' && (
               <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
                 <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
                   <div>
@@ -863,114 +1343,22 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
                         : `${classTeacherCount} class teacher · ${subjectTeacherCount} subject teacher`}
                     </p>
                   </div>
-                  {effectiveCanManage && availableClasses.length > 0 && academicYears.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setAssignFormOpen((open) => !open)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[#228B22]/40 text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/5 transition-colors whitespace-nowrap"
-                    >
-                      {assignFormOpen ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                      <span>{assignFormOpen ? 'Cancel' : 'Assign teacher'}</span>
-                    </button>
-                  )}
+                  {effectiveCanManage &&
+                    availableClasses.length > 0 &&
+                    academicYears.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setAssignFormOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[#228B22]/40 text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/5 transition-colors whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Assign teacher</span>
+                      </button>
+                    )}
                 </div>
 
-                {assignFormOpen && (
-                  <form
-                    onSubmit={handleAssignTeacher}
-                    className="p-5 bg-slate-50/70 dark:bg-slate-800/30 border-b border-slate-200 dark:border-slate-800 space-y-4"
-                  >
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <FormFieldLabel htmlFor="as-year" label="Academic year" required />
-                        <select
-                          id="as-year"
-                          required
-                          value={assignForm.academicYearId}
-                          onChange={(e) =>
-                            setAssignForm((f) => ({ ...f, academicYearId: e.target.value }))
-                          }
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                        >
-                          {academicYears.map((y) => (
-                            <option key={y.id} value={y.id}>
-                              {y.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <FormFieldLabel htmlFor="as-role" label="Role type" required />
-                        <select
-                          id="as-role"
-                          value={assignForm.roleType}
-                          onChange={(e) =>
-                            setAssignForm((f) => ({
-                              ...f,
-                              roleType: e.target.value as TeacherAssignmentRole,
-                            }))
-                          }
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                        >
-                          <option value="CLASS_TEACHER">Class Teacher</option>
-                          <option value="SUBJECT_TEACHER">Subject Teacher</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <FormFieldLabel htmlFor="as-class" label="Class / Stream" required />
-                        <select
-                          id="as-class"
-                          required
-                          value={assignForm.classId}
-                          onChange={(e) => setAssignForm((f) => ({ ...f, classId: e.target.value }))}
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                        >
-                          {availableClasses.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      {assignForm.roleType === 'SUBJECT_TEACHER' && (
-                        <div>
-                          <FormFieldLabel htmlFor="as-subject" label="Subject" required />
-                          <select
-                            id="as-subject"
-                            required
-                            value={assignForm.subjectId}
-                            onChange={(e) =>
-                              setAssignForm((f) => ({ ...f, subjectId: e.target.value }))
-                            }
-                            className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                          >
-                            {subjects.map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.name} ({s.code})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex justify-end">
-                      <button
-                        type="submit"
-                        disabled={assigning}
-                        className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
-                      >
-                        {assigning ? 'Assigning…' : 'Save assignment'}
-                      </button>
-                    </div>
-                  </form>
-                )}
-
                 {staff.assignments.length === 0 ? (
-                  <p className="px-5 py-8 text-sm text-slate-500 dark:text-slate-400 text-center">
+                  <p className="px-5 py-10 text-sm text-slate-500 dark:text-slate-400 text-center">
                     No active class or subject assignments for this staff member.
                   </p>
                 ) : (
@@ -978,7 +1366,7 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
                     {staff.assignments.map((a) => (
                       <div
                         key={a.id}
-                        className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
+                        className="px-5 py-4 flex flex-wrap items-center justify-between gap-3"
                       >
                         <div className="min-w-0">
                           <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
@@ -1000,7 +1388,9 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors disabled:opacity-50"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
-                            <span>{removingAssignmentId === a.id ? 'Removing…' : 'Remove'}</span>
+                            <span>
+                              {removingAssignmentId === a.id ? 'Removing…' : 'Remove'}
+                            </span>
                           </button>
                         )}
                       </div>
@@ -1008,151 +1398,57 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
                   </div>
                 )}
               </section>
-            </div>
+            )}
 
-            {/* Right Rail */}
-            <aside className="space-y-6">
-              <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-                <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Contact & Identifiers
-                  </h3>
-                </div>
-                <dl className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
-                  <div className="px-5 py-3 flex items-center justify-between gap-3">
-                    <dt className="text-slate-500 dark:text-slate-400">Staff No.</dt>
-                    <dd className="inline-flex items-center gap-1 font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                      {staff.staffNumber}
-                      <CopyButton
-                        value={staff.staffNumber}
-                        label="staff number"
-                        copiedKey={copiedKey}
-                        copyKey="staff-no"
-                        onCopy={handleCopy}
-                      />
-                    </dd>
-                  </div>
-                  <div className="px-5 py-3 space-y-1">
-                    <dt className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                      <Mail className="w-3.5 h-3.5 text-slate-400" />
-                      <span>Email</span>
-                    </dt>
-                    <dd className="flex items-center justify-between gap-2 text-slate-900 dark:text-slate-100 min-w-0">
-                      <span className="inline-flex items-center gap-1.5 truncate">
-                        <span className="truncate">{staff.email}</span>
-                        {staff.emailVerifiedAt && (
-                          <VerifiedBadgeIcon
-                            label="Verified email"
-                            verifiedAt={staff.emailVerifiedAt}
-                            className="w-3.5 h-3.5"
-                          />
-                        )}
-                      </span>
-                      <CopyButton
-                        value={staff.email}
-                        label="email"
-                        copiedKey={copiedKey}
-                        copyKey="staff-email"
-                        onCopy={handleCopy}
-                      />
-                    </dd>
-                  </div>
-                  <div className="px-5 py-3 space-y-1">
-                    <dt className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                      <Phone className="w-3.5 h-3.5 text-slate-400" />
-                      <span>Phone</span>
-                    </dt>
-                    <dd className="flex items-center justify-between gap-2 text-slate-900 dark:text-slate-100">
-                      {staff.phone ? (
-                        <>
-                          <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
-                            {staff.phone}
-                            {staff.phoneVerifiedAt && (
-                              <VerifiedBadgeIcon
-                                label="Verified phone"
-                                verifiedAt={staff.phoneVerifiedAt}
-                                className="w-3.5 h-3.5"
-                              />
-                            )}
-                          </span>
-                          <CopyButton
-                            value={staff.phone}
-                            label="phone"
-                            copiedKey={copiedKey}
-                            copyKey="staff-phone"
-                            onCopy={handleCopy}
-                          />
-                        </>
-                      ) : (
-                        <span className="text-slate-400 dark:text-slate-500">Not provided</span>
-                      )}
-                    </dd>
-                  </div>
-                  {staff.schoolName && (
-                    <div className="px-5 py-3 flex items-center justify-between gap-3">
-                      <dt className="text-slate-500 dark:text-slate-400">School</dt>
-                      <dd className="font-medium text-slate-900 dark:text-slate-100 text-right truncate">
-                        {staff.schoolName}
-                      </dd>
-                    </div>
-                  )}
-                  {staff.organizationName && (
-                    <div className="px-5 py-3 flex items-center justify-between gap-3">
-                      <dt className="text-slate-500 dark:text-slate-400">Organization</dt>
-                      <dd className="text-slate-700 dark:text-slate-300 text-right truncate">
-                        {staff.organizationName}
-                      </dd>
-                    </div>
-                  )}
-                  <div className="px-5 py-3 flex items-center justify-between gap-3">
-                    <dt className="text-slate-500 dark:text-slate-400">Created</dt>
-                    <dd className="font-mono tabular-nums text-slate-700 dark:text-slate-300 text-right">
-                      {formatDateTime(staff.createdAt)}
-                    </dd>
-                  </div>
-                  <div className="px-5 py-3 flex items-center justify-between gap-3">
-                    <dt className="text-slate-500 dark:text-slate-400">Updated</dt>
-                    <dd className="font-mono tabular-nums text-slate-700 dark:text-slate-300 text-right">
-                      {formatDateTime(staff.updatedAt)}
-                    </dd>
-                  </div>
-                  {staff.deletedAt && (
-                    <div className="px-5 py-3 flex items-center justify-between gap-3">
-                      <dt className="text-red-600 dark:text-red-400">Archived</dt>
-                      <dd className="font-mono tabular-nums text-red-600 dark:text-red-400 text-right">
-                        {formatDateTime(staff.deletedAt)}
-                      </dd>
-                    </div>
-                  )}
-                </dl>
-              </section>
+            {activeTab === 'medical' && (
+              <MedicalTabPanel
+                subjectType="STAFF"
+                subjectId={staff.id}
+                subjectName={staff.fullName}
+                medical={medical}
+                loading={medicalLoading}
+                canEdit={effectiveCanManage}
+                sections="medical"
+                onMedicalChange={(next) => {
+                  setMedical(next);
+                  setStaff((prev) =>
+                    prev ? { ...prev, medicalNotes: next.medicalNotes } : prev
+                  );
+                  setEditForm((prev) => ({
+                    ...prev,
+                    medicalNotes: next.medicalNotes ?? '',
+                  }));
+                }}
+                onActivityChanged={() => void loadActivity(staff.id)}
+              />
+            )}
 
-              <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-                <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Related Views
-                  </h3>
-                </div>
-                <div className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => navigate('/app/academics')}
-                    className="w-full px-5 py-3 flex items-center gap-2.5 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors text-left"
-                  >
-                    <BookOpen className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Classes & Subjects in Academics</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/app/staff')}
-                    className="w-full px-5 py-3 flex items-center gap-2.5 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors text-left"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Back to Staff Directory</span>
-                  </button>
-                </div>
-              </section>
-            </aside>
+            {activeTab === 'leave' && (
+              <MedicalTabPanel
+                subjectType="STAFF"
+                subjectId={staff.id}
+                subjectName={staff.fullName}
+                medical={medical}
+                loading={medicalLoading}
+                canEdit={effectiveCanManage}
+                sections="leave"
+                onMedicalChange={(next) => {
+                  setMedical(next);
+                  setStaff((prev) =>
+                    prev ? { ...prev, medicalNotes: next.medicalNotes } : prev
+                  );
+                  setEditForm((prev) => ({
+                    ...prev,
+                    medicalNotes: next.medicalNotes ?? '',
+                  }));
+                }}
+                onActivityChanged={() => void loadActivity(staff.id)}
+              />
+            )}
+
+            {activeTab === 'activity' && (
+              <ActivityTabPanel items={activity} loading={activityLoading} variant="staff" />
+            )}
           </div>
         </div>
       )}
@@ -1206,7 +1502,9 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
         }
         destructive={statusTarget === 'INACTIVE'}
         showReason={statusTarget === 'SUSPENDED' || statusTarget === 'INACTIVE'}
-        reasonLabel={statusTarget === 'SUSPENDED' ? 'Reason for suspension' : 'Reason for deactivation'}
+        reasonLabel={
+          statusTarget === 'SUSPENDED' ? 'Reason for suspension' : 'Reason for deactivation'
+        }
         reasonPlaceholder={
           statusTarget === 'SUSPENDED'
             ? 'Provide the reason for suspending this staff member...'
@@ -1216,6 +1514,113 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
         onCancel={() => setStatusTarget(null)}
         onConfirm={handleConfirmStatus}
       />
+      <FormModal
+        open={assignFormOpen}
+        title="Assign teacher"
+        subtitle={staff?.fullName}
+        maxWidthClass="max-w-lg"
+        busy={assigning}
+        onClose={() => setAssignFormOpen(false)}
+      >
+        <form onSubmit={handleAssignTeacher} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <FormFieldLabel htmlFor="as-year" label="Academic year" required />
+              <select
+                id="as-year"
+                required
+                value={assignForm.academicYearId}
+                onChange={(e) =>
+                  setAssignForm((f) => ({ ...f, academicYearId: e.target.value }))
+                }
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              >
+                {academicYears.map((y) => (
+                  <option key={y.id} value={y.id}>
+                    {y.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <FormFieldLabel htmlFor="as-role" label="Role type" required />
+              <select
+                id="as-role"
+                value={assignForm.roleType}
+                onChange={(e) =>
+                  setAssignForm((f) => ({
+                    ...f,
+                    roleType: e.target.value as TeacherAssignmentRole,
+                  }))
+                }
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              >
+                <option value="CLASS_TEACHER">Class Teacher</option>
+                <option value="SUBJECT_TEACHER">Subject Teacher</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <FormFieldLabel htmlFor="as-class" label="Class / Stream" required />
+              <select
+                id="as-class"
+                required
+                value={assignForm.classId}
+                onChange={(e) =>
+                  setAssignForm((f) => ({ ...f, classId: e.target.value }))
+                }
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              >
+                {availableClasses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {assignForm.roleType === 'SUBJECT_TEACHER' && (
+              <div>
+                <FormFieldLabel htmlFor="as-subject" label="Subject" required />
+                <select
+                  id="as-subject"
+                  required
+                  value={assignForm.subjectId}
+                  onChange={(e) =>
+                    setAssignForm((f) => ({ ...f, subjectId: e.target.value }))
+                  }
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                >
+                  {subjects.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              disabled={assigning}
+              onClick={() => setAssignFormOpen(false)}
+              className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={assigning}
+              className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
+            >
+              {assigning ? 'Assigning…' : 'Save assignment'}
+            </button>
+          </div>
+        </form>
+      </FormModal>
     </AppShell>
   );
 }

@@ -33,7 +33,16 @@ import type {
 } from '../modules/settings/index.ts';
 import type { GuardianRelationship, StudentRecord } from '../modules/students/index.ts';
 import type { StaffProfileRecord, TeacherAssignmentRecord } from '../modules/staff/index.ts';
-import type { RecordStatus, ScopeLevel } from '../common/types/domain.ts';
+import type {
+  ApplicantRecord,
+  ApplicantWorkflowEvent,
+} from '../modules/admissions/index.ts';
+import type {
+  MedicalHistoryEntry,
+  MedicalLeaveRecord,
+  RecordStatus,
+  ScopeLevel,
+} from '../common/types/domain.ts';
 import { generateUuid, hashPassword } from './crypto.ts';
 import {
   normalizeCodeKey,
@@ -163,6 +172,10 @@ export interface DarasaSchemaState {
   studentEnrollments: StudentEnrollmentRecord[];
   staffProfiles: StaffProfileRecord[];
   teacherAssignments: TeacherAssignmentRecord[];
+  medicalHistoryEntries: MedicalHistoryEntry[];
+  medicalLeaveRecords: MedicalLeaveRecord[];
+  applicants: ApplicantRecord[];
+  applicantWorkflowEvents: ApplicantWorkflowEvent[];
   settings?: DbSettingsStore;
 }
 
@@ -256,6 +269,10 @@ function createEmptyState(): DarasaSchemaState {
     studentEnrollments: [],
     staffProfiles: [],
     teacherAssignments: [],
+    medicalHistoryEntries: [],
+    medicalLeaveRecords: [],
+    applicants: [],
+    applicantWorkflowEvents: [],
     settings: {
       userPreferences: {},
       organizations: {},
@@ -345,6 +362,16 @@ export class DarasaDatabase {
         base.studentEnrollments = Array.isArray(base.studentEnrollments) ? base.studentEnrollments : [];
         base.staffProfiles = Array.isArray(base.staffProfiles) ? base.staffProfiles : [];
         base.teacherAssignments = Array.isArray(base.teacherAssignments) ? base.teacherAssignments : [];
+        base.medicalHistoryEntries = Array.isArray(base.medicalHistoryEntries)
+          ? base.medicalHistoryEntries
+          : [];
+        base.medicalLeaveRecords = Array.isArray(base.medicalLeaveRecords)
+          ? base.medicalLeaveRecords
+          : [];
+        base.applicants = Array.isArray(base.applicants) ? base.applicants : [];
+        base.applicantWorkflowEvents = Array.isArray(base.applicantWorkflowEvents)
+          ? base.applicantWorkflowEvents
+          : [];
         const existingSettings = base.settings;
         base.settings = {
           platform: existingSettings?.platform,
@@ -1912,5 +1939,302 @@ export class DarasaDatabase {
     row.deletedAt = new Date().toISOString();
     this.flushIfNeeded();
     return true;
+  }
+
+  // ---- Medical History & Sick Off / Leave RLS Reads & Constraint-Enforced Writes ----
+  public selectMedicalHistory(): MedicalHistoryEntry[] {
+    return this.state.medicalHistoryEntries.filter(
+      (e) => e.deletedAt === null && this.organizationVisible(e.organizationId)
+    );
+  }
+
+  public insertMedicalHistory(row: MedicalHistoryEntry): MedicalHistoryEntry {
+    if (
+      !this.state.campuses.some(
+        (c) =>
+          c.id === row.campusId &&
+          c.schoolId === row.schoolId &&
+          c.organizationId === row.organizationId &&
+          c.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError(
+        'fk_medical_history_campus_scope',
+        'Composite FK violation: campus mismatch.'
+      );
+    }
+    this.state.medicalHistoryEntries.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public updateMedicalHistory(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    subjectType: 'STUDENT' | 'STAFF',
+    subjectId: string,
+    patch: Partial<
+      Pick<
+        MedicalHistoryEntry,
+        'category' | 'title' | 'recordedDate' | 'severity' | 'status' | 'providerName' | 'details'
+      >
+    >
+  ): MedicalHistoryEntry | null {
+    const idx = this.state.medicalHistoryEntries.findIndex(
+      (e) =>
+        e.id === id &&
+        e.schoolId === schoolId &&
+        e.organizationId === organizationId &&
+        e.subjectType === subjectType &&
+        e.subjectId === subjectId &&
+        e.deletedAt === null
+    );
+    if (idx === -1) return null;
+    this.state.medicalHistoryEntries[idx] = {
+      ...this.state.medicalHistoryEntries[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.medicalHistoryEntries[idx];
+  }
+
+  public softDeleteMedicalHistory(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    subjectType: 'STUDENT' | 'STAFF',
+    subjectId: string
+  ): MedicalHistoryEntry | null {
+    const idx = this.state.medicalHistoryEntries.findIndex(
+      (e) =>
+        e.id === id &&
+        e.schoolId === schoolId &&
+        e.organizationId === organizationId &&
+        e.subjectType === subjectType &&
+        e.subjectId === subjectId &&
+        e.deletedAt === null
+    );
+    if (idx === -1) return null;
+    const now = new Date().toISOString();
+    this.state.medicalHistoryEntries[idx] = {
+      ...this.state.medicalHistoryEntries[idx],
+      deletedAt: now,
+      updatedAt: now,
+    };
+    this.flushIfNeeded();
+    return this.state.medicalHistoryEntries[idx];
+  }
+
+  public selectMedicalLeaves(): MedicalLeaveRecord[] {
+    return this.state.medicalLeaveRecords.filter(
+      (l) => l.deletedAt === null && this.organizationVisible(l.organizationId)
+    );
+  }
+
+  public insertMedicalLeave(row: MedicalLeaveRecord): MedicalLeaveRecord {
+    if (
+      !this.state.campuses.some(
+        (c) =>
+          c.id === row.campusId &&
+          c.schoolId === row.schoolId &&
+          c.organizationId === row.organizationId &&
+          c.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError(
+        'fk_medical_leave_campus_scope',
+        'Composite FK violation: campus mismatch.'
+      );
+    }
+    if (row.endDate < row.startDate) {
+      throw new DbConstraintError(
+        'chk_medical_leave_dates',
+        'Leave end date cannot be before start date.'
+      );
+    }
+    this.state.medicalLeaveRecords.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public updateMedicalLeave(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    subjectType: 'STUDENT' | 'STAFF',
+    subjectId: string,
+    patch: Partial<
+      Pick<
+        MedicalLeaveRecord,
+        | 'leaveType'
+        | 'startDate'
+        | 'endDate'
+        | 'daysCount'
+        | 'status'
+        | 'reason'
+        | 'facilityOrDoctor'
+        | 'referenceNumber'
+        | 'notes'
+        | 'approvedByName'
+      >
+    >
+  ): MedicalLeaveRecord | null {
+    const idx = this.state.medicalLeaveRecords.findIndex(
+      (l) =>
+        l.id === id &&
+        l.schoolId === schoolId &&
+        l.organizationId === organizationId &&
+        l.subjectType === subjectType &&
+        l.subjectId === subjectId &&
+        l.deletedAt === null
+    );
+    if (idx === -1) return null;
+    const nextStart = patch.startDate ?? this.state.medicalLeaveRecords[idx].startDate;
+    const nextEnd = patch.endDate ?? this.state.medicalLeaveRecords[idx].endDate;
+    if (nextEnd < nextStart) {
+      throw new DbConstraintError(
+        'chk_medical_leave_dates',
+        'Leave end date cannot be before start date.'
+      );
+    }
+    this.state.medicalLeaveRecords[idx] = {
+      ...this.state.medicalLeaveRecords[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.medicalLeaveRecords[idx];
+  }
+
+  public softDeleteMedicalLeave(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    subjectType: 'STUDENT' | 'STAFF',
+    subjectId: string
+  ): MedicalLeaveRecord | null {
+    const idx = this.state.medicalLeaveRecords.findIndex(
+      (l) =>
+        l.id === id &&
+        l.schoolId === schoolId &&
+        l.organizationId === organizationId &&
+        l.subjectType === subjectType &&
+        l.subjectId === subjectId &&
+        l.deletedAt === null
+    );
+    if (idx === -1) return null;
+    const now = new Date().toISOString();
+    this.state.medicalLeaveRecords[idx] = {
+      ...this.state.medicalLeaveRecords[idx],
+      deletedAt: now,
+      updatedAt: now,
+    };
+    this.flushIfNeeded();
+    return this.state.medicalLeaveRecords[idx];
+  }
+
+  // ---- Admissions / Applicants constraint-enforced writes ----
+  public selectApplicants(includeArchived = false): ApplicantRecord[] {
+    return this.state.applicants.filter(
+      (a) =>
+        (includeArchived || a.deletedAt === null) &&
+        this.organizationVisible(a.organizationId)
+    );
+  }
+
+  public insertApplicant(row: ApplicantRecord): ApplicantRecord {
+    const campusMatch = this.state.campuses.find(
+      (c) =>
+        c.id === row.campusId &&
+        c.schoolId === row.schoolId &&
+        c.organizationId === row.organizationId &&
+        c.deletedAt === null
+    );
+    if (!campusMatch) {
+      throw new DbConstraintError(
+        'fk_applicants_campus_scope',
+        'Composite FK violation: target branch does not belong to this school.'
+      );
+    }
+    if (
+      this.state.applicants.some(
+        (a) =>
+          a.schoolId === row.schoolId &&
+          a.applicationNumber.toUpperCase() === row.applicationNumber.toUpperCase() &&
+          a.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError(
+        'uq_applicants_school_number',
+        'Application number already exists in this school.'
+      );
+    }
+    this.state.applicants.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public updateApplicant(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    patch: Partial<ApplicantRecord>
+  ): ApplicantRecord | null {
+    const idx = this.state.applicants.findIndex(
+      (a) =>
+        a.id === id &&
+        a.schoolId === schoolId &&
+        a.organizationId === organizationId &&
+        a.deletedAt === null
+    );
+    if (idx === -1) return null;
+    if (patch.campusId && patch.campusId !== this.state.applicants[idx].campusId) {
+      const campusMatch = this.state.campuses.find(
+        (c) =>
+          c.id === patch.campusId &&
+          c.schoolId === schoolId &&
+          c.organizationId === organizationId &&
+          c.deletedAt === null
+      );
+      if (!campusMatch) {
+        throw new DbConstraintError(
+          'fk_applicants_campus_scope',
+          'Composite FK violation: target branch does not belong to this school.'
+        );
+      }
+    }
+    this.state.applicants[idx] = {
+      ...this.state.applicants[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.applicants[idx];
+  }
+
+  public selectApplicantWorkflowEvents(): ApplicantWorkflowEvent[] {
+    return this.state.applicantWorkflowEvents.filter((e) =>
+      this.organizationVisible(e.organizationId)
+    );
+  }
+
+  public insertApplicantWorkflowEvent(row: ApplicantWorkflowEvent): ApplicantWorkflowEvent {
+    const applicantExists = this.state.applicants.some(
+      (a) =>
+        a.id === row.applicantId &&
+        a.schoolId === row.schoolId &&
+        a.organizationId === row.organizationId
+    );
+    if (!applicantExists) {
+      throw new DbConstraintError(
+        'fk_applicant_workflow_applicant',
+        'Referenced applicant does not exist in this school.'
+      );
+    }
+    this.state.applicantWorkflowEvents.push(Object.freeze({ ...row }) as ApplicantWorkflowEvent);
+    this.flushIfNeeded();
+    return row;
   }
 }

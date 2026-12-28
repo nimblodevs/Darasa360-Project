@@ -42,6 +42,8 @@ export interface StudentRecord {
   status: StudentStatus;
   nationalNemisUpi: string | null;
   medicalNotes: string | null;
+  sourceApplicationId?: string | null;
+  sourceApplicationNumber?: string | null;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;

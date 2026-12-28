@@ -64,6 +64,24 @@ export interface SchoolDocumentRecord {
   uploadedAt: string;
 }
 
+export type CampusDocumentType =
+  | 'REGISTRATION_CERTIFICATE'
+  | 'BUSINESS_PERMIT'
+  | 'SAFETY_CERTIFICATE'
+  | 'OWNERSHIP_OR_LEASE_PROOF'
+  | 'HEALTH_INSPECTION'
+  | 'OTHER';
+
+export interface CampusDocumentRecord {
+  id: string;
+  type: CampusDocumentType;
+  name: string;
+  mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+  sizeBytes: number;
+  dataUrl: string;
+  uploadedAt: string;
+}
+
 export interface SchoolRecord {
   id: string;
   organizationId: string;
@@ -73,6 +91,9 @@ export interface SchoolRecord {
   schoolType?: SchoolType;
   isInitial?: boolean;
   logoUrl?: string | null;
+  motto?: string | null;
+  vision?: string | null;
+  mission?: string | null;
   email?: string | null;
   phoneNumber?: string | null;
   emailVerifiedAt?: string | null;
@@ -103,6 +124,9 @@ export interface CampusRecord {
   name: string;
   code: string;
   logoUrl?: string | null;
+  motto?: string | null;
+  vision?: string | null;
+  mission?: string | null;
   county?: string | null;
   subCounty?: string | null;
   location?: string | null;
@@ -114,6 +138,7 @@ export interface CampusRecord {
   emailVerifiedAt?: string | null;
   phoneVerifiedAt?: string | null;
   poAddress?: string | null;
+  documents?: CampusDocumentRecord[];
   isDefault: boolean;
   status: RecordStatus;
   createdAt: string;

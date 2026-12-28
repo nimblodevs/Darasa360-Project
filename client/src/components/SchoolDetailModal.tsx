@@ -3,8 +3,6 @@ import {
   Check,
   Copy,
   Crosshair,
-  Eye,
-  FileText,
   GitBranch,
   Loader2,
   Pencil,
@@ -20,12 +18,10 @@ import type {
 import { KENYA_COUNTIES, getSubCountiesForCounty } from '@shared/kenyaLocations.ts';
 import { apiFetch } from '../lib/api.ts';
 import {
-  DOCUMENT_FORMAT_LABELS,
   DocumentPreviewModal,
-  formatDocumentSize,
-  safeDocumentDataUrl,
   type DocumentPreviewItem,
 } from './DocumentPreviewModal.tsx';
+import { EntityDocumentsSection, type EntityDocumentTypeOption } from './EntityDocumentsSection.tsx';
 import { FormFieldLabel } from './FormFieldLabel.tsx';
 import { EntityLogoHeaderBadge, LogoUploadAvatar } from './LogoUploadAvatar.tsx';
 import { useToast } from './ToastProvider.tsx';
@@ -61,15 +57,15 @@ function safeWebsiteHref(url: string | null | undefined): string | null {
   return /^https?:\/\//i.test(trimmed) ? trimmed : null;
 }
 
-const DOC_TYPE_LABELS: Record<SchoolDocumentType, string> = {
-  REGISTRATION_CERTIFICATE: 'Certificate of Registration (MoE)',
-  TAX_COMPLIANCE: 'KRA PIN / Tax Compliance Certificate',
-  BUSINESS_REGISTRATION: 'Business / Entity registration',
-  ID_COPY: 'ID copy',
-  SAFETY_CERTIFICATE: 'Public Health & Safety Certificate',
-  OWNERSHIP_PROOF: 'Title Deed / Lease Agreement',
-  OTHER: 'Other supporting document',
-};
+const SCHOOL_DOC_TYPE_OPTIONS: EntityDocumentTypeOption[] = [
+  { value: 'REGISTRATION_CERTIFICATE', label: 'Certificate of Registration (MoE)' },
+  { value: 'TAX_COMPLIANCE', label: 'KRA PIN / Tax Compliance Certificate' },
+  { value: 'BUSINESS_REGISTRATION', label: 'Business / Entity registration' },
+  { value: 'ID_COPY', label: 'ID copy' },
+  { value: 'SAFETY_CERTIFICATE', label: 'Public Health & Safety Certificate' },
+  { value: 'OWNERSHIP_PROOF', label: 'Title Deed / Lease Agreement' },
+  { value: 'OTHER', label: 'Other supporting document' },
+] satisfies Array<{ value: SchoolDocumentType; label: string }>;
 
 type CopyField = 'coords' | 'phone' | 'email' | 'website' | 'address';
 
@@ -128,6 +124,9 @@ export function SchoolDetailModal({
   const [mode, setMode] = useState<'view' | 'edit'>(initialMode);
   const [name, setName] = useState('');
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [motto, setMotto] = useState('');
+  const [vision, setVision] = useState('');
+  const [mission, setMission] = useState('');
   const [operatingModel, setOperatingModel] = useState<OperatingModel>('STANDALONE');
   const [schoolType, setSchoolType] = useState<SchoolType>('PRIVATE');
   const [status, setStatus] = useState<RecordStatus>('ACTIVE');
@@ -186,6 +185,9 @@ export function SchoolDetailModal({
   const hydrateForm = (target: SchoolDetailRecord) => {
     setName(target.name ?? '');
     setLogoUrl(target.logoUrl ?? null);
+    setMotto(target.motto ?? '');
+    setVision(target.vision ?? '');
+    setMission(target.mission ?? '');
     setOperatingModel(target.operatingModel ?? 'STANDALONE');
     setSchoolType(target.schoolType ?? 'PRIVATE');
     setStatus(target.status ?? 'ACTIVE');
@@ -455,6 +457,9 @@ export function SchoolDetailModal({
       const payload = {
         name: trimmedName,
         logoUrl: logoUrl ?? null,
+        motto: motto.trim() || null,
+        vision: vision.trim() || null,
+        mission: mission.trim() || null,
         operatingModel,
         schoolType,
         status,
@@ -902,72 +907,70 @@ export function SchoolDetailModal({
                 </section>
               </div>
 
-              {/* Uploaded Documents */}
-              {school.documents && school.documents.length > 0 && (
-                <section className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Uploaded documents
-                    </h3>
-                    <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
-                      {school.documents.length}
-                    </span>
+              {/* Motto, Vision & Mission */}
+              <section className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
+                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Motto, vision &amp; mission
+                </h3>
+                <dl className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                  <div>
+                    <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Motto
+                    </dt>
+                    <dd className="mt-1 text-sm text-slate-800 dark:text-slate-200 leading-relaxed">
+                      {school.motto ? (
+                        <span className="italic">&ldquo;{school.motto}&rdquo;</span>
+                      ) : (
+                        <span className="text-slate-400 dark:text-slate-500">Not set</span>
+                      )}
+                    </dd>
                   </div>
-                  <ul className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200/80 dark:border-slate-800 overflow-hidden bg-slate-50/40 dark:bg-slate-950/30">
-                    {school.documents.map((doc) => {
-                      const safeHref = safeDocumentDataUrl(doc.dataUrl);
-                      const formatLabel = DOCUMENT_FORMAT_LABELS[doc.mimeType] ?? 'FILE';
-                      const docTitle = DOC_TYPE_LABELS[doc.type] ?? 'Supporting document';
-                      return (
-                        <li
-                          key={doc.id}
-                          className="px-4 py-3 flex items-center justify-between gap-3 bg-white dark:bg-slate-900/60"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span
-                              aria-hidden="true"
-                              className="w-9 h-9 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-center justify-center text-slate-500 dark:text-slate-400 shrink-0"
-                            >
-                              <FileText className="w-4 h-4" />
-                            </span>
-                            <div className="min-w-0">
-                              <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
-                                {docTitle}
-                              </p>
-                              <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 min-w-0">
-                                <span className="truncate">{doc.name}</span>
-                                <span aria-hidden="true" className="text-slate-300 dark:text-slate-600 shrink-0">·</span>
-                                <span className="font-mono uppercase shrink-0">{formatLabel}</span>
-                                <span aria-hidden="true" className="text-slate-300 dark:text-slate-600 shrink-0">·</span>
-                                <span className="font-mono tabular-nums shrink-0">{formatDocumentSize(doc.sizeBytes)}</span>
-                              </p>
-                            </div>
-                          </div>
-                          {safeHref && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPreviewDoc({
-                                  title: docTitle,
-                                  name: doc.name,
-                                  mimeType: doc.mimeType,
-                                  sizeBytes: doc.sizeBytes,
-                                  dataUrl: safeHref,
-                                })
-                              }
-                              aria-label={`Preview ${doc.name}`}
-                              className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                              <span>Preview</span>
-                            </button>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </section>
-              )}
+                  <div>
+                    <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Vision
+                    </dt>
+                    <dd className="mt-1 text-sm text-slate-800 dark:text-slate-200 leading-relaxed">
+                      {school.vision || (
+                        <span className="text-slate-400 dark:text-slate-500">Not set</span>
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Mission
+                    </dt>
+                    <dd className="mt-1 text-sm text-slate-800 dark:text-slate-200 leading-relaxed">
+                      {school.mission || (
+                        <span className="text-slate-400 dark:text-slate-500">Not set</span>
+                      )}
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+
+              {/* School Documents */}
+              <EntityDocumentsSection
+                title="School documents"
+                emptyDescription="No school documents uploaded yet."
+                documents={school.documents ?? []}
+                typeOptions={SCHOOL_DOC_TYPE_OPTIONS}
+                canManage={canEdit}
+                onPreview={setPreviewDoc}
+                onUpload={async (payload) => {
+                  const res = await apiFetch<{ school: SchoolRecord }>(
+                    `/schools/${school.id}/documents`,
+                    { method: 'POST', body: JSON.stringify(payload) }
+                  );
+                  await onUpdated(res.school);
+                }}
+                onDelete={async (documentId) => {
+                  const res = await apiFetch<{ school: SchoolRecord }>(
+                    `/schools/${school.id}/documents/${encodeURIComponent(documentId)}`,
+                    { method: 'DELETE' }
+                  );
+                  await onUpdated(res.school);
+                }}
+              />
 
               {/* Quiet Record Line */}
               <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
@@ -1266,6 +1269,85 @@ export function SchoolDetailModal({
                             {fieldErrors.knecCentreNumber}
                           </p>
                         )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                    <div>
+                      <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Motto, vision &amp; mission
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        School identity statements displayed to staff and families.
+                      </p>
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label
+                          htmlFor="edit-school-motto"
+                          className="text-xs font-medium text-slate-700 dark:text-slate-300"
+                        >
+                          Motto
+                        </label>
+                        <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                          {motto.length}/160
+                        </span>
+                      </div>
+                      <input
+                        id="edit-school-motto"
+                        type="text"
+                        maxLength={160}
+                        value={motto}
+                        onChange={(e) => setMotto(e.target.value)}
+                        placeholder="e.g. Strive for Excellence"
+                        className="w-full h-9.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div>
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <label
+                            htmlFor="edit-school-vision"
+                            className="text-xs font-medium text-slate-700 dark:text-slate-300"
+                          >
+                            Vision
+                          </label>
+                          <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                            {vision.length}/500
+                          </span>
+                        </div>
+                        <textarea
+                          id="edit-school-vision"
+                          rows={3}
+                          maxLength={500}
+                          value={vision}
+                          onChange={(e) => setVision(e.target.value)}
+                          placeholder="The future your school aspires to shape for learners."
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 resize-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <label
+                            htmlFor="edit-school-mission"
+                            className="text-xs font-medium text-slate-700 dark:text-slate-300"
+                          >
+                            Mission
+                          </label>
+                          <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                            {mission.length}/500
+                          </span>
+                        </div>
+                        <textarea
+                          id="edit-school-mission"
+                          rows={3}
+                          maxLength={500}
+                          value={mission}
+                          onChange={(e) => setMission(e.target.value)}
+                          placeholder="How your school delivers quality education every day."
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 resize-none focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        />
                       </div>
                     </div>
                   </div>

@@ -1479,3 +1479,271 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
 
   return true;
 }
+
+export function seedDemoApplicantsIfEmpty(db: DarasaDatabase): boolean {
+  if (db.tables.applicants.length > 0) return false;
+  const schools = db.tables.schools.filter((s) => s.deletedAt === null);
+  if (schools.length === 0) return false;
+
+  const daysAgoIso = (days: number) =>
+    new Date(Date.now() - days * 86_400_000).toISOString();
+
+  const reviewer =
+    db.tables.users.find((u) => u.deletedAt === null && u.isPlatformAdmin) ??
+    db.tables.users.find((u) => u.deletedAt === null);
+
+  const year = new Date().getFullYear();
+
+  db.transaction(() => {
+    for (const school of schools) {
+      const campuses = db.tables.campuses.filter(
+        (c) => c.schoolId === school.id && c.deletedAt === null && c.status === 'ACTIVE'
+      );
+      if (campuses.length === 0) continue;
+      const defaultCampus = campuses.find((c) => c.isDefault) ?? campuses[0];
+      const secondaryCampus =
+        school.operatingModel === 'MULTI_CAMPUS'
+          ? (campuses.find((c) => c.id !== defaultCampus.id) ?? null)
+          : null;
+      const currentYear =
+        db.tables.academicYears.find(
+          (y) => y.schoolId === school.id && y.isCurrent && y.deletedAt === null
+        ) ?? null;
+
+      const samples = [
+        {
+          seq: '0001',
+          firstName: 'Amina',
+          middleName: 'Wanjiku',
+          lastName: 'Kariuki',
+          dateOfBirth: '2014-03-12',
+          gender: 'FEMALE' as const,
+          grade: 'Grade 5',
+          stream: 'East',
+          campus: defaultCampus,
+          altCampus: secondaryCampus,
+          previousSchool: 'Sunrise Junior Academy',
+          source: 'ONLINE' as const,
+          status: 'SUBMITTED' as const,
+          guardian: {
+            fullName: 'Margaret Kariuki',
+            phone: '+254712110201',
+            email: 'm.kariuki@example.co.ke',
+            occupation: 'Accountant',
+            relationship: 'MOTHER' as const,
+          },
+          daysAgo: 3,
+          comment: 'Submitted online slot application with transfer inquiry.',
+        },
+        {
+          seq: '0002',
+          firstName: 'Daniel',
+          middleName: null,
+          lastName: 'Mutua',
+          dateOfBirth: '2013-07-24',
+          gender: 'MALE' as const,
+          grade: 'Grade 6',
+          stream: 'North',
+          campus: secondaryCampus ?? defaultCampus,
+          altCampus: secondaryCampus ? defaultCampus : null,
+          previousSchool: 'St. Luke Primary',
+          source: 'WALK_IN' as const,
+          status: 'UNDER_REVIEW' as const,
+          guardian: {
+            fullName: 'Peter Mutua',
+            phone: '+254712110202',
+            email: 'p.mutua@example.co.ke',
+            occupation: 'Civil Engineer',
+            relationship: 'FATHER' as const,
+          },
+          daysAgo: 6,
+          comment: 'Walk-in application received at the admissions desk. Documents under review.',
+        },
+        {
+          seq: '0003',
+          firstName: 'Grace',
+          middleName: 'Akoth',
+          lastName: 'Odhiambo',
+          dateOfBirth: '2012-11-05',
+          gender: 'FEMALE' as const,
+          grade: 'Grade 7',
+          stream: 'West',
+          campus: defaultCampus,
+          altCampus: secondaryCampus,
+          previousSchool: 'Lakeview Preparatory',
+          source: 'TRANSFER' as const,
+          status: 'INTERVIEW_SCHEDULED' as const,
+          interviewDate: new Date(Date.now() + 4 * 86_400_000).toISOString().slice(0, 10),
+          interviewLocation: 'Admissions Office, Block A',
+          guardian: {
+            fullName: 'Beatrice Odhiambo',
+            phone: '+254712110203',
+            email: 'b.odhiambo@example.co.ke',
+            occupation: 'Nurse',
+            relationship: 'MOTHER' as const,
+          },
+          daysAgo: 9,
+          comment: 'Assessment interview scheduled with the head of department.',
+        },
+        {
+          seq: '0004',
+          firstName: 'Brian',
+          middleName: 'Kipchoge',
+          lastName: 'Rotich',
+          dateOfBirth: '2015-01-19',
+          gender: 'MALE' as const,
+          grade: 'Grade 4',
+          stream: 'South',
+          campus: secondaryCampus ?? defaultCampus,
+          altCampus: secondaryCampus ? defaultCampus : null,
+          previousSchool: 'Highland Montessori',
+          source: 'ONLINE' as const,
+          status: 'APPROVED' as const,
+          guardian: {
+            fullName: 'Samuel Rotich',
+            phone: '+254712110204',
+            email: 's.rotich@example.co.ke',
+            occupation: 'Lecturer',
+            relationship: 'FATHER' as const,
+          },
+          daysAgo: 12,
+          comment: 'Slot approved. Ready to convert to an enrolled student record.',
+        },
+        {
+          seq: '0005',
+          firstName: 'Zainab',
+          middleName: null,
+          lastName: 'Hassan',
+          dateOfBirth: '2014-09-08',
+          gender: 'FEMALE' as const,
+          grade: 'Grade 5',
+          stream: null,
+          campus: defaultCampus,
+          altCampus: secondaryCampus,
+          previousSchool: 'Coastal Hill Academy',
+          source: 'ONLINE' as const,
+          status: 'WAITLISTED' as const,
+          guardian: {
+            fullName: 'Fatima Hassan',
+            phone: '+254712110205',
+            email: 'f.hassan@example.co.ke',
+            occupation: 'Pharmacist',
+            relationship: 'MOTHER' as const,
+          },
+          daysAgo: 15,
+          comment: 'Grade 5 stream is currently full; placed on priority waitlist.',
+        },
+      ];
+
+      for (const s of samples) {
+        const createdAt = daysAgoIso(s.daysAgo);
+        const applicantId = generateUuid();
+        const applicationNumber = `APP-${year}-${s.seq}`;
+        const row = db.insertApplicant({
+          id: applicantId,
+          organizationId: school.organizationId,
+          schoolId: school.id,
+          campusId: s.campus.id,
+          alternateCampusId: s.altCampus?.id ?? null,
+          applicationNumber,
+          firstName: s.firstName,
+          middleName: s.middleName,
+          lastName: s.lastName,
+          dateOfBirth: s.dateOfBirth,
+          gender: s.gender,
+          targetGradeLevel: s.grade,
+          preferredStream: s.stream,
+          academicYearId: currentYear?.id ?? null,
+          previousSchool: s.previousSchool,
+          nationalNemisUpi: null,
+          medicalNotes: null,
+          source: s.source,
+          status: s.status,
+          interviewDate: s.interviewDate ?? null,
+          interviewLocation: s.interviewLocation ?? null,
+          recommendedByUserId:
+            s.status === 'APPROVED' && reviewer ? reviewer.id : null,
+          recommendedByName:
+            s.status === 'APPROVED' && reviewer ? reviewer.fullName : null,
+          recommendedAt: s.status === 'APPROVED' ? daysAgoIso(s.daysAgo - 2) : null,
+          reviewedByUserId:
+            (s.status === 'APPROVED' || s.status === 'WAITLISTED') && reviewer
+              ? reviewer.id
+              : null,
+          reviewedByName:
+            (s.status === 'APPROVED' || s.status === 'WAITLISTED') && reviewer
+              ? reviewer.fullName
+              : null,
+          decisionReason:
+            s.status === 'APPROVED' || s.status === 'WAITLISTED' ? s.comment : null,
+          decidedAt:
+            s.status === 'APPROVED' || s.status === 'WAITLISTED'
+              ? daysAgoIso(Math.max(1, s.daysAgo - 4))
+              : null,
+          convertedStudentId: null,
+          convertedAdmissionNumber: null,
+          enrolledAt: null,
+          guardians: [
+            {
+              id: generateUuid(),
+              fullName: s.guardian.fullName,
+              phone: s.guardian.phone,
+              email: s.guardian.email,
+              occupation: s.guardian.occupation,
+              relationship: s.guardian.relationship,
+              isPrimary: true,
+              isEmergencyContact: true,
+            },
+          ],
+          createdByUserId: reviewer?.id ?? null,
+          createdAt,
+          updatedAt: createdAt,
+          deletedAt: null,
+        });
+
+        db.insertApplicantWorkflowEvent({
+          id: generateUuid(),
+          organizationId: school.organizationId,
+          schoolId: school.id,
+          campusId: s.campus.id,
+          applicantId: row.id,
+          action: 'SUBMITTED',
+          fromStatus: null,
+          toStatus: 'SUBMITTED',
+          comment: 'Application submitted.',
+          actorUserId: reviewer?.id ?? null,
+          actorName: reviewer?.fullName ?? 'Admissions Desk',
+          actorEmail: reviewer?.email ?? null,
+          createdAt,
+        });
+
+        if (s.status !== 'SUBMITTED') {
+          db.insertApplicantWorkflowEvent({
+            id: generateUuid(),
+            organizationId: school.organizationId,
+            schoolId: school.id,
+            campusId: s.campus.id,
+            applicantId: row.id,
+            action:
+              s.status === 'UNDER_REVIEW'
+                ? 'STARTED_REVIEW'
+                : s.status === 'INTERVIEW_SCHEDULED'
+                  ? 'SCHEDULED_INTERVIEW'
+                  : s.status === 'WAITLISTED'
+                    ? 'WAITLISTED'
+                    : 'APPROVED',
+            fromStatus: 'SUBMITTED',
+            toStatus: s.status,
+            comment: s.comment,
+            actorUserId: reviewer?.id ?? null,
+            actorName: reviewer?.fullName ?? 'Admissions Desk',
+            actorEmail: reviewer?.email ?? null,
+            createdAt: daysAgoIso(Math.max(1, s.daysAgo - 2)),
+          });
+        }
+      }
+    }
+  });
+
+  return true;
+}

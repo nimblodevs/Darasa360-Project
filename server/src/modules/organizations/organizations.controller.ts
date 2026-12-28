@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Inject,
@@ -16,11 +17,14 @@ import type { FastifyReply } from 'fastify';
 import {
   availabilityCheckSchema,
   branchExportQuerySchema,
+  campusDocumentSchema,
   createCampusSchema,
   createSchoolSchema,
   createOrganizationSchema,
   deactivateCampusSchema,
+  organizationDocumentSchema,
   organizationExportQuerySchema,
+  schoolDocumentSchema,
   schoolExportQuerySchema,
   sendSchoolEmailOtpSchema,
   sendSchoolPhoneOtpSchema,
@@ -1312,6 +1316,9 @@ export class OrganizationsController {
         operatingModel: body.operatingModel,
         schoolType: body.schoolType,
         logoUrl: body.logoUrl,
+        motto: body.motto,
+        vision: body.vision,
+        mission: body.mission,
         defaultCampusName: body.defaultCampusName,
         email: body.email,
         phoneNumber: body.phoneNumber,
@@ -1805,6 +1812,9 @@ export class OrganizationsController {
         operatingModel: body.operatingModel,
         schoolType: body.schoolType,
         logoUrl: body.logoUrl,
+        motto: body.motto,
+        vision: body.vision,
+        mission: body.mission,
         email: body.email,
         phoneNumber: body.phoneNumber,
         emailVerifiedAt: schoolEmailVerifiedAt,
@@ -1896,6 +1906,9 @@ export class OrganizationsController {
         name: body.name,
         code: body.code,
         logoUrl: body.logoUrl,
+        motto: body.motto,
+        vision: body.vision,
+        mission: body.mission,
         county: body.county,
         subCounty: body.subCounty,
         location: body.location,
@@ -1907,6 +1920,7 @@ export class OrganizationsController {
         emailVerifiedAt: campusEmailVerifiedAt,
         phoneVerifiedAt: campusPhoneVerifiedAt,
         poAddress: body.poAddress,
+        documents: body.documents,
         actorUserId: ctx.userId,
         requestId: req.requestId,
         ip: ctx.ip,
@@ -2005,6 +2019,9 @@ export class OrganizationsController {
         campusId,
         name: body.name,
         logoUrl: body.logoUrl,
+        motto: body.motto,
+        vision: body.vision,
+        mission: body.mission,
         county: body.county,
         subCounty: body.subCounty,
         location: body.location,
@@ -2063,6 +2080,198 @@ export class OrganizationsController {
         schoolId,
         campusId,
         reason: body.reason,
+        actorUserId: ctx.userId,
+        requestId: req.requestId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      })
+    );
+    return { campus };
+  }
+
+  @Post('organizations/:id/documents')
+  @HttpCode(201)
+  addOrganizationDocument(
+    @Param('id') id: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    if (!ctx.isPlatformAdmin) {
+      this.authz.assertOrganizationAccess(ctx, id);
+      if (ctx.isDevRoleOverride) {
+        if (ctx.scope !== 'ORGANIZATION') {
+          throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only organization administrators can upload organization documents.');
+        }
+      } else {
+        const orgCtxs = this.memberships
+          .getAuthorizedContextsForUser(ctx.userId)
+          .filter((c) => c.organizationId === id && c.scope === 'ORGANIZATION');
+        if (orgCtxs.length === 0) {
+          throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only organization administrators can upload organization documents.');
+        }
+      }
+    }
+    const document = organizationDocumentSchema.parse(rawBody);
+    const organization = this.db.transaction(() =>
+      this.organizations.addOrganizationDocument({
+        organizationId: id,
+        document,
+        actorUserId: ctx.userId,
+        requestId: req.requestId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      })
+    );
+    return { organization };
+  }
+
+  @Delete('organizations/:id/documents/:documentId')
+  removeOrganizationDocument(
+    @Param('id') id: string,
+    @Param('documentId') documentId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    if (!ctx.isPlatformAdmin) {
+      this.authz.assertOrganizationAccess(ctx, id);
+      if (ctx.isDevRoleOverride) {
+        if (ctx.scope !== 'ORGANIZATION') {
+          throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only organization administrators can remove organization documents.');
+        }
+      } else {
+        const orgCtxs = this.memberships
+          .getAuthorizedContextsForUser(ctx.userId)
+          .filter((c) => c.organizationId === id && c.scope === 'ORGANIZATION');
+        if (orgCtxs.length === 0) {
+          throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only organization administrators can remove organization documents.');
+        }
+      }
+    }
+    const organization = this.db.transaction(() =>
+      this.organizations.removeOrganizationDocument({
+        organizationId: id,
+        documentId,
+        actorUserId: ctx.userId,
+        requestId: req.requestId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      })
+    );
+    return { organization };
+  }
+
+  @Post('schools/:schoolId/documents')
+  @HttpCode(201)
+  addSchoolDocument(
+    @Param('schoolId') schoolId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId } = this.authz.assertSchoolAccess(ctx, schoolId);
+    this.authz.assertPermission(ctx, 'school.update');
+    const document = schoolDocumentSchema.parse(rawBody);
+    const school = this.db.transaction(() =>
+      this.organizations.addSchoolDocument({
+        organizationId,
+        schoolId,
+        document,
+        actorUserId: ctx.userId,
+        requestId: req.requestId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      })
+    );
+    return { school };
+  }
+
+  @Delete('schools/:schoolId/documents/:documentId')
+  removeSchoolDocument(
+    @Param('schoolId') schoolId: string,
+    @Param('documentId') documentId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId } = this.authz.assertSchoolAccess(ctx, schoolId);
+    this.authz.assertPermission(ctx, 'school.update');
+    const school = this.db.transaction(() =>
+      this.organizations.removeSchoolDocument({
+        organizationId,
+        schoolId,
+        documentId,
+        actorUserId: ctx.userId,
+        requestId: req.requestId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      })
+    );
+    return { school };
+  }
+
+  @Post('campuses/:campusId/documents')
+  @HttpCode(201)
+  addCampusDocument(
+    @Param('campusId') campusId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, schoolId } = this.authz.assertCampusAccess(ctx, campusId);
+    if (ctx.isPlatformAdmin || ctx.isDevRoleOverride) {
+      if (!ctx.permissions.includes('campus.update')) {
+        throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'Missing required permission: campus.update');
+      }
+    } else {
+      const schoolContexts = this.memberships
+        .getAuthorizedContextsForUser(ctx.userId)
+        .filter((c) => c.organizationId === organizationId && (c.scope === 'ORGANIZATION' || c.schoolId === schoolId));
+      if (!schoolContexts.some((c) => c.permissions.includes('campus.update'))) {
+        throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'Missing required permission: campus.update');
+      }
+    }
+    const document = campusDocumentSchema.parse(rawBody);
+    const campus = this.db.transaction(() =>
+      this.organizations.addCampusDocument({
+        organizationId,
+        schoolId,
+        campusId,
+        document,
+        actorUserId: ctx.userId,
+        requestId: req.requestId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      })
+    );
+    return { campus };
+  }
+
+  @Delete('campuses/:campusId/documents/:documentId')
+  removeCampusDocument(
+    @Param('campusId') campusId: string,
+    @Param('documentId') documentId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, schoolId } = this.authz.assertCampusAccess(ctx, campusId);
+    if (ctx.isPlatformAdmin || ctx.isDevRoleOverride) {
+      if (!ctx.permissions.includes('campus.update')) {
+        throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'Missing required permission: campus.update');
+      }
+    } else {
+      const schoolContexts = this.memberships
+        .getAuthorizedContextsForUser(ctx.userId)
+        .filter((c) => c.organizationId === organizationId && (c.scope === 'ORGANIZATION' || c.schoolId === schoolId));
+      if (!schoolContexts.some((c) => c.permissions.includes('campus.update'))) {
+        throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'Missing required permission: campus.update');
+      }
+    }
+    const campus = this.db.transaction(() =>
+      this.organizations.removeCampusDocument({
+        organizationId,
+        schoolId,
+        campusId,
+        documentId,
         actorUserId: ctx.userId,
         requestId: req.requestId,
         ip: ctx.ip,

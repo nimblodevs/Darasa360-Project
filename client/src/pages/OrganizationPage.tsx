@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import {
   ArrowRightLeft,
   Building2,
+  FileText,
   GitBranch,
   Landmark,
   Layers,
@@ -521,6 +522,11 @@ export function OrganizationPage() {
                         <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">
                           /{o.slug}
                         </p>
+                        {o.motto && (
+                          <p className="text-[11px] italic text-slate-500 dark:text-slate-400 truncate max-w-[240px] mt-0.5">
+                            &ldquo;{o.motto}&rdquo;
+                          </p>
+                        )}
                       </div>
                     </div>
                   );
@@ -632,6 +638,22 @@ export function OrganizationPage() {
                     {o.campusCount}
                   </span>
                 ),
+              },
+              {
+                key: 'documents',
+                header: 'Docs',
+                align: 'right',
+                sortable: true,
+                sortValue: (o) => o.documents?.length ?? 0,
+                render: (o) => {
+                  const count = o.documents?.length ?? 0;
+                  return (
+                    <span className="inline-flex items-center justify-end gap-1 font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                      <FileText className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                      <span>{count}</span>
+                    </span>
+                  );
+                },
               },
               {
                 key: 'createdAt',

@@ -27,6 +27,8 @@ import { UsersPage } from './pages/UsersPage.tsx';
 import { UserDetailPage } from './pages/UserDetailPage.tsx';
 import { StudentDetailPage } from './pages/StudentDetailPage.tsx';
 import { StaffDetailPage } from './pages/StaffDetailPage.tsx';
+import { ApplicantsPage } from './pages/ApplicantsPage.tsx';
+import { ApplicantDetailPage } from './pages/ApplicantDetailPage.tsx';
 
 function AppRoutes() {
   const { user, activeContext, activeRoleKey, contexts, contextsLoaded, hasPermission } = useAuth();
@@ -39,17 +41,40 @@ function AppRoutes() {
     isPlatformAdmin
   );
 
-  const userDetailMatch = path.match(/^\/app\/users\/([^/]+)$/);
+  const userDetailMatch = path.match(/^\/app\/users\/(?!details$)([^/]+)$/);
   const userDetailId = userDetailMatch ? decodeURIComponent(userDetailMatch[1]) : null;
-  const studentDetailMatch = path.match(/^\/app\/students\/([^/]+)$/);
+  const legacyApplicantDetailMatch = path.match(/^\/app\/students\/applicants\/([^/]+)$/);
+  const legacyApplicantDetailId = legacyApplicantDetailMatch
+    ? decodeURIComponent(legacyApplicantDetailMatch[1])
+    : null;
+  const isLegacyApplicantsListRoute = path === '/app/students/applicants';
+
+  const applicantDetailMatch = path.match(/^\/app\/applicants\/(?!details$)([^/]+)$/);
+  const applicantDetailId = applicantDetailMatch
+    ? decodeURIComponent(applicantDetailMatch[1])
+    : legacyApplicantDetailId;
+  const isApplicantsListRoute = path === '/app/applicants' || isLegacyApplicantsListRoute;
+
+  const studentDetailMatch =
+    !isApplicantsListRoute && !applicantDetailId
+      ? path.match(/^\/app\/students\/(?!details$)([^/]+)$/)
+      : null;
   const studentDetailId = studentDetailMatch ? decodeURIComponent(studentDetailMatch[1]) : null;
-  const staffDetailMatch = path.match(/^\/app\/staff\/([^/]+)$/);
+  const staffDetailMatch = path.match(/^\/app\/staff\/(?!details$)([^/]+)$/);
   const staffDetailId = staffDetailMatch ? decodeURIComponent(staffDetailMatch[1]) : null;
 
   const canAccessRoute = (routePath: string): boolean => {
     if (isPlatformAdmin) return true;
     if (/^\/app\/users\/[^/]+$/.test(routePath)) {
       return Boolean(activeContext && hasPermission('membership.read'));
+    }
+    if (
+      routePath === '/app/applicants' ||
+      /^\/app\/applicants\/[^/]+$/.test(routePath) ||
+      routePath === '/app/students/applicants' ||
+      /^\/app\/students\/applicants\/[^/]+$/.test(routePath)
+    ) {
+      return Boolean(activeContext && hasPermission('application.read'));
     }
     if (/^\/app\/students\/[^/]+$/.test(routePath)) {
       return Boolean(activeContext && hasPermission('student.read'));
@@ -114,6 +139,23 @@ function AppRoutes() {
         navigate('/app/dashboard', true);
       } else if (path === '/app/memberships') {
         navigate(canAccessRoute('/app/users') ? '/app/users?tab=memberships' : '/app/dashboard', true);
+      } else if (path === '/app/applicants/details') {
+        navigate(canAccessRoute('/app/applicants') ? '/app/applicants' : '/app/dashboard', true);
+      } else if (path === '/app/students/details') {
+        navigate(canAccessRoute('/app/students') ? '/app/students' : '/app/dashboard', true);
+      } else if (path === '/app/staff/details') {
+        navigate(canAccessRoute('/app/staff') ? '/app/staff' : '/app/dashboard', true);
+      } else if (path === '/app/users/details') {
+        navigate(canAccessRoute('/app/users') ? '/app/users' : '/app/dashboard', true);
+      } else if (isLegacyApplicantsListRoute) {
+        navigate(canAccessRoute('/app/applicants') ? '/app/applicants' : '/app/dashboard', true);
+      } else if (legacyApplicantDetailId) {
+        navigate(
+          canAccessRoute('/app/applicants')
+            ? `/app/applicants/${encodeURIComponent(legacyApplicantDetailId)}`
+            : '/app/dashboard',
+          true
+        );
       } else if (
         (path === '/app/schools' || path === '/app/schools/new' || path === '/app/organizations') &&
         !canViewSchools
@@ -160,6 +202,20 @@ function AppRoutes() {
 
   if (userDetailId && (isPlatformAdmin || Boolean(activeContext && hasPermission('membership.read')))) {
     return <UserDetailPage userId={userDetailId} />;
+  }
+
+  if (
+    applicantDetailId &&
+    (isPlatformAdmin || Boolean(activeContext && hasPermission('application.read')))
+  ) {
+    return <ApplicantDetailPage applicantId={applicantDetailId} />;
+  }
+
+  if (
+    isApplicantsListRoute &&
+    (isPlatformAdmin || Boolean(activeContext && hasPermission('application.read')))
+  ) {
+    return <ApplicantsPage />;
   }
 
   if (studentDetailId && (isPlatformAdmin || Boolean(activeContext && hasPermission('student.read')))) {
