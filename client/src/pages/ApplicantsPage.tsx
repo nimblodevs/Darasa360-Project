@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  CalendarClock,
   CheckCircle2,
   ClipboardCheck,
   Clock,
@@ -15,6 +16,7 @@ import type {
   ApplicantSummaryStats,
   ApplicantWithDetails,
   ApplicationSource,
+  BulkScheduleInterviewResult,
   CampusRecord,
   Gender,
   GuardianRelationship,
@@ -28,18 +30,31 @@ import { FormModal } from '../components/FormModal.tsx';
 import { IconActionButton } from '../components/IconActionButton.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import { BulkInterviewModal } from '../components/admissions/BulkInterviewModal.tsx';
 import {
   APPLICANT_STATUS_LABEL,
   APPLICANT_STATUS_OPTIONS,
   APPLICATION_SOURCE_LABEL,
   applicantStatusTextClass,
   formatApplicantName,
+  formatInterviewDateTime,
   formatShortDate,
   getApplicantInitials,
 } from '../components/admissions/applicantUtils.ts';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
+
+const INTERVIEW_ELIGIBLE_STATUSES = new Set<ApplicantStatus>([
+  'SUBMITTED',
+  'UNDER_REVIEW',
+  'WAITLISTED',
+  'INTERVIEW_SCHEDULED',
+]);
+
+function isInterviewEligible(status: ApplicantStatus): boolean {
+  return INTERVIEW_ELIGIBLE_STATUSES.has(status);
+}
 
 const EMPTY_STATS: ApplicantSummaryStats = {
   total: 0,
@@ -71,6 +86,10 @@ export function ApplicantsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | ApplicantStatus>('ALL');
   const [campusFilter, setCampusFilter] = useState('ALL');
+  const [gradeFilter, setGradeFilter] = useState('ALL');
+  const [gradeLevels, setGradeLevels] = useState<string[]>([]);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkInterviewOpen, setBulkInterviewOpen] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -118,6 +137,7 @@ export function ApplicantsPage() {
   const canReview = isPlatformAdmin || hasPermission('application.review');
   const canApprove = isPlatformAdmin || hasPermission('application.approve');
   const canEnroll = isPlatformAdmin || hasPermission('application.enroll');
+  const showBulkSelect = canReview && statusFilter === 'INTERVIEW_SCHEDULED';
 
   const selectedSchool = useMemo(
     () => schools.find((s) => s.id === selectedSchoolId) ?? null,
@@ -208,24 +228,120 @@ export function ApplicantsPage() {
       params.set('limit', '150');
       if (statusFilter !== 'ALL') params.set('status', statusFilter);
       if (campusFilter !== 'ALL' && isMultiCampus) params.set('campusId', campusFilter);
+      if (gradeFilter !== 'ALL') params.set('gradeLevel', gradeFilter);
       if (search.trim()) params.set('search', search.trim());
       const res = await apiFetch<{
         items: ApplicantWithDetails[];
         stats: ApplicantSummaryStats;
+        gradeLevels?: string[];
       }>(`/schools/${selectedSchoolId}/applicants?${params.toString()}`);
       setApplicants(res.items ?? []);
       setStats(res.stats ?? EMPTY_STATS);
+      setGradeLevels(res.gradeLevels ?? []);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to load applicants.');
       setApplicants([]);
     } finally {
       setLoading(false);
     }
-  }, [selectedSchoolId, statusFilter, campusFilter, isMultiCampus, search, notify]);
+  }, [selectedSchoolId, statusFilter, campusFilter, gradeFilter, isMultiCampus, search, notify]);
 
   useEffect(() => {
     void loadApplicants();
   }, [loadApplicants]);
+
+  // Clear stale selections when switching schools
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setGradeFilter('ALL');
+  }, [selectedSchoolId]);
+
+  // Clear selections and close bulk modal when leaving the Interview status filter
+  useEffect(() => {
+    if (!showBulkSelect) {
+      setSelectedIds(new Set());
+      setBulkInterviewOpen(false);
+    }
+  }, [showBulkSelect]);
+
+  // Prune selections that are no longer in the visible eligible result set
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      const eligibleVisible = new Set(
+        applicants.filter((a) => isInterviewEligible(a.status)).map((a) => a.id)
+      );
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (eligibleVisible.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [applicants]);
+
+  const eligibleVisibleApplicants = useMemo(
+    () => applicants.filter((a) => isInterviewEligible(a.status)),
+    [applicants]
+  );
+
+  const selectedApplicants = useMemo(
+    () => eligibleVisibleApplicants.filter((a) => selectedIds.has(a.id)),
+    [eligibleVisibleApplicants, selectedIds]
+  );
+
+  const allVisibleEligibleSelected =
+    eligibleVisibleApplicants.length > 0 &&
+    eligibleVisibleApplicants.every((a) => selectedIds.has(a.id));
+  const someVisibleEligibleSelected =
+    !allVisibleEligibleSelected &&
+    eligibleVisibleApplicants.some((a) => selectedIds.has(a.id));
+
+  const toggleSelectRow = useCallback((applicantId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(applicantId)) {
+        next.delete(applicantId);
+      } else {
+        next.add(applicantId);
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleSelectAllVisible = useCallback(() => {
+    if (allVisibleEligibleSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(eligibleVisibleApplicants.map((a) => a.id)));
+    }
+  }, [allVisibleEligibleSelected, eligibleVisibleApplicants]);
+
+  const handleBulkInterviewSuccess = (result: BulkScheduleInterviewResult) => {
+    setBulkInterviewOpen(false);
+    setSelectedIds(new Set());
+    if (result.updatedCount === 0) {
+      notify(
+        'error',
+        result.skipped[0]?.reason ?? 'No selected applicants could be scheduled.'
+      );
+    } else if (result.skippedCount > 0) {
+      notify(
+        'success',
+        `Scheduled ${result.updatedCount} interview${result.updatedCount === 1 ? '' : 's'}. Skipped ${result.skippedCount} (${result.skipped[0]?.reason ?? 'ineligible status'}).`
+      );
+    } else {
+      notify(
+        'success',
+        `Scheduled ${result.updatedCount} interview${result.updatedCount === 1 ? '' : 's'} successfully.`
+      );
+    }
+    void loadApplicants();
+  };
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -360,7 +476,55 @@ export function ApplicantsPage() {
   };
 
   const columns: ColumnDef<ApplicantWithDetails>[] = useMemo(() => {
-    const base: ColumnDef<ApplicantWithDetails>[] = [
+    const base: ColumnDef<ApplicantWithDetails>[] = [];
+
+    if (showBulkSelect) {
+      base.push({
+        key: 'select',
+        exportable: false,
+        className: 'w-10 pr-0',
+        headerClassName: 'w-10 pr-0',
+        header: (
+          <input
+            type="checkbox"
+            aria-label="Select all eligible applicants"
+            checked={allVisibleEligibleSelected}
+            disabled={eligibleVisibleApplicants.length === 0}
+            ref={(el) => {
+              if (el) el.indeterminate = someVisibleEligibleSelected;
+            }}
+            onChange={toggleSelectAllVisible}
+            className="rounded border-slate-300 dark:border-slate-600 text-[#228B22] focus:ring-[#228B22] disabled:opacity-40 cursor-pointer"
+          />
+        ),
+        render: (row) => {
+          const eligible = isInterviewEligible(row.status);
+          const checked = selectedIds.has(row.id);
+          return (
+            <div
+              className="flex items-center"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <input
+                type="checkbox"
+                aria-label={`Select ${formatApplicantName(row)}`}
+                title={
+                  eligible
+                    ? undefined
+                    : `Cannot schedule interview while status is ${APPLICANT_STATUS_LABEL[row.status]}`
+                }
+                checked={checked}
+                disabled={!eligible}
+                onChange={() => toggleSelectRow(row.id)}
+                className="rounded border-slate-300 dark:border-slate-600 text-[#228B22] focus:ring-[#228B22] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+              />
+            </div>
+          );
+        },
+      });
+    }
+
+    base.push(
       {
         key: 'applicationNumber',
         header: 'Application No.',
@@ -445,18 +609,39 @@ export function ApplicantsPage() {
         header: 'Status',
         sortable: true,
         sortValue: (row) => row.status,
-        render: (row) => (
-          <div className="whitespace-nowrap">
-            <span className={`text-xs ${applicantStatusTextClass(row.status)}`}>
-              {APPLICANT_STATUS_LABEL[row.status]}
-            </span>
-            {row.convertedAdmissionNumber && (
-              <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
-                {row.convertedAdmissionNumber}
-              </p>
-            )}
-          </div>
-        ),
+        render: (row) => {
+          const facilitators =
+            Array.isArray(row.interviewFacilitators) && row.interviewFacilitators.length > 0
+              ? row.interviewFacilitators
+              : row.interviewFacilitatorName
+                ? [{ id: row.interviewFacilitatorId ?? '', fullName: row.interviewFacilitatorName, roleLabel: '' }]
+                : [];
+          const facilitatorLabel =
+            facilitators.length === 0
+              ? null
+              : facilitators.length === 1
+                ? facilitators[0].fullName
+                : `${facilitators[0].fullName} +${facilitators.length - 1}`;
+          return (
+            <div className="whitespace-nowrap">
+              <span className={`text-xs ${applicantStatusTextClass(row.status)}`}>
+                {APPLICANT_STATUS_LABEL[row.status]}
+              </span>
+              {row.status === 'INTERVIEW_SCHEDULED' && (facilitatorLabel || row.interviewDate) && (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-[200px]">
+                  {facilitatorLabel ?? ''}
+                  {facilitatorLabel && row.interviewDate ? ' · ' : ''}
+                  {row.interviewDate ? formatInterviewDateTime(row.interviewDate) : ''}
+                </p>
+              )}
+              {row.convertedAdmissionNumber && (
+                <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
+                  {row.convertedAdmissionNumber}
+                </p>
+              )}
+            </div>
+          );
+        },
       },
       {
         key: 'submitted',
@@ -544,9 +729,22 @@ export function ApplicantsPage() {
           );
         },
       },
-    ];
+    );
     return base;
-  }, [isMultiCampus, canReview, canApprove, canEnroll, navigate]);
+  }, [
+    isMultiCampus,
+    canReview,
+    showBulkSelect,
+    canApprove,
+    canEnroll,
+    navigate,
+    allVisibleEligibleSelected,
+    someVisibleEligibleSelected,
+    eligibleVisibleApplicants.length,
+    selectedIds,
+    toggleSelectAllVisible,
+    toggleSelectRow,
+  ]);
 
   const pendingReviewCount = stats.submitted + stats.underReview + stats.interviewScheduled;
 
@@ -564,7 +762,7 @@ export function ApplicantsPage() {
         canCreate && selectedSchoolId ? (
           <button
             type="button"
-            onClick={() => setCreateOpen(true)}
+            onClick={() => navigate('/app/apply')}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -646,6 +844,21 @@ export function ApplicantsPage() {
                   ))}
                 </select>
               )}
+              {gradeLevels.length > 0 && (
+                <select
+                  aria-label="Filter by target grade"
+                  value={gradeFilter}
+                  onChange={(e) => setGradeFilter(e.target.value)}
+                  className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300"
+                >
+                  <option value="ALL">All grades</option>
+                  {gradeLevels.map((grade) => (
+                    <option key={grade} value={grade}>
+                      {grade}
+                    </option>
+                  ))}
+                </select>
+              )}
               {isMultiCampus && campuses.length > 1 && (
                 <select
                   aria-label="Filter by branch"
@@ -664,6 +877,62 @@ export function ApplicantsPage() {
             </div>
           </div>
 
+          {showBulkSelect && eligibleVisibleApplicants.length > 0 && (
+            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-[#228B22]/5 dark:bg-[#228B22]/10 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                {selectedApplicants.length > 0 ? (
+                  <>
+                    <span className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                      {selectedApplicants.length} selected
+                    </span>
+                    {!allVisibleEligibleSelected && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedIds(new Set(eligibleVisibleApplicants.map((a) => a.id)))
+                        }
+                        className="font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline"
+                      >
+                        Select all{' '}
+                        {gradeFilter !== 'ALL' ? gradeFilter : 'interview'} (
+                        {eligibleVisibleApplicants.length})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedIds(new Set())}
+                      className="text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                    >
+                      Clear
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedIds(new Set(eligibleVisibleApplicants.map((a) => a.id)))
+                    }
+                    className="font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline"
+                  >
+                    Select all {gradeFilter !== 'ALL' ? gradeFilter : 'interview'} applicants (
+                    {eligibleVisibleApplicants.length})
+                  </button>
+                )}
+              </div>
+
+              {selectedApplicants.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setBulkInterviewOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors whitespace-nowrap"
+                >
+                  <CalendarClock className="w-3.5 h-3.5" />
+                  <span>Assign interviewer</span>
+                </button>
+              )}
+            </div>
+          )}
+
           <DataTable
             columns={columns}
             rows={applicants}
@@ -674,7 +943,7 @@ export function ApplicantsPage() {
             onSearchChange={setSearch}
             emptyTitle="No applicants found"
             emptyDescription={
-              statusFilter !== 'ALL' || search.trim()
+              statusFilter !== 'ALL' || gradeFilter !== 'ALL' || search.trim()
                 ? 'Try clearing your filters to see all applications.'
                 : 'Submit a new slot application to start the admissions approval workflow.'
             }
@@ -1120,6 +1389,14 @@ export function ApplicantsPage() {
           </div>
         </form>
       </FormModal>
+
+      <BulkInterviewModal
+        open={bulkInterviewOpen}
+        schoolId={selectedSchoolId}
+        selectedApplicants={selectedApplicants}
+        onClose={() => setBulkInterviewOpen(false)}
+        onSuccess={handleBulkInterviewSuccess}
+      />
     </AppShell>
   );
 }

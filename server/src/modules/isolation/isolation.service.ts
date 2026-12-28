@@ -855,6 +855,7 @@ export function runIsolationSuite(): IsolationSuiteReport {
             id: generateUuid(),
             organizationId: organizationA.id,
             schoolId: multiCampusSchool.school.id,
+            code: 'AY-2028',
             name: '2028 Academic Year',
             startDate: '2028-01-05',
             endDate: '2028-11-25',

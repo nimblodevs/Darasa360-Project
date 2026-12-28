@@ -192,10 +192,57 @@ export const enrollApplicantSchema = z.object({
   admissionDate: z.string().regex(isoDateRegex, 'Use YYYY-MM-DD format').optional(),
 });
 
+export const bulkScheduleInterviewSchema = z
+  .object({
+    applicantIds: z
+      .array(z.string().uuid('Invalid applicant ID'))
+      .min(1, 'Select at least one applicant')
+      .max(100, 'You can bulk-assign up to 100 applicants at a time'),
+    interviewFacilitatorIds: z
+      .array(z.string().trim().min(1).max(120))
+      .min(1, 'Select at least one interview facilitator')
+      .max(12, 'Maximum of 12 facilitators allowed'),
+    interviewDate: z
+      .string()
+      .trim()
+      .regex(isoDateRegex, 'Use YYYY-MM-DD format')
+      .optional()
+      .nullable()
+      .or(z.literal('')),
+    startTime: z
+      .string()
+      .trim()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM format')
+      .optional()
+      .nullable()
+      .or(z.literal('')),
+    slotDurationMinutes: z.coerce.number().int().min(5).max(180).optional().nullable(),
+    interviewLocation: z
+      .string()
+      .trim()
+      .min(1, 'Please enter the interview location or room')
+      .max(160),
+    mode: z.enum(['REPLACE', 'APPEND']).default('REPLACE'),
+    distribution: z.enum(['ALL_SELECTED', 'ROUND_ROBIN']).default('ALL_SELECTED'),
+    comment: z.string().trim().max(800).optional().nullable(),
+  })
+  .refine(
+    (d) => {
+      const hasTime = Boolean(d.startTime && d.startTime.trim().length > 0);
+      const hasDate = Boolean(d.interviewDate && d.interviewDate.trim().length > 0);
+      return !hasTime || hasDate;
+    },
+    {
+      message: 'Please select an interview date when specifying a start time',
+      path: ['interviewDate'],
+    }
+  );
+
 export const applicantQuerySchema = z.object({
   search: z.string().trim().max(120).optional(),
   status: applicantStatusEnum.optional(),
   campusId: z.string().uuid().optional(),
+  gradeLevel: z.string().trim().max(40).optional(),
   source: z.enum(['ONLINE', 'WALK_IN', 'TRANSFER']).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),

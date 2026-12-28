@@ -19,11 +19,58 @@ import type {
   ApplicantWorkflowEvent,
   ApplicationSource,
   BoardingPreference,
+  BulkInterviewAssignmentMode,
+  BulkInterviewDistribution,
+  BulkScheduleInterviewResult,
+  BulkScheduleInterviewSkipped,
   IntakeTerm,
   InterviewFacilitatorOption,
   InterviewFacilitatorRef,
   MealPlanPreference,
 } from './admissions.types.ts';
+
+function computeInterviewSlot(
+  interviewDate: string | null | undefined,
+  startTime: string | null | undefined,
+  slotDurationMinutes: number | null | undefined,
+  slotIndex: number
+): string | null {
+  const datePart = interviewDate?.trim();
+  if (!datePart) return null;
+  const timePart = startTime?.trim();
+  if (!timePart) return datePart;
+  if (!slotDurationMinutes || slotIndex <= 0) {
+    return `${datePart}T${timePart}`;
+  }
+  const [y, m, d] = datePart.split('-').map(Number);
+  const [hh, mm] = timePart.split(':').map(Number);
+  const baseMs = Date.UTC(y, m - 1, d, hh, mm, 0);
+  const slotDate = new Date(baseMs + slotIndex * slotDurationMinutes * 60_000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${slotDate.getUTCFullYear()}-${pad(slotDate.getUTCMonth() + 1)}-${pad(
+    slotDate.getUTCDate()
+  )}T${pad(slotDate.getUTCHours())}:${pad(slotDate.getUTCMinutes())}`;
+}
+
+function normalizeApplicantFacilitators(row: ApplicantRecord): InterviewFacilitatorRef[] {
+  if (Array.isArray(row.interviewFacilitators) && row.interviewFacilitators.length > 0) {
+    return row.interviewFacilitators;
+  }
+  if (row.interviewFacilitatorId && row.interviewFacilitatorName) {
+    return [
+      {
+        id: row.interviewFacilitatorId,
+        fullName: row.interviewFacilitatorName,
+        roleLabel: row.interviewFacilitatorRole ?? 'Facilitator',
+      },
+    ];
+  }
+  return [];
+}
+
+function compareGradeLevels(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+}
 
 function matchEligibleRoleLabel(roleKey: string, roleName?: string): string | null {
   const key = roleKey.trim().toLowerCase();
@@ -98,6 +145,7 @@ export interface ListApplicantsInput {
   search?: string;
   status?: ApplicantStatus;
   campusId?: string;
+  gradeLevel?: string;
   source?: ApplicationSource;
   limit: number;
   offset: number;
@@ -220,6 +268,25 @@ export interface TransitionApplicantInput {
   interviewLocation?: string | null;
   interviewFacilitatorId?: string | null;
   interviewFacilitatorIds?: string[] | null;
+  actorUserId: string;
+  requestId: string;
+  ip?: string | null;
+  userAgent?: string | null;
+}
+
+export interface BulkScheduleInterviewInput {
+  organizationId: string;
+  schoolId: string;
+  allowedCampusIds: string[] | null;
+  applicantIds: string[];
+  interviewFacilitatorIds: string[];
+  interviewDate?: string | null;
+  startTime?: string | null;
+  slotDurationMinutes?: number | null;
+  interviewLocation: string;
+  mode: BulkInterviewAssignmentMode;
+  distribution: BulkInterviewDistribution;
+  comment?: string | null;
   actorUserId: string;
   requestId: string;
   ip?: string | null;
@@ -461,9 +528,31 @@ export class AdmissionsService {
       });
     }
 
+    // Compute active scheduled interview workload per facilitator within caller's scope
+    const scheduledCountByFacilitatorId = new Map<string, number>();
+    const scheduledApplicants = this.repo
+      .findAllBySchool(input.organizationId, input.schoolId)
+      .filter(
+        (a) =>
+          a.status === 'INTERVIEW_SCHEDULED' &&
+          (input.allowedCampusIds === null || input.allowedCampusIds.includes(a.campusId))
+      );
+    for (const app of scheduledApplicants) {
+      const refs = normalizeApplicantFacilitators(app);
+      const uniqueIds = new Set(refs.map((r) => r.id));
+      for (const id of uniqueIds) {
+        scheduledCountByFacilitatorId.set(id, (scheduledCountByFacilitatorId.get(id) ?? 0) + 1);
+      }
+    }
+
+    const withCounts = results.map((item) => ({
+      ...item,
+      assignedInterviewCount: scheduledCountByFacilitatorId.get(item.id) ?? 0,
+    }));
+
     const q = (input.search ?? '').trim().toLowerCase();
     const filtered = q
-      ? results.filter(
+      ? withCounts.filter(
           (item) =>
             item.fullName.toLowerCase().includes(q) ||
             item.email.toLowerCase().includes(q) ||
@@ -471,9 +560,50 @@ export class AdmissionsService {
             (item.designation ?? '').toLowerCase().includes(q) ||
             (item.campusName ?? '').toLowerCase().includes(q)
         )
-      : results;
+      : withCounts;
 
     return filtered.sort((a, b) => a.fullName.localeCompare(b.fullName));
+  }
+
+  private resolveEligibleFacilitators(
+    organizationId: string,
+    schoolId: string,
+    allowedCampusIds: string[] | null,
+    rawIds: string[]
+  ): InterviewFacilitatorRef[] {
+    const uniqueIds = Array.from(new Set(rawIds.map((id) => id.trim()).filter(Boolean)));
+    if (uniqueIds.length === 0) {
+      throw new ApiError(
+        400,
+        'VALIDATION_ERROR',
+        'Please select at least one interview facilitator.'
+      );
+    }
+    const eligible = this.listInterviewFacilitators({
+      organizationId,
+      schoolId,
+      allowedCampusIds,
+    });
+    const eligibleById = new Map(eligible.map((f) => [f.id, f]));
+    const matchedFacilitators: InterviewFacilitatorRef[] = [];
+    for (const facilitatorId of uniqueIds) {
+      const match = eligibleById.get(facilitatorId);
+      if (!match) {
+        throw new ApiError(
+          400,
+          'VALIDATION_ERROR',
+          'All facilitators must be active Teachers, Campus Admins, Office Secretaries / Administrative Assistants, or School Admins in this school.'
+        );
+      }
+      matchedFacilitators.push({
+        id: match.id,
+        fullName: match.fullName,
+        roleLabel: match.designation
+          ? `${match.roleLabel} · ${match.designation}`
+          : match.roleLabel,
+      });
+    }
+    return matchedFacilitators;
   }
 
   private enrich(
@@ -812,6 +942,7 @@ export class AdmissionsService {
     items: ApplicantWithDetails[];
     total: number;
     stats: ApplicantSummaryStats;
+    gradeLevels: string[];
   } {
     const allInSchool = this.repo
       .findAllBySchool(input.organizationId, input.schoolId)
@@ -829,12 +960,25 @@ export class AdmissionsService {
       enrolled: allInSchool.filter((a) => a.status === 'ENROLLED').length,
     };
 
+    const gradeLevelMap = new Map<string, string>();
+    for (const a of allInSchool) {
+      const trimmed = a.targetGradeLevel.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (!gradeLevelMap.has(key)) gradeLevelMap.set(key, trimmed);
+    }
+    const gradeLevels = Array.from(gradeLevelMap.values()).sort(compareGradeLevels);
+
     let filtered = allInSchool;
     if (input.status) {
       filtered = filtered.filter((a) => a.status === input.status);
     }
     if (input.campusId) {
       filtered = filtered.filter((a) => a.campusId === input.campusId);
+    }
+    if (input.gradeLevel) {
+      const target = input.gradeLevel.trim().toLowerCase();
+      filtered = filtered.filter((a) => a.targetGradeLevel.trim().toLowerCase() === target);
     }
     if (input.source) {
       filtered = filtered.filter((a) => a.source === input.source);
@@ -865,7 +1009,7 @@ export class AdmissionsService {
       .slice(input.offset, input.offset + input.limit)
       .map((a) => this.enrich(a, maps));
 
-    return { items, total, stats };
+    return { items, total, stats, gradeLevels };
   }
 
   public createApplicant(input: CreateApplicantInput): ApplicantWithDetails {
@@ -1571,38 +1715,12 @@ export class AdmissionsService {
           : input.interviewFacilitatorId?.trim()
             ? [input.interviewFacilitatorId.trim()]
             : [];
-      const uniqueIds = Array.from(new Set(rawIds.map((id) => id.trim()).filter(Boolean)));
-      if (uniqueIds.length === 0) {
-        throw new ApiError(
-          400,
-          'VALIDATION_ERROR',
-          'Please select at least one interview facilitator.'
-        );
-      }
-      const eligible = this.listInterviewFacilitators({
-        organizationId: input.organizationId,
-        schoolId: input.schoolId,
-        allowedCampusIds: input.allowedCampusIds,
-      });
-      const eligibleById = new Map(eligible.map((f) => [f.id, f]));
-      const matchedFacilitators: InterviewFacilitatorRef[] = [];
-      for (const facilitatorId of uniqueIds) {
-        const match = eligibleById.get(facilitatorId);
-        if (!match) {
-          throw new ApiError(
-            400,
-            'VALIDATION_ERROR',
-            'All facilitators must be active Teachers, Campus Admins, Office Secretaries / Administrative Assistants, or School Admins in this school.'
-          );
-        }
-        matchedFacilitators.push({
-          id: match.id,
-          fullName: match.fullName,
-          roleLabel: match.designation
-            ? `${match.roleLabel} · ${match.designation}`
-            : match.roleLabel,
-        });
-      }
+      const matchedFacilitators = this.resolveEligibleFacilitators(
+        input.organizationId,
+        input.schoolId,
+        input.allowedCampusIds,
+        rawIds
+      );
       patch.interviewDate = input.interviewDate?.trim() || null;
       patch.interviewLocation = location;
       patch.interviewFacilitators = matchedFacilitators;
@@ -1685,6 +1803,220 @@ export class AdmissionsService {
     });
 
     return this.enrich(updated, this.buildMaps(input.organizationId, input.schoolId));
+  }
+
+  public bulkScheduleInterviews(input: BulkScheduleInterviewInput): BulkScheduleInterviewResult {
+    const location = input.interviewLocation.trim();
+    if (!location) {
+      throw new ApiError(400, 'VALIDATION_ERROR', 'Please enter the interview location or room.');
+    }
+
+    const uniqueApplicantIds = Array.from(new Set(input.applicantIds.map((id) => id.trim()).filter(Boolean)));
+    if (uniqueApplicantIds.length === 0) {
+      throw new ApiError(400, 'VALIDATION_ERROR', 'Select at least one applicant.');
+    }
+
+    const matchedFacilitators = this.resolveEligibleFacilitators(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      input.interviewFacilitatorIds
+    );
+
+    const normalizedBaseDate = input.interviewDate?.trim() || null;
+    const normalizedStartTime = input.startTime?.trim() || null;
+    const slotDuration =
+      normalizedBaseDate && normalizedStartTime && input.slotDurationMinutes
+        ? input.slotDurationMinutes
+        : null;
+    const comment = input.comment?.trim() || null;
+    const actor = this.lookupActor(input.actorUserId);
+    const now = new Date().toISOString();
+    const allowedStatuses = ALLOWED_FROM_STATUS.SCHEDULE_INTERVIEW;
+
+    const { updatedRows, skipped } = this.db.transaction(() => {
+      const updatedRows: ApplicantRecord[] = [];
+      const skipped: BulkScheduleInterviewSkipped[] = [];
+      const roundRobinSlotCount = new Map<string, number>();
+
+      for (const applicantId of uniqueApplicantIds) {
+        const existing = this.getApplicantScoped(
+          input.organizationId,
+          input.schoolId,
+          input.allowedCampusIds,
+          applicantId
+        );
+        if (!existing) {
+          skipped.push({
+            applicantId,
+            reason: 'Applicant record not found in your scope.',
+          });
+          continue;
+        }
+        if (existing.status === 'ENROLLED') {
+          skipped.push({
+            applicantId,
+            applicationNumber: existing.applicationNumber,
+            reason: 'Already enrolled as a student.',
+          });
+          continue;
+        }
+        if (!allowedStatuses.includes(existing.status)) {
+          skipped.push({
+            applicantId,
+            applicationNumber: existing.applicationNumber,
+            reason: `Status "${existing.status}" cannot be scheduled for interview.`,
+          });
+          continue;
+        }
+
+        const updatedIndex = updatedRows.length;
+        const isRoundRobin = input.distribution === 'ROUND_ROBIN' && matchedFacilitators.length > 1;
+        const assignedFacilitator = isRoundRobin
+          ? matchedFacilitators[updatedIndex % matchedFacilitators.length]
+          : null;
+        const assignedSet: InterviewFacilitatorRef[] = assignedFacilitator
+          ? [assignedFacilitator]
+          : matchedFacilitators;
+
+        let nextFacilitators: InterviewFacilitatorRef[];
+        if (input.mode === 'APPEND') {
+          const merged = new Map<string, InterviewFacilitatorRef>();
+          for (const prev of normalizeApplicantFacilitators(existing)) {
+            merged.set(prev.id, prev);
+          }
+          for (const next of assignedSet) {
+            merged.set(next.id, next);
+          }
+          nextFacilitators = Array.from(merged.values()).slice(0, 12);
+        } else {
+          nextFacilitators = assignedSet;
+        }
+
+        let nextInterviewDate: string | null;
+        if (normalizedBaseDate) {
+          let slotIndex = updatedIndex;
+          if (isRoundRobin && assignedFacilitator) {
+            slotIndex = roundRobinSlotCount.get(assignedFacilitator.id) ?? 0;
+            roundRobinSlotCount.set(assignedFacilitator.id, slotIndex + 1);
+          }
+          nextInterviewDate = computeInterviewSlot(
+            normalizedBaseDate,
+            normalizedStartTime,
+            slotDuration,
+            slotIndex
+          );
+        } else {
+          nextInterviewDate = existing.interviewDate;
+        }
+
+        const patch: Partial<ApplicantRecord> = {
+          status: 'INTERVIEW_SCHEDULED',
+          interviewDate: nextInterviewDate,
+          interviewLocation: location,
+          interviewFacilitators: nextFacilitators,
+          interviewFacilitatorId: nextFacilitators[0].id,
+          interviewFacilitatorName: nextFacilitators[0].fullName,
+          interviewFacilitatorRole: nextFacilitators[0].roleLabel,
+        };
+
+        const row = this.repo.update(existing.id, input.schoolId, input.organizationId, patch)!;
+        updatedRows.push(row);
+
+        this.repo.insertWorkflowEvent({
+          id: generateUuid(),
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: existing.campusId,
+          applicantId: row.id,
+          action: 'SCHEDULED_INTERVIEW',
+          fromStatus: existing.status,
+          toStatus: 'INTERVIEW_SCHEDULED',
+          comment,
+          metadata: {
+            bulk: true,
+            mode: input.mode,
+            distribution: input.distribution,
+            slotDurationMinutes: slotDuration,
+            interviewDate: patch.interviewDate ?? null,
+            interviewLocation: patch.interviewLocation ?? null,
+            interviewFacilitatorId: patch.interviewFacilitatorId ?? null,
+            interviewFacilitatorName: patch.interviewFacilitatorName ?? null,
+            interviewFacilitatorRole: patch.interviewFacilitatorRole ?? null,
+            interviewFacilitators: patch.interviewFacilitators ?? [],
+            rescheduled: existing.status === 'INTERVIEW_SCHEDULED',
+          },
+          actorUserId: input.actorUserId,
+          actorName: actor.fullName,
+          actorEmail: actor.email,
+          createdAt: now,
+        });
+
+        this.audit.record({
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: existing.campusId,
+          actorUserId: input.actorUserId,
+          action: 'applicant.scheduled_interview',
+          entityType: 'applicant',
+          entityId: row.id,
+          metadata: {
+            bulk: true,
+            mode: input.mode,
+            distribution: input.distribution,
+            applicationNumber: row.applicationNumber,
+            fromStatus: existing.status,
+            toStatus: 'INTERVIEW_SCHEDULED',
+            interviewDate: patch.interviewDate ?? null,
+            interviewLocation: location,
+            facilitatorIds: nextFacilitators.map((f) => f.id),
+            ...(comment ? { comment } : {}),
+          },
+          requestId: input.requestId,
+          ip: input.ip,
+          userAgent: input.userAgent,
+        });
+      }
+
+      if (updatedRows.length > 0) {
+        this.audit.record({
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: null,
+          actorUserId: input.actorUserId,
+          action: 'applicant.bulk_interview_assigned',
+          entityType: 'school',
+          entityId: input.schoolId,
+          metadata: {
+            totalRequested: uniqueApplicantIds.length,
+            updatedCount: updatedRows.length,
+            skippedCount: skipped.length,
+            mode: input.mode,
+            distribution: input.distribution,
+            interviewDate: normalizedBaseDate,
+            startTime: normalizedStartTime,
+            slotDurationMinutes: slotDuration,
+            interviewLocation: location,
+            facilitatorIds: matchedFacilitators.map((f) => f.id),
+            facilitatorNames: matchedFacilitators.map((f) => f.fullName),
+          },
+          requestId: input.requestId,
+          ip: input.ip,
+          userAgent: input.userAgent,
+        });
+      }
+
+      return { updatedRows, skipped };
+    });
+
+    const maps = this.buildMaps(input.organizationId, input.schoolId);
+    return {
+      totalRequested: uniqueApplicantIds.length,
+      updatedCount: updatedRows.length,
+      skippedCount: skipped.length,
+      updated: updatedRows.map((row) => this.enrich(row, maps)),
+      skipped,
+    };
   }
 
   public reassignBranch(input: {

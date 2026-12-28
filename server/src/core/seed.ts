@@ -619,6 +619,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
         id: generateUuid(),
         organizationId: opts.organizationId,
         schoolId: opts.school.id,
+        code: 'AY-2026',
         name: '2026',
         startDate: '2026-01-05',
         endDate: '2026-11-27',
@@ -629,10 +630,10 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
         deletedAt: null,
       });
 
-      const terms: Array<{ name: string; order: number; start: string; end: string; status: TermRecord['status']; current: boolean }> = [
-        { name: 'Term 1', order: 1, start: '2026-01-05', end: '2026-04-03', status: 'CLOSED', current: false },
-        { name: 'Term 2', order: 2, start: '2026-05-04', end: '2026-08-07', status: 'ACTIVE', current: true },
-        { name: 'Term 3', order: 3, start: '2026-08-31', end: '2026-11-27', status: 'PLANNED', current: false },
+      const terms: Array<{ code: string; name: string; order: number; start: string; end: string; status: TermRecord['status']; current: boolean }> = [
+        { code: 'AY-2026-T1', name: 'Term 1', order: 1, start: '2026-01-05', end: '2026-04-03', status: 'CLOSED', current: false },
+        { code: 'AY-2026-T2', name: 'Term 2', order: 2, start: '2026-05-04', end: '2026-08-07', status: 'ACTIVE', current: true },
+        { code: 'AY-2026-T3', name: 'Term 3', order: 3, start: '2026-08-31', end: '2026-11-27', status: 'PLANNED', current: false },
       ];
       for (const t of terms) {
         db.insertTerm({
@@ -640,6 +641,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
           organizationId: opts.organizationId,
           schoolId: opts.school.id,
           academicYearId: year2026.id,
+          code: t.code,
           name: t.name,
           sequenceOrder: t.order,
           startDate: t.start,

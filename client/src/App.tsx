@@ -29,6 +29,8 @@ import { StudentDetailPage } from './pages/StudentDetailPage.tsx';
 import { StudentEditPage } from './pages/StudentEditPage.tsx';
 import { StaffDetailPage } from './pages/StaffDetailPage.tsx';
 import { StaffEditPage } from './pages/StaffEditPage.tsx';
+import { StaffAssignmentsPage } from './pages/StaffAssignmentsPage.tsx';
+import { StudentAssignmentsPage } from './pages/StudentAssignmentsPage.tsx';
 import { ApplicantsPage } from './pages/ApplicantsPage.tsx';
 import { ApplicantDetailPage } from './pages/ApplicantDetailPage.tsx';
 import { ApplicationFormPage } from './pages/ApplicationFormPage.tsx';
@@ -65,16 +67,21 @@ function AppRoutes() {
     : legacyApplicantDetailId;
   const isApplicantsListRoute = path === '/app/applicants' || isLegacyApplicantsListRoute;
 
-  const studentEditMatch = path.match(/^\/app\/students\/(?!details$|applicants$)([^/]+)\/edit$/);
+  const isStudentAssignmentsRoute = path === '/app/students/assignments';
+  const studentEditMatch = path.match(/^\/app\/students\/(?!details$|applicants$|assignments$)([^/]+)\/edit$/);
   const studentEditId = studentEditMatch ? decodeURIComponent(studentEditMatch[1]) : null;
   const studentDetailMatch =
-    !isApplicantsListRoute && !applicantDetailId && !studentEditId
-      ? path.match(/^\/app\/students\/(?!details$)([^/]+)$/)
+    !isApplicantsListRoute && !applicantDetailId && !studentEditId && !isStudentAssignmentsRoute
+      ? path.match(/^\/app\/students\/(?!details$|assignments$)([^/]+)$/)
       : null;
   const studentDetailId = studentDetailMatch ? decodeURIComponent(studentDetailMatch[1]) : null;
-  const staffEditMatch = path.match(/^\/app\/staff\/(?!details$)([^/]+)\/edit$/);
+  const isStaffAssignmentsRoute = path === '/app/staff/assignments';
+  const staffEditMatch = path.match(/^\/app\/staff\/(?!details$|assignments$)([^/]+)\/edit$/);
   const staffEditId = staffEditMatch ? decodeURIComponent(staffEditMatch[1]) : null;
-  const staffDetailMatch = !staffEditId ? path.match(/^\/app\/staff\/(?!details$)([^/]+)$/) : null;
+  const staffDetailMatch =
+    !staffEditId && !isStaffAssignmentsRoute
+      ? path.match(/^\/app\/staff\/(?!details$|assignments$)([^/]+)$/)
+      : null;
   const staffDetailId = staffDetailMatch ? decodeURIComponent(staffDetailMatch[1]) : null;
 
   const canAccessRoute = (routePath: string): boolean => {
@@ -125,10 +132,19 @@ function AppRoutes() {
       case '/app/permissions':
         return Boolean(activeContext && hasPermission('membership.role.assign'));
       case '/app/academics':
+      case '/app/academics/years':
+      case '/app/academics/terms':
+      case '/app/academics/curricula':
+      case '/app/academics/grades':
+      case '/app/academics/classes':
+      case '/app/academics/subjects':
+      case '/app/academics/enrollments':
         return Boolean(activeContext && hasPermission('academic.read'));
       case '/app/students':
+      case '/app/students/assignments':
         return Boolean(activeContext && hasPermission('student.read'));
       case '/app/staff':
+      case '/app/staff/assignments':
         return Boolean(activeContext && hasPermission('staff.read'));
       case '/app/audit':
         return Boolean(activeContext && hasPermission('audit.read'));
@@ -310,11 +326,29 @@ function AppRoutes() {
     case '/app/permissions':
       return <PermissionsPage />;
     case '/app/academics':
-      return <AcademicsPage />;
+      return <AcademicsPage section="overview" />;
+    case '/app/academics/years':
+      return <AcademicsPage section="years" />;
+    case '/app/academics/terms':
+      return <AcademicsPage section="terms" />;
+    case '/app/academics/curricula':
+      return <AcademicsPage section="curricula" />;
+    case '/app/academics/grades':
+      return <AcademicsPage section="grades" />;
+    case '/app/academics/classes':
+      return <AcademicsPage section="classes" />;
+    case '/app/academics/subjects':
+      return <AcademicsPage section="subjects" />;
+    case '/app/academics/enrollments':
+      return <AcademicsPage section="enrollments" />;
     case '/app/students':
       return <StudentsPage />;
+    case '/app/students/assignments':
+      return <StudentAssignmentsPage />;
     case '/app/staff':
       return <StaffPage />;
+    case '/app/staff/assignments':
+      return <StaffAssignmentsPage />;
     case '/app/audit':
       return <AuditLogsPage />;
     case '/app/isolation':

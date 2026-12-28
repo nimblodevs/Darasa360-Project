@@ -1,24 +1,40 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Inject,
   Param,
   Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
 import {
+  bulkCreateClassesSchema,
+  bulkCreateGradeLevelsSchema,
+  bulkCreateSubjectsSchema,
+  bulkRecordSubmissionsSchema,
   createAcademicYearSchema,
   createClassSchema,
   createGradeLevelSchema,
+  createStudentAssignmentSchema,
   createSubjectSchema,
   createTermSchema,
   placeStudentSchema,
   setCurriculumSchema,
+  studentAssignmentQuerySchema,
   transitionEnrollmentSchema,
+  updateAcademicYearSchema,
+  updateClassSchema,
+  updateCurriculumSchema,
+  updateEnrollmentSchema,
+  updateGradeLevelSchema,
+  updateStudentAssignmentSchema,
+  updateSubjectSchema,
+  updateTermSchema,
   updateTermStatusSchema,
 } from './academics.schema.ts';
 import { ApiError } from '../../core/errors.ts';
@@ -98,6 +114,8 @@ export class AcademicsController {
       schoolId,
       campusId: body.campusId,
       curriculumCode: body.curriculumCode,
+      name: body.name,
+      description: body.description,
       isEnabled: body.isEnabled,
       allowedCampusIds,
       actorUserId: ctx.userId,
@@ -105,6 +123,38 @@ export class AcademicsController {
       ip: ctx.ip,
       userAgent: ctx.userAgent,
     });
+  }
+
+  @Patch('schools/:schoolId/curricula/:curriculumCode')
+  updateCurriculum(
+    @Param('schoolId') schoolId: string,
+    @Param('curriculumCode') curriculumCode: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'academic.manage',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or organization admins can edit curricula.');
+    }
+    const body = updateCurriculumSchema.parse(rawBody);
+    const schoolCurriculum = this.academics.updateCurriculum({
+      organizationId,
+      schoolId,
+      curriculumCode,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { schoolCurriculum };
   }
 
   @Post('schools/:schoolId/academic-years')
@@ -163,6 +213,39 @@ export class AcademicsController {
     return { academicYear };
   }
 
+  @Patch('academic-years/:yearId')
+  updateAcademicYear(
+    @Param('yearId') yearId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.academics.getAcademicYearById(yearId);
+    if (!raw) throw new ApiError(404, 'ACADEMIC_YEAR_NOT_FOUND', 'Academic year not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'academic.manage',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or organization admins can edit academic years.');
+    }
+    const body = updateAcademicYearSchema.parse(rawBody);
+    const academicYear = this.academics.updateAcademicYear({
+      organizationId,
+      schoolId: raw.schoolId,
+      yearId: raw.id,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { academicYear };
+  }
+
   @Post('schools/:schoolId/terms')
   @HttpCode(201)
   createTerm(
@@ -185,6 +268,39 @@ export class AcademicsController {
     const term = this.academics.createTerm({
       organizationId,
       schoolId,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { term };
+  }
+
+  @Patch('terms/:termId')
+  updateTerm(
+    @Param('termId') termId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.academics.getTermById(termId);
+    if (!raw) throw new ApiError(404, 'TERM_NOT_FOUND', 'Term not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'academic.manage',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or organization admins can edit terms.');
+    }
+    const body = updateTermSchema.parse(rawBody);
+    const term = this.academics.updateTermDetails({
+      organizationId,
+      schoolId: raw.schoolId,
+      termId: raw.id,
       ...body,
       actorUserId: ctx.userId,
       requestId: req.requestId,
@@ -259,6 +375,36 @@ export class AcademicsController {
     return { gradeLevel };
   }
 
+  @Post('schools/:schoolId/grades/bulk')
+  @HttpCode(200)
+  bulkCreateGrades(
+    @Param('schoolId') schoolId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'academic.manage',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or organization admins can configure grade levels.');
+    }
+    const body = bulkCreateGradeLevelsSchema.parse(rawBody);
+    return this.academics.bulkCreateGradeLevels({
+      organizationId,
+      schoolId,
+      items: body.items,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+  }
+
   @Post('schools/:schoolId/classes')
   @HttpCode(201)
   createClass(
@@ -286,6 +432,34 @@ export class AcademicsController {
       userAgent: ctx.userAgent,
     });
     return { class: classRoom };
+  }
+
+  @Post('schools/:schoolId/classes/bulk')
+  @HttpCode(200)
+  bulkCreateClasses(
+    @Param('schoolId') schoolId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'academic.manage',
+      this.authz,
+      this.memberships
+    );
+    const body = bulkCreateClassesSchema.parse(rawBody);
+    return this.academics.bulkCreateClasses({
+      organizationId,
+      schoolId,
+      allowedCampusIds,
+      items: body.items,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
   }
 
   @Post('schools/:schoolId/subjects')
@@ -317,6 +491,164 @@ export class AcademicsController {
       userAgent: ctx.userAgent,
     });
     return { subject };
+  }
+
+  @Post('schools/:schoolId/subjects/bulk')
+  @HttpCode(200)
+  bulkCreateSubjects(
+    @Param('schoolId') schoolId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'academic.manage',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or organization admins can manage subjects.');
+    }
+    const body = bulkCreateSubjectsSchema.parse(rawBody);
+    return this.academics.bulkCreateSubjects({
+      organizationId,
+      schoolId,
+      items: body.items,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+  }
+
+  @Patch('grades/:gradeId')
+  updateGrade(
+    @Param('gradeId') gradeId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.academics.getGradeLevelById(gradeId);
+    if (!raw) throw new ApiError(404, 'GRADE_NOT_FOUND', 'Grade level not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'academic.manage',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or organization admins can edit grade levels.');
+    }
+    const body = updateGradeLevelSchema.parse(rawBody);
+    const gradeLevel = this.academics.updateGradeLevel({
+      organizationId,
+      schoolId: raw.schoolId,
+      gradeId: raw.id,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { gradeLevel };
+  }
+
+  @Patch('classes/:classId')
+  updateClass(
+    @Param('classId') classId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.academics.getClassById(classId);
+    if (!raw) throw new ApiError(404, 'CLASS_NOT_FOUND', 'Class not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'academic.manage',
+      this.authz,
+      this.memberships
+    );
+    const body = updateClassSchema.parse(rawBody);
+    const classRoom = this.academics.updateClass({
+      organizationId,
+      schoolId: raw.schoolId,
+      classId: raw.id,
+      allowedCampusIds,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { class: classRoom };
+  }
+
+  @Patch('subjects/:subjectId')
+  updateSubject(
+    @Param('subjectId') subjectId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.academics.getSubjectById(subjectId);
+    if (!raw) throw new ApiError(404, 'SUBJECT_NOT_FOUND', 'Subject not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'academic.manage',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or organization admins can edit subjects.');
+    }
+    const body = updateSubjectSchema.parse(rawBody);
+    const subject = this.academics.updateSubject({
+      organizationId,
+      schoolId: raw.schoolId,
+      subjectId: raw.id,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { subject };
+  }
+
+  @Patch('enrollments/:enrollmentId')
+  updateEnrollment(
+    @Param('enrollmentId') enrollmentId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.academics.getEnrollmentById(enrollmentId);
+    if (!raw) throw new ApiError(404, 'ENROLLMENT_NOT_FOUND', 'Enrollment not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'academic.manage',
+      this.authz,
+      this.memberships
+    );
+    const body = updateEnrollmentSchema.parse(rawBody);
+    const enrollment = this.academics.updateEnrollmentNotes({
+      organizationId,
+      schoolId: raw.schoolId,
+      enrollmentId: raw.id,
+      allowedCampusIds,
+      notes: body.notes,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { enrollment };
   }
 
   @Post('schools/:schoolId/enrollments')
@@ -375,6 +707,184 @@ export class AcademicsController {
       enrollmentId: raw.id,
       ...body,
       allowedCampusIds,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+  }
+
+  private resolveCourseworkManageScope(ctx: ReturnType<typeof getAuthContext>, schoolId: string) {
+    const scope = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'academic.read',
+      this.authz,
+      this.memberships
+    );
+    let hasAcademicManage = Boolean(ctx.isPlatformAdmin);
+    if (!hasAcademicManage) {
+      try {
+        resolveSchoolScopeAndPermission(
+          ctx,
+          schoolId,
+          'academic.manage',
+          this.authz,
+          this.memberships
+        );
+        hasAcademicManage = true;
+      } catch {
+        hasAcademicManage = false;
+      }
+    }
+    const isTeacherOrAdmin = this.academics.canUserManageCoursework(
+      ctx.userId,
+      scope.organizationId,
+      schoolId
+    );
+    if (!hasAcademicManage && !isTeacherOrAdmin) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN_PERMISSION',
+        'Only teachers or academic administrators can manage homework and coursework.'
+      );
+    }
+    return scope;
+  }
+
+  @Get('schools/:schoolId/student-assignments')
+  listStudentAssignments(
+    @Param('schoolId') schoolId: string,
+    @Query() rawQuery: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'academic.read',
+      this.authz,
+      this.memberships
+    );
+    const query = studentAssignmentQuerySchema.parse(rawQuery);
+    return this.academics.listStudentAssignments({
+      organizationId,
+      schoolId,
+      allowedCampusIds,
+      ...query,
+    });
+  }
+
+  @Post('schools/:schoolId/student-assignments')
+  @HttpCode(201)
+  createStudentAssignment(
+    @Param('schoolId') schoolId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = this.resolveCourseworkManageScope(ctx, schoolId);
+    const body = createStudentAssignmentSchema.parse(rawBody);
+    const assignment = this.academics.createStudentAssignment({
+      organizationId,
+      schoolId,
+      allowedCampusIds,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { assignment };
+  }
+
+  @Get('student-assignments/:assignmentId')
+  getStudentAssignment(
+    @Param('assignmentId') assignmentId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.academics.getStudentAssignmentById(assignmentId);
+    if (!raw) throw new ApiError(404, 'ASSIGNMENT_NOT_FOUND', 'Assignment not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'academic.read',
+      this.authz,
+      this.memberships
+    );
+    return this.academics.getStudentAssignmentDetail(
+      organizationId,
+      raw.schoolId,
+      allowedCampusIds,
+      raw.id
+    );
+  }
+
+  @Patch('student-assignments/:assignmentId')
+  updateStudentAssignment(
+    @Param('assignmentId') assignmentId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.academics.getStudentAssignmentById(assignmentId);
+    if (!raw) throw new ApiError(404, 'ASSIGNMENT_NOT_FOUND', 'Assignment not found.');
+    const { organizationId, allowedCampusIds } = this.resolveCourseworkManageScope(ctx, raw.schoolId);
+    const patch = updateStudentAssignmentSchema.parse(rawBody);
+    const assignment = this.academics.updateStudentAssignment({
+      organizationId,
+      schoolId: raw.schoolId,
+      allowedCampusIds,
+      assignmentId: raw.id,
+      patch,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { assignment };
+  }
+
+  @Delete('student-assignments/:assignmentId')
+  deleteStudentAssignment(
+    @Param('assignmentId') assignmentId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.academics.getStudentAssignmentById(assignmentId);
+    if (!raw) throw new ApiError(404, 'ASSIGNMENT_NOT_FOUND', 'Assignment not found.');
+    const { organizationId, allowedCampusIds } = this.resolveCourseworkManageScope(ctx, raw.schoolId);
+    return this.academics.deleteStudentAssignment({
+      organizationId,
+      schoolId: raw.schoolId,
+      allowedCampusIds,
+      assignmentId: raw.id,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+  }
+
+  @Post('student-assignments/:assignmentId/submissions/bulk-record')
+  @HttpCode(200)
+  bulkRecordSubmissions(
+    @Param('assignmentId') assignmentId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.academics.getStudentAssignmentById(assignmentId);
+    if (!raw) throw new ApiError(404, 'ASSIGNMENT_NOT_FOUND', 'Assignment not found.');
+    const { organizationId, allowedCampusIds } = this.resolveCourseworkManageScope(ctx, raw.schoolId);
+    const body = bulkRecordSubmissionsSchema.parse(rawBody);
+    return this.academics.bulkRecordSubmissions({
+      organizationId,
+      schoolId: raw.schoolId,
+      allowedCampusIds,
+      assignmentId: raw.id,
+      entries: body.entries,
       actorUserId: ctx.userId,
       requestId: req.requestId,
       ip: ctx.ip,

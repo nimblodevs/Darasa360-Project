@@ -1,16 +1,36 @@
-export type CurriculumCode = 'CBE' | 'IGCSE';
+export type CurriculumCode = 'CBE' | 'IGCSE' | (string & {});
 
-export type SubjectCurriculumScope = 'CBE' | 'IGCSE' | 'SHARED';
+export type SubjectCurriculumScope = 'CBE' | 'IGCSE' | 'SHARED' | (string & {});
 
 export type AcademicStatus = 'PLANNED' | 'ACTIVE' | 'CLOSED';
 
 export type EnrollmentStatus = 'ENROLLED' | 'PROMOTED' | 'TRANSFERRED' | 'WITHDRAWN' | 'GRADUATED';
+
+export interface BulkCreateIssue {
+  index: number;
+  code: string;
+  reason: string;
+}
+
+export interface BulkCreateResult<T> {
+  created: T[];
+  skipped: BulkCreateIssue[];
+  failed: BulkCreateIssue[];
+  summary: {
+    requested: number;
+    created: number;
+    skipped: number;
+    failed: number;
+  };
+}
 
 export interface SchoolCurriculumRecord {
   id: string;
   organizationId: string;
   schoolId: string;
   curriculumCode: CurriculumCode;
+  name?: string;
+  description?: string | null;
   isEnabled: boolean;
   createdAt: string;
   updatedAt: string;
@@ -31,6 +51,7 @@ export interface AcademicYearRecord {
   id: string;
   organizationId: string;
   schoolId: string;
+  code: string;
   name: string;
   startDate: string;
   endDate: string;
@@ -46,6 +67,7 @@ export interface TermRecord {
   organizationId: string;
   schoolId: string;
   academicYearId: string;
+  code: string;
   name: string;
   sequenceOrder: number;
   startDate: string;
@@ -125,4 +147,107 @@ export interface StudentEnrollmentRecord {
   notes: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export type StudentAssignmentType =
+  | 'HOMEWORK'
+  | 'CLASSWORK'
+  | 'PROJECT'
+  | 'QUIZ'
+  | 'LAB'
+  | 'EXAM_PREP';
+
+export type StudentAssignmentStatus = 'DRAFT' | 'PUBLISHED' | 'CLOSED' | 'ARCHIVED';
+
+export type AssignmentSubmissionStatus =
+  | 'NOT_STARTED'
+  | 'SUBMITTED'
+  | 'LATE'
+  | 'GRADED'
+  | 'MISSING'
+  | 'EXCUSED';
+
+export interface StudentAssignmentRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string;
+  academicYearId: string;
+  termId: string | null;
+  gradeLevelId: string;
+  classId: string | null;
+  subjectId: string | null;
+  assignedByStaffId: string | null;
+  assignedByUserId: string;
+  assignedByName: string;
+  title: string;
+  instructions: string;
+  type: StudentAssignmentType;
+  status: StudentAssignmentStatus;
+  dueDate: string;
+  dueTime: string | null;
+  maxPoints: number;
+  weightPercentage: number | null;
+  allowLateSubmission: boolean;
+  attachmentNotes: string | null;
+  publishedAt: string | null;
+  closedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface StudentAssignmentWithStats extends StudentAssignmentRecord {
+  campusName?: string;
+  academicYearName?: string;
+  termName?: string | null;
+  gradeLevelName?: string;
+  className?: string | null;
+  subjectName?: string | null;
+  subjectCode?: string | null;
+  assignedByDisplayName?: string;
+  totalStudents: number;
+  submittedCount: number;
+  gradedCount: number;
+  lateCount: number;
+  missingCount: number;
+  pendingCount: number;
+  averageScore: number | null;
+}
+
+export interface StudentAssignmentSubmissionRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string;
+  assignmentId: string;
+  studentId: string;
+  status: AssignmentSubmissionStatus;
+  submissionText: string | null;
+  submittedAt: string | null;
+  score: number | null;
+  feedback: string | null;
+  gradedByUserId: string | null;
+  gradedByName: string | null;
+  gradedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StudentAssignmentSubmissionWithDetails extends StudentAssignmentSubmissionRecord {
+  studentName: string;
+  admissionNumber: string;
+  className: string | null;
+  gradeLevelName: string | null;
+}
+
+export interface StudentAssignmentSummaryStats {
+  total: number;
+  published: number;
+  draft: number;
+  closed: number;
+  dueSoon: number;
+  overdue: number;
+  pendingGrading: number;
+  gradedTotal: number;
 }

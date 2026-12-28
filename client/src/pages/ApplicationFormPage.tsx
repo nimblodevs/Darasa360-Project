@@ -11,10 +11,15 @@ import {
   FileImage,
   FileText,
   Loader2,
+  Mail,
+  Phone,
   Plus,
   Search,
   Send,
+  ShieldAlert,
+  Star,
   Trash2,
+  UserRound,
   X,
 } from 'lucide-react';
 import type {
@@ -214,12 +219,12 @@ const SEARCHABLE_FIELDS: ReadonlyArray<SearchableFieldItem> = [
   { id: 'first-name', label: 'First name', step: 2, elementId: 'apply-first', keywords: 'first given student applicant name' },
   { id: 'middle-name', label: 'Middle name', step: 2, elementId: 'apply-mid', keywords: 'middle second other name' },
   { id: 'last-name', label: 'Last name', step: 2, elementId: 'apply-last', keywords: 'last surname family name' },
-  { id: 'dob', label: 'Date of birth', step: 2, elementId: 'apply-first', keywords: 'date of birth dob birthday age born' },
+  { id: 'dob', label: 'Date of birth', step: 2, elementId: 'apply-first', keywords: 'date of birth dob birthday born' },
+  { id: 'age', label: 'Age (calculated)', step: 2, elementId: 'apply-age', keywords: 'age years old calculated birthday dob' },
   { id: 'gender', label: 'Gender', step: 2, elementId: 'apply-gender', keywords: 'gender sex male female boy girl' },
   { id: 'nemis', label: 'NEMIS / UPI', step: 2, elementId: 'apply-nemis', keywords: 'nemis upi identifier id national learner number' },
   { id: 'birth-cert', label: 'Birth certificate number', step: 2, elementId: 'apply-birth-cert', keywords: 'birth certificate entry number serial' },
   { id: 'nationality', label: 'Nationality', step: 2, elementId: 'apply-nationality', keywords: 'nationality citizenship country kenyan' },
-  { id: 'pob', label: 'Place of birth', step: 2, elementId: 'apply-pob', keywords: 'place of birth town city hospital' },
   { id: 'religion', label: 'Religion', step: 2, elementId: 'apply-religion', keywords: 'religion faith denomination' },
   { id: 'county', label: 'County', step: 2, elementId: 'apply-county', keywords: 'county region location residence home' },
   { id: 'sub-county', label: 'Sub-county / constituency', step: 2, elementId: 'apply-sub-county', keywords: 'sub-county subcounty constituency ward area' },
@@ -266,6 +271,49 @@ function splitFullName(fullName: string | undefined): { first: string; middle: s
     middle: parts.slice(1, -1).join(' '),
     last: parts[parts.length - 1],
   };
+}
+
+function calculateAge(dateOfBirth: string): { years: number; months: number } | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) return null;
+  const [y, m, d] = dateOfBirth.split('-').map(Number);
+  const dob = new Date(y, m - 1, d);
+  if (
+    Number.isNaN(dob.getTime()) ||
+    dob.getFullYear() !== y ||
+    dob.getMonth() !== m - 1 ||
+    dob.getDate() !== d
+  ) {
+    return null;
+  }
+  const today = new Date();
+  if (dob > today) return null;
+  let years = today.getFullYear() - y;
+  let months = today.getMonth() - (m - 1);
+  if (today.getDate() < d) {
+    months -= 1;
+  }
+  if (months < 0) {
+    years -= 1;
+    months += 12;
+  }
+  if (years < 0) return null;
+  return { years, months };
+}
+
+function formatAge(dateOfBirth: string): string {
+  const age = calculateAge(dateOfBirth);
+  if (!age) return '—';
+  if (age.years === 0) {
+    return age.months === 1 ? '1 month' : `${age.months} months`;
+  }
+  return age.years === 1 ? '1 year' : `${age.years} years`;
+}
+
+function getGuardianInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 export function ApplicationFormPage() {
@@ -350,7 +398,6 @@ export function ApplicationFormPage() {
     gender: 'FEMALE' as Gender,
     nationalNemisUpi: '',
     nationality: 'Kenyan',
-    placeOfBirth: '',
     birthCertificateNumber: '',
     religion: '',
     county: '',
@@ -377,6 +424,16 @@ export function ApplicationFormPage() {
     () => (form.county ? getSubCountiesForCounty(form.county) : []),
     [form.county]
   );
+
+  const applicantAge = useMemo(() => formatAge(form.dateOfBirth), [form.dateOfBirth]);
+  const applicantAgeDetail = useMemo(() => {
+    const parsed = calculateAge(form.dateOfBirth);
+    if (!parsed) return 'Calculated automatically from date of birth';
+    if (parsed.years === 0) return `${parsed.months} month${parsed.months === 1 ? '' : 's'} old`;
+    return parsed.months > 0
+      ? `${parsed.years} yr${parsed.years === 1 ? '' : 's'}, ${parsed.months} mo${parsed.months === 1 ? '' : 's'}`
+      : `${parsed.years} year${parsed.years === 1 ? '' : 's'} old`;
+  }, [form.dateOfBirth]);
 
   const updateGuardian = (localId: string, patch: Partial<GuardianDraft>) => {
     setForm((prev) => ({
@@ -575,7 +632,6 @@ export function ApplicationFormPage() {
         gender: submitted.gender,
         nationalNemisUpi: submitted.nationalNemisUpi ?? '',
         nationality: submitted.nationality ?? '',
-        placeOfBirth: submitted.placeOfBirth ?? '',
         birthCertificateNumber: submitted.birthCertificateNumber ?? '',
         religion: submitted.religion ?? '',
         county: submitted.county ?? '',
@@ -644,7 +700,6 @@ export function ApplicationFormPage() {
       gender: form.gender,
       nationalNemisUpi: form.nationalNemisUpi,
       nationality: form.nationality,
-      placeOfBirth: form.placeOfBirth,
       birthCertificateNumber: form.birthCertificateNumber,
       religion: form.religion,
       county: form.county,
@@ -855,7 +910,6 @@ export function ApplicationFormPage() {
         coCurricularInterests: form.coCurricularInterests.trim() || null,
         nationalNemisUpi: form.nationalNemisUpi.trim() || null,
         nationality: form.nationality.trim() || null,
-        placeOfBirth: form.placeOfBirth.trim() || null,
         birthCertificateNumber: form.birthCertificateNumber.trim() || null,
         religion: form.religion.trim() || null,
         county: form.county.trim() || null,
@@ -926,7 +980,6 @@ export function ApplicationFormPage() {
       transportRequired: false,
       coCurricularInterests: '',
       nationalNemisUpi: '',
-      placeOfBirth: '',
       birthCertificateNumber: '',
       religion: '',
       county: '',
@@ -1695,6 +1748,24 @@ export function ApplicationFormPage() {
                   />
                 </div>
                 <div>
+                  <FormFieldLabel htmlFor="apply-age" label="Age" />
+                  <input
+                    id="apply-age"
+                    type="text"
+                    readOnly
+                    value={applicantAge}
+                    title={applicantAgeDetail}
+                    aria-describedby="apply-age-hint"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-sm font-mono tabular-nums text-slate-700 dark:text-slate-300 cursor-default focus:outline-none"
+                  />
+                  <p
+                    id="apply-age-hint"
+                    className="mt-1 text-[11px] text-slate-400 dark:text-slate-500"
+                  >
+                    {applicantAgeDetail}
+                  </p>
+                </div>
+                <div>
                   <FormFieldLabel htmlFor="apply-gender" label="Gender" required />
                   <select
                     id="apply-gender"
@@ -1707,6 +1778,9 @@ export function ApplicationFormPage() {
                     <option value="OTHER">Other</option>
                   </select>
                 </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <FormFieldLabel htmlFor="apply-nemis" label="NEMIS / UPI" optional />
                   <input
@@ -1718,9 +1792,6 @@ export function ApplicationFormPage() {
                     className={`${INPUT_CLASS} font-mono`}
                   />
                 </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <FormFieldLabel
                     htmlFor="apply-birth-cert"
@@ -1746,17 +1817,6 @@ export function ApplicationFormPage() {
                     placeholder="e.g. Kenyan"
                     value={form.nationality}
                     onChange={(e) => setForm((f) => ({ ...f, nationality: e.target.value }))}
-                    className={INPUT_CLASS}
-                  />
-                </div>
-                <div>
-                  <FormFieldLabel htmlFor="apply-pob" label="Place of birth" optional />
-                  <input
-                    id="apply-pob"
-                    type="text"
-                    placeholder="Town or county"
-                    value={form.placeOfBirth}
-                    onChange={(e) => setForm((f) => ({ ...f, placeOfBirth: e.target.value }))}
                     className={INPUT_CLASS}
                   />
                 </div>
@@ -1913,209 +1973,321 @@ export function ApplicationFormPage() {
           {/* STEP 3: Parents / Guardians (supports multiple primary guardians) */}
           {currentStep === 3 && (
             <div className="px-6 py-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Add up to {MAX_GUARDIANS} parents or guardians. You can mark more than one as a
-                  primary guardian.
+                  Add up to {MAX_GUARDIANS} contacts. You may designate more than one primary
+                  guardian or emergency contact.
                 </p>
-                <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                  {form.guardians.length} / {MAX_GUARDIANS} contacts
-                </span>
+                <div className="flex items-center gap-3 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                  <span>
+                    {form.guardians.filter((g) => g.isPrimary).length} primary
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">|</span>
+                  <span>
+                    {form.guardians.length}/{MAX_GUARDIANS} contacts
+                  </span>
+                </div>
               </div>
 
               <div className="space-y-4">
-                {form.guardians.map((g, idx) => (
-                  <div
-                    key={g.localId}
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30 p-4 space-y-4"
-                  >
-                    <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/70 dark:border-slate-800">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          Guardian {idx + 1}
-                        </span>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {g.fullName.trim() ? g.fullName.trim() : RELATIONSHIP_LABELS[g.relationship]}
-                          {g.isPrimary ? ' · Primary' : ''}
-                        </span>
-                      </div>
-                      {form.guardians.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => removeGuardianDraft(g.localId)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
-                          aria-label={`Remove guardian ${idx + 1}`}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Remove
-                        </button>
-                      )}
-                    </div>
+                {form.guardians.map((g, idx) => {
+                  const initials = getGuardianInitials(g.fullName);
+                  const compactInput =
+                    'w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[13px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#228B22]/25 focus:border-[#228B22] transition-colors';
+                  const compactInputError =
+                    'w-full h-9 px-3 rounded-lg border border-red-400 dark:border-red-500 bg-white dark:bg-slate-950 text-[13px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-500 transition-colors';
+                  const hasNameError = showErrors && !g.fullName.trim();
+                  const hasPhoneError = showErrors && g.phone.trim().length < 7;
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <FormFieldLabel
-                          htmlFor={`apply-gname-${idx}`}
-                          label="Guardian full name"
-                          required
-                        />
-                        <input
-                          id={`apply-gname-${idx}`}
-                          type="text"
-                          value={g.fullName}
-                          onChange={(e) => updateGuardian(g.localId, { fullName: e.target.value })}
-                          className={
-                            showErrors && !g.fullName.trim() ? INPUT_ERROR_CLASS : INPUT_CLASS
-                          }
-                        />
-                      </div>
-                      <div>
-                        <FormFieldLabel
-                          htmlFor={`apply-grel-${idx}`}
-                          label="Relationship"
-                          required
-                        />
-                        <select
-                          id={`apply-grel-${idx}`}
-                          value={g.relationship}
-                          onChange={(e) =>
-                            updateGuardian(g.localId, {
-                              relationship: e.target.value as GuardianRelationship,
-                            })
-                          }
-                          className={INPUT_CLASS}
-                        >
-                          <option value="MOTHER">Mother</option>
-                          <option value="FATHER">Father</option>
-                          <option value="GUARDIAN">Guardian</option>
-                          <option value="SPONSOR">Sponsor</option>
-                          <option value="OTHER">Other</option>
-                        </select>
-                      </div>
-                      <div>
-                        <FormFieldLabel
-                          htmlFor={`apply-gphone-${idx}`}
-                          label="Phone number"
-                          required
-                        />
-                        <input
-                          id={`apply-gphone-${idx}`}
-                          type="tel"
-                          placeholder="+254 712 345 678"
-                          value={g.phone}
-                          onChange={(e) => updateGuardian(g.localId, { phone: e.target.value })}
-                          className={`${
-                            showErrors && g.phone.trim().length < 7
-                              ? INPUT_ERROR_CLASS
-                              : INPUT_CLASS
-                          } font-mono`}
-                        />
-                      </div>
-                      <div>
-                        <FormFieldLabel
-                          htmlFor={`apply-gemail-${idx}`}
-                          label="Email address"
-                          optional
-                        />
-                        <input
-                          id={`apply-gemail-${idx}`}
-                          type="email"
-                          value={g.email}
-                          onChange={(e) => updateGuardian(g.localId, { email: e.target.value })}
-                          className={INPUT_CLASS}
-                        />
-                      </div>
-                      <div>
-                        <FormFieldLabel
-                          htmlFor={`apply-gocc-${idx}`}
-                          label="Occupation"
-                          optional
-                        />
-                        <input
-                          id={`apply-gocc-${idx}`}
-                          type="text"
-                          value={g.occupation}
-                          onChange={(e) =>
-                            updateGuardian(g.localId, { occupation: e.target.value })
-                          }
-                          className={INPUT_CLASS}
-                        />
-                      </div>
-                      <div>
-                        <FormFieldLabel
-                          htmlFor={`apply-gid-${idx}`}
-                          label="National ID / Passport"
-                          optional
-                        />
-                        <input
-                          id={`apply-gid-${idx}`}
-                          type="text"
-                          placeholder="Optional ID number"
-                          value={g.nationalId}
-                          onChange={(e) =>
-                            updateGuardian(g.localId, { nationalId: e.target.value })
-                          }
-                          className={`${INPUT_CLASS} font-mono`}
-                        />
-                      </div>
-                    </div>
+                  return (
+                    <div
+                      key={g.localId}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 overflow-hidden transition-colors"
+                    >
+                      {/* Card Header */}
+                      <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-slate-800/40 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            aria-hidden="true"
+                            className={`w-8 h-8 rounded-lg font-display text-[11px] font-bold inline-flex items-center justify-center shrink-0 ${
+                              initials
+                                ? 'bg-[#228B22]/12 dark:bg-[#228B22]/20 text-[#1B6E1B] dark:text-[#4ade80]'
+                                : 'bg-slate-200/70 dark:bg-slate-700/70 text-slate-500 dark:text-slate-300'
+                            }`}
+                          >
+                            {initials || <UserRound className="w-4 h-4" />}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {g.fullName.trim() || `Guardian ${idx + 1}`}
+                            </p>
+                            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                              <span>{RELATIONSHIP_LABELS[g.relationship]}</span>
+                              {g.isPrimary && (
+                                <>
+                                  <span className="text-slate-300 dark:text-slate-600">·</span>
+                                  <span className="font-medium text-[#1B6E1B] dark:text-[#4ade80]">
+                                    Primary
+                                  </span>
+                                </>
+                              )}
+                              {g.isEmergencyContact && (
+                                <>
+                                  <span className="text-slate-300 dark:text-slate-600">·</span>
+                                  <span className="font-medium text-amber-700 dark:text-amber-400">
+                                    Emergency
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
-                      <div>
-                        <FormFieldLabel
-                          htmlFor={`apply-gaddr-${idx}`}
-                          label="Address"
-                          optional
-                        />
-                        <input
-                          id={`apply-gaddr-${idx}`}
-                          type="text"
-                          placeholder="Leave blank if same as applicant"
-                          value={g.address}
-                          onChange={(e) => updateGuardian(g.localId, { address: e.target.value })}
-                          className={INPUT_CLASS}
-                        />
+                        {form.guardians.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => removeGuardianDraft(g.localId)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors shrink-0"
+                            aria-label={`Remove guardian ${idx + 1}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove</span>
+                          </button>
+                        )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-5 pb-2.5">
-                        <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={g.isPrimary}
-                            onChange={(e) =>
-                              updateGuardian(g.localId, { isPrimary: e.target.checked })
-                            }
-                            className="rounded border-slate-300 text-[#228B22] focus:ring-[#228B22]"
-                          />
-                          Primary guardian
-                        </label>
-                        <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={g.isEmergencyContact}
-                            onChange={(e) =>
-                              updateGuardian(g.localId, {
-                                isEmergencyContact: e.target.checked,
-                              })
-                            }
-                            className="rounded border-slate-300 text-[#228B22] focus:ring-[#228B22]"
-                          />
-                          Emergency contact
-                        </label>
+
+                      {/* Card Body: Compact 3-column grid */}
+                      <div className="p-4 space-y-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-3.5 gap-y-3">
+                          <div>
+                            <FormFieldLabel
+                              htmlFor={`apply-gname-${idx}`}
+                              label="Full name"
+                              required
+                            />
+                            <input
+                              id={`apply-gname-${idx}`}
+                              type="text"
+                              placeholder="e.g. Jane Wanjiku"
+                              value={g.fullName}
+                              onChange={(e) =>
+                                updateGuardian(g.localId, { fullName: e.target.value })
+                              }
+                              className={hasNameError ? compactInputError : compactInput}
+                            />
+                          </div>
+                          <div>
+                            <FormFieldLabel
+                              htmlFor={`apply-grel-${idx}`}
+                              label="Relationship"
+                              required
+                            />
+                            <select
+                              id={`apply-grel-${idx}`}
+                              value={g.relationship}
+                              onChange={(e) =>
+                                updateGuardian(g.localId, {
+                                  relationship: e.target.value as GuardianRelationship,
+                                })
+                              }
+                              className={compactInput}
+                            >
+                              <option value="MOTHER">Mother</option>
+                              <option value="FATHER">Father</option>
+                              <option value="GUARDIAN">Guardian</option>
+                              <option value="SPONSOR">Sponsor</option>
+                              <option value="OTHER">Other</option>
+                            </select>
+                          </div>
+                          <div>
+                            <FormFieldLabel
+                              htmlFor={`apply-gphone-${idx}`}
+                              label="Phone number"
+                              required
+                            />
+                            <div className="relative">
+                              <Phone
+                                aria-hidden="true"
+                                className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2"
+                              />
+                              <input
+                                id={`apply-gphone-${idx}`}
+                                type="tel"
+                                placeholder="+254 712 345 678"
+                                value={g.phone}
+                                onChange={(e) =>
+                                  updateGuardian(g.localId, { phone: e.target.value })
+                                }
+                                className={`${hasPhoneError ? compactInputError : compactInput} pl-8 font-mono tabular-nums`}
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <FormFieldLabel
+                              htmlFor={`apply-gemail-${idx}`}
+                              label="Email address"
+                              optional
+                            />
+                            <div className="relative">
+                              <Mail
+                                aria-hidden="true"
+                                className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2"
+                              />
+                              <input
+                                id={`apply-gemail-${idx}`}
+                                type="email"
+                                placeholder="name@example.com"
+                                value={g.email}
+                                onChange={(e) =>
+                                  updateGuardian(g.localId, { email: e.target.value })
+                                }
+                                className={`${compactInput} pl-8`}
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <FormFieldLabel
+                              htmlFor={`apply-gocc-${idx}`}
+                              label="Occupation"
+                              optional
+                            />
+                            <input
+                              id={`apply-gocc-${idx}`}
+                              type="text"
+                              placeholder="e.g. Teacher"
+                              value={g.occupation}
+                              onChange={(e) =>
+                                updateGuardian(g.localId, { occupation: e.target.value })
+                              }
+                              className={compactInput}
+                            />
+                          </div>
+                          <div>
+                            <FormFieldLabel
+                              htmlFor={`apply-gid-${idx}`}
+                              label="National ID / Passport"
+                              optional
+                            />
+                            <input
+                              id={`apply-gid-${idx}`}
+                              type="text"
+                              placeholder="ID or passport no."
+                              value={g.nationalId}
+                              onChange={(e) =>
+                                updateGuardian(g.localId, { nationalId: e.target.value })
+                              }
+                              className={`${compactInput} font-mono tabular-nums`}
+                            />
+                          </div>
+                          <div className="sm:col-span-2 lg:col-span-2 max-w-md">
+                            <FormFieldLabel
+                              htmlFor={`apply-gaddr-${idx}`}
+                              label="Residential address"
+                              optional
+                            />
+                            <input
+                              id={`apply-gaddr-${idx}`}
+                              type="text"
+                              placeholder="Leave blank if same as applicant"
+                              value={g.address}
+                              onChange={(e) =>
+                                updateGuardian(g.localId, { address: e.target.value })
+                              }
+                              className={compactInput}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Contact Role Toggles */}
+                        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-2xl">
+                          <label
+                            className={`flex items-start gap-2.5 px-3 py-2.5 rounded-lg border cursor-pointer transition-colors ${
+                              g.isPrimary
+                                ? 'border-[#228B22]/45 bg-[#228B22]/[0.04] dark:border-[#4ade80]/35 dark:bg-[#228B22]/10'
+                                : 'border-slate-200 dark:border-slate-700/80 hover:border-slate-300 dark:hover:border-slate-600'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={g.isPrimary}
+                              onChange={(e) =>
+                                updateGuardian(g.localId, { isPrimary: e.target.checked })
+                              }
+                              className="mt-0.5 rounded border-slate-300 text-[#228B22] focus:ring-[#228B22]"
+                            />
+                            <div className="min-w-0">
+                              <span className="flex items-center gap-1.5 text-xs font-medium text-slate-900 dark:text-slate-100">
+                                <Star
+                                  aria-hidden="true"
+                                  className={`w-3.5 h-3.5 ${
+                                    g.isPrimary
+                                      ? 'text-[#1B6E1B] dark:text-[#4ade80]'
+                                      : 'text-slate-400'
+                                  }`}
+                                />
+                                Primary guardian
+                              </span>
+                              <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                Main contact for admissions updates & billing
+                              </span>
+                            </div>
+                          </label>
+
+                          <label
+                            className={`flex items-start gap-2.5 px-3 py-2.5 rounded-lg border cursor-pointer transition-colors ${
+                              g.isEmergencyContact
+                                ? 'border-amber-500/45 bg-amber-500/[0.04] dark:border-amber-400/35 dark:bg-amber-500/10'
+                                : 'border-slate-200 dark:border-slate-700/80 hover:border-slate-300 dark:hover:border-slate-600'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={g.isEmergencyContact}
+                              onChange={(e) =>
+                                updateGuardian(g.localId, {
+                                  isEmergencyContact: e.target.checked,
+                                })
+                              }
+                              className="mt-0.5 rounded border-slate-300 text-[#228B22] focus:ring-[#228B22]"
+                            />
+                            <div className="min-w-0">
+                              <span className="flex items-center gap-1.5 text-xs font-medium text-slate-900 dark:text-slate-100">
+                                <ShieldAlert
+                                  aria-hidden="true"
+                                  className={`w-3.5 h-3.5 ${
+                                    g.isEmergencyContact
+                                      ? 'text-amber-600 dark:text-amber-400'
+                                      : 'text-slate-400'
+                                  }`}
+                                />
+                                Emergency contact
+                              </span>
+                              <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                Contacted first in urgent situations
+                              </span>
+                            </div>
+                          </label>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               {form.guardians.length < MAX_GUARDIANS && (
-                <button
-                  type="button"
-                  onClick={addGuardianDraft}
-                  className="w-full h-10 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 hover:border-[#228B22] dark:hover:border-[#4ade80] text-xs font-medium text-slate-700 dark:text-slate-200 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] inline-flex items-center justify-center gap-1.5 transition-colors"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add another guardian</span>
-                </button>
+                <div className="pt-1 flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={addGuardianDraft}
+                    className="h-9 px-4 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 hover:border-[#228B22] dark:hover:border-[#4ade80] hover:bg-[#228B22]/[0.03] text-xs font-medium text-slate-700 dark:text-slate-200 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add another guardian</span>
+                  </button>
+                  <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                    {MAX_GUARDIANS - form.guardians.length} remaining
+                  </span>
+                </div>
               )}
             </div>
           )}
@@ -2379,7 +2551,8 @@ export function ApplicationFormPage() {
                   <div>
                     <dt className="text-slate-500 dark:text-slate-400">Date of birth & gender</dt>
                     <dd className="mt-0.5 text-slate-800 dark:text-slate-200">
-                      {formatShortDate(form.dateOfBirth)} · {GENDER_LABELS[form.gender]}
+                      {formatShortDate(form.dateOfBirth)}
+                      {applicantAge !== '—' ? ` (${applicantAge})` : ''} · {GENDER_LABELS[form.gender]}
                     </dd>
                   </div>
                   {form.nationalNemisUpi.trim() && (
@@ -2398,13 +2571,11 @@ export function ApplicationFormPage() {
                       </dd>
                     </div>
                   )}
-                  {(form.nationality.trim() || form.placeOfBirth.trim()) && (
+                  {form.nationality.trim() && (
                     <div>
-                      <dt className="text-slate-500 dark:text-slate-400">Nationality & birth place</dt>
+                      <dt className="text-slate-500 dark:text-slate-400">Nationality</dt>
                       <dd className="mt-0.5 text-slate-800 dark:text-slate-200">
-                        {[form.nationality.trim(), form.placeOfBirth.trim()]
-                          .filter(Boolean)
-                          .join(' · ')}
+                        {form.nationality.trim()}
                       </dd>
                     </div>
                   )}

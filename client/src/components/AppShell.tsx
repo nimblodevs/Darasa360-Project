@@ -1,8 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookMarked,
   BookOpen,
   Briefcase,
   Building2,
+  Calendar,
+  CalendarRange,
   Check,
   ChevronDown,
   ClipboardCheck,
@@ -17,7 +20,9 @@ import {
   IdCard,
   KeyRound,
   Landmark,
+  Layers,
   LayoutDashboard,
+  ListOrdered,
   LogOut,
   Menu,
   ScrollText,
@@ -28,6 +33,7 @@ import {
   UserCheck,
   UserCircle2,
   UserCog,
+  UserPlus,
   UserRound,
   Users,
   X,
@@ -49,6 +55,7 @@ interface NavItem {
   permission?: string;
   platformAdminOnly?: boolean;
   detailKind?: DetailNavKind;
+  indent?: boolean;
 }
 
 const LAST_APPLICANT_ID_KEY = 'darasa360:lastApplicantId';
@@ -62,6 +69,55 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Application Form', path: '/app/apply', icon: FileText },
   { label: 'My Applications', path: '/app/my-applications', icon: ClipboardCheck },
   { label: 'Academics', path: '/app/academics', icon: BookOpen, permission: 'academic.read' },
+  {
+    label: 'Academic Years',
+    path: '/app/academics/years',
+    icon: Calendar,
+    permission: 'academic.read',
+    indent: true,
+  },
+  {
+    label: 'Terms',
+    path: '/app/academics/terms',
+    icon: CalendarRange,
+    permission: 'academic.read',
+    indent: true,
+  },
+  {
+    label: 'Curricula',
+    path: '/app/academics/curricula',
+    icon: Layers,
+    permission: 'academic.read',
+    indent: true,
+  },
+  {
+    label: 'Grade Levels',
+    path: '/app/academics/grades',
+    icon: ListOrdered,
+    permission: 'academic.read',
+    indent: true,
+  },
+  {
+    label: 'Classes & Streams',
+    path: '/app/academics/classes',
+    icon: GraduationCap,
+    permission: 'academic.read',
+    indent: true,
+  },
+  {
+    label: 'Subjects',
+    path: '/app/academics/subjects',
+    icon: BookMarked,
+    permission: 'academic.read',
+    indent: true,
+  },
+  {
+    label: 'Enrollments',
+    path: '/app/academics/enrollments',
+    icon: UserPlus,
+    permission: 'academic.read',
+    indent: true,
+  },
   {
     label: 'Applicants',
     path: '/app/applicants',
@@ -83,6 +139,13 @@ const NAV_ITEMS: NavItem[] = [
     permission: 'student.read',
     detailKind: 'student',
   },
+  {
+    label: 'Student Assignments',
+    path: '/app/students/assignments',
+    icon: ClipboardList,
+    permission: 'student.read',
+    indent: true,
+  },
   { label: 'Staff', path: '/app/staff', icon: Briefcase, permission: 'staff.read' },
   {
     label: 'Staff Details',
@@ -90,6 +153,13 @@ const NAV_ITEMS: NavItem[] = [
     icon: IdCard,
     permission: 'staff.read',
     detailKind: 'staff',
+  },
+  {
+    label: 'Staff Assignments',
+    path: '/app/staff/assignments',
+    icon: ClipboardCheck,
+    permission: 'staff.read',
+    indent: true,
   },
   { label: 'Organization', path: '/app/organization', icon: Landmark, permission: 'organization.read' },
   { label: 'Create Organization', path: '/app/organizations/new', icon: FolderPlus },
@@ -896,11 +966,16 @@ export function AppShell({
         localStorage.setItem(LAST_APPLICANT_ID_KEY, decodeURIComponent(applicantMatch[1]));
       }
       const studentMatch = path.match(/^\/app\/students\/([^/]+)$/);
-      if (studentMatch && studentMatch[1] !== 'details' && studentMatch[1] !== 'applicants') {
+      if (
+        studentMatch &&
+        studentMatch[1] !== 'details' &&
+        studentMatch[1] !== 'applicants' &&
+        studentMatch[1] !== 'assignments'
+      ) {
         localStorage.setItem(LAST_STUDENT_ID_KEY, decodeURIComponent(studentMatch[1]));
       }
       const staffMatch = path.match(/^\/app\/staff\/([^/]+)$/);
-      if (staffMatch && staffMatch[1] !== 'details') {
+      if (staffMatch && staffMatch[1] !== 'details' && staffMatch[1] !== 'assignments') {
         localStorage.setItem(LAST_STAFF_ID_KEY, decodeURIComponent(staffMatch[1]));
       }
       const userMatch = path.match(/^\/app\/users\/([^/]+)$/);
@@ -1078,9 +1153,12 @@ export function AppShell({
               : item.detailKind === 'student'
                 ? /^\/app\/students\/[^/]+$/.test(path) &&
                   path !== '/app/students/applicants' &&
-                  path !== '/app/students/details'
+                  path !== '/app/students/details' &&
+                  path !== '/app/students/assignments'
                 : item.detailKind === 'staff'
-                  ? /^\/app\/staff\/[^/]+$/.test(path) && path !== '/app/staff/details'
+                  ? /^\/app\/staff\/[^/]+$/.test(path) &&
+                    path !== '/app/staff/details' &&
+                    path !== '/app/staff/assignments'
                   : item.detailKind === 'user'
                     ? /^\/app\/users\/[^/]+$/.test(path) && path !== '/app/users/details'
                     : item.path === '/app/applicants'
@@ -1088,7 +1166,7 @@ export function AppShell({
                       : path === item.path ||
                         (item.path === '/app/schools' && path === '/app/organizations') ||
                         (item.path === '/app/users' && path === '/app/memberships');
-          const isDetailItem = Boolean(item.detailKind);
+          const isDetailItem = Boolean(item.detailKind || item.indent);
           return (
             <button
               key={item.path}

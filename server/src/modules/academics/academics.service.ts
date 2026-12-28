@@ -1,19 +1,29 @@
 import type {
   AcademicStatus,
   AcademicYearRecord,
+  AssignmentSubmissionStatus,
   CampusCurriculumRecord,
   ClassRecord,
   CurriculumCode,
   EnrollmentStatus,
   GradeLevelRecord,
   SchoolCurriculumRecord,
+  StudentAssignmentRecord,
+  StudentAssignmentStatus,
+  StudentAssignmentSubmissionRecord,
+  StudentAssignmentSubmissionWithDetails,
+  BulkCreateIssue,
+  BulkCreateResult,
+  StudentAssignmentSummaryStats,
+  StudentAssignmentType,
+  StudentAssignmentWithStats,
   StudentEnrollmentRecord,
   SubjectCurriculumScope,
   SubjectRecord,
   TermRecord,
 } from './academics.types.ts';
 import { generateUuid } from '../../core/crypto.ts';
-import type { DarasaDatabase } from '../../core/db.ts';
+import { DbConstraintError, type DarasaDatabase } from '../../core/db.ts';
 import { ApiError } from '../../core/errors.ts';
 import type { DomainEventBus } from '../../core/eventBus.ts';
 import type { AuditService } from '../audit/index.ts';
@@ -42,6 +52,8 @@ export interface SetCurriculumInput extends AcademicsActorMeta {
   schoolId: string;
   campusId?: string;
   curriculumCode: CurriculumCode;
+  name?: string;
+  description?: string | null;
   isEnabled: boolean;
   allowedCampusIds: string[] | null;
 }
@@ -49,6 +61,7 @@ export interface SetCurriculumInput extends AcademicsActorMeta {
 export interface CreateAcademicYearInput extends AcademicsActorMeta {
   organizationId: string;
   schoolId: string;
+  code?: string;
   name: string;
   startDate: string;
   endDate: string;
@@ -59,6 +72,7 @@ export interface CreateTermInput extends AcademicsActorMeta {
   organizationId: string;
   schoolId: string;
   academicYearId: string;
+  code?: string;
   name: string;
   sequenceOrder: number;
   startDate: string;
@@ -105,6 +119,43 @@ export interface CreateSubjectInput extends AcademicsActorMeta {
   isElective?: boolean;
 }
 
+export interface BulkCreateGradeLevelsInput extends AcademicsActorMeta {
+  organizationId: string;
+  schoolId: string;
+  items: Array<{
+    name: string;
+    code: string;
+    curriculumCode: SubjectCurriculumScope;
+    sequenceOrder: number;
+  }>;
+}
+
+export interface BulkCreateClassesInput extends AcademicsActorMeta {
+  organizationId: string;
+  schoolId: string;
+  allowedCampusIds: string[] | null;
+  items: Array<{
+    campusId?: string;
+    gradeLevelId: string;
+    name: string;
+    streamName?: string | null;
+    code: string;
+    capacity?: number | null;
+  }>;
+}
+
+export interface BulkCreateSubjectsInput extends AcademicsActorMeta {
+  organizationId: string;
+  schoolId: string;
+  items: Array<{
+    name: string;
+    code: string;
+    curriculumCode: SubjectCurriculumScope;
+    syllabusRef?: string | null;
+    isElective?: boolean;
+  }>;
+}
+
 export interface PlaceStudentInput extends AcademicsActorMeta {
   organizationId: string;
   schoolId: string;
@@ -126,6 +177,82 @@ export interface TransitionEnrollmentInput extends AcademicsActorMeta {
   allowedCampusIds: string[] | null;
 }
 
+export interface ListStudentAssignmentsInput {
+  organizationId: string;
+  schoolId: string;
+  allowedCampusIds: string[] | null;
+  status?: StudentAssignmentStatus;
+  type?: StudentAssignmentType;
+  campusId?: string;
+  academicYearId?: string;
+  termId?: string;
+  gradeLevelId?: string;
+  classId?: string;
+  subjectId?: string;
+  dueFilter?: 'ALL' | 'DUE_SOON' | 'OVERDUE';
+  search?: string;
+}
+
+export interface CreateStudentAssignmentInput extends AcademicsActorMeta {
+  organizationId: string;
+  schoolId: string;
+  allowedCampusIds: string[] | null;
+  campusId?: string;
+  academicYearId: string;
+  termId?: string | null;
+  gradeLevelId: string;
+  classId?: string | null;
+  subjectId?: string | null;
+  assignedByStaffId?: string | null;
+  title: string;
+  instructions: string;
+  type: StudentAssignmentType;
+  dueDate: string;
+  dueTime?: string | null;
+  maxPoints: number;
+  weightPercentage?: number | null;
+  allowLateSubmission: boolean;
+  attachmentNotes?: string | null;
+  publishNow: boolean;
+}
+
+export interface UpdateStudentAssignmentInput extends AcademicsActorMeta {
+  organizationId: string;
+  schoolId: string;
+  allowedCampusIds: string[] | null;
+  assignmentId: string;
+  patch: {
+    termId?: string | null;
+    classId?: string | null;
+    subjectId?: string | null;
+    assignedByStaffId?: string | null;
+    title?: string;
+    instructions?: string;
+    type?: StudentAssignmentType;
+    status?: StudentAssignmentStatus;
+    dueDate?: string;
+    dueTime?: string | null;
+    maxPoints?: number;
+    weightPercentage?: number | null;
+    allowLateSubmission?: boolean;
+    attachmentNotes?: string | null;
+  };
+}
+
+export interface BulkRecordSubmissionsInput extends AcademicsActorMeta {
+  organizationId: string;
+  schoolId: string;
+  allowedCampusIds: string[] | null;
+  assignmentId: string;
+  entries: Array<{
+    studentId: string;
+    status: AssignmentSubmissionStatus;
+    score?: number | null;
+    feedback?: string | null;
+    submissionText?: string | null;
+  }>;
+}
+
 export class AcademicsService {
   constructor(
     private readonly db: DarasaDatabase,
@@ -144,6 +271,18 @@ export class AcademicsService {
 
   public getEnrollmentById(enrollmentId: string): StudentEnrollmentRecord | null {
     return this.db.tables.studentEnrollments.find((e) => e.id === enrollmentId) ?? null;
+  }
+
+  public getGradeLevelById(gradeId: string): GradeLevelRecord | null {
+    return this.db.tables.gradeLevels.find((g) => g.id === gradeId && g.deletedAt === null) ?? null;
+  }
+
+  public getClassById(classId: string): ClassRecord | null {
+    return this.db.tables.classes.find((c) => c.id === classId && c.deletedAt === null) ?? null;
+  }
+
+  public getSubjectById(subjectId: string): SubjectRecord | null {
+    return this.db.tables.subjects.find((s) => s.id === subjectId && s.deletedAt === null) ?? null;
   }
 
   private resolveTargetCampusId(
@@ -397,6 +536,8 @@ export class AcademicsService {
         organizationId: input.organizationId,
         schoolId: input.schoolId,
         curriculumCode: input.curriculumCode,
+        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+        ...(input.description !== undefined ? { description: input.description?.trim() || null } : {}),
         isEnabled: input.isEnabled,
         createdAt: now,
         updatedAt: now,
@@ -430,9 +571,384 @@ export class AcademicsService {
     return { schoolCurriculum: record };
   }
 
+  public updateCurriculum(
+    input: AcademicsActorMeta & {
+      organizationId: string;
+      schoolId: string;
+      curriculumCode: string;
+      name?: string;
+      description?: string | null;
+      isEnabled?: boolean;
+    }
+  ): SchoolCurriculumRecord {
+    const normCode = input.curriculumCode.trim().toUpperCase();
+    const existing = this.db.tables.schoolCurricula.find(
+      (c) => c.schoolId === input.schoolId && c.curriculumCode.toUpperCase() === normCode
+    );
+    const now = new Date().toISOString();
+    const record = this.db.transaction(() => {
+      const upserted = this.db.upsertSchoolCurriculum({
+        id: existing?.id ?? generateUuid(),
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        curriculumCode: normCode,
+        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+        ...(input.description !== undefined ? { description: input.description?.trim() || null } : {}),
+        isEnabled: input.isEnabled ?? existing?.isEnabled ?? true,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      });
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: null,
+        actorUserId: input.actorUserId,
+        action: 'curriculum.school_updated',
+        entityType: 'school_curriculum',
+        entityId: upserted.id,
+        metadata: {
+          curriculumCode: upserted.curriculumCode,
+          name: upserted.name,
+          isEnabled: upserted.isEnabled,
+        },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+      return upserted;
+    });
+    return record;
+  }
+
+  public updateAcademicYear(
+    input: AcademicsActorMeta & {
+      organizationId: string;
+      schoolId: string;
+      yearId: string;
+      code?: string;
+      name?: string;
+      startDate?: string;
+      endDate?: string;
+      status?: AcademicStatus;
+    }
+  ): AcademicYearRecord {
+    const existing = this.getAcademicYearById(input.yearId);
+    if (!existing || existing.schoolId !== input.schoolId || existing.organizationId !== input.organizationId) {
+      throw new ApiError(404, 'ACADEMIC_YEAR_NOT_FOUND', 'Academic year not found.');
+    }
+    try {
+      const updated = this.db.transaction(() => {
+        const row = this.db.updateAcademicYear(input.yearId, input.schoolId, input.organizationId, {
+          code: input.code,
+          name: input.name,
+          startDate: input.startDate,
+          endDate: input.endDate,
+          status: input.status,
+        });
+        if (!row) throw new ApiError(404, 'ACADEMIC_YEAR_NOT_FOUND', 'Academic year not found.');
+        this.audit.record({
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: null,
+          actorUserId: input.actorUserId,
+          action: 'academic_year.updated',
+          entityType: 'academic_year',
+          entityId: row.id,
+          metadata: { code: row.code, name: row.name, status: row.status },
+          requestId: input.requestId,
+          ip: input.ip,
+          userAgent: input.userAgent,
+        });
+        return row;
+      });
+      return updated;
+    } catch (err) {
+      if (err instanceof DbConstraintError) {
+        const status = err.constraint.startsWith('uq_') ? 409 : 400;
+        throw new ApiError(status, err.constraint.toUpperCase(), err.message);
+      }
+      throw err;
+    }
+  }
+
+  public updateTermDetails(
+    input: AcademicsActorMeta & {
+      organizationId: string;
+      schoolId: string;
+      termId: string;
+      code?: string;
+      name?: string;
+      sequenceOrder?: number;
+      startDate?: string;
+      endDate?: string;
+    }
+  ): TermRecord {
+    const existing = this.getTermById(input.termId);
+    if (!existing || existing.schoolId !== input.schoolId || existing.organizationId !== input.organizationId) {
+      throw new ApiError(404, 'TERM_NOT_FOUND', 'Term not found.');
+    }
+    if (existing.status === 'CLOSED') {
+      throw new ApiError(409, 'TERM_CLOSED', 'Closed terms are locked and cannot be edited.');
+    }
+    try {
+      const updated = this.db.transaction(() => {
+        const row = this.db.updateTerm(input.termId, input.schoolId, input.organizationId, {
+          code: input.code,
+          name: input.name,
+          sequenceOrder: input.sequenceOrder,
+          startDate: input.startDate,
+          endDate: input.endDate,
+        });
+        if (!row) throw new ApiError(404, 'TERM_NOT_FOUND', 'Term not found.');
+        this.audit.record({
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: null,
+          actorUserId: input.actorUserId,
+          action: 'term.updated',
+          entityType: 'term',
+          entityId: row.id,
+          metadata: { code: row.code, name: row.name, sequenceOrder: row.sequenceOrder },
+          requestId: input.requestId,
+          ip: input.ip,
+          userAgent: input.userAgent,
+        });
+        return row;
+      });
+      return updated;
+    } catch (err) {
+      if (err instanceof DbConstraintError) {
+        const status = err.constraint.startsWith('uq_') ? 409 : 400;
+        throw new ApiError(status, err.constraint.toUpperCase(), err.message);
+      }
+      throw err;
+    }
+  }
+
+  public updateGradeLevel(
+    input: AcademicsActorMeta & {
+      organizationId: string;
+      schoolId: string;
+      gradeId: string;
+      name?: string;
+      code?: string;
+      curriculumCode?: SubjectCurriculumScope;
+      sequenceOrder?: number;
+    }
+  ): GradeLevelRecord {
+    const existing = this.getGradeLevelById(input.gradeId);
+    if (!existing || existing.schoolId !== input.schoolId || existing.organizationId !== input.organizationId) {
+      throw new ApiError(404, 'GRADE_NOT_FOUND', 'Grade level not found.');
+    }
+    try {
+      return this.db.transaction(() => {
+        const row = this.db.updateGradeLevel(input.gradeId, input.schoolId, input.organizationId, {
+          name: input.name,
+          code: input.code,
+          curriculumCode: input.curriculumCode,
+          sequenceOrder: input.sequenceOrder,
+        });
+        if (!row) throw new ApiError(404, 'GRADE_NOT_FOUND', 'Grade level not found.');
+        this.audit.record({
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: null,
+          actorUserId: input.actorUserId,
+          action: 'grade_level.updated',
+          entityType: 'grade_level',
+          entityId: row.id,
+          metadata: { code: row.code, name: row.name, curriculumCode: row.curriculumCode },
+          requestId: input.requestId,
+          ip: input.ip,
+          userAgent: input.userAgent,
+        });
+        return row;
+      });
+    } catch (err) {
+      if (err instanceof DbConstraintError) {
+        throw new ApiError(409, err.constraint.toUpperCase(), err.message);
+      }
+      throw err;
+    }
+  }
+
+  public updateClass(
+    input: AcademicsActorMeta & {
+      organizationId: string;
+      schoolId: string;
+      classId: string;
+      allowedCampusIds: string[] | null;
+      campusId?: string;
+      gradeLevelId?: string;
+      name?: string;
+      streamName?: string | null;
+      code?: string;
+      capacity?: number | null;
+      status?: ClassRecord['status'];
+    }
+  ): ClassRecord {
+    const existing = this.getClassById(input.classId);
+    if (!existing || existing.schoolId !== input.schoolId || existing.organizationId !== input.organizationId) {
+      throw new ApiError(404, 'CLASS_NOT_FOUND', 'Class not found.');
+    }
+    if (input.allowedCampusIds && !input.allowedCampusIds.includes(existing.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'You do not have access to this campus class.');
+    }
+    if (input.campusId && input.allowedCampusIds && !input.allowedCampusIds.includes(input.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'You do not have access to the target campus.');
+    }
+    try {
+      return this.db.transaction(() => {
+        const row = this.db.updateClass(input.classId, input.schoolId, input.organizationId, {
+          campusId: input.campusId,
+          gradeLevelId: input.gradeLevelId,
+          name: input.name,
+          streamName: input.streamName,
+          code: input.code,
+          capacity: input.capacity,
+          status: input.status,
+        });
+        if (!row) throw new ApiError(404, 'CLASS_NOT_FOUND', 'Class not found.');
+        this.audit.record({
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: row.campusId,
+          actorUserId: input.actorUserId,
+          action: 'class.updated',
+          entityType: 'class',
+          entityId: row.id,
+          metadata: { code: row.code, name: row.name, status: row.status },
+          requestId: input.requestId,
+          ip: input.ip,
+          userAgent: input.userAgent,
+        });
+        return row;
+      });
+    } catch (err) {
+      if (err instanceof DbConstraintError) {
+        const status = err.constraint.startsWith('uq_') ? 409 : 400;
+        throw new ApiError(status, err.constraint.toUpperCase(), err.message);
+      }
+      throw err;
+    }
+  }
+
+  public updateSubject(
+    input: AcademicsActorMeta & {
+      organizationId: string;
+      schoolId: string;
+      subjectId: string;
+      name?: string;
+      code?: string;
+      curriculumCode?: SubjectCurriculumScope;
+      syllabusRef?: string | null;
+      isElective?: boolean;
+      status?: SubjectRecord['status'];
+    }
+  ): SubjectRecord {
+    const existing = this.getSubjectById(input.subjectId);
+    if (!existing || existing.schoolId !== input.schoolId || existing.organizationId !== input.organizationId) {
+      throw new ApiError(404, 'SUBJECT_NOT_FOUND', 'Subject not found.');
+    }
+    try {
+      return this.db.transaction(() => {
+        const row = this.db.updateSubject(input.subjectId, input.schoolId, input.organizationId, {
+          name: input.name,
+          code: input.code,
+          curriculumCode: input.curriculumCode,
+          syllabusRef: input.syllabusRef,
+          isElective: input.isElective,
+          status: input.status,
+        });
+        if (!row) throw new ApiError(404, 'SUBJECT_NOT_FOUND', 'Subject not found.');
+        this.audit.record({
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: null,
+          actorUserId: input.actorUserId,
+          action: 'subject.updated',
+          entityType: 'subject',
+          entityId: row.id,
+          metadata: { code: row.code, name: row.name, status: row.status },
+          requestId: input.requestId,
+          ip: input.ip,
+          userAgent: input.userAgent,
+        });
+        return row;
+      });
+    } catch (err) {
+      if (err instanceof DbConstraintError) {
+        throw new ApiError(409, err.constraint.toUpperCase(), err.message);
+      }
+      throw err;
+    }
+  }
+
+  public updateEnrollmentNotes(
+    input: AcademicsActorMeta & {
+      organizationId: string;
+      schoolId: string;
+      enrollmentId: string;
+      allowedCampusIds: string[] | null;
+      notes?: string | null;
+    }
+  ): StudentEnrollmentRecord {
+    const existing = this.getEnrollmentById(input.enrollmentId);
+    if (!existing || existing.schoolId !== input.schoolId || existing.organizationId !== input.organizationId) {
+      throw new ApiError(404, 'ENROLLMENT_NOT_FOUND', 'Enrollment record not found.');
+    }
+    if (input.allowedCampusIds && !input.allowedCampusIds.includes(existing.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'You do not have access to this enrollment.');
+    }
+    return this.db.transaction(() => {
+      const row = this.db.updateEnrollmentNotes(
+        input.enrollmentId,
+        input.schoolId,
+        input.organizationId,
+        input.notes ?? null
+      );
+      if (!row) throw new ApiError(404, 'ENROLLMENT_NOT_FOUND', 'Enrollment record not found.');
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: row.campusId,
+        actorUserId: input.actorUserId,
+        action: 'enrollment.updated',
+        entityType: 'student_enrollment',
+        entityId: row.id,
+        metadata: { notes: row.notes },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+      return row;
+    });
+  }
+
   public createAcademicYear(input: CreateAcademicYearInput): AcademicYearRecord {
     if (input.endDate <= input.startDate) {
       throw new ApiError(400, 'INVALID_DATE_RANGE', 'Academic year end date must be after start date.');
+    }
+    const existingYears = this.db.tables.academicYears.filter(
+      (y) => y.schoolId === input.schoolId && y.deletedAt === null
+    );
+    let code = input.code?.trim().toUpperCase() ?? '';
+    if (code) {
+      if (existingYears.some((y) => y.code.toLowerCase() === code.toLowerCase())) {
+        throw new ApiError(409, 'ACADEMIC_YEAR_CODE_EXISTS', `Academic year code "${code}" already exists.`);
+      }
+    } else {
+      const yearDigits =
+        input.startDate.slice(0, 4) ||
+        input.name.match(/\b(20\d{2}|19\d{2})\b/)?.[1] ||
+        'YEAR';
+      const baseCode = `AY-${yearDigits}`;
+      code = baseCode;
+      let suffix = 2;
+      while (existingYears.some((y) => y.code.toLowerCase() === code.toLowerCase())) {
+        code = `${baseCode}-${suffix}`;
+        suffix += 1;
+      }
     }
     const now = new Date().toISOString();
     const record = this.db.transaction(() => {
@@ -441,6 +957,7 @@ export class AcademicsService {
         id: generateUuid(),
         organizationId: input.organizationId,
         schoolId: input.schoolId,
+        code,
         name: input.name,
         startDate: input.startDate,
         endDate: input.endDate,
@@ -462,7 +979,7 @@ export class AcademicsService {
         action: 'academic_year.created',
         entityType: 'academic_year',
         entityId: finalRow.id,
-        metadata: { name: finalRow.name, startDate: finalRow.startDate, endDate: finalRow.endDate, isCurrent: finalRow.isCurrent },
+        metadata: { code: finalRow.code, name: finalRow.name, startDate: finalRow.startDate, endDate: finalRow.endDate, isCurrent: finalRow.isCurrent },
         requestId: input.requestId,
         ip: input.ip,
         userAgent: input.userAgent,
@@ -542,6 +1059,23 @@ export class AcademicsService {
     if (year.status === 'CLOSED') {
       throw new ApiError(409, 'YEAR_CLOSED', 'Cannot add terms to a closed academic year.');
     }
+    const existingTerms = this.db.tables.terms.filter(
+      (t) => t.schoolId === input.schoolId && t.deletedAt === null
+    );
+    let code = input.code?.trim().toUpperCase() ?? '';
+    if (code) {
+      if (existingTerms.some((t) => t.code.toLowerCase() === code.toLowerCase())) {
+        throw new ApiError(409, 'TERM_CODE_EXISTS', `Term code "${code}" already exists.`);
+      }
+    } else {
+      const baseCode = `${year.code}-T${input.sequenceOrder}`;
+      code = baseCode;
+      let suffix = 2;
+      while (existingTerms.some((t) => t.code.toLowerCase() === code.toLowerCase())) {
+        code = `${baseCode}-${suffix}`;
+        suffix += 1;
+      }
+    }
     const now = new Date().toISOString();
     const record = this.db.transaction(() => {
       const created = this.db.insertTerm({
@@ -549,6 +1083,7 @@ export class AcademicsService {
         organizationId: input.organizationId,
         schoolId: input.schoolId,
         academicYearId: input.academicYearId,
+        code,
         name: input.name,
         sequenceOrder: input.sequenceOrder,
         startDate: input.startDate,
@@ -571,7 +1106,7 @@ export class AcademicsService {
         action: 'term.created',
         entityType: 'term',
         entityId: finalRow.id,
-        metadata: { academicYearId: finalRow.academicYearId, name: finalRow.name, sequenceOrder: finalRow.sequenceOrder },
+        metadata: { academicYearId: finalRow.academicYearId, code: finalRow.code, name: finalRow.name, sequenceOrder: finalRow.sequenceOrder },
         requestId: input.requestId,
         ip: input.ip,
         userAgent: input.userAgent,
@@ -785,6 +1320,341 @@ export class AcademicsService {
       payload: { subjectId: record.id, code: record.code, curriculumCode: record.curriculumCode },
     });
     return record;
+  }
+
+  public bulkCreateGradeLevels(
+    input: BulkCreateGradeLevelsInput
+  ): BulkCreateResult<GradeLevelRecord> {
+    const now = new Date().toISOString();
+    const created: GradeLevelRecord[] = [];
+    const skipped: BulkCreateIssue[] = [];
+    const failed: BulkCreateIssue[] = [];
+
+    this.db.transaction(() => {
+      const seenCodes = new Set(
+        this.db.tables.gradeLevels
+          .filter((g) => g.schoolId === input.schoolId && g.deletedAt === null)
+          .map((g) => g.code.trim().toUpperCase())
+      );
+
+      input.items.forEach((item, index) => {
+        const normCode = item.code.trim().toUpperCase();
+        if (seenCodes.has(normCode)) {
+          skipped.push({
+            index,
+            code: normCode,
+            reason: `Grade code "${normCode}" already exists.`,
+          });
+          return;
+        }
+        try {
+          const row = this.db.insertGradeLevel({
+            id: generateUuid(),
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            name: item.name.trim(),
+            code: normCode,
+            curriculumCode: item.curriculumCode,
+            sequenceOrder: item.sequenceOrder,
+            createdAt: now,
+            deletedAt: null,
+          });
+          seenCodes.add(normCode);
+          created.push(row);
+        } catch (err) {
+          if (err instanceof DbConstraintError && err.constraint === 'uq_grade_levels_school_code') {
+            skipped.push({ index, code: normCode, reason: err.message });
+          } else {
+            failed.push({
+              index,
+              code: normCode,
+              reason: err instanceof Error ? err.message : 'Unable to create grade level.',
+            });
+          }
+        }
+      });
+
+      if (created.length > 0) {
+        this.audit.record({
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: null,
+          actorUserId: input.actorUserId,
+          action: 'grade_level.bulk_created',
+          entityType: 'grade_level',
+          entityId: input.schoolId,
+          metadata: {
+            requested: input.items.length,
+            created: created.length,
+            skipped: skipped.length,
+            failed: failed.length,
+            codes: created.slice(0, 25).map((g) => g.code),
+          },
+          requestId: input.requestId,
+          ip: input.ip,
+          userAgent: input.userAgent,
+        });
+      }
+    });
+
+    for (const record of created) {
+      this.events.emit({
+        name: 'GradeLevelCreated',
+        occurredAt: now,
+        requestId: input.requestId,
+        actorUserId: input.actorUserId,
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: null,
+        payload: {
+          gradeLevelId: record.id,
+          code: record.code,
+          curriculumCode: record.curriculumCode,
+        },
+      });
+    }
+
+    return {
+      created,
+      skipped,
+      failed,
+      summary: {
+        requested: input.items.length,
+        created: created.length,
+        skipped: skipped.length,
+        failed: failed.length,
+      },
+    };
+  }
+
+  public bulkCreateClasses(input: BulkCreateClassesInput): BulkCreateResult<ClassRecord> {
+    const now = new Date().toISOString();
+    const created: ClassRecord[] = [];
+    const skipped: BulkCreateIssue[] = [];
+    const failed: BulkCreateIssue[] = [];
+
+    this.db.transaction(() => {
+      const seenKeys = new Set(
+        this.db.tables.classes
+          .filter((c) => c.schoolId === input.schoolId && c.deletedAt === null)
+          .map((c) => `${c.campusId}:${c.code.trim().toUpperCase()}`)
+      );
+
+      input.items.forEach((item, index) => {
+        const normCode = item.code.trim().toUpperCase();
+        let campusId: string;
+        try {
+          campusId = this.resolveTargetCampusId(
+            input.organizationId,
+            input.schoolId,
+            item.campusId,
+            input.allowedCampusIds
+          );
+        } catch (err) {
+          failed.push({
+            index,
+            code: normCode,
+            reason: err instanceof Error ? err.message : 'Invalid campus scope.',
+          });
+          return;
+        }
+
+        const dedupeKey = `${campusId}:${normCode}`;
+        if (seenKeys.has(dedupeKey)) {
+          skipped.push({
+            index,
+            code: normCode,
+            reason: `Class code "${normCode}" already exists on this campus.`,
+          });
+          return;
+        }
+
+        try {
+          const row = this.db.insertClass({
+            id: generateUuid(),
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            campusId,
+            gradeLevelId: item.gradeLevelId,
+            name: item.name.trim(),
+            streamName: item.streamName?.trim() || null,
+            code: normCode,
+            capacity: item.capacity ?? null,
+            status: 'ACTIVE',
+            createdAt: now,
+            updatedAt: now,
+            deletedAt: null,
+          });
+          seenKeys.add(dedupeKey);
+          created.push(row);
+        } catch (err) {
+          if (err instanceof DbConstraintError && err.constraint === 'uq_classes_campus_code') {
+            skipped.push({ index, code: normCode, reason: err.message });
+          } else {
+            failed.push({
+              index,
+              code: normCode,
+              reason: err instanceof Error ? err.message : 'Unable to create class.',
+            });
+          }
+        }
+      });
+
+      if (created.length > 0) {
+        this.audit.record({
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: created.every((c) => c.campusId === created[0].campusId)
+            ? created[0].campusId
+            : null,
+          actorUserId: input.actorUserId,
+          action: 'class.bulk_created',
+          entityType: 'class',
+          entityId: input.schoolId,
+          metadata: {
+            requested: input.items.length,
+            created: created.length,
+            skipped: skipped.length,
+            failed: failed.length,
+            codes: created.slice(0, 25).map((c) => c.code),
+          },
+          requestId: input.requestId,
+          ip: input.ip,
+          userAgent: input.userAgent,
+        });
+      }
+    });
+
+    for (const record of created) {
+      this.events.emit({
+        name: 'ClassCreated',
+        occurredAt: now,
+        requestId: input.requestId,
+        actorUserId: input.actorUserId,
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: record.campusId,
+        payload: { classId: record.id, code: record.code },
+      });
+    }
+
+    return {
+      created,
+      skipped,
+      failed,
+      summary: {
+        requested: input.items.length,
+        created: created.length,
+        skipped: skipped.length,
+        failed: failed.length,
+      },
+    };
+  }
+
+  public bulkCreateSubjects(input: BulkCreateSubjectsInput): BulkCreateResult<SubjectRecord> {
+    const now = new Date().toISOString();
+    const created: SubjectRecord[] = [];
+    const skipped: BulkCreateIssue[] = [];
+    const failed: BulkCreateIssue[] = [];
+
+    this.db.transaction(() => {
+      const seenCodes = new Set(
+        this.db.tables.subjects
+          .filter((s) => s.schoolId === input.schoolId && s.deletedAt === null)
+          .map((s) => s.code.trim().toUpperCase())
+      );
+
+      input.items.forEach((item, index) => {
+        const normCode = item.code.trim().toUpperCase();
+        if (seenCodes.has(normCode)) {
+          skipped.push({
+            index,
+            code: normCode,
+            reason: `Subject code "${normCode}" already exists.`,
+          });
+          return;
+        }
+        try {
+          const row = this.db.insertSubject({
+            id: generateUuid(),
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            name: item.name.trim(),
+            code: normCode,
+            curriculumCode: item.curriculumCode,
+            syllabusRef: item.syllabusRef?.trim() || null,
+            isElective: Boolean(item.isElective),
+            status: 'ACTIVE',
+            createdAt: now,
+            updatedAt: now,
+            deletedAt: null,
+          });
+          seenCodes.add(normCode);
+          created.push(row);
+        } catch (err) {
+          if (err instanceof DbConstraintError && err.constraint === 'uq_subjects_school_code') {
+            skipped.push({ index, code: normCode, reason: err.message });
+          } else {
+            failed.push({
+              index,
+              code: normCode,
+              reason: err instanceof Error ? err.message : 'Unable to create subject.',
+            });
+          }
+        }
+      });
+
+      if (created.length > 0) {
+        this.audit.record({
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: null,
+          actorUserId: input.actorUserId,
+          action: 'subject.bulk_created',
+          entityType: 'subject',
+          entityId: input.schoolId,
+          metadata: {
+            requested: input.items.length,
+            created: created.length,
+            skipped: skipped.length,
+            failed: failed.length,
+            codes: created.slice(0, 25).map((s) => s.code),
+          },
+          requestId: input.requestId,
+          ip: input.ip,
+          userAgent: input.userAgent,
+        });
+      }
+    });
+
+    for (const record of created) {
+      this.events.emit({
+        name: 'SubjectCreated',
+        occurredAt: now,
+        requestId: input.requestId,
+        actorUserId: input.actorUserId,
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: null,
+        payload: {
+          subjectId: record.id,
+          code: record.code,
+          curriculumCode: record.curriculumCode,
+        },
+      });
+    }
+
+    return {
+      created,
+      skipped,
+      failed,
+      summary: {
+        requested: input.items.length,
+        created: created.length,
+        skipped: skipped.length,
+        failed: failed.length,
+      },
+    };
   }
 
   public placeStudent(input: PlaceStudentInput): StudentEnrollmentRecord {
@@ -1094,6 +1964,7 @@ export class AcademicsService {
       year2026 = this.createAcademicYear({
         organizationId: input.organizationId,
         schoolId: input.schoolId,
+        code: 'AY-2026',
         name: '2026 Academic Year',
         startDate: '2026-01-05',
         endDate: '2026-11-27',
@@ -1108,9 +1979,9 @@ export class AcademicsService {
 
     // 3. Terms (3-term Kenyan calendar)
     const termTemplates = [
-      { name: 'Term 1', seq: 1, start: '2026-01-05', end: '2026-04-03', makeCurrent: true },
-      { name: 'Term 2', seq: 2, start: '2026-04-27', end: '2026-08-07', makeCurrent: false },
-      { name: 'Term 3', seq: 3, start: '2026-08-24', end: '2026-11-27', makeCurrent: false },
+      { code: 'AY-2026-T1', name: 'Term 1', seq: 1, start: '2026-01-05', end: '2026-04-03', makeCurrent: true },
+      { code: 'AY-2026-T2', name: 'Term 2', seq: 2, start: '2026-04-27', end: '2026-08-07', makeCurrent: false },
+      { code: 'AY-2026-T3', name: 'Term 3', seq: 3, start: '2026-08-24', end: '2026-11-27', makeCurrent: false },
     ];
     for (const tpl of termTemplates) {
       const exists = this.db.tables.terms.some(
@@ -1124,6 +1995,7 @@ export class AcademicsService {
           organizationId: input.organizationId,
           schoolId: input.schoolId,
           academicYearId: year2026.id,
+          code: tpl.code,
           name: tpl.name,
           sequenceOrder: tpl.seq,
           startDate: tpl.start,
@@ -1309,6 +2181,842 @@ export class AcademicsService {
       classesCreated,
       subjectsCreated,
       studentsPlaced,
+    };
+  }
+
+  public getStudentAssignmentById(assignmentId: string): StudentAssignmentRecord | null {
+    return (
+      this.db.tables.studentAssignments.find(
+        (a) => a.id === assignmentId && a.deletedAt === null
+      ) ?? null
+    );
+  }
+
+  public canUserManageCoursework(
+    userId: string,
+    organizationId: string,
+    schoolId: string
+  ): boolean {
+    const memberships = this.db.tables.schoolMemberships.filter(
+      (m) =>
+        m.userId === userId &&
+        m.organizationId === organizationId &&
+        m.schoolId === schoolId &&
+        m.status === 'ACTIVE' &&
+        m.deletedAt === null
+    );
+    if (memberships.length === 0) return false;
+    const roleById = new Map(this.db.tables.roles.map((r) => [r.id, r]));
+    for (const m of memberships) {
+      const mRoles = this.db.tables.membershipRoles.filter((mr) => mr.schoolMembershipId === m.id);
+      for (const mr of mRoles) {
+        const role = roleById.get(mr.roleId);
+        if (!role) continue;
+        const key = role.key.toLowerCase();
+        if (
+          key === 'teacher' ||
+          key === 'school_admin' ||
+          key === 'campus_admin' ||
+          key === 'organization_admin'
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private lookupActorName(actorUserId: string): string {
+    const user = this.db.tables.users.find((u) => u.id === actorUserId && u.deletedAt === null);
+    return user?.fullName || user?.email || 'Staff Member';
+  }
+
+  private resolveTargetRoster(assignment: StudentAssignmentRecord): Array<{
+    studentId: string;
+    studentName: string;
+    admissionNumber: string;
+    className: string | null;
+    gradeLevelName: string | null;
+  }> {
+    const schoolStudents = this.db.tables.students.filter(
+      (s) =>
+        s.organizationId === assignment.organizationId &&
+        s.schoolId === assignment.schoolId &&
+        s.campusId === assignment.campusId &&
+        s.status === 'ACTIVE' &&
+        s.deletedAt === null
+    );
+    const grade = this.db.tables.gradeLevels.find(
+      (g) => g.id === assignment.gradeLevelId && g.deletedAt === null
+    );
+    const classesInSchool = this.db.tables.classes.filter(
+      (c) =>
+        c.organizationId === assignment.organizationId &&
+        c.schoolId === assignment.schoolId &&
+        c.campusId === assignment.campusId &&
+        c.deletedAt === null
+    );
+    const classById = new Map(classesInSchool.map((c) => [c.id, c]));
+
+    const activeEnrollments = this.db.tables.studentEnrollments.filter(
+      (e) =>
+        e.organizationId === assignment.organizationId &&
+        e.schoolId === assignment.schoolId &&
+        e.campusId === assignment.campusId &&
+        e.academicYearId === assignment.academicYearId &&
+        e.status === 'ENROLLED' &&
+        e.endedAt === null
+    );
+
+    const enrollmentByStudentId = new Map(activeEnrollments.map((e) => [e.studentId, e]));
+    const matchedStudentIds = new Set<string>();
+
+    if (assignment.classId) {
+      for (const e of activeEnrollments) {
+        if (e.classId === assignment.classId) {
+          matchedStudentIds.add(e.studentId);
+        }
+      }
+      // Fallback: if no formal enrollments exist for that class yet, include active students matching grade & stream
+      if (matchedStudentIds.size === 0) {
+        const cls = classById.get(assignment.classId);
+        if (cls && grade) {
+          const gradeLower = grade.name.toLowerCase();
+          const streamLower = (cls.streamName ?? '').trim().toLowerCase();
+          for (const st of schoolStudents) {
+            const stGradeLower = st.gradeLevel.trim().toLowerCase();
+            const stStreamLower = (st.stream ?? '').trim().toLowerCase();
+            if (stGradeLower === gradeLower && (!streamLower || stStreamLower === streamLower)) {
+              matchedStudentIds.add(st.id);
+            }
+          }
+        }
+      }
+    } else {
+      const gradeClassIds = new Set(
+        classesInSchool
+          .filter((c) => c.gradeLevelId === assignment.gradeLevelId)
+          .map((c) => c.id)
+      );
+      for (const e of activeEnrollments) {
+        if (gradeClassIds.has(e.classId)) {
+          matchedStudentIds.add(e.studentId);
+        }
+      }
+      // Include active students whose gradeLevel string matches even if not yet formally enrolled
+      if (grade) {
+        const gradeLower = grade.name.toLowerCase();
+        for (const st of schoolStudents) {
+          if (st.gradeLevel.trim().toLowerCase() === gradeLower) {
+            matchedStudentIds.add(st.id);
+          }
+        }
+      }
+    }
+
+    // Always include students who already have a recorded submission row
+    for (const sub of this.db.tables.studentAssignmentSubmissions) {
+      if (
+        sub.assignmentId === assignment.id &&
+        sub.schoolId === assignment.schoolId &&
+        sub.organizationId === assignment.organizationId
+      ) {
+        matchedStudentIds.add(sub.studentId);
+      }
+    }
+
+    const roster: Array<{
+      studentId: string;
+      studentName: string;
+      admissionNumber: string;
+      className: string | null;
+      gradeLevelName: string | null;
+    }> = [];
+
+    for (const st of schoolStudents) {
+      if (!matchedStudentIds.has(st.id)) continue;
+      const enr = enrollmentByStudentId.get(st.id);
+      const cls = enr ? classById.get(enr.classId) : undefined;
+      roster.push({
+        studentId: st.id,
+        studentName: [st.firstName, st.middleName, st.lastName].filter(Boolean).join(' '),
+        admissionNumber: st.admissionNumber,
+        className: cls?.name ?? (st.stream ? `${st.gradeLevel} ${st.stream}` : null),
+        gradeLevelName: grade?.name ?? st.gradeLevel,
+      });
+    }
+
+    return roster.sort((a, b) => a.studentName.localeCompare(b.studentName));
+  }
+
+  private buildAssignmentLookupMaps(organizationId: string, schoolId: string) {
+    const campuses = this.organizations.listCampusesBySchool(organizationId, schoolId);
+    const years = this.db.tables.academicYears.filter(
+      (y) => y.organizationId === organizationId && y.schoolId === schoolId && y.deletedAt === null
+    );
+    const terms = this.db.tables.terms.filter(
+      (t) => t.organizationId === organizationId && t.schoolId === schoolId && t.deletedAt === null
+    );
+    const grades = this.db.tables.gradeLevels.filter(
+      (g) => g.organizationId === organizationId && g.schoolId === schoolId && g.deletedAt === null
+    );
+    const classes = this.db.tables.classes.filter(
+      (c) => c.organizationId === organizationId && c.schoolId === schoolId && c.deletedAt === null
+    );
+    const subjects = this.db.tables.subjects.filter(
+      (s) => s.organizationId === organizationId && s.schoolId === schoolId && s.deletedAt === null
+    );
+    const staff = this.db.tables.staffProfiles.filter(
+      (s) => s.organizationId === organizationId && s.schoolId === schoolId && s.deletedAt === null
+    );
+
+    return {
+      campusNameById: new Map(campuses.map((c) => [c.id, c.name])),
+      yearNameById: new Map(years.map((y) => [y.id, y.name])),
+      termNameById: new Map(terms.map((t) => [t.id, t.name])),
+      gradeNameById: new Map(grades.map((g) => [g.id, g.name])),
+      classById: new Map(classes.map((c) => [c.id, c])),
+      subjectById: new Map(subjects.map((s) => [s.id, s])),
+      staffById: new Map(staff.map((s) => [s.id, s])),
+    };
+  }
+
+  private enrichAssignment(
+    row: StudentAssignmentRecord,
+    maps: ReturnType<AcademicsService['buildAssignmentLookupMaps']>
+  ): StudentAssignmentWithStats {
+    const subs = this.db.tables.studentAssignmentSubmissions.filter(
+      (s) =>
+        s.assignmentId === row.id &&
+        s.schoolId === row.schoolId &&
+        s.organizationId === row.organizationId
+    );
+    const roster = this.resolveTargetRoster(row);
+    const totalStudents = Math.max(roster.length, subs.length);
+
+    let submittedCount = 0;
+    let gradedCount = 0;
+    let lateCount = 0;
+    let missingCount = 0;
+    let scoreSum = 0;
+    let scoreCount = 0;
+
+    for (const s of subs) {
+      if (s.status === 'SUBMITTED') {
+        submittedCount += 1;
+      } else if (s.status === 'LATE') {
+        submittedCount += 1;
+        lateCount += 1;
+      } else if (s.status === 'GRADED') {
+        submittedCount += 1;
+        gradedCount += 1;
+      } else if (s.status === 'MISSING') {
+        missingCount += 1;
+      }
+      if (typeof s.score === 'number' && Number.isFinite(s.score)) {
+        scoreSum += s.score;
+        scoreCount += 1;
+      }
+    }
+
+    const pendingCount = Math.max(0, submittedCount - gradedCount);
+    const subject = row.subjectId ? maps.subjectById.get(row.subjectId) : undefined;
+    const assignedStaff = row.assignedByStaffId
+      ? maps.staffById.get(row.assignedByStaffId)
+      : undefined;
+    const cls = row.classId ? maps.classById.get(row.classId) : undefined;
+
+    return {
+      ...row,
+      campusName: maps.campusNameById.get(row.campusId),
+      academicYearName: maps.yearNameById.get(row.academicYearId),
+      termName: row.termId ? (maps.termNameById.get(row.termId) ?? null) : null,
+      gradeLevelName: maps.gradeNameById.get(row.gradeLevelId),
+      className: cls?.name ?? null,
+      subjectName: subject?.name ?? null,
+      subjectCode: subject?.code ?? null,
+      assignedByDisplayName: assignedStaff?.fullName ?? row.assignedByName,
+      totalStudents,
+      submittedCount,
+      gradedCount,
+      lateCount,
+      missingCount,
+      pendingCount,
+      averageScore: scoreCount > 0 ? Math.round((scoreSum / scoreCount) * 10) / 10 : null,
+    };
+  }
+
+  public listStudentAssignments(input: ListStudentAssignmentsInput): {
+    items: StudentAssignmentWithStats[];
+    stats: StudentAssignmentSummaryStats;
+  } {
+    const maps = this.buildAssignmentLookupMaps(input.organizationId, input.schoolId);
+    const allInScope = this.db.tables.studentAssignments.filter(
+      (a) =>
+        a.organizationId === input.organizationId &&
+        a.schoolId === input.schoolId &&
+        a.deletedAt === null &&
+        (input.allowedCampusIds === null || input.allowedCampusIds.includes(a.campusId))
+    );
+
+    const today = new Date().toISOString().slice(0, 10);
+    const inSevenDays = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+
+    const allEnriched = allInScope.map((row) => this.enrichAssignment(row, maps));
+
+    const stats: StudentAssignmentSummaryStats = {
+      total: allEnriched.filter((a) => a.status !== 'ARCHIVED').length,
+      published: allEnriched.filter((a) => a.status === 'PUBLISHED').length,
+      draft: allEnriched.filter((a) => a.status === 'DRAFT').length,
+      closed: allEnriched.filter((a) => a.status === 'CLOSED').length,
+      dueSoon: allEnriched.filter(
+        (a) => a.status === 'PUBLISHED' && a.dueDate >= today && a.dueDate <= inSevenDays
+      ).length,
+      overdue: allEnriched.filter((a) => a.status === 'PUBLISHED' && a.dueDate < today).length,
+      pendingGrading: allEnriched.reduce((acc, a) => acc + a.pendingCount, 0),
+      gradedTotal: allEnriched.reduce((acc, a) => acc + a.gradedCount, 0),
+    };
+
+    let filtered = allEnriched;
+    if (input.status) {
+      filtered = filtered.filter((a) => a.status === input.status);
+    } else {
+      filtered = filtered.filter((a) => a.status !== 'ARCHIVED');
+    }
+    if (input.type) filtered = filtered.filter((a) => a.type === input.type);
+    if (input.campusId) filtered = filtered.filter((a) => a.campusId === input.campusId);
+    if (input.academicYearId) {
+      filtered = filtered.filter((a) => a.academicYearId === input.academicYearId);
+    }
+    if (input.termId) filtered = filtered.filter((a) => a.termId === input.termId);
+    if (input.gradeLevelId) {
+      filtered = filtered.filter((a) => a.gradeLevelId === input.gradeLevelId);
+    }
+    if (input.classId) filtered = filtered.filter((a) => a.classId === input.classId);
+    if (input.subjectId) filtered = filtered.filter((a) => a.subjectId === input.subjectId);
+    if (input.dueFilter === 'DUE_SOON') {
+      filtered = filtered.filter(
+        (a) => a.status === 'PUBLISHED' && a.dueDate >= today && a.dueDate <= inSevenDays
+      );
+    } else if (input.dueFilter === 'OVERDUE') {
+      filtered = filtered.filter((a) => a.status === 'PUBLISHED' && a.dueDate < today);
+    }
+    if (input.search) {
+      const q = input.search.trim().toLowerCase();
+      filtered = filtered.filter(
+        (a) =>
+          a.title.toLowerCase().includes(q) ||
+          a.instructions.toLowerCase().includes(q) ||
+          (a.subjectName ?? '').toLowerCase().includes(q) ||
+          (a.subjectCode ?? '').toLowerCase().includes(q) ||
+          (a.className ?? '').toLowerCase().includes(q) ||
+          (a.gradeLevelName ?? '').toLowerCase().includes(q) ||
+          (a.assignedByDisplayName ?? '').toLowerCase().includes(q)
+      );
+    }
+
+    filtered.sort((a, b) => {
+      if (a.status === 'PUBLISHED' && b.status !== 'PUBLISHED') return -1;
+      if (b.status === 'PUBLISHED' && a.status !== 'PUBLISHED') return 1;
+      return a.dueDate.localeCompare(b.dueDate) || b.createdAt.localeCompare(a.createdAt);
+    });
+
+    return { items: filtered, stats };
+  }
+
+  public getStudentAssignmentDetail(
+    organizationId: string,
+    schoolId: string,
+    allowedCampusIds: string[] | null,
+    assignmentId: string
+  ): {
+    assignment: StudentAssignmentWithStats;
+    submissions: StudentAssignmentSubmissionWithDetails[];
+  } {
+    const raw = this.db.tables.studentAssignments.find(
+      (a) =>
+        a.id === assignmentId &&
+        a.organizationId === organizationId &&
+        a.schoolId === schoolId &&
+        a.deletedAt === null
+    );
+    if (!raw || (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId))) {
+      throw new ApiError(404, 'ASSIGNMENT_NOT_FOUND', 'Assignment not found in your scope.');
+    }
+
+    const maps = this.buildAssignmentLookupMaps(organizationId, schoolId);
+    const assignment = this.enrichAssignment(raw, maps);
+    const roster = this.resolveTargetRoster(raw);
+    const existingByStudentId = new Map(
+      this.db.tables.studentAssignmentSubmissions
+        .filter(
+          (s) =>
+            s.assignmentId === raw.id &&
+            s.organizationId === organizationId &&
+            s.schoolId === schoolId
+        )
+        .map((s) => [s.studentId, s])
+    );
+
+    const now = new Date().toISOString();
+    const submissions: StudentAssignmentSubmissionWithDetails[] = roster.map((r) => {
+      const existing = existingByStudentId.get(r.studentId);
+      if (existing) {
+        return {
+          ...existing,
+          studentName: r.studentName,
+          admissionNumber: r.admissionNumber,
+          className: r.className,
+          gradeLevelName: r.gradeLevelName,
+        };
+      }
+      return {
+        id: `pending:${raw.id}:${r.studentId}`,
+        organizationId,
+        schoolId,
+        campusId: raw.campusId,
+        assignmentId: raw.id,
+        studentId: r.studentId,
+        status: 'NOT_STARTED',
+        submissionText: null,
+        submittedAt: null,
+        score: null,
+        feedback: null,
+        gradedByUserId: null,
+        gradedByName: null,
+        gradedAt: null,
+        createdAt: now,
+        updatedAt: now,
+        studentName: r.studentName,
+        admissionNumber: r.admissionNumber,
+        className: r.className,
+        gradeLevelName: r.gradeLevelName,
+      };
+    });
+
+    return { assignment, submissions };
+  }
+
+  public createStudentAssignment(input: CreateStudentAssignmentInput): StudentAssignmentWithStats {
+    const year = this.db.tables.academicYears.find(
+      (y) =>
+        y.id === input.academicYearId &&
+        y.organizationId === input.organizationId &&
+        y.schoolId === input.schoolId &&
+        y.deletedAt === null
+    );
+    if (!year) {
+      throw new ApiError(404, 'ACADEMIC_YEAR_NOT_FOUND', 'Academic year not found in this school.');
+    }
+
+    const grade = this.db.tables.gradeLevels.find(
+      (g) =>
+        g.id === input.gradeLevelId &&
+        g.organizationId === input.organizationId &&
+        g.schoolId === input.schoolId &&
+        g.deletedAt === null
+    );
+    if (!grade) {
+      throw new ApiError(404, 'GRADE_NOT_FOUND', 'Grade level not found in this school.');
+    }
+
+    const normalizedClassId = input.classId?.trim() || null;
+    let resolvedCampusId: string;
+    if (normalizedClassId) {
+      const cls = this.db.tables.classes.find(
+        (c) =>
+          c.id === normalizedClassId &&
+          c.organizationId === input.organizationId &&
+          c.schoolId === input.schoolId &&
+          c.deletedAt === null
+      );
+      if (!cls) {
+        throw new ApiError(404, 'CLASS_NOT_FOUND', 'Selected class not found in this school.');
+      }
+      if (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(cls.campusId)) {
+        throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied to this class campus.');
+      }
+      resolvedCampusId = cls.campusId;
+    } else {
+      resolvedCampusId = this.resolveTargetCampusId(
+        input.organizationId,
+        input.schoolId,
+        input.campusId,
+        input.allowedCampusIds
+      );
+    }
+
+    const normalizedTermId = input.termId?.trim() || null;
+    if (normalizedTermId) {
+      const term = this.db.tables.terms.find(
+        (t) =>
+          t.id === normalizedTermId &&
+          t.organizationId === input.organizationId &&
+          t.schoolId === input.schoolId &&
+          t.deletedAt === null
+      );
+      if (!term) {
+        throw new ApiError(404, 'TERM_NOT_FOUND', 'Selected term not found in this school.');
+      }
+    }
+
+    const normalizedSubjectId = input.subjectId?.trim() || null;
+    if (normalizedSubjectId) {
+      const subject = this.db.tables.subjects.find(
+        (s) =>
+          s.id === normalizedSubjectId &&
+          s.organizationId === input.organizationId &&
+          s.schoolId === input.schoolId &&
+          s.deletedAt === null
+      );
+      if (!subject) {
+        throw new ApiError(404, 'SUBJECT_NOT_FOUND', 'Selected subject not found in this school.');
+      }
+    }
+
+    const normalizedStaffId = input.assignedByStaffId?.trim() || null;
+    let assignedByName = this.lookupActorName(input.actorUserId);
+    if (normalizedStaffId) {
+      const staff = this.db.tables.staffProfiles.find(
+        (s) =>
+          s.id === normalizedStaffId &&
+          s.organizationId === input.organizationId &&
+          s.schoolId === input.schoolId &&
+          s.deletedAt === null
+      );
+      if (!staff) {
+        throw new ApiError(404, 'STAFF_NOT_FOUND', 'Selected teacher not found in this school.');
+      }
+      assignedByName = staff.fullName;
+    }
+
+    const now = new Date().toISOString();
+    const status: StudentAssignmentStatus = input.publishNow ? 'PUBLISHED' : 'DRAFT';
+
+    const created = this.db.transaction(() => {
+      const row = this.db.insertStudentAssignment({
+        id: generateUuid(),
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: resolvedCampusId,
+        academicYearId: input.academicYearId,
+        termId: normalizedTermId,
+        gradeLevelId: input.gradeLevelId,
+        classId: normalizedClassId,
+        subjectId: normalizedSubjectId,
+        assignedByStaffId: normalizedStaffId,
+        assignedByUserId: input.actorUserId,
+        assignedByName,
+        title: input.title.trim(),
+        instructions: input.instructions.trim(),
+        type: input.type,
+        status,
+        dueDate: input.dueDate,
+        dueTime: input.dueTime?.trim() || null,
+        maxPoints: input.maxPoints,
+        weightPercentage: input.weightPercentage ?? null,
+        allowLateSubmission: input.allowLateSubmission,
+        attachmentNotes: input.attachmentNotes?.trim() || null,
+        publishedAt: input.publishNow ? now : null,
+        closedAt: null,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      });
+
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: resolvedCampusId,
+        actorUserId: input.actorUserId,
+        action: 'assignment.created',
+        entityType: 'student_assignment',
+        entityId: row.id,
+        metadata: {
+          title: row.title,
+          type: row.type,
+          status: row.status,
+          dueDate: row.dueDate,
+          classId: row.classId,
+          gradeLevelId: row.gradeLevelId,
+          subjectId: row.subjectId,
+        },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+
+      return row;
+    });
+
+    const maps = this.buildAssignmentLookupMaps(input.organizationId, input.schoolId);
+    return this.enrichAssignment(created, maps);
+  }
+
+  public updateStudentAssignment(input: UpdateStudentAssignmentInput): StudentAssignmentWithStats {
+    const existing = this.db.tables.studentAssignments.find(
+      (a) =>
+        a.id === input.assignmentId &&
+        a.organizationId === input.organizationId &&
+        a.schoolId === input.schoolId &&
+        a.deletedAt === null
+    );
+    if (!existing || (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(existing.campusId))) {
+      throw new ApiError(404, 'ASSIGNMENT_NOT_FOUND', 'Assignment not found in your scope.');
+    }
+
+    const patch: Partial<StudentAssignmentRecord> = {};
+    if (input.patch.title !== undefined) patch.title = input.patch.title.trim();
+    if (input.patch.instructions !== undefined) patch.instructions = input.patch.instructions.trim();
+    if (input.patch.type !== undefined) patch.type = input.patch.type;
+    if (input.patch.dueDate !== undefined) patch.dueDate = input.patch.dueDate;
+    if (input.patch.dueTime !== undefined) patch.dueTime = input.patch.dueTime?.trim() || null;
+    if (input.patch.maxPoints !== undefined) patch.maxPoints = input.patch.maxPoints;
+    if (input.patch.weightPercentage !== undefined) {
+      patch.weightPercentage = input.patch.weightPercentage ?? null;
+    }
+    if (input.patch.allowLateSubmission !== undefined) {
+      patch.allowLateSubmission = input.patch.allowLateSubmission;
+    }
+    if (input.patch.attachmentNotes !== undefined) {
+      patch.attachmentNotes = input.patch.attachmentNotes?.trim() || null;
+    }
+    if (input.patch.termId !== undefined) patch.termId = input.patch.termId?.trim() || null;
+    if (input.patch.subjectId !== undefined) {
+      patch.subjectId = input.patch.subjectId?.trim() || null;
+    }
+    if (input.patch.classId !== undefined) {
+      const nextClassId = input.patch.classId?.trim() || null;
+      if (nextClassId) {
+        const cls = this.db.tables.classes.find(
+          (c) =>
+            c.id === nextClassId &&
+            c.organizationId === input.organizationId &&
+            c.schoolId === input.schoolId &&
+            c.campusId === existing.campusId &&
+            c.deletedAt === null
+        );
+        if (!cls) {
+          throw new ApiError(404, 'CLASS_NOT_FOUND', 'Selected class not found in this campus.');
+        }
+      }
+      patch.classId = nextClassId;
+    }
+    if (input.patch.assignedByStaffId !== undefined) {
+      const nextStaffId = input.patch.assignedByStaffId?.trim() || null;
+      patch.assignedByStaffId = nextStaffId;
+      if (nextStaffId) {
+        const staff = this.db.tables.staffProfiles.find(
+          (s) =>
+            s.id === nextStaffId &&
+            s.organizationId === input.organizationId &&
+            s.schoolId === input.schoolId &&
+            s.deletedAt === null
+        );
+        if (!staff) {
+          throw new ApiError(404, 'STAFF_NOT_FOUND', 'Selected teacher not found in this school.');
+        }
+        patch.assignedByName = staff.fullName;
+      }
+    }
+    if (input.patch.status !== undefined) {
+      patch.status = input.patch.status;
+      const now = new Date().toISOString();
+      if (input.patch.status === 'PUBLISHED' && !existing.publishedAt) {
+        patch.publishedAt = now;
+      }
+      if (input.patch.status === 'CLOSED') {
+        patch.closedAt = now;
+      }
+    }
+
+    const updated = this.db.transaction(() => {
+      const row = this.db.updateStudentAssignment(
+        existing.id,
+        input.schoolId,
+        input.organizationId,
+        patch
+      )!;
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: existing.campusId,
+        actorUserId: input.actorUserId,
+        action: 'assignment.updated',
+        entityType: 'student_assignment',
+        entityId: row.id,
+        metadata: {
+          title: row.title,
+          status: row.status,
+          dueDate: row.dueDate,
+        },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+      return row;
+    });
+
+    const maps = this.buildAssignmentLookupMaps(input.organizationId, input.schoolId);
+    return this.enrichAssignment(updated, maps);
+  }
+
+  public deleteStudentAssignment(input: AcademicsActorMeta & {
+    organizationId: string;
+    schoolId: string;
+    allowedCampusIds: string[] | null;
+    assignmentId: string;
+  }): { deleted: true } {
+    const existing = this.db.tables.studentAssignments.find(
+      (a) =>
+        a.id === input.assignmentId &&
+        a.organizationId === input.organizationId &&
+        a.schoolId === input.schoolId &&
+        a.deletedAt === null
+    );
+    if (!existing || (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(existing.campusId))) {
+      throw new ApiError(404, 'ASSIGNMENT_NOT_FOUND', 'Assignment not found in your scope.');
+    }
+
+    const now = new Date().toISOString();
+    this.db.transaction(() => {
+      this.db.updateStudentAssignment(existing.id, input.schoolId, input.organizationId, {
+        deletedAt: now,
+      });
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: existing.campusId,
+        actorUserId: input.actorUserId,
+        action: 'assignment.deleted',
+        entityType: 'student_assignment',
+        entityId: existing.id,
+        metadata: { title: existing.title },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+    });
+
+    return { deleted: true };
+  }
+
+  public bulkRecordSubmissions(input: BulkRecordSubmissionsInput): {
+    assignment: StudentAssignmentWithStats;
+    submissions: StudentAssignmentSubmissionWithDetails[];
+    updatedCount: number;
+  } {
+    const raw = this.db.tables.studentAssignments.find(
+      (a) =>
+        a.id === input.assignmentId &&
+        a.organizationId === input.organizationId &&
+        a.schoolId === input.schoolId &&
+        a.deletedAt === null
+    );
+    if (!raw || (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(raw.campusId))) {
+      throw new ApiError(404, 'ASSIGNMENT_NOT_FOUND', 'Assignment not found in your scope.');
+    }
+
+    const actorName = this.lookupActorName(input.actorUserId);
+    const now = new Date().toISOString();
+
+    for (const entry of input.entries) {
+      if (typeof entry.score === 'number' && entry.score > raw.maxPoints) {
+        throw new ApiError(
+          400,
+          'VALIDATION_ERROR',
+          `Score (${entry.score}) cannot exceed maximum points (${raw.maxPoints}).`
+        );
+      }
+      const studentExists = this.db.tables.students.some(
+        (s) =>
+          s.id === entry.studentId &&
+          s.organizationId === input.organizationId &&
+          s.schoolId === input.schoolId &&
+          s.campusId === raw.campusId &&
+          s.deletedAt === null
+      );
+      if (!studentExists) {
+        throw new ApiError(
+          404,
+          'STUDENT_NOT_FOUND',
+          'One or more students were not found in this assignment scope.'
+        );
+      }
+    }
+
+    this.db.transaction(() => {
+      for (const entry of input.entries) {
+        const existing = this.db.tables.studentAssignmentSubmissions.find(
+          (s) =>
+            s.assignmentId === raw.id &&
+            s.studentId === entry.studentId &&
+            s.schoolId === input.schoolId &&
+            s.organizationId === input.organizationId
+        );
+        const hasScore = typeof entry.score === 'number' && Number.isFinite(entry.score);
+        const resolvedStatus: AssignmentSubmissionStatus =
+          hasScore && (entry.status === 'SUBMITTED' || entry.status === 'LATE' || entry.status === 'NOT_STARTED')
+            ? 'GRADED'
+            : entry.status;
+        const isSubmitted =
+          resolvedStatus === 'SUBMITTED' ||
+          resolvedStatus === 'LATE' ||
+          resolvedStatus === 'GRADED';
+
+        this.db.upsertStudentAssignmentSubmission({
+          id: existing?.id ?? generateUuid(),
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: raw.campusId,
+          assignmentId: raw.id,
+          studentId: entry.studentId,
+          status: resolvedStatus,
+          submissionText:
+            entry.submissionText !== undefined
+              ? (entry.submissionText?.trim() || null)
+              : (existing?.submissionText ?? null),
+          submittedAt: isSubmitted ? (existing?.submittedAt ?? now) : null,
+          score: hasScore ? entry.score! : null,
+          feedback:
+            entry.feedback !== undefined
+              ? (entry.feedback?.trim() || null)
+              : (existing?.feedback ?? null),
+          gradedByUserId: resolvedStatus === 'GRADED' || hasScore ? input.actorUserId : null,
+          gradedByName: resolvedStatus === 'GRADED' || hasScore ? actorName : null,
+          gradedAt: resolvedStatus === 'GRADED' || hasScore ? now : null,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+        });
+      }
+
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: raw.campusId,
+        actorUserId: input.actorUserId,
+        action: 'assignment.submissions_recorded',
+        entityType: 'student_assignment',
+        entityId: raw.id,
+        metadata: {
+          title: raw.title,
+          updatedCount: input.entries.length,
+        },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+    });
+
+    const detail = this.getStudentAssignmentDetail(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      raw.id
+    );
+    return {
+      ...detail,
+      updatedCount: input.entries.length,
     };
   }
 }

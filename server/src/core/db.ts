@@ -12,6 +12,8 @@ import type {
   ClassRecord,
   GradeLevelRecord,
   SchoolCurriculumRecord,
+  StudentAssignmentRecord,
+  StudentAssignmentSubmissionRecord,
   StudentEnrollmentRecord,
   SubjectRecord,
   TermRecord,
@@ -171,6 +173,8 @@ export interface DarasaSchemaState {
   classes: ClassRecord[];
   subjects: SubjectRecord[];
   studentEnrollments: StudentEnrollmentRecord[];
+  studentAssignments: StudentAssignmentRecord[];
+  studentAssignmentSubmissions: StudentAssignmentSubmissionRecord[];
   staffProfiles: StaffProfileRecord[];
   teacherAssignments: TeacherAssignmentRecord[];
   medicalHistoryEntries: MedicalHistoryEntry[];
@@ -268,6 +272,8 @@ function createEmptyState(): DarasaSchemaState {
     classes: [],
     subjects: [],
     studentEnrollments: [],
+    studentAssignments: [],
+    studentAssignmentSubmissions: [],
     staffProfiles: [],
     teacherAssignments: [],
     medicalHistoryEntries: [],
@@ -357,10 +363,47 @@ export class DarasaDatabase {
         base.campusCurricula = Array.isArray(base.campusCurricula) ? base.campusCurricula : [];
         base.academicYears = Array.isArray(base.academicYears) ? base.academicYears : [];
         base.terms = Array.isArray(base.terms) ? base.terms : [];
+        const usedYearCodesBySchool = new Map<string, Set<string>>();
+        const yearCodeById = new Map<string, string>();
+        for (const y of base.academicYears) {
+          const used = usedYearCodesBySchool.get(y.schoolId) ?? new Set<string>();
+          let candidate = (typeof y.code === 'string' && y.code.trim())
+            ? y.code.trim().toUpperCase()
+            : `AY-${(y.startDate ?? '').slice(0, 4) || y.name.match(/\b(20\d{2}|19\d{2})\b/)?.[1] || 'YEAR'}`;
+          if (used.has(candidate.toLowerCase())) {
+            let suffix = 2;
+            while (used.has(`${candidate}-${suffix}`.toLowerCase())) suffix += 1;
+            candidate = `${candidate}-${suffix}`;
+          }
+          y.code = candidate;
+          used.add(candidate.toLowerCase());
+          usedYearCodesBySchool.set(y.schoolId, used);
+          yearCodeById.set(y.id, candidate);
+        }
+        const usedTermCodesBySchool = new Map<string, Set<string>>();
+        for (const t of base.terms) {
+          const used = usedTermCodesBySchool.get(t.schoolId) ?? new Set<string>();
+          const parentCode = yearCodeById.get(t.academicYearId) ?? 'AY';
+          let candidate = (typeof t.code === 'string' && t.code.trim())
+            ? t.code.trim().toUpperCase()
+            : `${parentCode}-T${t.sequenceOrder}`;
+          if (used.has(candidate.toLowerCase())) {
+            let suffix = 2;
+            while (used.has(`${candidate}-${suffix}`.toLowerCase())) suffix += 1;
+            candidate = `${candidate}-${suffix}`;
+          }
+          t.code = candidate;
+          used.add(candidate.toLowerCase());
+          usedTermCodesBySchool.set(t.schoolId, used);
+        }
         base.gradeLevels = Array.isArray(base.gradeLevels) ? base.gradeLevels : [];
         base.classes = Array.isArray(base.classes) ? base.classes : [];
         base.subjects = Array.isArray(base.subjects) ? base.subjects : [];
         base.studentEnrollments = Array.isArray(base.studentEnrollments) ? base.studentEnrollments : [];
+        base.studentAssignments = Array.isArray(base.studentAssignments) ? base.studentAssignments : [];
+        base.studentAssignmentSubmissions = Array.isArray(base.studentAssignmentSubmissions)
+          ? base.studentAssignmentSubmissions
+          : [];
         base.staffProfiles = Array.isArray(base.staffProfiles) ? base.staffProfiles : [];
         base.teacherAssignments = Array.isArray(base.teacherAssignments) ? base.teacherAssignments : [];
         base.medicalHistoryEntries = Array.isArray(base.medicalHistoryEntries)
@@ -1631,6 +1674,8 @@ export class DarasaDatabase {
       this.state.schoolCurricula[idx] = {
         ...this.state.schoolCurricula[idx],
         isEnabled: row.isEnabled,
+        ...(row.name !== undefined ? { name: row.name } : {}),
+        ...(row.description !== undefined ? { description: row.description } : {}),
         updatedAt: row.updatedAt,
       };
     }
@@ -1667,6 +1712,13 @@ export class DarasaDatabase {
     }
     if (row.endDate <= row.startDate) {
       throw new DbConstraintError('chk_academic_year_dates', 'End date must be after start date.');
+    }
+    if (
+      this.state.academicYears.some(
+        (y) => y.schoolId === row.schoolId && y.code.toLowerCase() === row.code.toLowerCase() && y.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('uq_academic_years_school_code', `Academic year code "${row.code}" already exists.`);
     }
     if (
       this.state.academicYears.some(
@@ -1711,6 +1763,64 @@ export class DarasaDatabase {
     return target;
   }
 
+  public updateAcademicYear(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    patch: {
+      code?: string;
+      name?: string;
+      startDate?: string;
+      endDate?: string;
+      status?: AcademicYearRecord['status'];
+    }
+  ): AcademicYearRecord | null {
+    const target = this.state.academicYears.find(
+      (y) => y.id === id && y.schoolId === schoolId && y.organizationId === organizationId && y.deletedAt === null
+    );
+    if (!target) return null;
+    const nextCode = patch.code !== undefined ? patch.code.trim().toUpperCase() : target.code;
+    const nextName = patch.name !== undefined ? patch.name.trim() : target.name;
+    const nextStart = patch.startDate ?? target.startDate;
+    const nextEnd = patch.endDate ?? target.endDate;
+    if (nextEnd <= nextStart) {
+      throw new DbConstraintError('chk_academic_year_dates', 'End date must be after start date.');
+    }
+    if (
+      this.state.academicYears.some(
+        (y) =>
+          y.id !== id &&
+          y.schoolId === schoolId &&
+          y.code.toLowerCase() === nextCode.toLowerCase() &&
+          y.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('uq_academic_years_school_code', `Academic year code "${nextCode}" already exists.`);
+    }
+    if (
+      this.state.academicYears.some(
+        (y) =>
+          y.id !== id &&
+          y.schoolId === schoolId &&
+          y.name.toLowerCase() === nextName.toLowerCase() &&
+          y.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('uq_academic_years_school_name', `Academic year "${nextName}" already exists.`);
+    }
+    target.code = nextCode;
+    target.name = nextName;
+    target.startDate = nextStart;
+    target.endDate = nextEnd;
+    if (patch.status !== undefined) {
+      target.status = patch.status;
+      if (patch.status === 'CLOSED') target.isCurrent = false;
+    }
+    target.updatedAt = new Date().toISOString();
+    this.flushIfNeeded();
+    return target;
+  }
+
   public insertTerm(row: TermRecord): TermRecord {
     const yearMatch = this.state.academicYears.find(
       (y) => y.id === row.academicYearId && y.schoolId === row.schoolId && y.organizationId === row.organizationId && y.deletedAt === null
@@ -1720,6 +1830,13 @@ export class DarasaDatabase {
     }
     if (row.endDate <= row.startDate) {
       throw new DbConstraintError('chk_term_dates', 'Term end date must be after start date.');
+    }
+    if (
+      this.state.terms.some(
+        (t) => t.schoolId === row.schoolId && t.code.toLowerCase() === row.code.toLowerCase() && t.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('uq_terms_school_code', `Term code "${row.code}" already exists.`);
     }
     if (
       row.isCurrent &&
@@ -1739,13 +1856,43 @@ export class DarasaDatabase {
     id: string,
     schoolId: string,
     organizationId: string,
-    patch: { status?: TermRecord['status']; setCurrent?: boolean }
+    patch: {
+      code?: string;
+      name?: string;
+      sequenceOrder?: number;
+      startDate?: string;
+      endDate?: string;
+      status?: TermRecord['status'];
+      setCurrent?: boolean;
+    }
   ): TermRecord | null {
     const target = this.state.terms.find(
       (t) => t.id === id && t.schoolId === schoolId && t.organizationId === organizationId && t.deletedAt === null
     );
     if (!target) return null;
+    const nextCode = patch.code !== undefined ? patch.code.trim().toUpperCase() : target.code;
+    const nextStart = patch.startDate ?? target.startDate;
+    const nextEnd = patch.endDate ?? target.endDate;
+    if (nextEnd <= nextStart) {
+      throw new DbConstraintError('chk_term_dates', 'Term end date must be after start date.');
+    }
+    if (
+      this.state.terms.some(
+        (t) =>
+          t.id !== id &&
+          t.schoolId === schoolId &&
+          t.code.toLowerCase() === nextCode.toLowerCase() &&
+          t.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('uq_terms_school_code', `Term code "${nextCode}" already exists.`);
+    }
     const now = new Date().toISOString();
+    target.code = nextCode;
+    if (patch.name !== undefined) target.name = patch.name.trim();
+    if (patch.sequenceOrder !== undefined) target.sequenceOrder = patch.sequenceOrder;
+    target.startDate = nextStart;
+    target.endDate = nextEnd;
     if (patch.setCurrent) {
       for (const t of this.state.terms) {
         if (t.academicYearId === target.academicYearId && t.deletedAt === null && t.id !== target.id && t.isCurrent) {
@@ -1815,6 +1962,148 @@ export class DarasaDatabase {
     return copy;
   }
 
+  public updateGradeLevel(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    patch: {
+      name?: string;
+      code?: string;
+      curriculumCode?: GradeLevelRecord['curriculumCode'];
+      sequenceOrder?: number;
+    }
+  ): GradeLevelRecord | null {
+    const target = this.state.gradeLevels.find(
+      (g) => g.id === id && g.schoolId === schoolId && g.organizationId === organizationId && g.deletedAt === null
+    );
+    if (!target) return null;
+    const nextCode = patch.code !== undefined ? patch.code.trim().toUpperCase() : target.code;
+    if (
+      this.state.gradeLevels.some(
+        (g) => g.id !== id && g.schoolId === schoolId && g.code.toUpperCase() === nextCode && g.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('uq_grade_levels_school_code', `Grade code "${nextCode}" already exists.`);
+    }
+    target.code = nextCode;
+    if (patch.name !== undefined) target.name = patch.name.trim();
+    if (patch.curriculumCode !== undefined) target.curriculumCode = patch.curriculumCode;
+    if (patch.sequenceOrder !== undefined) target.sequenceOrder = patch.sequenceOrder;
+    this.flushIfNeeded();
+    return target;
+  }
+
+  public updateClass(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    patch: {
+      campusId?: string;
+      gradeLevelId?: string;
+      name?: string;
+      streamName?: string | null;
+      code?: string;
+      capacity?: number | null;
+      status?: ClassRecord['status'];
+    }
+  ): ClassRecord | null {
+    const target = this.state.classes.find(
+      (c) => c.id === id && c.schoolId === schoolId && c.organizationId === organizationId && c.deletedAt === null
+    );
+    if (!target) return null;
+    const nextCampusId = patch.campusId ?? target.campusId;
+    const nextGradeId = patch.gradeLevelId ?? target.gradeLevelId;
+    const nextCode = patch.code !== undefined ? patch.code.trim().toUpperCase() : target.code;
+
+    if (
+      !this.state.campuses.some(
+        (c) => c.id === nextCampusId && c.schoolId === schoolId && c.organizationId === organizationId && c.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_classes_campus_scope', 'Composite FK violation: campus mismatch.');
+    }
+    if (
+      !this.state.gradeLevels.some(
+        (g) => g.id === nextGradeId && g.schoolId === schoolId && g.organizationId === organizationId && g.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_classes_grade_scope', 'Composite FK violation: grade level mismatch.');
+    }
+    if (
+      this.state.classes.some(
+        (c) =>
+          c.id !== id &&
+          c.campusId === nextCampusId &&
+          c.code.toUpperCase() === nextCode &&
+          c.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('uq_classes_campus_code', `Class code "${nextCode}" already exists on this campus.`);
+    }
+    target.campusId = nextCampusId;
+    target.gradeLevelId = nextGradeId;
+    target.code = nextCode;
+    if (patch.name !== undefined) target.name = patch.name.trim();
+    if (patch.streamName !== undefined) target.streamName = patch.streamName?.trim() || null;
+    if (patch.capacity !== undefined) target.capacity = patch.capacity;
+    if (patch.status !== undefined) target.status = patch.status;
+    target.updatedAt = new Date().toISOString();
+    this.flushIfNeeded();
+    return target;
+  }
+
+  public updateSubject(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    patch: {
+      name?: string;
+      code?: string;
+      curriculumCode?: SubjectRecord['curriculumCode'];
+      syllabusRef?: string | null;
+      isElective?: boolean;
+      status?: SubjectRecord['status'];
+    }
+  ): SubjectRecord | null {
+    const target = this.state.subjects.find(
+      (s) => s.id === id && s.schoolId === schoolId && s.organizationId === organizationId && s.deletedAt === null
+    );
+    if (!target) return null;
+    const nextCode = patch.code !== undefined ? patch.code.trim().toUpperCase() : target.code;
+    if (
+      this.state.subjects.some(
+        (s) => s.id !== id && s.schoolId === schoolId && s.code.toUpperCase() === nextCode && s.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('uq_subjects_school_code', `Subject code "${nextCode}" already exists.`);
+    }
+    target.code = nextCode;
+    if (patch.name !== undefined) target.name = patch.name.trim();
+    if (patch.curriculumCode !== undefined) target.curriculumCode = patch.curriculumCode;
+    if (patch.syllabusRef !== undefined) target.syllabusRef = patch.syllabusRef?.trim() || null;
+    if (patch.isElective !== undefined) target.isElective = patch.isElective;
+    if (patch.status !== undefined) target.status = patch.status;
+    target.updatedAt = new Date().toISOString();
+    this.flushIfNeeded();
+    return target;
+  }
+
+  public updateEnrollmentNotes(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    notes: string | null
+  ): StudentEnrollmentRecord | null {
+    const target = this.state.studentEnrollments.find(
+      (e) => e.id === id && e.schoolId === schoolId && e.organizationId === organizationId
+    );
+    if (!target) return null;
+    target.notes = notes?.trim() || null;
+    target.updatedAt = new Date().toISOString();
+    this.flushIfNeeded();
+    return target;
+  }
+
   public insertStudentEnrollment(row: StudentEnrollmentRecord): StudentEnrollmentRecord {
     if (!this.state.campuses.some((c) => c.id === row.campusId && c.schoolId === row.schoolId && c.organizationId === row.organizationId && c.deletedAt === null)) {
       throw new DbConstraintError('fk_enroll_campus_scope', 'Composite FK violation: campus mismatch.');
@@ -1861,6 +2150,103 @@ export class DarasaDatabase {
     };
     this.flushIfNeeded();
     return this.state.studentEnrollments[idx];
+  }
+
+  public insertStudentAssignment(row: StudentAssignmentRecord): StudentAssignmentRecord {
+    if (
+      !this.state.campuses.some(
+        (c) =>
+          c.id === row.campusId &&
+          c.schoolId === row.schoolId &&
+          c.organizationId === row.organizationId &&
+          c.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_assignment_campus_scope', 'Composite FK violation: campus mismatch.');
+    }
+    if (
+      !this.state.academicYears.some(
+        (y) =>
+          y.id === row.academicYearId &&
+          y.schoolId === row.schoolId &&
+          y.organizationId === row.organizationId &&
+          y.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_assignment_year_scope', 'Composite FK violation: academic year mismatch.');
+    }
+    if (
+      !this.state.gradeLevels.some(
+        (g) =>
+          g.id === row.gradeLevelId &&
+          g.schoolId === row.schoolId &&
+          g.organizationId === row.organizationId &&
+          g.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_assignment_grade_scope', 'Composite FK violation: grade level mismatch.');
+    }
+    if (
+      row.classId &&
+      !this.state.classes.some(
+        (c) =>
+          c.id === row.classId &&
+          c.schoolId === row.schoolId &&
+          c.organizationId === row.organizationId &&
+          c.campusId === row.campusId &&
+          c.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_assignment_class_scope', 'Composite FK violation: class mismatch.');
+    }
+    this.state.studentAssignments.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public updateStudentAssignment(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    patch: Partial<StudentAssignmentRecord>
+  ): StudentAssignmentRecord | null {
+    const idx = this.state.studentAssignments.findIndex(
+      (a) => a.id === id && a.schoolId === schoolId && a.organizationId === organizationId && a.deletedAt === null
+    );
+    if (idx === -1) return null;
+    this.state.studentAssignments[idx] = {
+      ...this.state.studentAssignments[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.studentAssignments[idx];
+  }
+
+  public upsertStudentAssignmentSubmission(
+    row: StudentAssignmentSubmissionRecord
+  ): StudentAssignmentSubmissionRecord {
+    const idx = this.state.studentAssignmentSubmissions.findIndex(
+      (s) =>
+        s.assignmentId === row.assignmentId &&
+        s.studentId === row.studentId &&
+        s.schoolId === row.schoolId &&
+        s.organizationId === row.organizationId
+    );
+    if (idx === -1) {
+      this.state.studentAssignmentSubmissions.push(row);
+      this.flushIfNeeded();
+      return row;
+    }
+    this.state.studentAssignmentSubmissions[idx] = {
+      ...this.state.studentAssignmentSubmissions[idx],
+      ...row,
+      id: this.state.studentAssignmentSubmissions[idx].id,
+      createdAt: this.state.studentAssignmentSubmissions[idx].createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.studentAssignmentSubmissions[idx];
   }
 
   public insertStaffProfile(row: StaffProfileRecord): StaffProfileRecord {

@@ -26,6 +26,7 @@ import {
   applicantDocumentSchema,
   applicantGuardianInputSchema,
   applicantQuerySchema,
+  bulkScheduleInterviewSchema,
   createApplicantSchema,
   enrollApplicantSchema,
   reassignBranchSchema,
@@ -138,6 +139,7 @@ export class AdmissionsController {
       search: query.search,
       status: query.status,
       campusId: query.campusId,
+      gradeLevel: query.gradeLevel,
       source: query.source,
       limit: query.limit,
       offset: query.offset,
@@ -167,6 +169,42 @@ export class AdmissionsController {
       search: search?.trim() || undefined,
     });
     return { facilitators };
+  }
+
+  @Post('schools/:schoolId/applicants/bulk-schedule-interview')
+  @HttpCode(200)
+  bulkScheduleInterviews(
+    @Param('schoolId') schoolId: string,
+    @Body() body: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'application.review',
+      this.authz,
+      this.memberships
+    );
+    const data = bulkScheduleInterviewSchema.parse(body);
+    return this.admissions.bulkScheduleInterviews({
+      organizationId,
+      schoolId,
+      allowedCampusIds,
+      applicantIds: data.applicantIds,
+      interviewFacilitatorIds: data.interviewFacilitatorIds,
+      interviewDate: data.interviewDate?.trim() || null,
+      startTime: data.startTime?.trim() || null,
+      slotDurationMinutes: data.slotDurationMinutes ?? null,
+      interviewLocation: data.interviewLocation,
+      mode: data.mode,
+      distribution: data.distribution,
+      comment: data.comment ?? null,
+      actorUserId: ctx.userId,
+      requestId: req.requestId ?? 'unknown',
+      ip: req.ip,
+      userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null,
+    });
   }
 
   @Post('schools/:schoolId/applicants')

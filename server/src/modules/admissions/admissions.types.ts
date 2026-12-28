@@ -174,6 +174,25 @@ export interface InterviewFacilitatorOption {
   designation: string | null;
   campusId: string | null;
   campusName: string | null;
+  assignedInterviewCount?: number;
+}
+
+export type BulkInterviewAssignmentMode = 'REPLACE' | 'APPEND';
+
+export type BulkInterviewDistribution = 'ALL_SELECTED' | 'ROUND_ROBIN';
+
+export interface BulkScheduleInterviewSkipped {
+  applicantId: string;
+  applicationNumber?: string;
+  reason: string;
+}
+
+export interface BulkScheduleInterviewResult {
+  totalRequested: number;
+  updatedCount: number;
+  skippedCount: number;
+  updated: ApplicantWithDetails[];
+  skipped: BulkScheduleInterviewSkipped[];
 }
 
 export interface ApplicantSummaryStats {
