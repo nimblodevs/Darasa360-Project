@@ -34,15 +34,23 @@ import type {
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DatePicker } from '../components/DatePicker.tsx';
+import {
+  DocumentPreviewModal,
+  type DocumentPreviewItem,
+} from '../components/DocumentPreviewModal.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { FormModal } from '../components/FormModal.tsx';
 import { LoadingState } from '../components/LoadingState.tsx';
+import { RecordDocumentsPanel } from '../components/RecordDocumentsPanel.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import {
+  APPLICANT_DOCUMENT_CATEGORIES,
+  APPLICANT_DOCUMENT_TYPES,
   APPLICANT_STATUS_LABEL,
   APPLICATION_SOURCE_LABEL,
   WORKFLOW_ACTION_LABEL,
   applicantStatusTextClass,
+  buildApplicantDocumentChecklist,
   formatApplicantName,
   formatDateTime,
   formatShortDate,
@@ -52,7 +60,7 @@ import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 
-type ApplicantTab = 'overview' | 'workflow' | 'guardians' | 'activity';
+type ApplicantTab = 'overview' | 'workflow' | 'documents' | 'guardians' | 'activity';
 
 type WorkflowModalAction =
   | 'START_REVIEW'
@@ -168,6 +176,15 @@ const ACTIVITY_LABELS: Record<string, string> = {
   'application.enrolled': 'Enrolled as student',
   'application.guardian_added': 'Guardian added',
   'application.guardian_removed': 'Guardian removed',
+  'applicant.created': 'Application submitted',
+  'applicant.updated': 'Applicant profile updated',
+  'applicant.document_added': 'Document attached',
+  'applicant.document_removed': 'Document removed',
+  'applicant.guardian_added': 'Guardian added',
+  'applicant.guardian_removed': 'Guardian removed',
+  'applicant.branch_reassigned': 'Target branch reassigned',
+  'applicant.enrolled': 'Enrolled as student',
+  'user.role_transitioned': 'Account role changed (User → Student)',
 };
 
 const PIPELINE_STEPS: Array<{ status: ApplicantStatus; label: string }> = [
@@ -245,6 +262,9 @@ export function ApplicantDetailPage({ applicantId }: { applicantId: string }) {
   });
   const [removingGuardianId, setRemovingGuardianId] = useState<string | null>(null);
   const [deletingGuardian, setDeletingGuardian] = useState(false);
+
+  // Document preview
+  const [previewDoc, setPreviewDoc] = useState<DocumentPreviewItem | null>(null);
 
   // Enroll modal
   const [enrollOpen, setEnrollOpen] = useState(false);
@@ -531,26 +551,60 @@ export function ApplicantDetailPage({ applicantId }: { applicantId: string }) {
     setEnrollOpen(true);
   };
 
+  const handleUploadDocument = async (payload: {
+    type: string;
+    name: string;
+    mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+    sizeBytes: number;
+    dataUrl: string;
+  }) => {
+    if (!applicant) return;
+    const res = await apiFetch<{ applicant: ApplicantWithDetails }>(
+      `/applicants/${encodeURIComponent(applicant.id)}/documents`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+    setApplicant(res.applicant);
+    if (activeTab === 'activity') void loadActivity();
+  };
+
+  const handleDeleteDocument = async (documentId: string) => {
+    if (!applicant) return;
+    const res = await apiFetch<{ applicant: ApplicantWithDetails }>(
+      `/applicants/${encodeURIComponent(applicant.id)}/documents/${encodeURIComponent(documentId)}`,
+      { method: 'DELETE' }
+    );
+    setApplicant(res.applicant);
+    if (activeTab === 'activity') void loadActivity();
+  };
+
   const handleEnroll = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!applicant) return;
     setEnrolling(true);
     try {
-      const res = await apiFetch<{ student: { id: string; admissionNumber: string } }>(
-        `/applicants/${encodeURIComponent(applicant.id)}/enroll`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            admissionNumber: enrollForm.admissionNumber.trim().toUpperCase(),
-            campusId: isMultiCampus ? enrollForm.campusId || applicant.campusId : applicant.campusId,
-            gradeLevel: enrollForm.gradeLevel.trim(),
-            stream: enrollForm.stream.trim(),
-            admissionDate: enrollForm.admissionDate || undefined,
-          }),
-        }
-      );
+      const res = await apiFetch<{
+        student: { id: string; admissionNumber: string };
+        roleTransitioned?: { userId: string; fromRole: string; toRole: string } | null;
+      }>(`/applicants/${encodeURIComponent(applicant.id)}/enroll`, {
+        method: 'POST',
+        body: JSON.stringify({
+          admissionNumber: enrollForm.admissionNumber.trim().toUpperCase(),
+          campusId: isMultiCampus ? enrollForm.campusId || applicant.campusId : applicant.campusId,
+          gradeLevel: enrollForm.gradeLevel.trim(),
+          stream: enrollForm.stream.trim(),
+          admissionDate: enrollForm.admissionDate || undefined,
+        }),
+      });
       setEnrollOpen(false);
-      notify('success', `Enrolled as student ${res.student.admissionNumber}.`);
+      notify(
+        'success',
+        res.roleTransitioned
+          ? `Enrolled as student ${res.student.admissionNumber}. Account role updated from User to Student.`
+          : `Enrolled as student ${res.student.admissionNumber}.`
+      );
       navigate(`/app/students/${encodeURIComponent(res.student.id)}`);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to enroll applicant.');
@@ -607,6 +661,12 @@ export function ApplicantDetailPage({ applicantId }: { applicantId: string }) {
   }> = [
     { id: 'overview', label: 'Overview', icon: FileText },
     { id: 'workflow', label: 'Approval Workflow', icon: ClipboardCheck, count: workflow.length },
+    {
+      id: 'documents',
+      label: 'Documents',
+      icon: FileText,
+      count: applicant.documents?.length ?? 0,
+    },
     {
       id: 'guardians',
       label: 'Parent / Guardian',
@@ -1333,6 +1393,27 @@ export function ApplicantDetailPage({ applicantId }: { applicantId: string }) {
           </section>
         )}
 
+        {/* TAB: Documents */}
+        {activeTab === 'documents' && (
+          <RecordDocumentsPanel
+            title="Applicant Documents"
+            subtitle="Supporting files uploaded with this application and transferred automatically to the student profile upon enrollment"
+            documents={applicant.documents ?? []}
+            typeOptions={APPLICANT_DOCUMENT_TYPES}
+            categories={APPLICANT_DOCUMENT_CATEGORIES}
+            checklist={buildApplicantDocumentChecklist(applicant)}
+            checklistTitle="Admissions readiness"
+            checklistSubtitle="Recommended verification documents before enrollment"
+            emptyTitle="No application documents uploaded"
+            emptyDescription="Upload birth certificate, passport photo, guardian ID, report cards, or health records for admissions review."
+            maxDocuments={12}
+            canManage={canReview && !isEnrolled}
+            onPreview={setPreviewDoc}
+            onUpload={handleUploadDocument}
+            onDelete={handleDeleteDocument}
+          />
+        )}
+
         {/* TAB: Activity */}
         {activeTab === 'activity' && (
           <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
@@ -1842,6 +1923,27 @@ export function ApplicantDetailPage({ applicantId }: { applicantId: string }) {
                 onChange={(val) => setEnrollForm((p) => ({ ...p, admissionDate: val }))}
               />
             </div>
+            {(applicant.applicantUserId || (applicant.documents?.length ?? 0) > 0) && (
+              <div className="sm:col-span-2 rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 px-3.5 py-2.5 text-xs text-emerald-900 dark:text-emerald-200 space-y-1">
+                {applicant.applicantUserId && (
+                  <p>
+                    Linked account{' '}
+                    <span className="font-medium">
+                      {applicant.applicantUserEmail ?? applicant.applicantUserId}
+                    </span>{' '}
+                    will be promoted from <span className="font-semibold">User</span> to{' '}
+                    <span className="font-semibold">Student</span> upon enrollment.
+                  </p>
+                )}
+                {(applicant.documents?.length ?? 0) > 0 && (
+                  <p className="font-mono tabular-nums text-[11px] text-emerald-800 dark:text-emerald-300">
+                    {applicant.documents?.length} attached document
+                    {applicant.documents?.length === 1 ? '' : 's'} will transfer to the student
+                    record.
+                  </p>
+                )}
+              </div>
+            )}
           </div>
           <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
             <button
@@ -1862,6 +1964,8 @@ export function ApplicantDetailPage({ applicantId }: { applicantId: string }) {
           </div>
         </form>
       </FormModal>
+
+      <DocumentPreviewModal document={previewDoc} onClose={() => setPreviewDoc(null)} />
 
       {/* Confirm: Remove Guardian */}
       <ConfirmDialog

@@ -14,7 +14,6 @@ import {
   PowerOff,
   RotateCcw,
   Trash2,
-  X,
 } from 'lucide-react';
 import type {
   AcademicYearRecord,
@@ -28,38 +27,63 @@ import type {
 } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
+import {
+  DocumentPreviewModal,
+  type DocumentPreviewItem,
+} from '../components/DocumentPreviewModal.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { FormModal } from '../components/FormModal.tsx';
 import { MedicalTabPanel, summarizeMedical } from '../components/MedicalTabPanel.tsx';
+import {
+  RecordDocumentsPanel,
+  type RecordChecklistItem,
+  type RecordDocumentTypeOption,
+} from '../components/RecordDocumentsPanel.tsx';
 import {
   ActivityTabPanel,
   type StudentActivityItem,
 } from '../components/student-detail/StudentDetailTabPanels.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
-import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
-import {
-  useContactOtpVerification,
-  useContactVerificationPolicy,
-} from '../lib/useContactVerification.ts';
 
 type StaffDetailRecord = StaffWithAssignments & {
   organizationName?: string;
   schoolName?: string;
 };
 
-type StaffDetailTab = 'overview' | 'assignments' | 'medical' | 'leave' | 'activity';
+type StaffDetailTab =
+  | 'overview'
+  | 'assignments'
+  | 'medical'
+  | 'leave'
+  | 'documents'
+  | 'activity';
 
 const VALID_TABS = new Set<StaffDetailTab>([
   'overview',
   'assignments',
   'medical',
   'leave',
+  'documents',
   'activity',
 ]);
+
+const STAFF_DOCUMENT_CATEGORIES = ['Identity', 'Credentials', 'Compliance', 'Other'];
+
+const STAFF_DOCUMENT_TYPES: RecordDocumentTypeOption[] = [
+  { value: 'NATIONAL_ID', label: 'National ID / Passport', category: 'Identity' },
+  { value: 'KRA_PIN', label: 'KRA PIN Certificate', category: 'Identity' },
+  { value: 'EMPLOYMENT_CONTRACT', label: 'Employment Contract / Appointment Letter', category: 'Compliance' },
+  { value: 'GOOD_CONDUCT', label: 'Police Clearance / Good Conduct', category: 'Compliance' },
+  { value: 'MEDICAL_CERTIFICATE', label: 'Medical Fitness Certificate', category: 'Compliance' },
+  { value: 'TSC_CERTIFICATE', label: 'TSC Registration Certificate', category: 'Credentials' },
+  { value: 'ACADEMIC_CERTIFICATE', label: 'Academic Certificate / Transcript', category: 'Credentials' },
+  { value: 'CV_RESUME', label: 'CV / Resume', category: 'Credentials' },
+  { value: 'OTHER', label: 'Other Supporting Document', category: 'Other' },
+];
 
 function readInitialTab(): StaffDetailTab {
   if (typeof window === 'undefined') return 'overview';
@@ -170,18 +194,6 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [activeTab, setActiveTabState] = useState<StaffDetailTab>(readInitialTab);
 
-  const [isEditing, setIsEditing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [editForm, setEditForm] = useState({
-    fullName: '',
-    phone: '',
-    department: '',
-    designation: '',
-    employmentType: 'PERMANENT' as EmploymentType,
-    status: 'ACTIVE' as StaffStatus,
-    medicalNotes: '',
-  });
-
   const [assignFormOpen, setAssignFormOpen] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const [removingAssignmentId, setRemovingAssignmentId] = useState<string | null>(null);
@@ -198,6 +210,7 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
   const [archiving, setArchiving] = useState(false);
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState<DocumentPreviewItem | null>(null);
 
   const setActiveTab = useCallback((tab: StaffDetailTab) => {
     setActiveTabState(tab);
@@ -244,31 +257,6 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
     contexts,
   ]);
 
-  const verificationPolicy = useContactVerificationPolicy();
-  const editPhoneOtp = useContactOtpVerification({
-    kind: 'phone',
-    value: editForm.phone,
-    contextLabel: editForm.fullName.trim() || staff?.fullName || undefined,
-    checkUnique: false,
-    enabled: isEditing && Boolean(staff) && !staff?.deletedAt && canManage,
-    onNotify: notify,
-  });
-  const originalPhoneNorm = (staff?.phone ?? '').trim().replace(/\s+/g, '');
-  const editPhoneUnchanged =
-    Boolean(originalPhoneNorm) && editForm.phone.trim().replace(/\s+/g, '') === originalPhoneNorm;
-  const editPhoneAlreadyVerified = editPhoneUnchanged && Boolean(staff?.phoneVerifiedAt);
-
-  const hydrateEditForm = useCallback((record: StaffDetailRecord) => {
-    setEditForm({
-      fullName: record.fullName,
-      phone: record.phone ?? '',
-      department: record.department ?? '',
-      designation: record.designation,
-      employmentType: record.employmentType,
-      status: record.status,
-      medicalNotes: record.medicalNotes ?? '',
-    });
-  }, []);
 
   const loadActivity = useCallback(async (id: string) => {
     setActivityLoading(true);
@@ -308,7 +296,6 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
     try {
       const res = await apiFetch<{ staff: StaffDetailRecord }>(`/staff/${staffId}`);
       setStaff(res.staff);
-      hydrateEditForm(res.staff);
       const acadRes = await apiFetch<{
         classes: ClassRecord[];
         subjects: SubjectRecord[];
@@ -339,7 +326,7 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
     } finally {
       setLoading(false);
     }
-  }, [staffId, hydrateEditForm, loadActivity, loadMedical]);
+  }, [staffId, loadActivity, loadMedical]);
 
   useEffect(() => {
     void loadStaff();
@@ -370,53 +357,6 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
 
   const medicalSummary = useMemo(() => summarizeMedical(medical), [medical]);
 
-  const handleUpdateStaff = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!staff || staff.deletedAt) return;
-    if (
-      verificationPolicy.requirePhone &&
-      editForm.phone.trim() &&
-      !editPhoneAlreadyVerified &&
-      !editPhoneOtp.verified
-    ) {
-      notify('error', 'Please verify the updated phone number before saving.');
-      return;
-    }
-    setSaving(true);
-    try {
-      const res = await apiFetch<{ staff: StaffDetailRecord }>(`/staff/${staff.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          fullName: editForm.fullName.trim(),
-          phone: editForm.phone.trim() || null,
-          department: editForm.department.trim() || null,
-          designation: editForm.designation.trim(),
-          employmentType: editForm.employmentType,
-          status: editForm.status,
-          medicalNotes: editForm.medicalNotes.trim() || null,
-          ...(!editPhoneAlreadyVerified && editPhoneOtp.verificationToken
-            ? { phoneVerificationToken: editPhoneOtp.verificationToken }
-            : {}),
-        }),
-      });
-      const updated = {
-        ...res.staff,
-        schoolName: staff.schoolName,
-        organizationName: staff.organizationName,
-      };
-      setStaff(updated);
-      setMedical((prev) => ({ ...prev, medicalNotes: updated.medicalNotes ?? null }));
-      hydrateEditForm(updated);
-      editPhoneOtp.reset();
-      setIsEditing(false);
-      void loadActivity(staff.id);
-      notify('success', 'Staff profile updated.');
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to update staff profile.');
-    } finally {
-      setSaving(false);
-    }
-  };
 
   const handleAssignTeacher = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -488,7 +428,6 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
         organizationName: staff.organizationName,
       };
       setStaff(updated);
-      hydrateEditForm(updated);
       void loadActivity(staff.id);
       notify(
         'success',
@@ -537,7 +476,6 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
         organizationName: staff.organizationName,
       };
       setStaff(updated);
-      hydrateEditForm(updated);
       setRestoreOpen(false);
       void loadActivity(staff.id);
       notify('success', `${staff.fullName} reactivated.`);
@@ -548,11 +486,48 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
     }
   };
 
+  const handleUploadDocument = async (payload: {
+    type: string;
+    name: string;
+    mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+    sizeBytes: number;
+    dataUrl: string;
+  }) => {
+    if (!staff) return;
+    const res = await apiFetch<{ staff: StaffDetailRecord }>(`/staff/${staff.id}/documents`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    setStaff((prev) => ({
+      ...res.staff,
+      schoolName: prev?.schoolName,
+      organizationName: prev?.organizationName,
+    }));
+    void loadActivity(staff.id);
+  };
+
+  const handleDeleteDocument = async (documentId: string) => {
+    if (!staff) return;
+    const res = await apiFetch<{ staff: StaffDetailRecord }>(
+      `/staff/${staff.id}/documents/${documentId}`,
+      { method: 'DELETE' }
+    );
+    setStaff((prev) => ({
+      ...res.staff,
+      schoolName: prev?.schoolName,
+      organizationName: prev?.organizationName,
+    }));
+    void loadActivity(staff.id);
+  };
+
+  const staffDocuments = staff?.documents ?? [];
+
   const tabs: Array<{ id: StaffDetailTab; label: string; count?: number }> = [
     { id: 'overview', label: 'Overview' },
     { id: 'assignments', label: 'Assignments', count: staff?.assignments.length ?? 0 },
     { id: 'medical', label: 'Medical', count: medical.history.length },
     { id: 'leave', label: 'Sick Off & Leave', count: medical.leaves.length },
+    { id: 'documents', label: 'Documents', count: staffDocuments.length },
     { id: 'activity', label: 'Activity', count: activity.length },
   ];
 
@@ -673,24 +648,11 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
                       {effectiveCanManage && (
                         <button
                           type="button"
-                          onClick={() => {
-                            if (isEditing) {
-                              hydrateEditForm(staff);
-                              editPhoneOtp.reset();
-                              setIsEditing(false);
-                            } else {
-                              setActiveTab('overview');
-                              setIsEditing(true);
-                            }
-                          }}
+                          onClick={() => navigate(`/app/staff/${encodeURIComponent(staff.id)}/edit`)}
                           className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 transition-colors whitespace-nowrap shrink-0"
                         >
-                          {isEditing ? (
-                            <X className="w-3.5 h-3.5" />
-                          ) : (
-                            <Pencil className="w-3.5 h-3.5" />
-                          )}
-                          <span>{isEditing ? 'Cancel edit' : 'Edit profile'}</span>
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Edit profile</span>
                         </button>
                       )}
                       {effectiveCanManage &&
@@ -929,10 +891,10 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
                           Role, department, employment contract, and contact information
                         </p>
                       </div>
-                      {effectiveCanManage && !isEditing && (
+                      {effectiveCanManage && (
                         <button
                           type="button"
-                          onClick={() => setIsEditing(true)}
+                          onClick={() => navigate(`/app/staff/${encodeURIComponent(staff.id)}/edit`)}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
                         >
                           <Pencil className="w-3.5 h-3.5" />
@@ -941,211 +903,50 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
                       )}
                     </div>
 
-                    {isEditing ? (
-                      <form onSubmit={handleUpdateStaff} className="p-5 space-y-4">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          <div>
-                            <FormFieldLabel htmlFor="st-name" label="Full name" required />
-                            <input
-                              id="st-name"
-                              type="text"
-                              required
-                              value={editForm.fullName}
-                              onChange={(e) =>
-                                setEditForm((f) => ({ ...f, fullName: e.target.value }))
-                              }
-                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                            />
-                          </div>
-                          <div>
-                            <FormFieldLabel htmlFor="st-designation" label="Designation" required />
-                            <input
-                              id="st-designation"
-                              type="text"
-                              required
-                              value={editForm.designation}
-                              onChange={(e) =>
-                                setEditForm((f) => ({ ...f, designation: e.target.value }))
-                              }
-                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                          <div>
-                            <FormFieldLabel htmlFor="st-dept" label="Department" optional />
-                            <input
-                              id="st-dept"
-                              type="text"
-                              value={editForm.department}
-                              onChange={(e) =>
-                                setEditForm((f) => ({ ...f, department: e.target.value }))
-                              }
-                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                            />
-                          </div>
-                          <div>
-                            <FormFieldLabel htmlFor="st-emp" label="Employment type" required />
-                            <select
-                              id="st-emp"
-                              value={editForm.employmentType}
-                              onChange={(e) =>
-                                setEditForm((f) => ({
-                                  ...f,
-                                  employmentType: e.target.value as EmploymentType,
-                                }))
-                              }
-                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                            >
-                              {(Object.keys(EMPLOYMENT_LABEL) as EmploymentType[]).map((key) => (
-                                <option key={key} value={key}>
-                                  {EMPLOYMENT_LABEL[key]}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          <div>
-                            <FormFieldLabel htmlFor="st-status" label="Status" required />
-                            <select
-                              id="st-status"
-                              value={editForm.status}
-                              onChange={(e) =>
-                                setEditForm((f) => ({
-                                  ...f,
-                                  status: e.target.value as StaffStatus,
-                                }))
-                              }
-                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                            >
-                              {(Object.keys(STATUS_LABEL) as StaffStatus[]).map((key) => (
-                                <option key={key} value={key}>
-                                  {STATUS_LABEL[key]}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        </div>
-
-                        <VerifiedContactField
-                          id="st-phone"
-                          label="Phone number"
-                          type="tel"
-                          placeholder="+254 712 345 678"
-                          maxLength={24}
-                          required={false}
-                          showVerify={
-                            verificationPolicy.requirePhone &&
-                            Boolean(editForm.phone.trim()) &&
-                            !editPhoneAlreadyVerified
-                          }
-                          canVerify={editPhoneOtp.canVerify}
-                          verified={editPhoneAlreadyVerified || editPhoneOtp.verified}
-                          otpSent={editPhoneOtp.otpSent}
-                          otp={editPhoneOtp.otp}
-                          otpSending={editPhoneOtp.otpSending}
-                          otpVerifying={editPhoneOtp.otpVerifying}
-                          otpError={editPhoneOtp.otpError}
-                          otpPreview={editPhoneOtp.otpPreview}
-                          previewHint="Use preview code for testing"
-                          cooldownRemaining={editPhoneOtp.cooldownRemaining}
-                          checking={editPhoneOtp.checking}
-                          availabilityError={editPhoneOtp.availabilityError}
-                          otpAriaLabel="Staff phone verification code"
-                          verifiedLabel="Phone verified"
-                          value={editForm.phone}
-                          onChange={(val) => setEditForm((f) => ({ ...f, phone: val }))}
-                          onSendOtp={editPhoneOtp.sendOtp}
-                          onOtpChange={editPhoneOtp.setOtp}
-                          onConfirmOtp={editPhoneOtp.confirmOtp}
-                        />
-
-                        <div>
-                          <FormFieldLabel
-                            htmlFor="st-medical"
-                            label="Medical & support notes"
-                            optional
-                          />
-                          <textarea
-                            id="st-medical"
-                            rows={3}
-                            maxLength={2000}
-                            value={editForm.medicalNotes}
-                            onChange={(e) =>
-                              setEditForm((f) => ({ ...f, medicalNotes: e.target.value }))
-                            }
-                            className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                            placeholder="Allergies, accessibility considerations, or emergency guidance..."
-                          />
-                        </div>
-
-                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              hydrateEditForm(staff);
-                              editPhoneOtp.reset();
-                              setIsEditing(false);
-                            }}
-                            className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="submit"
-                            disabled={saving}
-                            className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
-                          >
-                            {saving ? 'Saving…' : 'Save changes'}
-                          </button>
-                        </div>
-                      </form>
-                    ) : (
-                      <dl className="grid grid-cols-1 sm:grid-cols-2">
-                        {[
-                          { label: 'Full name', value: staff.fullName },
-                          { label: 'Designation', value: staff.designation },
-                          { label: 'Department', value: staff.department ?? 'Not assigned' },
-                          { label: 'Employment type', value: EMPLOYMENT_LABEL[staff.employmentType] },
-                          { label: 'School', value: staff.schoolName ?? '—' },
-                          { label: 'Campus', value: staff.campusName ?? '—' },
-                          { label: 'Email', value: staff.email },
-                          {
-                            label: 'Status',
-                            value: staff.deletedAt ? 'Archived' : STATUS_LABEL[staff.status],
-                            className: statusTextClass(staff.status),
-                          },
-                        ].map((item, idx) => (
-                          <div
-                            key={item.label}
-                            className={`px-5 py-3.5 ${
-                              idx >= 1
-                                ? 'border-t border-slate-100 dark:border-slate-800/80 sm:border-t-0'
-                                : ''
-                            } ${
-                              idx >= 2
-                                ? 'sm:border-t sm:border-slate-100 sm:dark:border-slate-800/80'
-                                : ''
-                            } ${
-                              idx % 2 === 1
-                                ? 'sm:border-l sm:border-slate-100 sm:dark:border-slate-800/80'
-                                : ''
+                    <dl className="grid grid-cols-1 sm:grid-cols-2">
+                      {[
+                        { label: 'Full name', value: staff.fullName },
+                        { label: 'Designation', value: staff.designation },
+                        { label: 'Department', value: staff.department ?? 'Not assigned' },
+                        { label: 'Employment type', value: EMPLOYMENT_LABEL[staff.employmentType] },
+                        { label: 'School', value: staff.schoolName ?? '—' },
+                        { label: 'Campus', value: staff.campusName ?? '—' },
+                        { label: 'Email', value: staff.email },
+                        {
+                          label: 'Status',
+                          value: staff.deletedAt ? 'Archived' : STATUS_LABEL[staff.status],
+                          className: statusTextClass(staff.status),
+                        },
+                      ].map((item, idx) => (
+                        <div
+                          key={item.label}
+                          className={`px-5 py-3.5 ${
+                            idx >= 1
+                              ? 'border-t border-slate-100 dark:border-slate-800/80 sm:border-t-0'
+                              : ''
+                          } ${
+                            idx >= 2
+                              ? 'sm:border-t sm:border-slate-100 sm:dark:border-slate-800/80'
+                              : ''
+                          } ${
+                            idx % 2 === 1
+                              ? 'sm:border-l sm:border-slate-100 sm:dark:border-slate-800/80'
+                              : ''
+                          }`}
+                        >
+                          <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            {item.label}
+                          </dt>
+                          <dd
+                            className={`mt-1 text-sm text-slate-900 dark:text-slate-100 break-words ${
+                              item.className ?? ''
                             }`}
                           >
-                            <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                              {item.label}
-                            </dt>
-                            <dd
-                              className={`mt-1 text-sm text-slate-900 dark:text-slate-100 break-words ${
-                                item.className ?? ''
-                              }`}
-                            >
-                              {item.value}
-                            </dd>
-                          </div>
-                        ))}
-                      </dl>
-                    )}
+                            {item.value}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
                   </section>
 
                   {/* Teaching Assignments Snapshot */}
@@ -1414,10 +1215,6 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
                   setStaff((prev) =>
                     prev ? { ...prev, medicalNotes: next.medicalNotes } : prev
                   );
-                  setEditForm((prev) => ({
-                    ...prev,
-                    medicalNotes: next.medicalNotes ?? '',
-                  }));
                 }}
                 onActivityChanged={() => void loadActivity(staff.id)}
               />
@@ -1437,14 +1234,88 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
                   setStaff((prev) =>
                     prev ? { ...prev, medicalNotes: next.medicalNotes } : prev
                   );
-                  setEditForm((prev) => ({
-                    ...prev,
-                    medicalNotes: next.medicalNotes ?? '',
-                  }));
                 }}
                 onActivityChanged={() => void loadActivity(staff.id)}
               />
             )}
+
+            {activeTab === 'documents' && (() => {
+              const hasDoc = (type: string) => staffDocuments.some((d) => d.type === type);
+              const staffChecklist: RecordChecklistItem[] = [
+                {
+                  id: 'staff-no',
+                  label: 'Staff number',
+                  detail: staff.staffNumber,
+                  status: 'On file',
+                  complete: Boolean(staff.staffNumber),
+                },
+                {
+                  id: 'email',
+                  label: 'Work email',
+                  detail: staff.email,
+                  status: staff.emailVerifiedAt ? 'Verified' : 'Unverified',
+                  complete: Boolean(staff.emailVerifiedAt),
+                },
+                {
+                  id: 'phone',
+                  label: 'Phone number',
+                  detail: staff.phone ?? 'Add in Edit profile',
+                  status: staff.phone ? (staff.phoneVerifiedAt ? 'Verified' : 'Recorded') : 'Missing',
+                  complete: Boolean(staff.phone),
+                },
+                {
+                  id: 'national_id',
+                  label: 'National ID / passport',
+                  detail: hasDoc('NATIONAL_ID') ? 'Uploaded on file' : 'Identity verification',
+                  status: hasDoc('NATIONAL_ID') ? 'Uploaded' : 'Missing',
+                  complete: hasDoc('NATIONAL_ID'),
+                  uploadType: 'NATIONAL_ID',
+                },
+                {
+                  id: 'contract',
+                  label: 'Employment contract',
+                  detail: hasDoc('EMPLOYMENT_CONTRACT') ? 'Uploaded on file' : 'Appointment letter',
+                  status: hasDoc('EMPLOYMENT_CONTRACT') ? 'Uploaded' : 'Missing',
+                  complete: hasDoc('EMPLOYMENT_CONTRACT'),
+                  uploadType: 'EMPLOYMENT_CONTRACT',
+                },
+                {
+                  id: 'good_conduct',
+                  label: 'Good conduct clearance',
+                  detail: hasDoc('GOOD_CONDUCT') ? 'Uploaded on file' : 'Compliance check',
+                  status: hasDoc('GOOD_CONDUCT') ? 'Uploaded' : 'Missing',
+                  complete: hasDoc('GOOD_CONDUCT'),
+                  uploadType: 'GOOD_CONDUCT',
+                },
+                {
+                  id: 'tsc',
+                  label: 'TSC certificate',
+                  detail: hasDoc('TSC_CERTIFICATE') ? 'Uploaded on file' : 'Teaching credential',
+                  status: hasDoc('TSC_CERTIFICATE') ? 'Uploaded' : 'Missing',
+                  complete: hasDoc('TSC_CERTIFICATE'),
+                  uploadType: 'TSC_CERTIFICATE',
+                },
+              ];
+
+              return (
+                <RecordDocumentsPanel
+                  title="Staff documents"
+                  subtitle="Identity, employment contracts, academic credentials & clearances"
+                  documents={staffDocuments}
+                  typeOptions={STAFF_DOCUMENT_TYPES}
+                  categories={STAFF_DOCUMENT_CATEGORIES}
+                  checklist={staffChecklist}
+                  checklistTitle="Staff readiness"
+                  checklistSubtitle="HR & compliance file checks"
+                  emptyTitle="No staff documents uploaded"
+                  emptyDescription="Upload National ID copies, employment contracts, TSC or academic certificates, and police clearance files."
+                  canManage={effectiveCanManage}
+                  onPreview={setPreviewDoc}
+                  onUpload={handleUploadDocument}
+                  onDelete={handleDeleteDocument}
+                />
+              );
+            })()}
 
             {activeTab === 'activity' && (
               <ActivityTabPanel items={activity} loading={activityLoading} variant="staff" />
@@ -1621,6 +1492,8 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
           </div>
         </form>
       </FormModal>
+
+      <DocumentPreviewModal document={previewDoc} onClose={() => setPreviewDoc(null)} />
     </AppShell>
   );
 }

@@ -23,11 +23,13 @@ import { ApiError } from '../../core/errors.ts';
 import type { AuthzService } from '../authz/index.ts';
 import type { MembershipService } from '../memberships/index.ts';
 import {
+  applicantDocumentSchema,
   applicantGuardianInputSchema,
   applicantQuerySchema,
   createApplicantSchema,
   enrollApplicantSchema,
   reassignBranchSchema,
+  selfCreateApplicantSchema,
   transitionApplicantSchema,
   updateApplicantSchema,
 } from './admissions.schema.ts';
@@ -41,6 +43,78 @@ export class AdmissionsController {
     @Inject(TOKENS.AUTHZ) private readonly authz: AuthzService,
     @Inject(TOKENS.MEMBERSHIPS) private readonly memberships: MembershipService
   ) {}
+
+  @Get('admissions/schools')
+  listAdmissionSchools(@Req() req: AuthFastifyRequest) {
+    getAuthContext(req);
+    return { schools: this.admissions.listAdmissionSchools() };
+  }
+
+  @Get('admissions/my-applications')
+  listMyApplications(@Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    return { items: this.admissions.listMyApplications(ctx.userId) };
+  }
+
+  @Get('admissions/my-applications/:applicantId')
+  getMyApplication(@Param('applicantId') applicantId: string, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    return this.admissions.getMyApplication(ctx.userId, applicantId);
+  }
+
+  @Post('admissions/applications')
+  @HttpCode(201)
+  submitSelfApplication(@Body() body: unknown, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const data = selfCreateApplicantSchema.parse(body);
+    const applicant = this.admissions.createSelfApplication({
+      schoolId: data.schoolId,
+      data,
+      actorUserId: ctx.userId,
+      requestId: req.requestId ?? 'unknown',
+      ip: req.ip,
+      userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null,
+    });
+    return { applicant };
+  }
+
+  @Post('admissions/my-applications/:applicantId/documents')
+  @HttpCode(201)
+  addMyDocument(
+    @Param('applicantId') applicantId: string,
+    @Body() body: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const document = applicantDocumentSchema.parse(body);
+    const applicant = this.admissions.addMyDocument({
+      applicantId,
+      document,
+      actorUserId: ctx.userId,
+      requestId: req.requestId ?? 'unknown',
+      ip: req.ip,
+      userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null,
+    });
+    return { applicant };
+  }
+
+  @Delete('admissions/my-applications/:applicantId/documents/:documentId')
+  removeMyDocument(
+    @Param('applicantId') applicantId: string,
+    @Param('documentId') documentId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const applicant = this.admissions.removeMyDocument({
+      applicantId,
+      documentId,
+      actorUserId: ctx.userId,
+      requestId: req.requestId ?? 'unknown',
+      ip: req.ip,
+      userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null,
+    });
+    return { applicant };
+  }
 
   @Get('schools/:schoolId/applicants')
   listApplicants(
@@ -347,6 +421,72 @@ export class AdmissionsController {
       schoolId: found.schoolId,
       applicantId,
       guardianId,
+      allowedCampusIds,
+      actorUserId: ctx.userId,
+      requestId: req.requestId ?? 'unknown',
+      ip: req.ip,
+      userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null,
+    });
+    return { applicant };
+  }
+
+  @Post('applicants/:applicantId/documents')
+  @HttpCode(201)
+  addApplicantDocument(
+    @Param('applicantId') applicantId: string,
+    @Body() body: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const found = this.admissions.getApplicantById(applicantId);
+    if (!found) {
+      throw new ApiError(404, 'APPLICANT_NOT_FOUND', 'Applicant not found.');
+    }
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      found.schoolId,
+      'application.review',
+      this.authz,
+      this.memberships
+    );
+    const document = applicantDocumentSchema.parse(body);
+    const applicant = this.admissions.addDocument({
+      organizationId,
+      schoolId: found.schoolId,
+      applicantId,
+      allowedCampusIds,
+      document,
+      actorUserId: ctx.userId,
+      requestId: req.requestId ?? 'unknown',
+      ip: req.ip,
+      userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null,
+    });
+    return { applicant };
+  }
+
+  @Delete('applicants/:applicantId/documents/:documentId')
+  removeApplicantDocument(
+    @Param('applicantId') applicantId: string,
+    @Param('documentId') documentId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const found = this.admissions.getApplicantById(applicantId);
+    if (!found) {
+      throw new ApiError(404, 'APPLICANT_NOT_FOUND', 'Applicant not found.');
+    }
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      found.schoolId,
+      'application.review',
+      this.authz,
+      this.memberships
+    );
+    const applicant = this.admissions.removeDocument({
+      organizationId,
+      schoolId: found.schoolId,
+      applicantId,
+      documentId,
       allowedCampusIds,
       actorUserId: ctx.userId,
       requestId: req.requestId ?? 'unknown',

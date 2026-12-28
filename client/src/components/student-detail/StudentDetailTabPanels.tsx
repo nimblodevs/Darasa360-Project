@@ -64,6 +64,8 @@ const ACTIVITY_ACTION_LABEL: Record<string, string> = {
   'student.leave_recorded': 'Sick off / leave recorded',
   'student.leave_updated': 'Sick off / leave updated',
   'student.leave_removed': 'Sick off / leave removed',
+  'student.document_added': 'Document uploaded',
+  'student.document_removed': 'Document removed',
   'enrollment.placed': 'Placed in class',
   'enrollment.transitioned': 'Enrollment status changed',
   'staff.created': 'Staff profile created',
@@ -79,6 +81,8 @@ const ACTIVITY_ACTION_LABEL: Record<string, string> = {
   'staff.leave_recorded': 'Sick off / leave recorded',
   'staff.leave_updated': 'Sick off / leave updated',
   'staff.leave_removed': 'Sick off / leave removed',
+  'staff.document_added': 'Document uploaded',
+  'staff.document_removed': 'Document removed',
 };
 
 function formatDate(value: string | null | undefined): string {
@@ -250,6 +254,24 @@ function describeActivity(item: StudentActivityItem): {
       title: 'Guardian removed',
       category: 'guardians',
       detail: gName,
+    };
+  }
+
+  if (
+    item.action === 'staff.document_added' ||
+    item.action === 'staff.document_removed' ||
+    item.action === 'student.document_added' ||
+    item.action === 'student.document_removed'
+  ) {
+    const docName = typeof meta.name === 'string' ? meta.name : undefined;
+    const docType =
+      typeof meta.documentType === 'string'
+        ? meta.documentType.toLowerCase().replace(/_/g, ' ')
+        : undefined;
+    return {
+      title: ACTIVITY_ACTION_LABEL[item.action] ?? 'Document updated',
+      category: 'profile',
+      detail: [docType, docName].filter(Boolean).join(' · ') || undefined,
     };
   }
 

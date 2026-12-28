@@ -5,12 +5,14 @@ import { ApiError } from '../../core/errors.ts';
 
 function toSafeUser(row: DbUserRow): SafeUser {
   const twoFactorEnabled = Boolean(row.twoFactorEnabled);
+  const effectiveRoleKey = row.isPlatformAdmin ? 'platform_admin' : (row.roleKey ?? 'user');
   return {
     id: row.id,
     email: row.email,
     fullName: row.fullName,
     avatarUrl: row.avatarUrl ?? null,
     status: row.status,
+    roleKey: effectiveRoleKey,
     isPlatformAdmin: Boolean(row.isPlatformAdmin),
     mustChangePassword: Boolean(row.mustChangePassword),
     emailVerified: Boolean(row.emailVerified),
@@ -52,6 +54,7 @@ export class IdentityService {
     email: string;
     password: string;
     fullName: string;
+    roleKey?: string;
     emailVerificationTokenHash?: string | null;
     emailVerificationExpiresAt?: string | null;
   }): SafeUser {
@@ -66,6 +69,7 @@ export class IdentityService {
       passwordHash: hashPassword(input.password),
       fullName: input.fullName.trim(),
       status: 'ACTIVE',
+      roleKey: input.roleKey ?? 'user',
       emailVerified: false,
       emailVerifiedAt: null,
       emailVerificationTokenHash: input.emailVerificationTokenHash ?? null,

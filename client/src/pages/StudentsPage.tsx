@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   GraduationCap,
   PauseCircle,
+  Pencil,
   Plus,
   Power,
   PowerOff,
@@ -32,7 +33,6 @@ import {
   type StudentDetailRecord,
 } from '../components/StudentDetailModal.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
-import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
@@ -886,18 +886,9 @@ export function StudentsPage() {
                   {' '}· {RELATIONSHIP_LABEL[primary.relationship]}
                 </span>
               </p>
-              <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-                <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums truncate">
-                  {primary.phone}
-                </span>
-                {primary.phoneVerifiedAt && (
-                  <VerifiedBadgeIcon
-                    label="Verified guardian phone"
-                    verifiedAt={primary.phoneVerifiedAt}
-                    className="w-3.5 h-3.5"
-                  />
-                )}
-              </div>
+              <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums truncate mt-0.5">
+                {primary.phone}
+              </p>
             </div>
           );
         },
@@ -929,6 +920,14 @@ export function StudentsPage() {
                 ) : null
               ) : canUpdate ? (
                 <>
+                  <IconActionButton
+                    tooltip="Edit"
+                    ariaLabel={`Edit ${name}`}
+                    onClick={() => navigate(`/app/students/${encodeURIComponent(row.id)}/edit`)}
+                    className={ICON_ACTION_CLASSES.activate}
+                  >
+                    <Pencil className="w-[15px] h-[15px]" />
+                  </IconActionButton>
                   {(row.status === 'SUSPENDED' || row.status === 'INACTIVE') && (
                     <IconActionButton
                       tooltip="Activate"
@@ -968,7 +967,7 @@ export function StudentsPage() {
     }
 
     return base;
-  }, [isMultiCampus, isAllSchools, canUpdate, canViewArchived]);
+  }, [isMultiCampus, isAllSchools, canUpdate, canViewArchived, navigate]);
 
   if (!activeContext && !isPlatformAdmin) {
     return (

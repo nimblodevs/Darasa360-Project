@@ -21,6 +21,7 @@ export interface SafeUser {
   fullName: string;
   avatarUrl?: string | null;
   status: RecordStatus;
+  roleKey?: string | null;
   emailVerified: boolean;
   emailVerifiedAt: string | null;
   twoFactorEnabled: boolean;
@@ -246,6 +247,7 @@ export interface PlatformUserSummary {
   fullName: string;
   avatarUrl?: string | null;
   status: RecordStatus;
+  roleKey?: string | null;
   isPlatformAdmin: boolean;
   mustChangePassword?: boolean;
   emailVerified: boolean;
@@ -396,12 +398,34 @@ export interface GuardianLinkRecord {
   isEmergencyContact: boolean;
 }
 
+export type StudentDocumentType =
+  | 'BIRTH_CERTIFICATE'
+  | 'TRANSFER_LETTER'
+  | 'IMMUNISATION_CARD'
+  | 'REPORT_CARD'
+  | 'GUARDIAN_ID'
+  | 'PASSPORT_PHOTO'
+  | 'MEDICAL_REPORT'
+  | 'NEMIS_RECORD'
+  | 'OTHER';
+
+export interface StudentDocumentRecord {
+  id: string;
+  type: StudentDocumentType;
+  name: string;
+  mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+  sizeBytes: number;
+  dataUrl: string;
+  uploadedAt: string;
+}
+
 export interface StudentRecord {
   id: string;
   organizationId: string;
   schoolId: string;
   campusId: string;
   campusName?: string;
+  userId?: string | null;
   admissionNumber: string;
   firstName: string;
   middleName: string | null;
@@ -414,6 +438,7 @@ export interface StudentRecord {
   status: StudentStatus;
   nationalNemisUpi: string | null;
   medicalNotes: string | null;
+  documents?: StudentDocumentRecord[];
   sourceApplicationId?: string | null;
   sourceApplicationNumber?: string | null;
   createdAt: string;
@@ -491,12 +516,25 @@ export interface ApplicantWorkflowEvent {
   createdAt: string;
 }
 
+export type ApplicantDocumentType = StudentDocumentType;
+
+export interface ApplicantDocumentRecord {
+  id: string;
+  type: ApplicantDocumentType;
+  name: string;
+  mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+  sizeBytes: number;
+  dataUrl: string;
+  uploadedAt: string;
+}
+
 export interface ApplicantRecord {
   id: string;
   organizationId: string;
   schoolId: string;
   campusId: string;
   alternateCampusId: string | null;
+  applicantUserId?: string | null;
   applicationNumber: string;
   firstName: string;
   middleName: string | null;
@@ -509,6 +547,7 @@ export interface ApplicantRecord {
   previousSchool: string | null;
   nationalNemisUpi: string | null;
   medicalNotes: string | null;
+  documents?: ApplicantDocumentRecord[];
   source: ApplicationSource;
   status: ApplicantStatus;
   interviewDate: string | null;
@@ -536,6 +575,8 @@ export interface ApplicantWithDetails extends ApplicantRecord {
   campusName?: string;
   alternateCampusName?: string | null;
   academicYearName?: string | null;
+  applicantUserEmail?: string | null;
+  applicantUserRole?: string | null;
 }
 
 export interface ApplicantSummaryStats {
@@ -679,6 +720,27 @@ export interface StudentEnrollmentRecord {
   updatedAt: string;
 }
 
+export type StaffDocumentType =
+  | 'NATIONAL_ID'
+  | 'EMPLOYMENT_CONTRACT'
+  | 'ACADEMIC_CERTIFICATE'
+  | 'TSC_CERTIFICATE'
+  | 'GOOD_CONDUCT'
+  | 'KRA_PIN'
+  | 'MEDICAL_CERTIFICATE'
+  | 'CV_RESUME'
+  | 'OTHER';
+
+export interface StaffDocumentRecord {
+  id: string;
+  type: StaffDocumentType;
+  name: string;
+  mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+  sizeBytes: number;
+  dataUrl: string;
+  uploadedAt: string;
+}
+
 export interface StaffProfileRecord {
   id: string;
   organizationId: string;
@@ -697,6 +759,7 @@ export interface StaffProfileRecord {
   employmentType: EmploymentType;
   status: StaffStatus;
   medicalNotes?: string | null;
+  documents?: StaffDocumentRecord[];
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
@@ -834,6 +897,9 @@ export const SYSTEM_PERMISSIONS: Array<{
   { key: 'application.review', resource: 'application', action: 'review', description: 'Screen, interview, waitlist, or recommend student applications' },
   { key: 'application.approve', resource: 'application', action: 'approve', description: 'Approve, reject, withdraw, or reassign branch for applications' },
   { key: 'application.enroll', resource: 'application', action: 'enroll', description: 'Convert approved applicants into enrolled students' },
+  { key: 'application.self.read', resource: 'application', action: 'self.read', description: 'View own submitted applications and upload supporting documents' },
+  { key: 'application.self.submit', resource: 'application', action: 'self.submit', description: 'Submit own student application through the Application Form' },
+  { key: 'student.self.read', resource: 'student', action: 'self.read', description: 'View own enrolled student profile and documents' },
   { key: 'academic.read', resource: 'academic', action: 'read', description: 'View academic years, terms, curricula, classes, and subjects' },
   { key: 'academic.manage', resource: 'academic', action: 'manage', description: 'Configure academic years, terms, curricula, classes, subjects, and enrollments' },
   { key: 'staff.read', resource: 'staff', action: 'read', description: 'View staff directory and teacher assignments' },
@@ -989,6 +1055,18 @@ export const SYSTEM_ROLES: Array<{
     name: 'Auditor',
     scopeDefault: 'SCHOOL',
     permissionKeys: ['organization.read', 'school.read', 'campus.read', 'membership.read', 'academic.read', 'staff.read', 'audit.read'],
+  },
+  {
+    key: 'user',
+    name: 'User',
+    scopeDefault: 'SCHOOL',
+    permissionKeys: ['application.self.read', 'application.self.submit'],
+  },
+  {
+    key: 'student',
+    name: 'Student',
+    scopeDefault: 'SCHOOL',
+    permissionKeys: ['student.self.read'],
   },
 ];
 

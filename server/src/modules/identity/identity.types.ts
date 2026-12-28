@@ -8,6 +8,7 @@ export interface SafeUser {
   fullName: string;
   avatarUrl?: string | null;
   status: RecordStatus;
+  roleKey?: string | null;
   emailVerified: boolean;
   emailVerifiedAt: string | null;
   twoFactorEnabled: boolean;

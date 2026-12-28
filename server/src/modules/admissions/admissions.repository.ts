@@ -20,6 +20,12 @@ export class AdmissionsRepository {
     );
   }
 
+  public findByApplicantUserId(userId: string): ApplicantRecord[] {
+    return this.db.tables.applicants
+      .filter((a) => a.deletedAt === null && a.applicantUserId === userId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
   public insert(row: ApplicantRecord): ApplicantRecord {
     return this.db.insertApplicant(row);
   }

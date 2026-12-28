@@ -26,6 +26,7 @@ export interface PlatformUserSummary {
   fullName: string;
   avatarUrl?: string | null;
   status: RecordStatus;
+  roleKey?: string | null;
   isPlatformAdmin: boolean;
   mustChangePassword?: boolean;
   emailVerified: boolean;

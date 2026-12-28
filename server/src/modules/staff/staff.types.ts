@@ -4,6 +4,27 @@ export type StaffStatus = 'ACTIVE' | 'ON_LEAVE' | 'SUSPENDED' | 'INACTIVE';
 
 export type TeacherAssignmentRole = 'CLASS_TEACHER' | 'SUBJECT_TEACHER';
 
+export type StaffDocumentType =
+  | 'NATIONAL_ID'
+  | 'EMPLOYMENT_CONTRACT'
+  | 'ACADEMIC_CERTIFICATE'
+  | 'TSC_CERTIFICATE'
+  | 'GOOD_CONDUCT'
+  | 'KRA_PIN'
+  | 'MEDICAL_CERTIFICATE'
+  | 'CV_RESUME'
+  | 'OTHER';
+
+export interface StaffDocumentRecord {
+  id: string;
+  type: StaffDocumentType;
+  name: string;
+  mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+  sizeBytes: number;
+  dataUrl: string;
+  uploadedAt: string;
+}
+
 export interface StaffProfileRecord {
   id: string;
   organizationId: string;
@@ -22,6 +43,7 @@ export interface StaffProfileRecord {
   employmentType: EmploymentType;
   status: StaffStatus;
   medicalNotes?: string | null;
+  documents?: StaffDocumentRecord[];
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;

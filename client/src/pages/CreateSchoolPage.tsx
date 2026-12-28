@@ -205,6 +205,9 @@ export function CreateSchoolPage() {
   const [codeTouched, setCodeTouched] = useState(false);
   const [operatingModel, setOperatingModel] = useState<OperatingModel>('STANDALONE');
   const [schoolType, setSchoolType] = useState<SchoolType>('PRIVATE');
+  const [motto, setMotto] = useState('');
+  const [vision, setVision] = useState('');
+  const [mission, setMission] = useState('');
 
   // Location & jurisdiction
   const [county, setCounty] = useState('');
@@ -388,6 +391,9 @@ export function CreateSchoolPage() {
     const errs: {
       name?: string;
       code?: string;
+      motto?: string;
+      vision?: string;
+      mission?: string;
       county?: string;
       subCounty?: string;
       location?: string;
@@ -417,6 +423,21 @@ export function CreateSchoolPage() {
       errs.code = 'Use letters, numbers, hyphens, or underscores.';
     } else if (!schoolCodeAvail.available) {
       errs.code = schoolCodeAvail.message ?? 'This school code is already in use.';
+    }
+    if (!motto.trim()) {
+      errs.motto = 'School motto is required.';
+    } else if (motto.trim().length > 160) {
+      errs.motto = 'Motto must be 160 characters or fewer.';
+    }
+    if (!vision.trim()) {
+      errs.vision = 'School vision is required.';
+    } else if (vision.trim().length > 500) {
+      errs.vision = 'Vision must be 500 characters or fewer.';
+    }
+    if (!mission.trim()) {
+      errs.mission = 'School mission is required.';
+    } else if (mission.trim().length > 500) {
+      errs.mission = 'Mission must be 500 characters or fewer.';
     }
     if (county.trim().length < 2) {
       errs.county = 'Select a county.';
@@ -494,6 +515,9 @@ export function CreateSchoolPage() {
   }, [
     trimmedName,
     normalizedCode,
+    motto,
+    vision,
+    mission,
     schoolNameAvail.available,
     schoolNameAvail.message,
     schoolCodeAvail.available,
@@ -1009,8 +1033,8 @@ export function CreateSchoolPage() {
   const getStepValidationError = (step: WizardStep): string | null => {
     if (step === 1) {
       if (!selectedOrganizationId) return 'Select a parent organization first.';
-      if (schoolErrors.name || schoolErrors.code) {
-        return 'Complete the school name and a unique school code to continue.';
+      if (schoolErrors.name || schoolErrors.code || schoolErrors.motto || schoolErrors.vision || schoolErrors.mission) {
+        return 'Complete all required school identity fields (name, code, motto, vision, and mission) to continue.';
       }
       return null;
     }
@@ -1362,6 +1386,9 @@ export function CreateSchoolPage() {
             code: normalizedCode,
             operatingModel,
             schoolType,
+            motto: motto.trim(),
+            vision: vision.trim(),
+            mission: mission.trim(),
             ...(trimmedDefaultCampus ? { defaultCampusName: trimmedDefaultCampus } : {}),
             county: county.trim(),
             subCounty: subCounty.trim(),
@@ -1456,7 +1483,12 @@ export function CreateSchoolPage() {
   const previewBranchCount = operatingModel === 'MULTI_CAMPUS' ? 1 + branches.length : 1;
   const previewJurisdiction = [county.trim(), subCounty.trim()].filter(Boolean).join(', ');
 
-  const identityReady = !schoolErrors.name && !schoolErrors.code;
+  const identityReady =
+    !schoolErrors.name &&
+    !schoolErrors.code &&
+    !schoolErrors.motto &&
+    !schoolErrors.vision &&
+    !schoolErrors.mission;
   const locationReady =
     !schoolErrors.county &&
     !schoolErrors.subCounty &&
@@ -1815,6 +1847,101 @@ export function CreateSchoolPage() {
                   {(!schoolCodeAvail.available || (showErrors && schoolErrors.code)) && (
                     <p className="mt-1 text-xs text-red-600 dark:text-red-400">
                       {!schoolCodeAvail.available ? schoolCodeAvail.message : schoolErrors.code}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <FormFieldLabel
+                  htmlFor="new-school-motto"
+                  label="School motto"
+                  required
+                  meta={`${motto.length}/160`}
+                />
+                <input
+                  id="new-school-motto"
+                  type="text"
+                  required
+                  aria-required="true"
+                  maxLength={160}
+                  aria-invalid={Boolean(showErrors && schoolErrors.motto)}
+                  value={motto}
+                  onChange={(e) => {
+                    setMotto(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
+                  placeholder="e.g. Excellence, Integrity & Service"
+                  className={`${INPUT_BASE} ${
+                    showErrors && schoolErrors.motto ? INPUT_ERROR : INPUT_NORMAL
+                  }`}
+                />
+                {showErrors && schoolErrors.motto && (
+                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                    {schoolErrors.motto}
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <FormFieldLabel
+                    htmlFor="new-school-vision"
+                    label="School vision"
+                    required
+                    meta={`${vision.length}/500`}
+                  />
+                  <textarea
+                    id="new-school-vision"
+                    rows={3}
+                    required
+                    aria-required="true"
+                    maxLength={500}
+                    aria-invalid={Boolean(showErrors && schoolErrors.vision)}
+                    value={vision}
+                    onChange={(e) => {
+                      setVision(e.target.value);
+                      if (formError) setFormError(null);
+                    }}
+                    placeholder="The future your school aspires to shape for learners."
+                    className={`w-full px-3 py-2.5 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 resize-none transition-colors focus:outline-none focus:ring-2 ${
+                      showErrors && schoolErrors.vision ? INPUT_ERROR : INPUT_NORMAL
+                    }`}
+                  />
+                  {showErrors && schoolErrors.vision && (
+                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                      {schoolErrors.vision}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <FormFieldLabel
+                    htmlFor="new-school-mission"
+                    label="School mission"
+                    required
+                    meta={`${mission.length}/500`}
+                  />
+                  <textarea
+                    id="new-school-mission"
+                    rows={3}
+                    required
+                    aria-required="true"
+                    maxLength={500}
+                    aria-invalid={Boolean(showErrors && schoolErrors.mission)}
+                    value={mission}
+                    onChange={(e) => {
+                      setMission(e.target.value);
+                      if (formError) setFormError(null);
+                    }}
+                    placeholder="How your school delivers quality education every day."
+                    className={`w-full px-3 py-2.5 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 resize-none transition-colors focus:outline-none focus:ring-2 ${
+                      showErrors && schoolErrors.mission ? INPUT_ERROR : INPUT_NORMAL
+                    }`}
+                  />
+                  {showErrors && schoolErrors.mission && (
+                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                      {schoolErrors.mission}
                     </p>
                   )}
                 </div>
@@ -2811,6 +2938,8 @@ export function CreateSchoolPage() {
                     lines: [
                       `${trimmedName || '—'} · ${normalizedCode || '—'}`,
                       `${orgName} · ${schoolType === 'PUBLIC' ? 'Public' : 'Private'} · ${operatingModel === 'MULTI_CAMPUS' ? 'Multi-campus' : 'Standalone'}`,
+                      motto.trim() ? `“${motto.trim()}”` : 'Motto: —',
+                      `Vision: ${vision.trim() || '—'} · Mission: ${mission.trim() || '—'}`,
                     ],
                   },
                   {
@@ -2993,6 +3122,35 @@ export function CreateSchoolPage() {
                   )}
                 </div>
               </div>
+              {(motto.trim() || vision.trim() || mission.trim()) && (
+                <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                  {motto.trim() && (
+                    <p className="text-xs italic text-slate-700 dark:text-slate-300 leading-relaxed">
+                      &ldquo;{motto.trim()}&rdquo;
+                    </p>
+                  )}
+                  {vision.trim() && (
+                    <div>
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Vision
+                      </p>
+                      <p className="mt-0.5 text-xs text-slate-700 dark:text-slate-300 leading-relaxed line-clamp-2">
+                        {vision.trim()}
+                      </p>
+                    </div>
+                  )}
+                  {mission.trim() && (
+                    <div>
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Mission
+                      </p>
+                      <p className="mt-0.5 text-xs text-slate-700 dark:text-slate-300 leading-relaxed line-clamp-2">
+                        {mission.trim()}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="p-5 space-y-5">

@@ -8,6 +8,8 @@ export {
 } from './staff.service.ts';
 export type {
   EmploymentType,
+  StaffDocumentRecord,
+  StaffDocumentType,
   StaffProfileRecord,
   StaffStatus,
   StaffWithAssignments,

@@ -18,6 +18,7 @@ import {
   archiveStaffSchema,
   createStaffSchema,
   createTeacherAssignmentSchema,
+  staffDocumentSchema,
   updateStaffSchema,
 } from './staff.schema.ts';
 import type { ConfigService } from '../../config/config.service.ts';
@@ -869,5 +870,73 @@ export class StaffController {
       userAgent: ctx.userAgent,
     });
     return { ok: true };
+  }
+
+  @Post('staff/:staffId/documents')
+  @HttpCode(201)
+  addStaffDocument(
+    @Param('staffId') staffId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.staff.getStaffById(staffId);
+    if (!raw) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this staff campus scope.');
+    }
+    const body = staffDocumentSchema.parse(rawBody);
+    const member = this.staff.addDocument({
+      organizationId,
+      schoolId: raw.schoolId,
+      staffId: raw.id,
+      allowedCampusIds,
+      document: body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { staff: member };
+  }
+
+  @Delete('staff/:staffId/documents/:documentId')
+  removeStaffDocument(
+    @Param('staffId') staffId: string,
+    @Param('documentId') documentId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.staff.getStaffById(staffId);
+    if (!raw) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this staff campus scope.');
+    }
+    const member = this.staff.removeDocument({
+      organizationId,
+      schoolId: raw.schoolId,
+      staffId: raw.id,
+      documentId,
+      allowedCampusIds,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { staff: member };
   }
 }

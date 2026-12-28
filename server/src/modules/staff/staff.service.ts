@@ -1,5 +1,7 @@
 import type {
   EmploymentType,
+  StaffDocumentRecord,
+  StaffDocumentType,
   StaffProfileRecord,
   StaffStatus,
   StaffWithAssignments,
@@ -1257,5 +1259,133 @@ export class StaffService {
         userAgent: input.userAgent,
       });
     });
+  }
+
+  public addDocument(
+    input: StaffActorMeta & {
+      organizationId: string;
+      schoolId: string;
+      staffId: string;
+      allowedCampusIds: string[] | null;
+      document: {
+        type: StaffDocumentType;
+        name: string;
+        mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+        sizeBytes: number;
+        dataUrl: string;
+      };
+    }
+  ): StaffWithAssignments {
+    const existing = this.getStaffScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      input.staffId
+    );
+    if (!existing) {
+      throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found in your scope.');
+    }
+    const current = existing.documents ?? [];
+    if (current.length >= 12) {
+      throw new ApiError(
+        400,
+        'DOCUMENT_LIMIT_REACHED',
+        'Maximum of 12 documents allowed per staff profile.'
+      );
+    }
+    const newDoc: StaffDocumentRecord = {
+      id: generateUuid(),
+      type: input.document.type,
+      name: input.document.name.trim(),
+      mimeType: input.document.mimeType,
+      sizeBytes: input.document.sizeBytes,
+      dataUrl: input.document.dataUrl,
+      uploadedAt: new Date().toISOString(),
+    };
+    this.db.transaction(() => {
+      const updated = this.db.updateStaffProfile(
+        existing.id,
+        input.schoolId,
+        input.organizationId,
+        { documents: [...current, newDoc] }
+      );
+      if (!updated) {
+        throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+      }
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: existing.campusId,
+        actorUserId: input.actorUserId,
+        action: 'staff.document_added',
+        entityType: 'staff_profile',
+        entityId: existing.id,
+        metadata: { documentId: newDoc.id, documentType: newDoc.type, name: newDoc.name },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+    });
+    return this.getStaffScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      existing.id
+    )!;
+  }
+
+  public removeDocument(
+    input: StaffActorMeta & {
+      organizationId: string;
+      schoolId: string;
+      staffId: string;
+      documentId: string;
+      allowedCampusIds: string[] | null;
+    }
+  ): StaffWithAssignments {
+    const existing = this.getStaffScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      input.staffId
+    );
+    if (!existing) {
+      throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found in your scope.');
+    }
+    const current = existing.documents ?? [];
+    const target = current.find((d) => d.id === input.documentId);
+    if (!target) {
+      throw new ApiError(404, 'DOCUMENT_NOT_FOUND', 'Document not found.');
+    }
+    this.db.transaction(() => {
+      const updated = this.db.updateStaffProfile(
+        existing.id,
+        input.schoolId,
+        input.organizationId,
+        { documents: current.filter((d) => d.id !== input.documentId) }
+      );
+      if (!updated) {
+        throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+      }
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: existing.campusId,
+        actorUserId: input.actorUserId,
+        action: 'staff.document_removed',
+        entityType: 'staff_profile',
+        entityId: existing.id,
+        metadata: { documentId: target.id, documentType: target.type, name: target.name },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+    });
+    return this.getStaffScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      existing.id
+    )!;
   }
 }

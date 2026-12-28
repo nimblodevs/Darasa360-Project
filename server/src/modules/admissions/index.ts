@@ -8,6 +8,8 @@ export {
 } from './admissions.service.ts';
 export { AdmissionsRepository } from './admissions.repository.ts';
 export type {
+  ApplicantDocumentRecord,
+  ApplicantDocumentType,
   ApplicantGuardianRecord,
   ApplicantRecord,
   ApplicantStatus,

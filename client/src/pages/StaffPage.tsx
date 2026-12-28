@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ClipboardList,
   PauseCircle,
+  Pencil,
   Plus,
   Power,
   PowerOff,
@@ -36,7 +37,6 @@ import {
   type StaffDetailRecord,
 } from '../components/StaffDetailModal.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
-import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
 import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
@@ -733,29 +733,11 @@ export function StaffPage() {
         header: 'Contact',
         render: (row) => (
           <div className={`min-w-0 space-y-0.5 ${row.deletedAt ? 'opacity-70' : ''}`}>
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-xs text-slate-700 dark:text-slate-300 truncate">{row.email}</span>
-              {row.emailVerifiedAt && (
-                <VerifiedBadgeIcon
-                  label="Verified email"
-                  verifiedAt={row.emailVerifiedAt}
-                  className="w-3.5 h-3.5"
-                />
-              )}
-            </div>
+            <p className="text-xs text-slate-700 dark:text-slate-300 truncate">{row.email}</p>
             {row.phone ? (
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
-                  {row.phone}
-                </span>
-                {row.phoneVerifiedAt && (
-                  <VerifiedBadgeIcon
-                    label="Verified phone"
-                    verifiedAt={row.phoneVerifiedAt}
-                    className="w-3.5 h-3.5"
-                  />
-                )}
-              </div>
+              <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
+                {row.phone}
+              </p>
             ) : (
               <p className="text-[11px] text-slate-400 dark:text-slate-500">No phone</p>
             )}
@@ -857,6 +839,14 @@ export function StaffPage() {
               ) : null
             ) : canManage ? (
               <>
+                <IconActionButton
+                  tooltip="Edit"
+                  ariaLabel={`Edit ${row.fullName}`}
+                  onClick={() => navigate(`/app/staff/${encodeURIComponent(row.id)}/edit`)}
+                  className={ICON_ACTION_CLASSES.activate}
+                >
+                  <Pencil className="w-[15px] h-[15px]" />
+                </IconActionButton>
                 {row.status !== 'ACTIVE' && row.status !== 'ON_LEAVE' && (
                   <IconActionButton
                     tooltip="Activate"
@@ -894,7 +884,7 @@ export function StaffPage() {
       });
     }
     return cols;
-  }, [isStandalone, isAllSchools, canManage, canViewArchived]);
+  }, [isStandalone, isAllSchools, canManage, canViewArchived, navigate]);
 
   const isInitialLoading = loading && !hasLoaded;
   const isRefreshing = loading && hasLoaded;

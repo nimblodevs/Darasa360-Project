@@ -16,11 +16,9 @@ import {
   Trash2,
   UserPlus,
   Users,
-  X,
 } from 'lucide-react';
 import type {
   AcademicYearRecord,
-  CampusRecord,
   ClassRecord,
   Gender,
   GuardianRelationship,
@@ -33,15 +31,22 @@ import type {
 } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
-import { DatePicker } from '../components/DatePicker.tsx';
+import {
+  DocumentPreviewModal,
+  type DocumentPreviewItem,
+} from '../components/DocumentPreviewModal.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { FormModal } from '../components/FormModal.tsx';
 import { MedicalTabPanel, summarizeMedical } from '../components/MedicalTabPanel.tsx';
 import {
+  RecordDocumentsPanel,
+  type RecordChecklistItem,
+  type RecordDocumentTypeOption,
+} from '../components/RecordDocumentsPanel.tsx';
+import {
   AcademicTabPanel,
   ActivityTabPanel,
   CocurricularTabPanel,
-  DocumentsTabPanel,
   FeesTabPanel,
   TransportTabPanel,
   type StudentAcademicContext,
@@ -62,6 +67,20 @@ type StudentDetailRecord = StudentWithGuardians & {
   organizationName?: string;
   schoolName?: string;
 };
+
+const STUDENT_DOCUMENT_CATEGORIES = ['Identity', 'Academic', 'Health', 'Other'];
+
+const STUDENT_DOCUMENT_TYPES: RecordDocumentTypeOption[] = [
+  { value: 'BIRTH_CERTIFICATE', label: 'Birth Certificate', category: 'Identity' },
+  { value: 'GUARDIAN_ID', label: 'Parent / Guardian ID Copy', category: 'Identity' },
+  { value: 'PASSPORT_PHOTO', label: 'Passport Photograph', category: 'Identity' },
+  { value: 'NEMIS_RECORD', label: 'NEMIS / UPI Record', category: 'Identity' },
+  { value: 'TRANSFER_LETTER', label: 'Transfer / Leaving Letter', category: 'Academic' },
+  { value: 'REPORT_CARD', label: 'Previous Report Card', category: 'Academic' },
+  { value: 'IMMUNISATION_CARD', label: 'Immunisation Card', category: 'Health' },
+  { value: 'MEDICAL_REPORT', label: 'Medical Report / Allergy Letter', category: 'Health' },
+  { value: 'OTHER', label: 'Other Supporting Document', category: 'Other' },
+];
 
 type StudentDetailTab =
   | 'overview'
@@ -230,7 +249,6 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
   const { notify } = useToast();
 
   const [student, setStudent] = useState<StudentDetailRecord | null>(null);
-  const [campuses, setCampuses] = useState<CampusRecord[]>([]);
   const [academic, setAcademic] = useState<StudentAcademicContext>(EMPTY_ACADEMIC);
   const [medical, setMedical] = useState<MedicalSummaryResponse>(EMPTY_MEDICAL);
   const [medicalLoading, setMedicalLoading] = useState(false);
@@ -240,22 +258,6 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [activeTab, setActiveTabState] = useState<StudentDetailTab>(readInitialTab);
-
-  const [isEditing, setIsEditing] = useState(false);
-  const [editSaving, setEditSaving] = useState(false);
-  const [editForm, setEditForm] = useState({
-    firstName: '',
-    middleName: '',
-    lastName: '',
-    dateOfBirth: '',
-    gender: 'FEMALE' as Gender,
-    gradeLevel: '',
-    stream: '',
-    campusId: '',
-    status: 'ACTIVE' as StudentStatus,
-    nationalNemisUpi: '',
-    medicalNotes: '',
-  });
 
   const [guardianFormOpen, setGuardianFormOpen] = useState(false);
   const [linkingGuardian, setLinkingGuardian] = useState(false);
@@ -273,6 +275,7 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
   const [statusTarget, setStatusTarget] = useState<'ACTIVE' | 'SUSPENDED' | 'INACTIVE' | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState<DocumentPreviewItem | null>(null);
   const [archiving, setArchiving] = useState(false);
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [restoring, setRestoring] = useState(false);
@@ -341,21 +344,6 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
     onNotify: notify,
   });
 
-  const hydrateEditForm = useCallback((record: StudentDetailRecord) => {
-    setEditForm({
-      firstName: record.firstName,
-      middleName: record.middleName ?? '',
-      lastName: record.lastName,
-      dateOfBirth: record.dateOfBirth,
-      gender: record.gender,
-      gradeLevel: record.gradeLevel,
-      stream: record.stream ?? '',
-      campusId: record.campusId,
-      status: record.status,
-      nationalNemisUpi: record.nationalNemisUpi ?? '',
-      medicalNotes: record.medicalNotes ?? '',
-    });
-  }, []);
 
   const loadActivity = useCallback(async (id: string) => {
     setActivityLoading(true);
@@ -395,26 +383,19 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
     try {
       const res = await apiFetch<{ student: StudentDetailRecord }>(`/students/${studentId}`);
       setStudent(res.student);
-      hydrateEditForm(res.student);
-      const [campusRes, acadRes] = await Promise.all([
-        apiFetch<{ campuses: CampusRecord[] }>(`/schools/${res.student.schoolId}/campuses`).catch(
-          () => ({ campuses: [] as CampusRecord[] })
-        ),
-        apiFetch<{
-          academicYears: AcademicYearRecord[];
-          terms: TermRecord[];
-          classes: ClassRecord[];
-          subjects: SubjectRecord[];
-          enrollments: StudentEnrollmentRecord[];
-        }>(`/schools/${res.student.schoolId}/academics`).catch(() => ({
-          academicYears: [] as AcademicYearRecord[],
-          terms: [] as TermRecord[],
-          classes: [] as ClassRecord[],
-          subjects: [] as SubjectRecord[],
-          enrollments: [] as StudentEnrollmentRecord[],
-        })),
-      ]);
-      setCampuses(campusRes.campuses.filter((c) => c.status === 'ACTIVE'));
+      const acadRes = await apiFetch<{
+        academicYears: AcademicYearRecord[];
+        terms: TermRecord[];
+        classes: ClassRecord[];
+        subjects: SubjectRecord[];
+        enrollments: StudentEnrollmentRecord[];
+      }>(`/schools/${res.student.schoolId}/academics`).catch(() => ({
+        academicYears: [] as AcademicYearRecord[],
+        terms: [] as TermRecord[],
+        classes: [] as ClassRecord[],
+        subjects: [] as SubjectRecord[],
+        enrollments: [] as StudentEnrollmentRecord[],
+      }));
       setAcademic({
         academicYears: acadRes.academicYears ?? [],
         terms: acadRes.terms ?? [],
@@ -432,7 +413,7 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
     } finally {
       setLoading(false);
     }
-  }, [studentId, hydrateEditForm, loadActivity, loadMedical]);
+  }, [studentId, loadActivity, loadMedical]);
 
   useEffect(() => {
     void loadStudent();
@@ -445,55 +426,8 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
     });
   };
 
-  const isMultiCampus = campuses.length > 1;
   const isArchived = Boolean(student?.deletedAt);
   const effectiveCanUpdate = canUpdate && !isArchived;
-
-  const handleSaveEdit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!student || student.deletedAt) return;
-    if (!editForm.stream.trim()) {
-      notify('error', 'Stream is required.');
-      return;
-    }
-    setEditSaving(true);
-    try {
-      const payload: Record<string, unknown> = {
-        firstName: editForm.firstName.trim(),
-        middleName: editForm.middleName.trim() || null,
-        lastName: editForm.lastName.trim(),
-        dateOfBirth: editForm.dateOfBirth,
-        gender: editForm.gender,
-        gradeLevel: editForm.gradeLevel.trim(),
-        stream: editForm.stream.trim(),
-        status: editForm.status,
-        nationalNemisUpi: editForm.nationalNemisUpi.trim() || null,
-        medicalNotes: editForm.medicalNotes.trim() || null,
-      };
-      if (isMultiCampus && editForm.campusId) {
-        payload.campusId = editForm.campusId;
-      }
-      const res = await apiFetch<{ student: StudentDetailRecord }>(`/students/${student.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify(payload),
-      });
-      const updated = {
-        ...res.student,
-        schoolName: student.schoolName,
-        organizationName: student.organizationName,
-      };
-      setStudent(updated);
-      setMedical((prev) => ({ ...prev, medicalNotes: updated.medicalNotes ?? null }));
-      hydrateEditForm(updated);
-      setIsEditing(false);
-      void loadActivity(student.id);
-      notify('success', 'Student record updated.');
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to update student.');
-    } finally {
-      setEditSaving(false);
-    }
-  };
 
   const handleLinkGuardian = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -594,7 +528,6 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
         organizationName: student.organizationName,
       };
       setStudent(updated);
-      hydrateEditForm(updated);
       void loadActivity(student.id);
       const name = formatFullName(student);
       notify(
@@ -645,7 +578,6 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
         organizationName: student.organizationName,
       };
       setStudent(updated);
-      hydrateEditForm(updated);
       setRestoreOpen(false);
       void loadActivity(student.id);
       notify('success', `Reactivated ${formatFullName(student)}.`);
@@ -666,6 +598,98 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
 
   const medicalSummary = useMemo(() => summarizeMedical(medical), [medical]);
 
+  const handleUploadDocument = async (payload: {
+    type: string;
+    name: string;
+    mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+    sizeBytes: number;
+    dataUrl: string;
+  }) => {
+    if (!student) return;
+    const res = await apiFetch<{ student: StudentDetailRecord }>(
+      `/students/${student.id}/documents`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+    setStudent((prev) => ({
+      ...res.student,
+      schoolName: prev?.schoolName,
+      organizationName: prev?.organizationName,
+    }));
+    void loadActivity(student.id);
+  };
+
+  const handleDeleteDocument = async (documentId: string) => {
+    if (!student) return;
+    const res = await apiFetch<{ student: StudentDetailRecord }>(
+      `/students/${student.id}/documents/${documentId}`,
+      { method: 'DELETE' }
+    );
+    setStudent((prev) => ({
+      ...res.student,
+      schoolName: prev?.schoolName,
+      organizationName: prev?.organizationName,
+    }));
+    void loadActivity(student.id);
+  };
+
+  const studentDocuments = student?.documents ?? [];
+  const hasStudentDocType = (type: string) => studentDocuments.some((d) => d.type === type);
+  const studentDocumentChecklist: RecordChecklistItem[] = student
+    ? [
+        {
+          id: 'admission',
+          label: 'Admission record',
+          detail: student.admissionNumber,
+          status: 'On file',
+          complete: Boolean(student.admissionNumber),
+        },
+        {
+          id: 'nemis',
+          label: 'NEMIS UPI identifier',
+          detail: student.nationalNemisUpi ?? 'Not provided yet',
+          status: student.nationalNemisUpi ? 'Recorded' : 'Optional',
+          complete: Boolean(student.nationalNemisUpi),
+        },
+        {
+          id: 'guardian',
+          label: 'Guardian contact',
+          detail:
+            student.guardians.length > 0
+              ? `${student.guardians.length} linked${student.guardians.some((g) => g.phoneVerifiedAt) ? ' · phone verified' : ''}`
+              : 'Add a parent or guardian',
+          status: student.guardians.length > 0 ? 'Linked' : 'Pending',
+          complete: student.guardians.length > 0,
+        },
+        {
+          id: 'birth_cert',
+          label: 'Birth certificate',
+          detail: hasStudentDocType('BIRTH_CERTIFICATE') ? 'Uploaded on file' : 'Identity verification',
+          status: hasStudentDocType('BIRTH_CERTIFICATE') ? 'Uploaded' : 'Missing',
+          complete: hasStudentDocType('BIRTH_CERTIFICATE'),
+          uploadType: 'BIRTH_CERTIFICATE',
+        },
+        {
+          id: 'guardian_id',
+          label: 'Parent / guardian ID',
+          detail: hasStudentDocType('GUARDIAN_ID') ? 'Uploaded on file' : 'Primary contact ID copy',
+          status: hasStudentDocType('GUARDIAN_ID') ? 'Uploaded' : 'Missing',
+          complete: hasStudentDocType('GUARDIAN_ID'),
+          uploadType: 'GUARDIAN_ID',
+        },
+        {
+          id: 'immunisation',
+          label: 'Immunisation card',
+          detail: hasStudentDocType('IMMUNISATION_CARD') ? 'Uploaded on file' : 'Health record',
+          status: hasStudentDocType('IMMUNISATION_CARD') ? 'Uploaded' : 'Missing',
+          complete: hasStudentDocType('IMMUNISATION_CARD'),
+          uploadType: 'IMMUNISATION_CARD',
+        },
+      ]
+    : [];
+
   const tabs: Array<{ id: StudentDetailTab; label: string; count?: number }> = [
     { id: 'overview', label: 'Overview' },
     { id: 'guardians', label: 'Parent/Guardian', count: student?.guardians.length ?? 0 },
@@ -675,7 +699,7 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
     { id: 'cocurricular', label: 'Co-curricular' },
     { id: 'transport', label: 'Transport' },
     { id: 'fees', label: 'Fees' },
-    { id: 'documents', label: 'Documents' },
+    { id: 'documents', label: 'Documents', count: studentDocuments.length },
     { id: 'activity', label: 'Activity', count: activity.length },
   ];
 
@@ -792,23 +816,11 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                     {effectiveCanUpdate && (
                       <button
                         type="button"
-                        onClick={() => {
-                          if (isEditing) {
-                            hydrateEditForm(student);
-                            setIsEditing(false);
-                          } else {
-                            setActiveTab('overview');
-                            setIsEditing(true);
-                          }
-                        }}
+                        onClick={() => navigate(`/app/students/${encodeURIComponent(student.id)}/edit`)}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 transition-colors whitespace-nowrap shrink-0"
                       >
-                        {isEditing ? (
-                          <X className="w-3.5 h-3.5" />
-                        ) : (
-                          <Pencil className="w-3.5 h-3.5" />
-                        )}
-                        <span>{isEditing ? 'Cancel edit' : 'Edit profile'}</span>
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Edit profile</span>
                       </button>
                     )}
                     {effectiveCanUpdate &&
@@ -1042,10 +1054,12 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                           Personal identity, class placement, and institutional records
                         </p>
                       </div>
-                      {effectiveCanUpdate && !isEditing && (
+                      {effectiveCanUpdate && (
                         <button
                           type="button"
-                          onClick={() => setIsEditing(true)}
+                          onClick={() =>
+                            navigate(`/app/students/${encodeURIComponent(student.id)}/edit`)
+                          }
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
                         >
                           <Pencil className="w-3.5 h-3.5" />
@@ -1054,259 +1068,53 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                       )}
                     </div>
 
-                    {isEditing ? (
-                      <form onSubmit={handleSaveEdit} className="p-5 space-y-4">
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                          <div>
-                            <FormFieldLabel htmlFor="sd-first" label="First name" required />
-                            <input
-                              id="sd-first"
-                              type="text"
-                              required
-                              value={editForm.firstName}
-                              onChange={(e) =>
-                                setEditForm((f) => ({ ...f, firstName: e.target.value }))
-                              }
-                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                            />
-                          </div>
-                          <div>
-                            <FormFieldLabel htmlFor="sd-middle" label="Middle name" optional />
-                            <input
-                              id="sd-middle"
-                              type="text"
-                              value={editForm.middleName}
-                              onChange={(e) =>
-                                setEditForm((f) => ({ ...f, middleName: e.target.value }))
-                              }
-                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                            />
-                          </div>
-                          <div>
-                            <FormFieldLabel htmlFor="sd-last" label="Last name" required />
-                            <input
-                              id="sd-last"
-                              type="text"
-                              required
-                              value={editForm.lastName}
-                              onChange={(e) =>
-                                setEditForm((f) => ({ ...f, lastName: e.target.value }))
-                              }
-                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                          <div>
-                            <FormFieldLabel label="Date of birth" required />
-                            <DatePicker
-                              required
-                              value={editForm.dateOfBirth}
-                              ariaLabel="Date of birth"
-                              onChange={(val) => setEditForm((f) => ({ ...f, dateOfBirth: val }))}
-                            />
-                          </div>
-                          <div>
-                            <FormFieldLabel htmlFor="sd-gender" label="Gender" required />
-                            <select
-                              id="sd-gender"
-                              value={editForm.gender}
-                              onChange={(e) =>
-                                setEditForm((f) => ({ ...f, gender: e.target.value as Gender }))
-                              }
-                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                            >
-                              <option value="FEMALE">Female</option>
-                              <option value="MALE">Male</option>
-                              <option value="OTHER">Other</option>
-                            </select>
-                          </div>
-                          <div>
-                            <FormFieldLabel htmlFor="sd-status" label="Status" required />
-                            <select
-                              id="sd-status"
-                              value={editForm.status}
-                              onChange={(e) =>
-                                setEditForm((f) => ({
-                                  ...f,
-                                  status: e.target.value as StudentStatus,
-                                }))
-                              }
-                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                            >
-                              {(Object.keys(STATUS_LABEL) as StudentStatus[]).map((key) => (
-                                <option key={key} value={key}>
-                                  {STATUS_LABEL[key]}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                          <div>
-                            <FormFieldLabel htmlFor="sd-grade" label="Grade level" required />
-                            <input
-                              id="sd-grade"
-                              type="text"
-                              required
-                              value={editForm.gradeLevel}
-                              onChange={(e) =>
-                                setEditForm((f) => ({ ...f, gradeLevel: e.target.value }))
-                              }
-                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                            />
-                          </div>
-                          <div>
-                            <FormFieldLabel htmlFor="sd-stream" label="Stream" required />
-                            <input
-                              id="sd-stream"
-                              type="text"
-                              required
-                              value={editForm.stream}
-                              onChange={(e) =>
-                                setEditForm((f) => ({ ...f, stream: e.target.value }))
-                              }
-                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                            />
-                          </div>
-                          {isMultiCampus ? (
-                            <div>
-                              <FormFieldLabel htmlFor="sd-campus" label="Campus" required />
-                              <select
-                                id="sd-campus"
-                                value={editForm.campusId}
-                                onChange={(e) =>
-                                  setEditForm((f) => ({ ...f, campusId: e.target.value }))
-                                }
-                                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                              >
-                                {campuses.map((c) => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.name}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          ) : (
-                            <div>
-                              <FormFieldLabel htmlFor="sd-nemis" label="NEMIS UPI" optional />
-                              <input
-                                id="sd-nemis"
-                                type="text"
-                                value={editForm.nationalNemisUpi}
-                                onChange={(e) =>
-                                  setEditForm((f) => ({ ...f, nationalNemisUpi: e.target.value }))
-                                }
-                                className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                              />
-                            </div>
-                          )}
-                        </div>
-
-                        {isMultiCampus && (
-                          <div>
-                            <FormFieldLabel htmlFor="sd-nemis-mc" label="NEMIS UPI" optional />
-                            <input
-                              id="sd-nemis-mc"
-                              type="text"
-                              value={editForm.nationalNemisUpi}
-                              onChange={(e) =>
-                                setEditForm((f) => ({ ...f, nationalNemisUpi: e.target.value }))
-                              }
-                              className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                            />
-                          </div>
-                        )}
-
-                        <div>
-                          <FormFieldLabel
-                            htmlFor="sd-medical"
-                            label="Medical & support notes"
-                            optional
-                          />
-                          <textarea
-                            id="sd-medical"
-                            rows={3}
-                            value={editForm.medicalNotes}
-                            onChange={(e) =>
-                              setEditForm((f) => ({ ...f, medicalNotes: e.target.value }))
-                            }
-                            className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                            placeholder="Allergies, accessibility considerations, or emergency guidance..."
-                          />
-                        </div>
-
-                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              hydrateEditForm(student);
-                              setIsEditing(false);
-                            }}
-                            className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="submit"
-                            disabled={editSaving}
-                            className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60"
-                          >
-                            {editSaving ? 'Saving…' : 'Save changes'}
-                          </button>
-                        </div>
-                      </form>
-                    ) : (
-                      <dl className="grid grid-cols-1 sm:grid-cols-2">
-                        {[
-                          { label: 'Full name', value: fullName },
-                          { label: 'Gender', value: GENDER_LABEL[student.gender] },
-                          {
-                            label: 'Date of birth',
-                            value: `${formatDate(student.dateOfBirth)}${age !== null ? ` (${age} yrs)` : ''}`,
-                          },
-                          {
-                            label: 'Status',
-                            value: student.deletedAt ? 'Archived' : STATUS_LABEL[student.status],
-                            className: statusTextClass(student.status),
-                          },
-                          { label: 'Grade level', value: student.gradeLevel },
-                          { label: 'Stream', value: student.stream ?? '—' },
-                          { label: 'School', value: student.schoolName ?? '—' },
-                          { label: 'Campus', value: student.campusName ?? '—' },
-                        ].map((item, idx) => (
-                          <div
-                            key={item.label}
-                            className={`px-5 py-3.5 ${
-                              idx >= 1
-                                ? 'border-t border-slate-100 dark:border-slate-800/80 sm:border-t-0'
-                                : ''
-                            } ${
-                              idx >= 2
-                                ? 'sm:border-t sm:border-slate-100 sm:dark:border-slate-800/80'
-                                : ''
-                            } ${
-                              idx % 2 === 1
-                                ? 'sm:border-l sm:border-slate-100 sm:dark:border-slate-800/80'
-                                : ''
+                    <dl className="grid grid-cols-1 sm:grid-cols-2">
+                      {[
+                        { label: 'Full name', value: fullName },
+                        { label: 'Gender', value: GENDER_LABEL[student.gender] },
+                        {
+                          label: 'Date of birth',
+                          value: `${formatDate(student.dateOfBirth)}${age !== null ? ` (${age} yrs)` : ''}`,
+                        },
+                        {
+                          label: 'Status',
+                          value: student.deletedAt ? 'Archived' : STATUS_LABEL[student.status],
+                          className: statusTextClass(student.status),
+                        },
+                        { label: 'Grade level', value: student.gradeLevel },
+                        { label: 'Stream', value: student.stream ?? '—' },
+                        { label: 'School', value: student.schoolName ?? '—' },
+                        { label: 'Campus', value: student.campusName ?? '—' },
+                      ].map((item, idx) => (
+                        <div
+                          key={item.label}
+                          className={`px-5 py-3.5 ${
+                            idx >= 1
+                              ? 'border-t border-slate-100 dark:border-slate-800/80 sm:border-t-0'
+                              : ''
+                          } ${
+                            idx >= 2
+                              ? 'sm:border-t sm:border-slate-100 sm:dark:border-slate-800/80'
+                              : ''
+                          } ${
+                            idx % 2 === 1
+                              ? 'sm:border-l sm:border-slate-100 sm:dark:border-slate-800/80'
+                              : ''
+                          }`}
+                        >
+                          <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            {item.label}
+                          </dt>
+                          <dd
+                            className={`mt-1 text-sm text-slate-900 dark:text-slate-100 ${
+                              item.className ?? ''
                             }`}
                           >
-                            <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                              {item.label}
-                            </dt>
-                            <dd
-                              className={`mt-1 text-sm text-slate-900 dark:text-slate-100 ${
-                                item.className ?? ''
-                              }`}
-                            >
-                              {item.value}
-                            </dd>
-                          </div>
-                        ))}
-                      </dl>
-                    )}
+                            {item.value}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
                   </section>
 
                   {/* Quick Guardian Snapshot */}
@@ -1688,10 +1496,6 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                   setStudent((prev) =>
                     prev ? { ...prev, medicalNotes: next.medicalNotes } : prev
                   );
-                  setEditForm((prev) => ({
-                    ...prev,
-                    medicalNotes: next.medicalNotes ?? '',
-                  }));
                 }}
                 onActivityChanged={() => void loadActivity(student.id)}
               />
@@ -1711,10 +1515,6 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                   setStudent((prev) =>
                     prev ? { ...prev, medicalNotes: next.medicalNotes } : prev
                   );
-                  setEditForm((prev) => ({
-                    ...prev,
-                    medicalNotes: next.medicalNotes ?? '',
-                  }));
                 }}
                 onActivityChanged={() => void loadActivity(student.id)}
               />
@@ -1733,7 +1533,24 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
               <FeesTabPanel student={student} onOpenGuardians={() => setActiveTab('guardians')} />
             )}
 
-            {activeTab === 'documents' && <DocumentsTabPanel student={student} />}
+            {activeTab === 'documents' && (
+              <RecordDocumentsPanel
+                title="Student documents"
+                subtitle="Birth certificate, guardian ID, transfer letters, health & report records"
+                documents={studentDocuments}
+                typeOptions={STUDENT_DOCUMENT_TYPES}
+                categories={STUDENT_DOCUMENT_CATEGORIES}
+                checklist={studentDocumentChecklist}
+                checklistTitle="Student readiness"
+                checklistSubtitle="Identity & admission file checks"
+                emptyTitle="No student documents uploaded"
+                emptyDescription="Upload birth certificates, parent IDs, immunisation cards, transfer letters, or report cards."
+                canManage={effectiveCanUpdate}
+                onPreview={setPreviewDoc}
+                onUpload={handleUploadDocument}
+                onDelete={handleDeleteDocument}
+              />
+            )}
 
             {activeTab === 'activity' && (
               <ActivityTabPanel items={activity} loading={activityLoading} variant="student" />
@@ -1978,6 +1795,8 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
           </div>
         </form>
       </FormModal>
+
+      <DocumentPreviewModal document={previewDoc} onClose={() => setPreviewDoc(null)} />
     </AppShell>
   );
 }

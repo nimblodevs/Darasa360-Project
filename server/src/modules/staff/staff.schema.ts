@@ -43,4 +43,33 @@ export const createTeacherAssignmentSchema = z.object({
   roleType: z.enum(['CLASS_TEACHER', 'SUBJECT_TEACHER']),
 });
 
+export const staffDocumentSchema = z.object({
+  type: z.enum([
+    'NATIONAL_ID',
+    'EMPLOYMENT_CONTRACT',
+    'ACADEMIC_CERTIFICATE',
+    'TSC_CERTIFICATE',
+    'GOOD_CONDUCT',
+    'KRA_PIN',
+    'MEDICAL_CERTIFICATE',
+    'CV_RESUME',
+    'OTHER',
+  ]),
+  name: z.string().trim().min(1, 'Document filename is required').max(160),
+  mimeType: z.enum(['application/pdf', 'image/png', 'image/jpeg', 'image/webp']),
+  sizeBytes: z
+    .number()
+    .int()
+    .positive('Document file is empty')
+    .max(2 * 1024 * 1024, 'Document must be 2 MB or smaller'),
+  dataUrl: z
+    .string()
+    .trim()
+    .max(2_900_000, 'Document exceeds maximum allowed size (2 MB)')
+    .regex(
+      /^data:(application\/pdf|image\/(png|jpeg|jpg|webp));base64,[A-Za-z0-9+/=]+$/,
+      'Document must be a PDF, PNG, JPG, or WebP file'
+    ),
+});
+
 // ---- Settings Schemas ----

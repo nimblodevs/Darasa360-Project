@@ -62,3 +62,32 @@ export const studentQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 });
+
+export const studentDocumentSchema = z.object({
+  type: z.enum([
+    'BIRTH_CERTIFICATE',
+    'TRANSFER_LETTER',
+    'IMMUNISATION_CARD',
+    'REPORT_CARD',
+    'GUARDIAN_ID',
+    'PASSPORT_PHOTO',
+    'MEDICAL_REPORT',
+    'NEMIS_RECORD',
+    'OTHER',
+  ]),
+  name: z.string().trim().min(1, 'Document filename is required').max(160),
+  mimeType: z.enum(['application/pdf', 'image/png', 'image/jpeg', 'image/webp']),
+  sizeBytes: z
+    .number()
+    .int()
+    .positive('Document file is empty')
+    .max(2 * 1024 * 1024, 'Document must be 2 MB or smaller'),
+  dataUrl: z
+    .string()
+    .trim()
+    .max(2_900_000, 'Document exceeds maximum allowed size (2 MB)')
+    .regex(
+      /^data:(application\/pdf|image\/(png|jpeg|jpg|webp));base64,[A-Za-z0-9+/=]+$/,
+      'Document must be a PDF, PNG, JPG, or WebP file'
+    ),
+});

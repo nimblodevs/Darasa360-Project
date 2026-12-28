@@ -26,15 +26,25 @@ import { SettingsPage } from './pages/SettingsPage.tsx';
 import { UsersPage } from './pages/UsersPage.tsx';
 import { UserDetailPage } from './pages/UserDetailPage.tsx';
 import { StudentDetailPage } from './pages/StudentDetailPage.tsx';
+import { StudentEditPage } from './pages/StudentEditPage.tsx';
 import { StaffDetailPage } from './pages/StaffDetailPage.tsx';
+import { StaffEditPage } from './pages/StaffEditPage.tsx';
 import { ApplicantsPage } from './pages/ApplicantsPage.tsx';
 import { ApplicantDetailPage } from './pages/ApplicantDetailPage.tsx';
+import { ApplicationFormPage } from './pages/ApplicationFormPage.tsx';
+import { MyApplicationsPage } from './pages/MyApplicationsPage.tsx';
+import { MyStudentProfilePage } from './pages/MyStudentProfilePage.tsx';
 
 function AppRoutes() {
   const { user, activeContext, activeRoleKey, contexts, contextsLoaded, hasPermission } = useAuth();
   const { path, navigate } = useRouter();
 
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
+  const effectiveRoleKey =
+    activeRoleKey ?? activeContext?.roleKeys[0] ?? user?.roleKey ?? (isPlatformAdmin ? 'platform_admin' : 'user');
+  const isSelfStudent = !isPlatformAdmin && effectiveRoleKey === 'student';
+  const isSelfUser = !isPlatformAdmin && (contexts.length === 0 && !activeContext || effectiveRoleKey === 'user');
+  const defaultHomeRoute = isSelfStudent ? '/app/my-profile' : isSelfUser ? '/app/apply' : '/app/dashboard';
   const { canViewSchools, canViewBranches } = getSchoolsBranchAccess(
     activeContext,
     activeRoleKey,
@@ -55,12 +65,16 @@ function AppRoutes() {
     : legacyApplicantDetailId;
   const isApplicantsListRoute = path === '/app/applicants' || isLegacyApplicantsListRoute;
 
+  const studentEditMatch = path.match(/^\/app\/students\/(?!details$|applicants$)([^/]+)\/edit$/);
+  const studentEditId = studentEditMatch ? decodeURIComponent(studentEditMatch[1]) : null;
   const studentDetailMatch =
-    !isApplicantsListRoute && !applicantDetailId
+    !isApplicantsListRoute && !applicantDetailId && !studentEditId
       ? path.match(/^\/app\/students\/(?!details$)([^/]+)$/)
       : null;
   const studentDetailId = studentDetailMatch ? decodeURIComponent(studentDetailMatch[1]) : null;
-  const staffDetailMatch = path.match(/^\/app\/staff\/(?!details$)([^/]+)$/);
+  const staffEditMatch = path.match(/^\/app\/staff\/(?!details$)([^/]+)\/edit$/);
+  const staffEditId = staffEditMatch ? decodeURIComponent(staffEditMatch[1]) : null;
+  const staffDetailMatch = !staffEditId ? path.match(/^\/app\/staff\/(?!details$)([^/]+)$/) : null;
   const staffDetailId = staffDetailMatch ? decodeURIComponent(staffDetailMatch[1]) : null;
 
   const canAccessRoute = (routePath: string): boolean => {
@@ -76,13 +90,23 @@ function AppRoutes() {
     ) {
       return Boolean(activeContext && hasPermission('application.read'));
     }
+    if (/^\/app\/students\/[^/]+\/edit$/.test(routePath)) {
+      return Boolean(activeContext && hasPermission('student.update'));
+    }
     if (/^\/app\/students\/[^/]+$/.test(routePath)) {
       return Boolean(activeContext && hasPermission('student.read'));
+    }
+    if (/^\/app\/staff\/[^/]+\/edit$/.test(routePath)) {
+      return Boolean(activeContext && hasPermission('staff.manage'));
     }
     if (/^\/app\/staff\/[^/]+$/.test(routePath)) {
       return Boolean(activeContext && hasPermission('staff.read'));
     }
     switch (routePath) {
+      case '/app/apply':
+      case '/app/my-applications':
+      case '/app/my-profile':
+        return true;
       case '/app/isolation':
       case '/app/api-docs':
         return false;
@@ -131,38 +155,48 @@ function AppRoutes() {
 
     if (user && contextsLoaded) {
       const hasOrg = contexts.length > 0;
+      const selfAllowedRoutes = new Set([
+        '/app/apply',
+        '/app/my-applications',
+        '/app/my-profile',
+        '/app/organizations/new',
+        '/app/account',
+        '/app/settings',
+      ]);
       if (!hasOrg && !activeContext && !isPlatformAdmin) {
-        if (path !== '/app/organizations/new' && path !== '/app/account' && path !== '/app/settings') {
-          navigate('/app/organizations/new', true);
+        if (!selfAllowedRoutes.has(path)) {
+          navigate(defaultHomeRoute, true);
         }
       } else if (isAuthRoute || path === '/change-password' || path === '/' || path === '/app') {
-        navigate('/app/dashboard', true);
+        navigate(defaultHomeRoute, true);
+      } else if (path === '/app/dashboard' && (isSelfUser || isSelfStudent)) {
+        navigate(defaultHomeRoute, true);
       } else if (path === '/app/memberships') {
-        navigate(canAccessRoute('/app/users') ? '/app/users?tab=memberships' : '/app/dashboard', true);
+        navigate(canAccessRoute('/app/users') ? '/app/users?tab=memberships' : defaultHomeRoute, true);
       } else if (path === '/app/applicants/details') {
-        navigate(canAccessRoute('/app/applicants') ? '/app/applicants' : '/app/dashboard', true);
+        navigate(canAccessRoute('/app/applicants') ? '/app/applicants' : defaultHomeRoute, true);
       } else if (path === '/app/students/details') {
-        navigate(canAccessRoute('/app/students') ? '/app/students' : '/app/dashboard', true);
+        navigate(canAccessRoute('/app/students') ? '/app/students' : defaultHomeRoute, true);
       } else if (path === '/app/staff/details') {
-        navigate(canAccessRoute('/app/staff') ? '/app/staff' : '/app/dashboard', true);
+        navigate(canAccessRoute('/app/staff') ? '/app/staff' : defaultHomeRoute, true);
       } else if (path === '/app/users/details') {
-        navigate(canAccessRoute('/app/users') ? '/app/users' : '/app/dashboard', true);
+        navigate(canAccessRoute('/app/users') ? '/app/users' : defaultHomeRoute, true);
       } else if (isLegacyApplicantsListRoute) {
-        navigate(canAccessRoute('/app/applicants') ? '/app/applicants' : '/app/dashboard', true);
+        navigate(canAccessRoute('/app/applicants') ? '/app/applicants' : defaultHomeRoute, true);
       } else if (legacyApplicantDetailId) {
         navigate(
           canAccessRoute('/app/applicants')
             ? `/app/applicants/${encodeURIComponent(legacyApplicantDetailId)}`
-            : '/app/dashboard',
+            : defaultHomeRoute,
           true
         );
       } else if (
         (path === '/app/schools' || path === '/app/schools/new' || path === '/app/organizations') &&
         !canViewSchools
       ) {
-        navigate(canViewBranches ? '/app/branches' : '/app/dashboard', true);
+        navigate(canViewBranches ? '/app/branches' : defaultHomeRoute, true);
       } else if (!canAccessRoute(path)) {
-        navigate('/app/dashboard', true);
+        navigate(defaultHomeRoute, true);
       }
     }
   }, [
@@ -172,6 +206,9 @@ function AppRoutes() {
     contextsLoaded,
     isAuthRoute,
     isPlatformAdmin,
+    isSelfUser,
+    isSelfStudent,
+    defaultHomeRoute,
     path,
     navigate,
     canViewSchools,
@@ -197,7 +234,13 @@ function AppRoutes() {
     if ((path === '/app/schools' || path === '/app/schools/new' || path === '/app/organizations') && canViewBranches) {
       return <BranchesPage />;
     }
-    return <DashboardPage />;
+    return isSelfStudent ? (
+      <MyStudentProfilePage />
+    ) : isSelfUser ? (
+      <ApplicationFormPage />
+    ) : (
+      <DashboardPage />
+    );
   }
 
   if (userDetailId && (isPlatformAdmin || Boolean(activeContext && hasPermission('membership.read')))) {
@@ -218,8 +261,22 @@ function AppRoutes() {
     return <ApplicantsPage />;
   }
 
+  if (
+    studentEditId &&
+    (isPlatformAdmin || Boolean(activeContext && hasPermission('student.update')))
+  ) {
+    return <StudentEditPage studentId={studentEditId} />;
+  }
+
   if (studentDetailId && (isPlatformAdmin || Boolean(activeContext && hasPermission('student.read')))) {
     return <StudentDetailPage studentId={studentDetailId} />;
+  }
+
+  if (
+    staffEditId &&
+    (isPlatformAdmin || Boolean(activeContext && hasPermission('staff.manage')))
+  ) {
+    return <StaffEditPage staffId={staffEditId} />;
   }
 
   if (staffDetailId && (isPlatformAdmin || Boolean(activeContext && hasPermission('staff.read')))) {
@@ -227,6 +284,12 @@ function AppRoutes() {
   }
 
   switch (path) {
+    case '/app/apply':
+      return <ApplicationFormPage />;
+    case '/app/my-applications':
+      return <MyApplicationsPage />;
+    case '/app/my-profile':
+      return <MyStudentProfilePage />;
     case '/app/organization':
       return <OrganizationPage />;
     case '/app/schools':
@@ -264,11 +327,12 @@ function AppRoutes() {
       return <AccountPage />;
     case '/app/dashboard':
     default:
-      return contextsLoaded && contexts.length === 0 && !activeContext && !isPlatformAdmin ? (
-        <CreateOrganizationPage />
-      ) : (
-        <DashboardPage />
-      );
+      if (isSelfStudent) return <MyStudentProfilePage />;
+      if (contextsLoaded && contexts.length === 0 && !activeContext && !isPlatformAdmin) {
+        return <ApplicationFormPage />;
+      }
+      if (isSelfUser) return <ApplicationFormPage />;
+      return <DashboardPage />;
   }
 }
 

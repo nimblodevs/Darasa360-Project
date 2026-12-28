@@ -195,12 +195,15 @@ export class AuthzService {
 
     if (!input.requestedOrganizationId) {
       const first = contexts[0];
+      const fallbackRoleKey = user.roleKey ?? 'user';
       const roleKeys = isPlatformAdminAccount
         ? ['platform_admin']
-        : first?.roleKeys ?? [];
+        : first?.roleKeys ?? [fallbackRoleKey];
       const permissions = isPlatformAdminAccount
         ? this.rbac.getPermissionsForRoleKeys(['platform_admin'], first?.organizationId ?? null)
-        : first?.permissions ?? [];
+        : first
+          ? first.permissions
+          : this.rbac.getPermissionsForRoleKeys([fallbackRoleKey], null);
       return applyDevRoleOverride({
         userId: user.id,
         sessionId: input.sessionId,

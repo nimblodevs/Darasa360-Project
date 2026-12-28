@@ -10,6 +10,8 @@ export type {
   Gender,
   GuardianLinkRecord,
   GuardianRelationship,
+  StudentDocumentRecord,
+  StudentDocumentType,
   StudentRecord,
   StudentStatus,
   StudentSummaryStats,

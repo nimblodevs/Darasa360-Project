@@ -248,6 +248,9 @@ interface DraftSchool {
   codeTouched: boolean;
   operatingModel: OperatingModel;
   schoolType: SchoolType;
+  motto: string;
+  vision: string;
+  mission: string;
   defaultCampusName: string;
   county: string;
   subCounty: string;
@@ -291,6 +294,9 @@ interface DraftSchool {
 interface SchoolFieldErrors {
   name?: string;
   code?: string;
+  motto?: string;
+  vision?: string;
+  mission?: string;
   campus?: string;
   county?: string;
   subCounty?: string;
@@ -320,6 +326,9 @@ function makeDraftSchool(): DraftSchool {
     codeTouched: false,
     operatingModel: 'STANDALONE',
     schoolType: 'PRIVATE',
+    motto: '',
+    vision: '',
+    mission: '',
     defaultCampusName: '',
     county: '',
     subCounty: '',
@@ -567,7 +576,6 @@ export function CreateOrganizationPage() {
   const [phoneNumber, setPhoneNumber] = useState('');
   const [orgEmail, setOrgEmail] = useState('');
   const [structure, setStructure] = useState<OrganizationSchoolStructure>('SINGLE');
-  const [profileOpen, setProfileOpen] = useState(false);
   const [previewDoc, setPreviewDoc] = useState<DocumentPreviewItem | null>(null);
   const [otpNow, setOtpNow] = useState(() => Date.now());
   const [requireSchoolEmailVerification, setRequireSchoolEmailVerification] = useState(true);
@@ -631,6 +639,9 @@ export function CreateOrganizationPage() {
     name?: boolean;
     code?: boolean;
     slug?: boolean;
+    motto?: boolean;
+    vision?: boolean;
+    mission?: boolean;
     county?: boolean;
     subCounty?: boolean;
     phone?: boolean;
@@ -712,7 +723,6 @@ export function CreateOrganizationPage() {
     setOrgEmail('');
     orgEmailOtp.reset();
     setStructure('SINGLE');
-    setProfileOpen(false);
     setStep1Touched({});
     setSetupSchoolsNow(true);
     setDraftSchools([freshSchool]);
@@ -757,11 +767,20 @@ export function CreateOrganizationPage() {
     orgEmailFormatValid &&
     orgEmailOtp.available &&
     (!requireSchoolEmailVerification || orgEmailOtp.verified);
+  const orgMottoTrimmed = motto.trim();
+  const orgMottoValid = orgMottoTrimmed.length >= 1 && orgMottoTrimmed.length <= 160;
+  const orgVisionTrimmed = vision.trim();
+  const orgVisionValid = orgVisionTrimmed.length >= 1 && orgVisionTrimmed.length <= 500;
+  const orgMissionTrimmed = mission.trim();
+  const orgMissionValid = orgMissionTrimmed.length >= 1 && orgMissionTrimmed.length <= 500;
   const orgSubCounties = useMemo(() => getSubCountiesForCounty(county), [county]);
   const step1Valid =
     orgNameValid &&
     orgCodeValid &&
     slugValid &&
+    orgMottoValid &&
+    orgVisionValid &&
+    orgMissionValid &&
     orgCountyValid &&
     orgSubCountyValid &&
     orgPhoneValid &&
@@ -852,6 +871,24 @@ export function CreateOrganizationPage() {
       errors.code = `Duplicate code "${code}" in this organization.`;
     } else if (avail.code) {
       errors.code = avail.code;
+    }
+    const mottoVal = d.motto.trim();
+    if (!mottoVal) {
+      errors.motto = 'School motto is required.';
+    } else if (mottoVal.length > 160) {
+      errors.motto = 'Motto must be 160 characters or fewer.';
+    }
+    const visionVal = d.vision.trim();
+    if (!visionVal) {
+      errors.vision = 'School vision is required.';
+    } else if (visionVal.length > 500) {
+      errors.vision = 'Vision must be 500 characters or fewer.';
+    }
+    const missionVal = d.mission.trim();
+    if (!missionVal) {
+      errors.mission = 'School mission is required.';
+    } else if (missionVal.length > 500) {
+      errors.mission = 'Mission must be 500 characters or fewer.';
     }
     if (d.defaultCampusName.trim().length === 1) {
       errors.campus = 'Use at least 2 characters or leave blank.';
@@ -1680,6 +1717,9 @@ export function CreateOrganizationPage() {
       name: true,
       code: true,
       slug: true,
+      motto: true,
+      vision: true,
+      mission: true,
       county: true,
       subCounty: true,
       phone: true,
@@ -1699,6 +1739,18 @@ export function CreateOrganizationPage() {
     }
     if (effectiveSlug.length > 0 && (effectiveSlug.length < 2 || !SLUG_REGEX.test(effectiveSlug))) {
       setStepError('Slug must be at least 2 characters and use lowercase letters, numbers, and hyphens.');
+      return;
+    }
+    if (!orgMottoTrimmed) {
+      setStepError('Enter the organization motto.');
+      return;
+    }
+    if (!orgVisionTrimmed) {
+      setStepError('Enter the organization vision.');
+      return;
+    }
+    if (!orgMissionTrimmed) {
+      setStepError('Enter the organization mission.');
       return;
     }
     if (!orgCountyValid) {
@@ -2012,6 +2064,9 @@ export function CreateOrganizationPage() {
       code: string;
       operatingModel: OperatingModel;
       schoolType: SchoolType;
+      motto: string;
+      vision: string;
+      mission: string;
       defaultCampusName?: string;
       county: string;
       subCounty: string;
@@ -2057,6 +2112,9 @@ export function CreateOrganizationPage() {
         code: s.code.trim().toUpperCase(),
         operatingModel: s.operatingModel,
         schoolType: s.schoolType,
+        motto: s.motto.trim(),
+        vision: s.vision.trim(),
+        mission: s.mission.trim(),
         ...(s.defaultCampusName.trim() ? { defaultCampusName: s.defaultCampusName.trim() } : {}),
         county: s.county.trim(),
         subCounty: s.subCounty.trim(),
@@ -2108,9 +2166,9 @@ export function CreateOrganizationPage() {
           ...(effectiveSlug ? { slug: effectiveSlug } : {}),
           schoolStructure: structure,
           ...(logoUrl ? { logoUrl } : {}),
-          ...(motto.trim() ? { motto: motto.trim() } : {}),
-          ...(vision.trim() ? { vision: vision.trim() } : {}),
-          ...(mission.trim() ? { mission: mission.trim() } : {}),
+          motto: orgMottoTrimmed,
+          vision: orgVisionTrimmed,
+          mission: orgMissionTrimmed,
           county: county.trim(),
           subCounty: subCounty.trim(),
           ...(poAddress.trim() ? { poAddress: poAddress.trim() } : {}),
@@ -2149,18 +2207,12 @@ export function CreateOrganizationPage() {
     draftSchools.every((d) => getMissingRequiredDocs(d).length === 0);
   const orgDocumentsStepReady = missingRequiredOrgDocs.length === 0;
 
-  const profileSummary = useMemo(() => {
-    const parts = [
-      motto.trim() ? `“${motto.trim().slice(0, 36)}${motto.trim().length > 36 ? '…' : ''}”` : '',
-      vision.trim() ? 'Vision added' : '',
-      mission.trim() ? 'Mission added' : '',
-    ].filter(Boolean);
-    return parts.length > 0 ? parts.join(' · ') : null;
-  }, [motto, vision, mission]);
-
   const showNameError = Boolean(!orgNameAvail.available || (step1Touched.name && !orgNameValid));
   const showCodeError = Boolean(!orgCodeAvail.available || (step1Touched.code && !orgCodeValid));
   const showSlugError = !slugValid;
+  const showMottoError = Boolean(step1Touched.motto && !orgMottoValid);
+  const showVisionError = Boolean(step1Touched.vision && !orgVisionValid);
+  const showMissionError = Boolean(step1Touched.mission && !orgMissionValid);
   const showCountyError = Boolean(step1Touched.county && !orgCountyValid);
   const showSubCountyError = Boolean(step1Touched.subCounty && !orgSubCountyValid);
   const showPhoneError = Boolean(!orgPhoneOtp.available || (step1Touched.phone && !orgPhoneValid));
@@ -2576,6 +2628,111 @@ export function CreateOrganizationPage() {
                         </p>
                       )}
                     </div>
+
+                    <div>
+                      <FieldLabel
+                        htmlFor="create-org-motto"
+                        label="Motto"
+                        required
+                        meta={`${motto.length}/160`}
+                      />
+                      <input
+                        id="create-org-motto"
+                        type="text"
+                        required
+                        aria-required="true"
+                        maxLength={160}
+                        aria-invalid={showMottoError}
+                        aria-describedby={showMottoError ? 'create-org-motto-error' : undefined}
+                        value={motto}
+                        onBlur={() => setStep1Touched((prev) => ({ ...prev, motto: true }))}
+                        onChange={(e) => {
+                          setMotto(e.target.value);
+                          if (stepError) setStepError(null);
+                        }}
+                        placeholder="e.g. Excellence, Integrity & Service"
+                        className={`${INPUT_BASE} ${showMottoError ? INPUT_ERROR : INPUT_NORMAL}`}
+                      />
+                      {showMottoError && (
+                        <p id="create-org-motto-error" className="mt-1 text-xs text-red-600 dark:text-red-400">
+                          {orgMottoTrimmed.length > 160
+                            ? 'Motto must be 160 characters or fewer.'
+                            : 'Organization motto is required.'}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <FieldLabel
+                          htmlFor="create-org-vision"
+                          label="Vision"
+                          required
+                          meta={`${vision.length}/500`}
+                        />
+                        <textarea
+                          id="create-org-vision"
+                          rows={3}
+                          required
+                          aria-required="true"
+                          maxLength={500}
+                          aria-invalid={showVisionError}
+                          aria-describedby={showVisionError ? 'create-org-vision-error' : undefined}
+                          value={vision}
+                          onBlur={() => setStep1Touched((prev) => ({ ...prev, vision: true }))}
+                          onChange={(e) => {
+                            setVision(e.target.value);
+                            if (stepError) setStepError(null);
+                          }}
+                          placeholder="The future your organization aspires to shape for learners."
+                          className={`w-full px-3 py-2.5 rounded-lg border ${
+                            showVisionError ? INPUT_ERROR : INPUT_NORMAL
+                          } bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 resize-none transition-colors focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22]`}
+                        />
+                        {showVisionError && (
+                          <p id="create-org-vision-error" className="mt-1 text-xs text-red-600 dark:text-red-400">
+                            {orgVisionTrimmed.length > 500
+                              ? 'Vision must be 500 characters or fewer.'
+                              : 'Organization vision is required.'}
+                          </p>
+                        )}
+                      </div>
+
+                      <div>
+                        <FieldLabel
+                          htmlFor="create-org-mission"
+                          label="Mission"
+                          required
+                          meta={`${mission.length}/500`}
+                        />
+                        <textarea
+                          id="create-org-mission"
+                          rows={3}
+                          required
+                          aria-required="true"
+                          maxLength={500}
+                          aria-invalid={showMissionError}
+                          aria-describedby={showMissionError ? 'create-org-mission-error' : undefined}
+                          value={mission}
+                          onBlur={() => setStep1Touched((prev) => ({ ...prev, mission: true }))}
+                          onChange={(e) => {
+                            setMission(e.target.value);
+                            if (stepError) setStepError(null);
+                          }}
+                          placeholder="How your schools deliver quality education every day."
+                          className={`w-full px-3 py-2.5 rounded-lg border ${
+                            showMissionError ? INPUT_ERROR : INPUT_NORMAL
+                          } bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 resize-none transition-colors focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22]`}
+                        />
+                        {showMissionError && (
+                          <p id="create-org-mission-error" className="mt-1 text-xs text-red-600 dark:text-red-400">
+                            {orgMissionTrimmed.length > 500
+                              ? 'Mission must be 500 characters or fewer.'
+                              : 'Organization mission is required.'}
+                          </p>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
               </section>
@@ -2854,68 +3011,6 @@ export function CreateOrganizationPage() {
                     onConfirmOtp={() => void orgEmailOtp.confirmOtp()}
                   />
                 </div>
-
-                {/* Collapsible Motto, Vision & Mission */}
-                <CollapsibleSection
-                  title="Motto, vision & mission"
-                  description="Optional institutional statements displayed on reports and profiles."
-                  summary={profileSummary}
-                  open={profileOpen}
-                  onToggle={() => setProfileOpen((v) => !v)}
-                >
-                  <div>
-                    <FieldLabel
-                      htmlFor="create-org-motto"
-                      label="Motto"
-                      meta={`${motto.length}/160`}
-                    />
-                    <input
-                      id="create-org-motto"
-                      type="text"
-                      maxLength={160}
-                      value={motto}
-                      onChange={(e) => setMotto(e.target.value)}
-                      placeholder="e.g. Excellence, Integrity & Service"
-                      className={`${INPUT_BASE} ${INPUT_NORMAL}`}
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <FieldLabel
-                        htmlFor="create-org-vision"
-                        label="Vision"
-                        meta={`${vision.length}/500`}
-                      />
-                      <textarea
-                        id="create-org-vision"
-                        rows={3}
-                        maxLength={500}
-                        value={vision}
-                        onChange={(e) => setVision(e.target.value)}
-                        placeholder="The future your organization aspires to shape for learners."
-                        className={`w-full px-3 py-2.5 rounded-lg border ${INPUT_NORMAL} bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 resize-none transition-colors focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22]`}
-                      />
-                    </div>
-
-                    <div>
-                      <FieldLabel
-                        htmlFor="create-org-mission"
-                        label="Mission"
-                        meta={`${mission.length}/500`}
-                      />
-                      <textarea
-                        id="create-org-mission"
-                        rows={3}
-                        maxLength={500}
-                        value={mission}
-                        onChange={(e) => setMission(e.target.value)}
-                        placeholder="How your schools deliver quality education every day."
-                        className={`w-full px-3 py-2.5 rounded-lg border ${INPUT_NORMAL} bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 resize-none transition-colors focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22]`}
-                      />
-                    </div>
-                  </div>
-                </CollapsibleSection>
               </section>
             </div>
           ) : step === 2 ? (
@@ -3150,6 +3245,96 @@ export function CreateOrganizationPage() {
                                 {errs.code && (
                                   <p className="mt-1 text-xs text-red-600 dark:text-red-400">
                                     {errs.code}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            <div>
+                              <FieldLabel
+                                htmlFor={`${idPrefix}-motto`}
+                                label="School motto"
+                                required
+                                meta={`${draft.motto.length}/160`}
+                              />
+                              <input
+                                id={`${idPrefix}-motto`}
+                                type="text"
+                                required
+                                aria-required="true"
+                                maxLength={160}
+                                aria-invalid={Boolean(errs.motto)}
+                                value={draft.motto}
+                                onChange={(e) =>
+                                  handleUpdateDraft(draft.key, { motto: e.target.value })
+                                }
+                                placeholder="e.g. Excellence, Integrity & Service"
+                                className={`${INPUT_BASE} ${errs.motto ? INPUT_ERROR : INPUT_NORMAL}`}
+                              />
+                              {errs.motto && (
+                                <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                                  {errs.motto}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                              <div>
+                                <FieldLabel
+                                  htmlFor={`${idPrefix}-vision`}
+                                  label="School vision"
+                                  required
+                                  meta={`${draft.vision.length}/500`}
+                                />
+                                <textarea
+                                  id={`${idPrefix}-vision`}
+                                  rows={3}
+                                  required
+                                  aria-required="true"
+                                  maxLength={500}
+                                  aria-invalid={Boolean(errs.vision)}
+                                  value={draft.vision}
+                                  onChange={(e) =>
+                                    handleUpdateDraft(draft.key, { vision: e.target.value })
+                                  }
+                                  placeholder="The future this school aspires to shape for learners."
+                                  className={`w-full px-3 py-2.5 rounded-lg border ${
+                                    errs.vision ? INPUT_ERROR : INPUT_NORMAL
+                                  } bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 resize-none transition-colors focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22]`}
+                                />
+                                {errs.vision && (
+                                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                                    {errs.vision}
+                                  </p>
+                                )}
+                              </div>
+
+                              <div>
+                                <FieldLabel
+                                  htmlFor={`${idPrefix}-mission`}
+                                  label="School mission"
+                                  required
+                                  meta={`${draft.mission.length}/500`}
+                                />
+                                <textarea
+                                  id={`${idPrefix}-mission`}
+                                  rows={3}
+                                  required
+                                  aria-required="true"
+                                  maxLength={500}
+                                  aria-invalid={Boolean(errs.mission)}
+                                  value={draft.mission}
+                                  onChange={(e) =>
+                                    handleUpdateDraft(draft.key, { mission: e.target.value })
+                                  }
+                                  placeholder="How this school delivers quality education every day."
+                                  className={`w-full px-3 py-2.5 rounded-lg border ${
+                                    errs.mission ? INPUT_ERROR : INPUT_NORMAL
+                                  } bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 resize-none transition-colors focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22]`}
+                                />
+                                {errs.mission && (
+                                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                                    {errs.mission}
                                   </p>
                                 )}
                               </div>

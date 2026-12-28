@@ -570,12 +570,7 @@ export function UsersPage({
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5 flex items-center gap-1 min-w-0">
             <span className="truncate">{u.email}</span>
-            {u.emailVerified ? (
-              <BadgeCheck
-                className="w-3.5 h-3.5 text-[#1B6E1B] dark:text-[#4ade80] shrink-0"
-                aria-label="Email verified"
-              />
-            ) : (
+            {!u.emailVerified && (
               <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400 shrink-0">
                 · Unverified
               </span>

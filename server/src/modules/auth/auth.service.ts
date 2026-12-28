@@ -140,6 +140,7 @@ export class AuthService {
         entityId: user.id,
         metadata: {
           email: user.email,
+          roleKey: user.roleKey ?? 'user',
           organizationCreated: Boolean(createdOrganizationId),
           verificationRequired: true,
         },

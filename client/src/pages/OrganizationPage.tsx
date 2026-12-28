@@ -29,7 +29,6 @@ import { getSchoolsBranchAccess, useAuth } from '../lib/authContext.tsx';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useRouter } from '../lib/router.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
-import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
 
 type StructureFilter = 'ALL' | OrganizationSchoolStructure;
 
@@ -567,31 +566,17 @@ export function OrganizationPage() {
                   return (
                     <div className="min-w-0 whitespace-nowrap">
                       {o.phoneNumber && (
-                        <div className="font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200 inline-flex items-center gap-1">
-                          <span>{o.phoneNumber}</span>
-                          {o.phoneVerifiedAt && (
-                            <VerifiedBadgeIcon
-                              label="Verified phone number"
-                              verifiedAt={o.phoneVerifiedAt}
-                              className="w-3.5 h-3.5"
-                            />
-                          )}
+                        <div className="font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">
+                          {o.phoneNumber}
                         </div>
                       )}
                       {o.email && (
                         <div
-                          className={`text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 ${
+                          className={`text-[11px] text-slate-500 dark:text-slate-400 ${
                             o.phoneNumber ? 'mt-0.5' : ''
                           }`}
                         >
-                          <span>{o.email}</span>
-                          {o.emailVerifiedAt && (
-                            <VerifiedBadgeIcon
-                              label="Verified email address"
-                              verifiedAt={o.emailVerifiedAt}
-                              className="w-3.5 h-3.5"
-                            />
-                          )}
+                          {o.email}
                         </div>
                       )}
                     </div>

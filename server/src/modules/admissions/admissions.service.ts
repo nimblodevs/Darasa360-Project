@@ -8,6 +8,8 @@ import type { OrganizationsService } from '../organizations/index.ts';
 import type { Gender, GuardianRelationship, StudentRecord } from '../students/index.ts';
 import { AdmissionsRepository } from './admissions.repository.ts';
 import type {
+  ApplicantDocumentRecord,
+  ApplicantDocumentType,
   ApplicantGuardianRecord,
   ApplicantRecord,
   ApplicantStatus,
@@ -17,6 +19,16 @@ import type {
   ApplicantWorkflowEvent,
   ApplicationSource,
 } from './admissions.types.ts';
+
+export interface ApplicantDocumentInput {
+  type: ApplicantDocumentType;
+  name: string;
+  mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+  sizeBytes: number;
+  dataUrl: string;
+}
+
+const MAX_APPLICANT_DOCUMENTS = 12;
 
 export interface ListApplicantsInput {
   organizationId: string;
@@ -59,7 +71,10 @@ export interface CreateApplicantInput {
       isPrimary?: boolean;
       isEmergencyContact?: boolean;
     };
+    documents?: ApplicantDocumentInput[];
   };
+  applicantUserId?: string | null;
+  allowUnrestrictedSchoolTarget?: boolean;
   actorUserId: string;
   requestId: string;
   ip?: string | null;
@@ -205,8 +220,12 @@ export class AdmissionsService {
     row: ApplicantRecord,
     maps: ReturnType<AdmissionsService['buildMaps']>
   ): ApplicantWithDetails {
+    const linkedUser = row.applicantUserId
+      ? this.db.tables.users.find((u) => u.id === row.applicantUserId && u.deletedAt === null)
+      : undefined;
     return {
       ...row,
+      documents: row.documents ?? [],
       schoolName: maps.school?.name,
       operatingModel: maps.school?.operatingModel,
       campusName: maps.campusNameById.get(row.campusId),
@@ -216,7 +235,211 @@ export class AdmissionsService {
       academicYearName: row.academicYearId
         ? (maps.yearNameById.get(row.academicYearId) ?? null)
         : null,
+      ...(linkedUser
+        ? { applicantUserEmail: linkedUser.email, applicantUserRole: linkedUser.roleKey ?? 'user' }
+        : {}),
     };
+  }
+
+  private ensureSchoolMembershipRole(input: {
+    organizationId: string;
+    schoolId: string;
+    campusId: string;
+    userId: string;
+    assignRoleKey: string;
+    replaceRoleKey?: string;
+    actorUserId: string;
+    requestId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): { replaced: boolean } {
+    const userRow = this.db.tables.users.find((u) => u.id === input.userId && u.deletedAt === null);
+    if (!userRow) return { replaced: false };
+    const now = new Date().toISOString();
+
+    let schoolMembership = this.db.tables.schoolMemberships.find(
+      (m) =>
+        m.organizationId === input.organizationId &&
+        m.schoolId === input.schoolId &&
+        m.userId === input.userId &&
+        m.deletedAt === null
+    );
+    if (!schoolMembership) {
+      schoolMembership = this.db.insertSchoolMembership({
+        id: generateUuid(),
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        userId: input.userId,
+        scope: 'CAMPUS',
+        status: 'ACTIVE',
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      });
+    }
+
+    const hasCampusLink = this.db.tables.campusMemberships.some(
+      (cm) =>
+        cm.schoolMembershipId === schoolMembership!.id &&
+        cm.campusId === input.campusId &&
+        cm.deletedAt === null
+    );
+    if (!hasCampusLink) {
+      this.db.insertCampusMembership({
+        id: generateUuid(),
+        schoolMembershipId: schoolMembership.id,
+        campusId: input.campusId,
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        createdAt: now,
+        deletedAt: null,
+      });
+    }
+
+    const assignRole =
+      this.db.tables.roles.find(
+        (r) => r.key === input.assignRoleKey && r.organizationId === input.organizationId
+      ) ??
+      this.db.tables.roles.find((r) => r.key === input.assignRoleKey && r.organizationId == null);
+
+    const replaceRole = input.replaceRoleKey
+      ? (this.db.tables.roles.find(
+          (r) => r.key === input.replaceRoleKey && r.organizationId === input.organizationId
+        ) ??
+        this.db.tables.roles.find(
+          (r) => r.key === input.replaceRoleKey && r.organizationId == null
+        ))
+      : null;
+
+    let replaced = false;
+    if (replaceRole) {
+      const removed = this.db.deleteMembershipRole(schoolMembership.id, replaceRole.id);
+      if (removed) replaced = true;
+    }
+
+    if (assignRole) {
+      const alreadyHas = this.db.tables.membershipRoles.some(
+        (mr) => mr.schoolMembershipId === schoolMembership!.id && mr.roleId === assignRole.id
+      );
+      const existingRoleIds = this.db.tables.membershipRoles
+        .filter((mr) => mr.schoolMembershipId === schoolMembership!.id)
+        .map((mr) => mr.roleId);
+      const hasHigherRole =
+        input.assignRoleKey === 'user' &&
+        existingRoleIds.some((rid) => {
+          const r = this.db.tables.roles.find((x) => x.id === rid);
+          return r && r.key !== 'user' && r.key !== 'student';
+        });
+      if (!alreadyHas && !hasHigherRole) {
+        this.db.insertMembershipRole({
+          id: generateUuid(),
+          schoolMembershipId: schoolMembership.id,
+          roleId: assignRole.id,
+          grantedBy: input.actorUserId,
+          grantedAt: now,
+        });
+      }
+    }
+
+    return { replaced };
+  }
+
+  public listAdmissionSchools(): Array<{
+    id: string;
+    organizationId: string;
+    organizationName: string;
+    name: string;
+    code: string;
+    operatingModel: string;
+    county: string | null;
+    subCounty: string | null;
+    campuses: Array<{ id: string; name: string; code: string; isDefault: boolean }>;
+  }> {
+    const orgNameById = new Map(
+      this.db.tables.organizations
+        .filter((o) => o.deletedAt === null && o.status === 'ACTIVE')
+        .map((o) => [o.id, o.name])
+    );
+    return this.db.tables.schools
+      .filter((s) => s.deletedAt === null && s.status === 'ACTIVE' && orgNameById.has(s.organizationId))
+      .map((s) => ({
+        id: s.id,
+        organizationId: s.organizationId,
+        organizationName: orgNameById.get(s.organizationId) ?? 'Organization',
+        name: s.name,
+        code: s.code,
+        operatingModel: s.operatingModel,
+        county: s.county ?? null,
+        subCounty: s.subCounty ?? null,
+        campuses: this.db.tables.campuses
+          .filter((c) => c.schoolId === s.id && c.deletedAt === null && c.status === 'ACTIVE')
+          .map((c) => ({
+            id: c.id,
+            name: c.name,
+            code: c.code,
+            isDefault: c.isDefault,
+          })),
+      }))
+      .filter((s) => s.campuses.length > 0)
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  public listMyApplications(userId: string): ApplicantWithDetails[] {
+    const rows = this.repo.findByApplicantUserId(userId);
+    const cache = new Map<string, ReturnType<AdmissionsService['buildMaps']>>();
+    return rows.map((row) => {
+      const key = `${row.organizationId}:${row.schoolId}`;
+      let maps = cache.get(key);
+      if (!maps) {
+        maps = this.buildMaps(row.organizationId, row.schoolId);
+        cache.set(key, maps);
+      }
+      return this.enrich(row, maps);
+    });
+  }
+
+  public getMyApplication(userId: string, applicantId: string): {
+    applicant: ApplicantWithDetails;
+    workflow: ApplicantWorkflowEvent[];
+  } {
+    const row = this.repo.findById(applicantId);
+    if (!row || row.applicantUserId !== userId) {
+      throw new ApiError(404, 'APPLICANT_NOT_FOUND', 'Application not found.');
+    }
+    const maps = this.buildMaps(row.organizationId, row.schoolId);
+    return {
+      applicant: this.enrich(row, maps),
+      workflow: this.repo.listWorkflowEvents(row.organizationId, row.schoolId, row.id),
+    };
+  }
+
+  public createSelfApplication(input: {
+    schoolId: string;
+    data: CreateApplicantInput['data'];
+    actorUserId: string;
+    requestId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): ApplicantWithDetails {
+    const school = this.organizations.getSchoolById(input.schoolId);
+    if (!school || school.status !== 'ACTIVE') {
+      throw new ApiError(404, 'SCHOOL_NOT_FOUND', 'Selected school is not available for applications.');
+    }
+    return this.createApplicant({
+      organizationId: school.organizationId,
+      schoolId: school.id,
+      allowedCampusIds: null,
+      data: {
+        ...input.data,
+        source: input.data.source ?? 'ONLINE',
+      },
+      applicantUserId: input.actorUserId,
+      allowUnrestrictedSchoolTarget: true,
+      actorUserId: input.actorUserId,
+      requestId: input.requestId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
   }
 
   private resolveTargetCampus(
@@ -382,7 +605,10 @@ export class AdmissionsService {
       input.organizationId,
       input.schoolId,
       input.data.campusId,
-      input.allowedCampusIds
+      input.allowedCampusIds,
+      input.allowUnrestrictedSchoolTarget
+        ? { allowUnrestrictedSchoolTarget: true }
+        : undefined
     );
 
     let alternateCampusId: string | null = null;
@@ -417,6 +643,17 @@ export class AdmissionsService {
     const now = new Date().toISOString();
     const year = new Date().getFullYear();
     const actor = this.lookupActor(input.actorUserId);
+    const documents: ApplicantDocumentRecord[] = (input.data.documents ?? [])
+      .slice(0, MAX_APPLICANT_DOCUMENTS)
+      .map((doc) => ({
+        id: generateUuid(),
+        type: doc.type,
+        name: doc.name.trim(),
+        mimeType: doc.mimeType,
+        sizeBytes: doc.sizeBytes,
+        dataUrl: doc.dataUrl,
+        uploadedAt: now,
+      }));
 
     const created = this.db.transaction(() => {
       const applicationNumber = this.repo.nextApplicationNumber(input.schoolId, year);
@@ -426,6 +663,7 @@ export class AdmissionsService {
         schoolId: input.schoolId,
         campusId,
         alternateCampusId,
+        applicantUserId: input.applicantUserId ?? null,
         applicationNumber,
         firstName: input.data.firstName.trim(),
         middleName: input.data.middleName?.trim() || null,
@@ -438,6 +676,7 @@ export class AdmissionsService {
         previousSchool: input.data.previousSchool?.trim() || null,
         nationalNemisUpi: input.data.nationalNemisUpi?.trim().toUpperCase() || null,
         medicalNotes: input.data.medicalNotes?.trim() || null,
+        documents,
         source: input.data.source ?? 'WALK_IN',
         status: 'SUBMITTED',
         interviewDate: null,
@@ -459,6 +698,20 @@ export class AdmissionsService {
         deletedAt: null,
       });
 
+      if (input.applicantUserId) {
+        this.ensureSchoolMembershipRole({
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId,
+          userId: input.applicantUserId,
+          assignRoleKey: 'user',
+          actorUserId: input.actorUserId,
+          requestId: input.requestId,
+          ip: input.ip,
+          userAgent: input.userAgent,
+        });
+      }
+
       this.repo.insertWorkflowEvent({
         id: generateUuid(),
         organizationId: input.organizationId,
@@ -469,7 +722,11 @@ export class AdmissionsService {
         fromStatus: null,
         toStatus: 'SUBMITTED',
         comment: input.data.notes?.trim() || null,
-        metadata: { source: row.source, targetGradeLevel: row.targetGradeLevel },
+        metadata: {
+          source: row.source,
+          targetGradeLevel: row.targetGradeLevel,
+          documentCount: documents.length,
+        },
         actorUserId: input.actorUserId,
         actorName: actor.fullName,
         actorEmail: actor.email,
@@ -488,6 +745,8 @@ export class AdmissionsService {
           applicationNumber: row.applicationNumber,
           targetGradeLevel: row.targetGradeLevel,
           source: row.source,
+          documentCount: documents.length,
+          selfSubmitted: Boolean(input.applicantUserId),
         },
         requestId: input.requestId,
         ip: input.ip,
@@ -718,6 +977,198 @@ export class AdmissionsService {
     return this.enrich(updated, this.buildMaps(input.organizationId, input.schoolId));
   }
 
+  public addDocument(input: {
+    organizationId: string;
+    schoolId: string;
+    applicantId: string;
+    allowedCampusIds: string[] | null;
+    document: ApplicantDocumentInput;
+    actorUserId: string;
+    requestId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): ApplicantWithDetails {
+    const existing = this.getApplicantScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      input.applicantId
+    );
+    if (!existing) {
+      throw new ApiError(404, 'APPLICANT_NOT_FOUND', 'Applicant record not found in your scope.');
+    }
+    if (existing.status === 'ENROLLED') {
+      throw new ApiError(409, 'APPLICANT_LOCKED', 'Manage documents directly on the enrolled student profile.');
+    }
+    return this.appendApplicantDocument(existing, input.document, input);
+  }
+
+  public removeDocument(input: {
+    organizationId: string;
+    schoolId: string;
+    applicantId: string;
+    documentId: string;
+    allowedCampusIds: string[] | null;
+    actorUserId: string;
+    requestId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): ApplicantWithDetails {
+    const existing = this.getApplicantScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      input.applicantId
+    );
+    if (!existing) {
+      throw new ApiError(404, 'APPLICANT_NOT_FOUND', 'Applicant record not found in your scope.');
+    }
+    if (existing.status === 'ENROLLED') {
+      throw new ApiError(409, 'APPLICANT_LOCKED', 'Manage documents directly on the enrolled student profile.');
+    }
+    return this.deleteApplicantDocument(existing, input.documentId, input);
+  }
+
+  public addMyDocument(input: {
+    applicantId: string;
+    document: ApplicantDocumentInput;
+    actorUserId: string;
+    requestId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): ApplicantWithDetails {
+    const existing = this.repo.findById(input.applicantId);
+    if (!existing || existing.applicantUserId !== input.actorUserId) {
+      throw new ApiError(404, 'APPLICANT_NOT_FOUND', 'Application not found.');
+    }
+    if (existing.status === 'ENROLLED') {
+      throw new ApiError(409, 'APPLICANT_LOCKED', 'Enrolled applications can no longer be modified.');
+    }
+    return this.appendApplicantDocument(existing, input.document, {
+      organizationId: existing.organizationId,
+      schoolId: existing.schoolId,
+      actorUserId: input.actorUserId,
+      requestId: input.requestId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
+  }
+
+  public removeMyDocument(input: {
+    applicantId: string;
+    documentId: string;
+    actorUserId: string;
+    requestId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): ApplicantWithDetails {
+    const existing = this.repo.findById(input.applicantId);
+    if (!existing || existing.applicantUserId !== input.actorUserId) {
+      throw new ApiError(404, 'APPLICANT_NOT_FOUND', 'Application not found.');
+    }
+    if (existing.status === 'ENROLLED') {
+      throw new ApiError(409, 'APPLICANT_LOCKED', 'Enrolled applications can no longer be modified.');
+    }
+    return this.deleteApplicantDocument(existing, input.documentId, {
+      organizationId: existing.organizationId,
+      schoolId: existing.schoolId,
+      actorUserId: input.actorUserId,
+      requestId: input.requestId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
+  }
+
+  private appendApplicantDocument(
+    existing: ApplicantRecord,
+    document: ApplicantDocumentInput,
+    meta: {
+      organizationId: string;
+      schoolId: string;
+      actorUserId: string;
+      requestId: string;
+      ip?: string | null;
+      userAgent?: string | null;
+    }
+  ): ApplicantWithDetails {
+    const current = existing.documents ?? [];
+    if (current.length >= MAX_APPLICANT_DOCUMENTS) {
+      throw new ApiError(
+        400,
+        'DOCUMENT_LIMIT_REACHED',
+        `You can attach up to ${MAX_APPLICANT_DOCUMENTS} documents per application.`
+      );
+    }
+    const newDoc: ApplicantDocumentRecord = {
+      id: generateUuid(),
+      type: document.type,
+      name: document.name.trim(),
+      mimeType: document.mimeType,
+      sizeBytes: document.sizeBytes,
+      dataUrl: document.dataUrl,
+      uploadedAt: new Date().toISOString(),
+    };
+    const updated = this.db.transaction(() => {
+      const row = this.repo.update(existing.id, meta.schoolId, meta.organizationId, {
+        documents: [...current, newDoc],
+      })!;
+      this.audit.record({
+        organizationId: meta.organizationId,
+        schoolId: meta.schoolId,
+        campusId: existing.campusId,
+        actorUserId: meta.actorUserId,
+        action: 'applicant.document_added',
+        entityType: 'applicant',
+        entityId: row.id,
+        metadata: { documentId: newDoc.id, documentType: newDoc.type, name: newDoc.name },
+        requestId: meta.requestId,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+      });
+      return row;
+    });
+    return this.enrich(updated, this.buildMaps(meta.organizationId, meta.schoolId));
+  }
+
+  private deleteApplicantDocument(
+    existing: ApplicantRecord,
+    documentId: string,
+    meta: {
+      organizationId: string;
+      schoolId: string;
+      actorUserId: string;
+      requestId: string;
+      ip?: string | null;
+      userAgent?: string | null;
+    }
+  ): ApplicantWithDetails {
+    const current = existing.documents ?? [];
+    const target = current.find((d) => d.id === documentId);
+    if (!target) {
+      throw new ApiError(404, 'DOCUMENT_NOT_FOUND', 'Document not found on this application.');
+    }
+    const updated = this.db.transaction(() => {
+      const row = this.repo.update(existing.id, meta.schoolId, meta.organizationId, {
+        documents: current.filter((d) => d.id !== documentId),
+      })!;
+      this.audit.record({
+        organizationId: meta.organizationId,
+        schoolId: meta.schoolId,
+        campusId: existing.campusId,
+        actorUserId: meta.actorUserId,
+        action: 'applicant.document_removed',
+        entityType: 'applicant',
+        entityId: row.id,
+        metadata: { documentId: target.id, documentType: target.type, name: target.name },
+        requestId: meta.requestId,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+      });
+      return row;
+    });
+    return this.enrich(updated, this.buildMaps(meta.organizationId, meta.schoolId));
+  }
+
   public transitionApplicant(input: TransitionApplicantInput): ApplicantWithDetails {
     const existing = this.getApplicantScoped(
       input.organizationId,
@@ -931,6 +1382,7 @@ export class AdmissionsService {
   public enrollApplicant(input: EnrollApplicantInput): {
     applicant: ApplicantWithDetails;
     student: StudentRecord;
+    roleTransitioned?: { userId: string; fromRole: string; toRole: string } | null;
   } {
     const existing = this.getApplicantScoped(
       input.organizationId,
@@ -968,11 +1420,13 @@ export class AdmissionsService {
     const actor = this.lookupActor(input.actorUserId);
 
     const result = this.db.transaction(() => {
+      const carriedDocuments = (existing.documents ?? []).map((doc) => ({ ...doc }));
       const student = this.db.insertStudent({
         id: generateUuid(),
         organizationId: input.organizationId,
         schoolId: input.schoolId,
         campusId,
+        userId: existing.applicantUserId ?? null,
         admissionNumber: input.admissionNumber,
         firstName: existing.firstName,
         middleName: existing.middleName,
@@ -985,6 +1439,7 @@ export class AdmissionsService {
         status: 'ACTIVE',
         nationalNemisUpi: existing.nationalNemisUpi,
         medicalNotes: existing.medicalNotes,
+        documents: carriedDocuments,
         sourceApplicationId: existing.id,
         sourceApplicationNumber: existing.applicationNumber,
         createdAt: now,
@@ -1078,6 +1533,56 @@ export class AdmissionsService {
         userAgent: input.userAgent,
       });
 
+      let roleTransitioned: { userId: string; fromRole: string; toRole: string } | null = null;
+      if (existing.applicantUserId) {
+        const linkedUser = this.db.tables.users.find(
+          (u) => u.id === existing.applicantUserId && u.deletedAt === null
+        );
+        if (linkedUser) {
+          this.ensureSchoolMembershipRole({
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            campusId,
+            userId: linkedUser.id,
+            assignRoleKey: 'student',
+            replaceRoleKey: 'user',
+            actorUserId: input.actorUserId,
+            requestId: input.requestId,
+            ip: input.ip,
+            userAgent: input.userAgent,
+          });
+          const previousRole = linkedUser.roleKey ?? 'user';
+          if (!linkedUser.isPlatformAdmin && previousRole === 'user') {
+            this.db.updateUser(linkedUser.id, { roleKey: 'student' });
+          }
+          roleTransitioned = {
+            userId: linkedUser.id,
+            fromRole: previousRole,
+            toRole: 'student',
+          };
+          this.audit.record({
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            campusId,
+            actorUserId: input.actorUserId,
+            action: 'user.role_transitioned',
+            entityType: 'user',
+            entityId: linkedUser.id,
+            metadata: {
+              fromRole: previousRole,
+              toRole: 'student',
+              reason: 'application.enrolled',
+              applicationNumber: existing.applicationNumber,
+              studentId: student.id,
+              admissionNumber: student.admissionNumber,
+            },
+            requestId: input.requestId,
+            ip: input.ip,
+            userAgent: input.userAgent,
+          });
+        }
+      }
+
       this.audit.record({
         organizationId: input.organizationId,
         schoolId: input.schoolId,
@@ -1091,13 +1596,14 @@ export class AdmissionsService {
           gradeLevel: student.gradeLevel,
           stream: student.stream,
           sourceApplicationNumber: existing.applicationNumber,
+          documentsTransferred: carriedDocuments.length,
         },
         requestId: input.requestId,
         ip: input.ip,
         userAgent: input.userAgent,
       });
 
-      return { applicantRow, student };
+      return { applicantRow, student, roleTransitioned };
     });
 
     this.events.emit({
@@ -1112,12 +1618,14 @@ export class AdmissionsService {
         studentId: result.student.id,
         admissionNumber: result.student.admissionNumber,
         sourceApplicationId: existing.id,
+        userId: existing.applicantUserId ?? null,
       },
     });
 
     return {
       applicant: this.enrich(result.applicantRow, this.buildMaps(input.organizationId, input.schoolId)),
       student: result.student,
+      roleTransitioned: result.roleTransitioned,
     };
   }
 

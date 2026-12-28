@@ -57,6 +57,7 @@ function formatUploadedDate(iso: string | undefined): string {
 interface EntityDocumentsSectionProps {
   title?: string;
   emptyDescription?: string;
+  standalone?: boolean;
   documents: EntityDocumentItem[];
   typeOptions: EntityDocumentTypeOption[];
   canManage: boolean;
@@ -74,6 +75,7 @@ interface EntityDocumentsSectionProps {
 export function EntityDocumentsSection({
   title = 'Documents',
   emptyDescription = 'No documents uploaded yet.',
+  standalone = false,
   documents,
   typeOptions,
   canManage,
@@ -144,7 +146,13 @@ export function EntityDocumentsSection({
   };
 
   return (
-    <section className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 space-y-3">
+    <section
+      className={
+        standalone
+          ? 'space-y-3'
+          : 'mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 space-y-3'
+      }
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">

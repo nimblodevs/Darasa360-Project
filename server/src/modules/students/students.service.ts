@@ -2,6 +2,8 @@ import type {
   Gender,
   GuardianLinkRecord,
   GuardianRelationship,
+  StudentDocumentRecord,
+  StudentDocumentType,
   StudentRecord,
   StudentStatus,
   StudentSummaryStats,
@@ -1465,5 +1467,125 @@ export class StudentsService {
         userAgent: input.userAgent,
       });
     });
+  }
+
+  public addDocument(
+    input: StudentActionMeta & {
+      document: {
+        type: StudentDocumentType;
+        name: string;
+        mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+        sizeBytes: number;
+        dataUrl: string;
+      };
+    }
+  ): StudentWithGuardians {
+    const existing = this.getStudentScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      input.studentId
+    );
+    if (!existing) {
+      throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student record not found in your scope.');
+    }
+    const current = existing.documents ?? [];
+    if (current.length >= 12) {
+      throw new ApiError(
+        400,
+        'DOCUMENT_LIMIT_REACHED',
+        'Maximum of 12 documents allowed per student record.'
+      );
+    }
+    const newDoc: StudentDocumentRecord = {
+      id: generateUuid(),
+      type: input.document.type,
+      name: input.document.name.trim(),
+      mimeType: input.document.mimeType,
+      sizeBytes: input.document.sizeBytes,
+      dataUrl: input.document.dataUrl,
+      uploadedAt: new Date().toISOString(),
+    };
+    this.db.transaction(() => {
+      const updated = this.db.updateStudent(
+        existing.id,
+        input.schoolId,
+        input.organizationId,
+        { documents: [...current, newDoc] }
+      );
+      if (!updated) {
+        throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student record not found.');
+      }
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: existing.campusId,
+        actorUserId: input.actorUserId,
+        action: 'student.document_added',
+        entityType: 'student',
+        entityId: existing.id,
+        metadata: { documentId: newDoc.id, documentType: newDoc.type, name: newDoc.name },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+    });
+    return this.getStudentScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      existing.id
+    )!;
+  }
+
+  public removeDocument(
+    input: StudentActionMeta & {
+      documentId: string;
+    }
+  ): StudentWithGuardians {
+    const existing = this.getStudentScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      input.studentId
+    );
+    if (!existing) {
+      throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student record not found in your scope.');
+    }
+    const current = existing.documents ?? [];
+    const target = current.find((d) => d.id === input.documentId);
+    if (!target) {
+      throw new ApiError(404, 'DOCUMENT_NOT_FOUND', 'Document not found.');
+    }
+    this.db.transaction(() => {
+      const updated = this.db.updateStudent(
+        existing.id,
+        input.schoolId,
+        input.organizationId,
+        { documents: current.filter((d) => d.id !== input.documentId) }
+      );
+      if (!updated) {
+        throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student record not found.');
+      }
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: existing.campusId,
+        actorUserId: input.actorUserId,
+        action: 'student.document_removed',
+        entityType: 'student',
+        entityId: existing.id,
+        metadata: { documentId: target.id, documentType: target.type, name: target.name },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+    });
+    return this.getStudentScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      existing.id
+    )!;
   }
 }

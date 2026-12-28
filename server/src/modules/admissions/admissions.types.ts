@@ -55,12 +55,34 @@ export interface ApplicantWorkflowEvent {
   createdAt: string;
 }
 
+export type ApplicantDocumentType =
+  | 'BIRTH_CERTIFICATE'
+  | 'TRANSFER_LETTER'
+  | 'IMMUNISATION_CARD'
+  | 'REPORT_CARD'
+  | 'GUARDIAN_ID'
+  | 'PASSPORT_PHOTO'
+  | 'MEDICAL_REPORT'
+  | 'NEMIS_RECORD'
+  | 'OTHER';
+
+export interface ApplicantDocumentRecord {
+  id: string;
+  type: ApplicantDocumentType;
+  name: string;
+  mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+  sizeBytes: number;
+  dataUrl: string;
+  uploadedAt: string;
+}
+
 export interface ApplicantRecord {
   id: string;
   organizationId: string;
   schoolId: string;
   campusId: string;
   alternateCampusId: string | null;
+  applicantUserId?: string | null;
   applicationNumber: string;
   firstName: string;
   middleName: string | null;
@@ -73,6 +95,7 @@ export interface ApplicantRecord {
   previousSchool: string | null;
   nationalNemisUpi: string | null;
   medicalNotes: string | null;
+  documents?: ApplicantDocumentRecord[];
   source: ApplicationSource;
   status: ApplicantStatus;
   interviewDate: string | null;
@@ -100,6 +123,8 @@ export interface ApplicantWithDetails extends ApplicantRecord {
   campusName?: string;
   alternateCampusName?: string | null;
   academicYearName?: string | null;
+  applicantUserEmail?: string | null;
+  applicantUserRole?: string | null;
 }
 
 export interface ApplicantSummaryStats {

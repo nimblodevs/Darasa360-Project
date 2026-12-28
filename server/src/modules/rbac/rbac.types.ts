@@ -56,6 +56,9 @@ export const SYSTEM_PERMISSIONS: Array<{
   { key: 'application.review', resource: 'application', action: 'review', description: 'Screen, interview, waitlist, or recommend student applications' },
   { key: 'application.approve', resource: 'application', action: 'approve', description: 'Approve, reject, withdraw, or reassign branch for applications' },
   { key: 'application.enroll', resource: 'application', action: 'enroll', description: 'Convert approved applicants into enrolled students' },
+  { key: 'application.self.read', resource: 'application', action: 'self.read', description: 'View own submitted applications and upload supporting documents' },
+  { key: 'application.self.submit', resource: 'application', action: 'self.submit', description: 'Submit own student application through the Application Form' },
+  { key: 'student.self.read', resource: 'student', action: 'self.read', description: 'View own enrolled student profile and documents' },
   { key: 'academic.read', resource: 'academic', action: 'read', description: 'View academic years, terms, curricula, classes, and subjects' },
   { key: 'academic.manage', resource: 'academic', action: 'manage', description: 'Configure academic years, terms, curricula, classes, subjects, and enrollments' },
   { key: 'staff.read', resource: 'staff', action: 'read', description: 'View staff directory and teacher assignments' },
@@ -211,6 +214,18 @@ export const SYSTEM_ROLES: Array<{
     name: 'Auditor',
     scopeDefault: 'SCHOOL',
     permissionKeys: ['organization.read', 'school.read', 'campus.read', 'membership.read', 'academic.read', 'staff.read', 'audit.read'],
+  },
+  {
+    key: 'user',
+    name: 'User',
+    scopeDefault: 'SCHOOL',
+    permissionKeys: ['application.self.read', 'application.self.submit'],
+  },
+  {
+    key: 'student',
+    name: 'Student',
+    scopeDefault: 'SCHOOL',
+    permissionKeys: ['student.self.read'],
   },
 ];
 

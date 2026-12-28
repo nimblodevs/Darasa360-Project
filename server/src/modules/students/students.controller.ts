@@ -18,6 +18,7 @@ import {
   archiveStudentSchema,
   createStudentSchema,
   linkGuardianSchema,
+  studentDocumentSchema,
   studentQuerySchema,
   updateStudentSchema,
 } from './students.schema.ts';
@@ -70,6 +71,50 @@ export class StudentsController {
     @Inject(TOKENS.AUTHZ) private readonly authz: AuthzService,
     @Inject(TOKENS.MEMBERSHIPS) private readonly memberships: MembershipService
   ) {}
+
+  @Get('students/me')
+  getMyStudentProfile(@Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const record = this.db.tables.students.find(
+      (s) => s.deletedAt === null && s.userId === ctx.userId
+    );
+    if (!record) {
+      return { student: null };
+    }
+    const school = this.db.tables.schools.find((s) => s.id === record.schoolId);
+    const campus = this.db.tables.campuses.find((c) => c.id === record.campusId);
+    const links = this.db.tables.studentGuardians.filter(
+      (l) => l.studentId === record.id && l.deletedAt === null
+    );
+    const guardians = links
+      .map((link) => {
+        const g = this.db.tables.guardians.find(
+          (row) => row.id === link.guardianId && row.deletedAt === null
+        );
+        if (!g) return null;
+        return {
+          linkId: link.id,
+          guardianId: g.id,
+          fullName: g.fullName,
+          phone: g.phone,
+          email: g.email,
+          occupation: g.occupation,
+          relationship: link.relationship,
+          isPrimary: link.isPrimary,
+          isEmergencyContact: link.isEmergencyContact,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+    return {
+      student: {
+        ...record,
+        documents: record.documents ?? [],
+        schoolName: school?.name ?? null,
+        campusName: campus?.name ?? null,
+        guardians,
+      },
+    };
+  }
 
   @Get('schools/:schoolId/students')
   listStudents(
@@ -849,5 +894,73 @@ export class StudentsController {
       userAgent: ctx.userAgent,
     });
     return { ok: true };
+  }
+
+  @Post('students/:studentId/documents')
+  @HttpCode(201)
+  addStudentDocument(
+    @Param('studentId') studentId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.students.getStudentById(studentId);
+    if (!raw) throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'student.update',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this student campus scope.');
+    }
+    const body = studentDocumentSchema.parse(rawBody);
+    const student = this.students.addDocument({
+      organizationId,
+      schoolId: raw.schoolId,
+      studentId: raw.id,
+      allowedCampusIds,
+      document: body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { student };
+  }
+
+  @Delete('students/:studentId/documents/:documentId')
+  removeStudentDocument(
+    @Param('studentId') studentId: string,
+    @Param('documentId') documentId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.students.getStudentById(studentId);
+    if (!raw) throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'student.update',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this student campus scope.');
+    }
+    const student = this.students.removeDocument({
+      organizationId,
+      schoolId: raw.schoolId,
+      studentId: raw.id,
+      documentId,
+      allowedCampusIds,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { student };
   }
 }

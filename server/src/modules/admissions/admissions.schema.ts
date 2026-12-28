@@ -30,6 +30,35 @@ export const applicantGuardianInputSchema = z.object({
   isEmergencyContact: z.boolean().default(true),
 });
 
+export const applicantDocumentSchema = z.object({
+  type: z.enum([
+    'BIRTH_CERTIFICATE',
+    'TRANSFER_LETTER',
+    'IMMUNISATION_CARD',
+    'REPORT_CARD',
+    'GUARDIAN_ID',
+    'PASSPORT_PHOTO',
+    'MEDICAL_REPORT',
+    'NEMIS_RECORD',
+    'OTHER',
+  ]),
+  name: z.string().trim().min(1, 'Document filename is required').max(160),
+  mimeType: z.enum(['application/pdf', 'image/png', 'image/jpeg', 'image/webp']),
+  sizeBytes: z
+    .number()
+    .int()
+    .positive('Document file is empty')
+    .max(2 * 1024 * 1024, 'Document must be 2 MB or smaller'),
+  dataUrl: z
+    .string()
+    .trim()
+    .max(2_900_000, 'Document exceeds maximum allowed size (2 MB)')
+    .regex(
+      /^data:(application\/pdf|image\/(png|jpeg|jpg|webp));base64,[A-Za-z0-9+/=]+$/,
+      'Document must be a PDF, PNG, JPG, or WebP file'
+    ),
+});
+
 export const createApplicantSchema = z.object({
   campusId: z.string().uuid().optional(),
   alternateCampusId: z.string().uuid().optional().nullable(),
@@ -47,6 +76,13 @@ export const createApplicantSchema = z.object({
   source: z.enum(['ONLINE', 'WALK_IN', 'TRANSFER']).default('WALK_IN'),
   notes: z.string().trim().max(600).optional().nullable(),
   guardian: applicantGuardianInputSchema.optional(),
+  documents: z.array(applicantDocumentSchema).max(12, 'Maximum of 12 documents allowed').optional(),
+});
+
+export const selfCreateApplicantSchema = createApplicantSchema.extend({
+  schoolId: z.string().uuid('Please select a target school'),
+  source: z.enum(['ONLINE', 'WALK_IN', 'TRANSFER']).default('ONLINE'),
+  guardian: applicantGuardianInputSchema,
 });
 
 export const updateApplicantSchema = z.object({

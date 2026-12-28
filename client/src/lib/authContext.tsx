@@ -102,7 +102,7 @@ export function getSchoolsBranchAccess(
   isPlatformAdmin: boolean
 ): { canViewSchools: boolean; canViewBranches: boolean } {
   if (!activeContext) {
-    return { canViewSchools: true, canViewBranches: true };
+    return { canViewSchools: isPlatformAdmin, canViewBranches: isPlatformAdmin };
   }
   const effectiveRole = activeRoleKey ?? activeContext.roleKeys[0] ?? null;
 
@@ -116,6 +116,8 @@ export function getSchoolsBranchAccess(
     effectiveRole === 'campus_admin' ||
     effectiveRole === 'teacher' ||
     effectiveRole === 'bursar' ||
+    effectiveRole === 'user' ||
+    effectiveRole === 'student' ||
     activeContext.scope === 'CAMPUS'
   ) {
     return { canViewSchools: false, canViewBranches: false };

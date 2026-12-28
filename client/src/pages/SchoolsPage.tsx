@@ -33,7 +33,6 @@ import { getSchoolsBranchAccess, useAuth } from '../lib/authContext.tsx';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useRouter } from '../lib/router.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
-import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
 
 type ModelFilter = 'ALL' | OperatingModel;
 type TypeFilter = 'ALL' | SchoolType;
@@ -714,31 +713,17 @@ export function SchoolsPage() {
                   return (
                     <div className="min-w-0 whitespace-nowrap">
                       {s.phoneNumber && (
-                        <div className="font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200 inline-flex items-center gap-1">
-                          <span>{s.phoneNumber}</span>
-                          {s.phoneVerifiedAt && (
-                            <VerifiedBadgeIcon
-                              label="Verified phone number"
-                              verifiedAt={s.phoneVerifiedAt}
-                              className="w-3.5 h-3.5"
-                            />
-                          )}
+                        <div className="font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">
+                          {s.phoneNumber}
                         </div>
                       )}
                       {s.email && (
                         <div
-                          className={`text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 ${
+                          className={`text-[11px] text-slate-500 dark:text-slate-400 ${
                             s.phoneNumber ? 'mt-0.5' : ''
                           }`}
                         >
-                          <span>{s.email}</span>
-                          {s.emailVerifiedAt && (
-                            <VerifiedBadgeIcon
-                              label="Verified email address"
-                              verifiedAt={s.emailVerifiedAt}
-                              className="w-3.5 h-3.5"
-                            />
-                          )}
+                          {s.email}
                         </div>
                       )}
                     </div>

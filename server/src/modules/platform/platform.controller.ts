@@ -1199,6 +1199,7 @@ export class PlatformController {
       fullName: u.fullName,
       avatarUrl: u.avatarUrl ?? null,
       status: u.status,
+      roleKey: u.isPlatformAdmin ? 'platform_admin' : (u.roleKey ?? 'user'),
       isPlatformAdmin: Boolean(u.isPlatformAdmin),
       mustChangePassword: Boolean(u.mustChangePassword),
       emailVerified: Boolean(u.emailVerified),

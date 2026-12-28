@@ -24,12 +24,34 @@ export interface GuardianLinkRecord {
   isEmergencyContact: boolean;
 }
 
+export type StudentDocumentType =
+  | 'BIRTH_CERTIFICATE'
+  | 'TRANSFER_LETTER'
+  | 'IMMUNISATION_CARD'
+  | 'REPORT_CARD'
+  | 'GUARDIAN_ID'
+  | 'PASSPORT_PHOTO'
+  | 'MEDICAL_REPORT'
+  | 'NEMIS_RECORD'
+  | 'OTHER';
+
+export interface StudentDocumentRecord {
+  id: string;
+  type: StudentDocumentType;
+  name: string;
+  mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+  sizeBytes: number;
+  dataUrl: string;
+  uploadedAt: string;
+}
+
 export interface StudentRecord {
   id: string;
   organizationId: string;
   schoolId: string;
   campusId: string;
   campusName?: string;
+  userId?: string | null;
   admissionNumber: string;
   firstName: string;
   middleName: string | null;
@@ -42,6 +64,7 @@ export interface StudentRecord {
   status: StudentStatus;
   nationalNemisUpi: string | null;
   medicalNotes: string | null;
+  documents?: StudentDocumentRecord[];
   sourceApplicationId?: string | null;
   sourceApplicationNumber?: string | null;
   createdAt: string;

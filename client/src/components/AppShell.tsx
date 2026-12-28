@@ -5,9 +5,11 @@ import {
   Building2,
   Check,
   ChevronDown,
+  ClipboardCheck,
   ClipboardList,
   FileCode2,
   FilePlus2,
+  FileText,
   FolderPlus,
   GitBranch,
   Globe,
@@ -56,6 +58,9 @@ const LAST_USER_ID_KEY = 'darasa360:lastUserId';
 
 const NAV_ITEMS: NavItem[] = [
   { label: 'Overview', path: '/app/dashboard', icon: LayoutDashboard },
+  { label: 'My Student Profile', path: '/app/my-profile', icon: GraduationCap },
+  { label: 'Application Form', path: '/app/apply', icon: FileText },
+  { label: 'My Applications', path: '/app/my-applications', icon: ClipboardCheck },
   { label: 'Academics', path: '/app/academics', icon: BookOpen, permission: 'academic.read' },
   {
     label: 'Applicants',
@@ -510,13 +515,37 @@ export function AppShell({
     Boolean(user?.isPlatformAdmin)
   );
 
+  const effectiveRoleKey =
+    currentRoleKey ?? user?.roleKey ?? (user?.isPlatformAdmin ? 'platform_admin' : 'user');
+  const isSelfStudent = !user?.isPlatformAdmin && effectiveRoleKey === 'student';
+  const isSelfUser = !user?.isPlatformAdmin && (!activeContext || effectiveRoleKey === 'user');
+
   const visibleNav = NAV_ITEMS.filter((item) => {
     if (item.platformAdminOnly) return Boolean(user?.isPlatformAdmin);
+    if (item.path === '/app/apply') {
+      return (
+        Boolean(user?.isPlatformAdmin) ||
+        isSelfUser ||
+        Boolean(activeContext && hasPermission('application.create'))
+      );
+    }
+    if (item.path === '/app/my-applications') {
+      return isSelfUser || isSelfStudent;
+    }
+    if (item.path === '/app/my-profile') {
+      return isSelfStudent;
+    }
+    if (item.path === '/app/dashboard') {
+      return !isSelfUser && !isSelfStudent;
+    }
+    if (item.path === '/app/organizations/new') {
+      return !isSelfStudent;
+    }
     if (item.path === '/app/schools' || item.path === '/app/schools/new') return canViewSchools;
     if (item.path === '/app/branches') return canViewBranches;
     if (!item.permission) return true;
     if (user?.isPlatformAdmin) return true;
-    if (!activeContext) return false;
+    if (!activeContext || isSelfUser || isSelfStudent) return false;
     return hasPermission(item.permission);
   });
 
@@ -1022,7 +1051,9 @@ export function AppShell({
       <div className="h-16 px-5 flex items-center justify-between shrink-0">
         <button
           type="button"
-          onClick={() => navigate('/app/dashboard')}
+          onClick={() =>
+            navigate(isSelfStudent ? '/app/my-profile' : isSelfUser ? '/app/apply' : '/app/dashboard')
+          }
           className="focus-visible:outline-2 focus-visible:outline-[#228B22] rounded"
         >
           <BrandLogo size={28} />

@@ -112,12 +112,12 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
           ? 'Signed in as Platform Administrator.'
           : outcome.hasOrganization
             ? 'Signed in successfully.'
-            : 'Signed in. Create your organization to get started.'
+            : 'Signed in. Submit an application or create an organization to get started.'
       );
       navigate(
         outcome.hasOrganization || outcome.isPlatformAdmin
           ? '/app/dashboard'
-          : '/app/organizations/new',
+          : '/app/apply',
         true
       );
     } catch (err) {

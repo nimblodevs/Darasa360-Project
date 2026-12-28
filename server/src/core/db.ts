@@ -60,6 +60,7 @@ export interface DbUserRow {
   fullName: string;
   avatarUrl?: string | null;
   status: RecordStatus;
+  roleKey?: string | null;
   isPlatformAdmin?: boolean;
   mustChangePassword?: boolean;
   emailVerified: boolean;
@@ -462,6 +463,7 @@ export class DarasaDatabase {
     const now = new Date().toISOString();
     if (existing) {
       existing.isPlatformAdmin = true;
+      existing.roleKey = 'platform_admin';
       existing.emailVerified = true;
       existing.emailVerifiedAt = existing.emailVerifiedAt ?? now;
       return;
@@ -472,6 +474,7 @@ export class DarasaDatabase {
       passwordHash: hashPassword(adminPassword),
       fullName: 'Platform Administrator',
       status: 'ACTIVE',
+      roleKey: 'platform_admin',
       isPlatformAdmin: true,
       emailVerified: true,
       emailVerifiedAt: now,

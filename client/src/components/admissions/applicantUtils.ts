@@ -1,9 +1,91 @@
 import type {
+  ApplicantDocumentRecord,
   ApplicantRecord,
   ApplicantStatus,
   ApplicantWorkflowAction,
   ApplicationSource,
 } from '@shared/types.ts';
+import type {
+  RecordChecklistItem,
+  RecordDocumentTypeOption,
+} from '../RecordDocumentsPanel.tsx';
+
+export const APPLICANT_DOCUMENT_CATEGORIES = ['Identity', 'Academic', 'Health', 'Other'];
+
+export const APPLICANT_DOCUMENT_TYPES: RecordDocumentTypeOption[] = [
+  { value: 'BIRTH_CERTIFICATE', label: 'Birth Certificate', category: 'Identity' },
+  { value: 'PASSPORT_PHOTO', label: 'Passport Photo', category: 'Identity' },
+  { value: 'GUARDIAN_ID', label: 'Guardian ID / Passport', category: 'Identity' },
+  { value: 'NEMIS_RECORD', label: 'NEMIS / UPI Record', category: 'Identity' },
+  { value: 'TRANSFER_LETTER', label: 'Transfer Letter', category: 'Academic' },
+  { value: 'REPORT_CARD', label: 'Previous Report Card', category: 'Academic' },
+  { value: 'IMMUNISATION_CARD', label: 'Immunisation Card', category: 'Health' },
+  { value: 'MEDICAL_REPORT', label: 'Medical Report', category: 'Health' },
+  { value: 'OTHER', label: 'Other Supporting File', category: 'Other' },
+];
+
+export function buildApplicantDocumentChecklist(
+  applicant: Pick<ApplicantRecord, 'nationalNemisUpi' | 'guardians' | 'previousSchool' | 'documents'>
+): RecordChecklistItem[] {
+  const docs: ApplicantDocumentRecord[] = applicant.documents ?? [];
+  const hasDoc = (type: ApplicantDocumentRecord['type']) => docs.some((d) => d.type === type);
+  return [
+    {
+      id: 'birth-cert',
+      label: 'Birth certificate',
+      detail: 'Identity verification copy (recommended)',
+      status: hasDoc('BIRTH_CERTIFICATE') ? 'On file' : 'Missing',
+      complete: hasDoc('BIRTH_CERTIFICATE'),
+      uploadType: 'BIRTH_CERTIFICATE',
+    },
+    {
+      id: 'passport-photo',
+      label: 'Passport photo',
+      detail: 'Recent color portrait for student ID',
+      status: hasDoc('PASSPORT_PHOTO') ? 'On file' : 'Missing',
+      complete: hasDoc('PASSPORT_PHOTO'),
+      uploadType: 'PASSPORT_PHOTO',
+    },
+    {
+      id: 'guardian-id',
+      label: 'Guardian ID / passport',
+      detail: 'Primary parent or guardian copy',
+      status: hasDoc('GUARDIAN_ID') ? 'On file' : 'Missing',
+      complete: hasDoc('GUARDIAN_ID'),
+      uploadType: 'GUARDIAN_ID',
+    },
+    {
+      id: 'report-card',
+      label: 'Previous report card',
+      detail: applicant.previousSchool ? `From ${applicant.previousSchool}` : 'Academic placement record',
+      status: hasDoc('REPORT_CARD') ? 'On file' : 'Missing',
+      complete: hasDoc('REPORT_CARD'),
+      uploadType: 'REPORT_CARD',
+    },
+    {
+      id: 'immunisation',
+      label: 'Immunisation / health card',
+      detail: 'Clinic or vaccination record',
+      status: hasDoc('IMMUNISATION_CARD') || hasDoc('MEDICAL_REPORT') ? 'On file' : 'Missing',
+      complete: hasDoc('IMMUNISATION_CARD') || hasDoc('MEDICAL_REPORT'),
+      uploadType: 'IMMUNISATION_CARD',
+    },
+    {
+      id: 'guardian-contact',
+      label: 'Primary guardian contact',
+      detail: applicant.guardians[0]?.fullName ?? 'Required before enrollment',
+      status: applicant.guardians.length > 0 ? `${applicant.guardians.length} listed` : 'Missing',
+      complete: applicant.guardians.length > 0,
+    },
+    {
+      id: 'nemis-upi',
+      label: 'NEMIS / UPI reference',
+      detail: applicant.nationalNemisUpi ?? 'Optional until enrollment',
+      status: applicant.nationalNemisUpi ? 'Recorded' : 'Pending',
+      complete: Boolean(applicant.nationalNemisUpi),
+    },
+  ];
+}
 
 export const APPLICANT_STATUS_LABEL: Record<ApplicantStatus, string> = {
   SUBMITTED: 'Submitted',
