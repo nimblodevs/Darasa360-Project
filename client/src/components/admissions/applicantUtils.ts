@@ -184,3 +184,29 @@ export function formatDateTime(iso: string | null | undefined): string {
     minute: '2-digit',
   });
 }
+
+export function formatInterviewDateTime(value: string | null | undefined): string {
+  if (!value) return '—';
+  const trimmed = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return formatShortDate(trimmed);
+  }
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(trimmed);
+  if (match) {
+    const localDate = new Date(`${match[1]}T${match[2]}:00`);
+    if (!Number.isNaN(localDate.getTime())) {
+      const datePart = localDate.toLocaleDateString(undefined, {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+      });
+      const timePart = localDate.toLocaleTimeString(undefined, {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      return `${datePart} at ${timePart}`;
+    }
+  }
+  return formatDateTime(trimmed);
+}
+

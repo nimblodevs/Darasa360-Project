@@ -1,9 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Loader2, X } from 'lucide-react';
+import {
+  DEFAULT_MAX_DOCUMENT_BYTES,
+  validateAndReadDocumentFile,
+} from './DocumentUploader.tsx';
 
-const ALLOWED_LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
-const MAX_LOGO_FILE_BYTES = 2 * 1024 * 1024;
+const ALLOWED_LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+const MAX_LOGO_FILE_BYTES = DEFAULT_MAX_DOCUMENT_BYTES;
 const MAX_LOGO_DIMENSION = 384;
+const MAX_LOGO_RAW_LENGTH = 280_000;
+
+export interface NormalizeImageOptions {
+  maxDimension?: number;
+  maxRawLength?: number;
+  label?: string;
+}
 
 export function getEntityInitials(name: string, fallbackCode?: string, defaultText = 'EN'): string {
   const parts = name
@@ -17,54 +28,60 @@ export function getEntityInitials(name: string, fallbackCode?: string, defaultTe
   return defaultText;
 }
 
-export function readAndNormalizeLogo(file: File): Promise<string> {
+export async function readAndNormalizeLogo(
+  file: File,
+  options: NormalizeImageOptions = {}
+): Promise<string> {
+  const maxDimension = options.maxDimension ?? MAX_LOGO_DIMENSION;
+  const maxRawLength = options.maxRawLength ?? MAX_LOGO_RAW_LENGTH;
+  const label = options.label ?? 'Logo';
+
+  let uploaded: Awaited<ReturnType<typeof validateAndReadDocumentFile>>;
+  try {
+    uploaded = await validateAndReadDocumentFile(file, {
+      allowedMimeTypes: ALLOWED_LOGO_TYPES,
+      maxSizeBytes: MAX_LOGO_FILE_BYTES,
+    });
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : 'Unable to read image file.';
+    if (rawMsg.startsWith('File must be')) {
+      throw new Error(`${label} file must be 2 MB or smaller.`);
+    }
+    if (rawMsg.startsWith('Only ')) {
+      throw new Error('Upload a PNG, JPG, or WebP image file.');
+    }
+    throw new Error(rawMsg);
+  }
+
   return new Promise((resolve, reject) => {
-    if (!ALLOWED_LOGO_TYPES.includes(file.type)) {
-      reject(new Error('Upload a PNG, JPG, or WebP image file.'));
-      return;
-    }
-    if (file.size > MAX_LOGO_FILE_BYTES) {
-      reject(new Error('Logo file must be 2 MB or smaller.'));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Unable to read image file.'));
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) {
-        reject(new Error('Unable to read image file.'));
+    const img = new Image();
+    img.onerror = () => reject(new Error('The selected file is not a valid image.'));
+    img.onload = () => {
+      const largest = Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height);
+      if (largest <= maxDimension && uploaded.dataUrl.length <= maxRawLength) {
+        resolve(uploaded.dataUrl);
         return;
       }
-      const img = new Image();
-      img.onerror = () => reject(new Error('The selected file is not a valid image.'));
-      img.onload = () => {
-        const largest = Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height);
-        if (largest <= MAX_LOGO_DIMENSION && dataUrl.length <= 280_000) {
-          resolve(dataUrl);
-          return;
-        }
-        const scale = Math.min(1, MAX_LOGO_DIMENSION / Math.max(1, largest));
-        const targetW = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
-        const targetH = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = targetW;
-        canvas.height = targetH;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(dataUrl);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, targetW, targetH);
-        const outputType = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
-        const optimized =
-          outputType === 'image/jpeg'
-            ? canvas.toDataURL('image/jpeg', 0.88)
-            : canvas.toDataURL('image/png');
-        resolve(optimized);
-      };
-      img.src = dataUrl;
+      const scale = Math.min(1, maxDimension / Math.max(1, largest));
+      const targetW = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
+      const targetH = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(uploaded.dataUrl);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+      const outputType = uploaded.mimeType === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+      const optimized =
+        outputType === 'image/jpeg'
+          ? canvas.toDataURL('image/jpeg', 0.88)
+          : canvas.toDataURL('image/png');
+      resolve(optimized);
     };
-    reader.readAsDataURL(file);
+    img.src = uploaded.dataUrl;
   });
 }
 
@@ -74,6 +91,7 @@ interface LogoUploadAvatarProps {
   code?: string;
   defaultInitials?: string;
   label?: string;
+  optional?: boolean;
   helperText?: string;
   disabled?: boolean;
   sizeClass?: string;
@@ -87,6 +105,7 @@ export function LogoUploadAvatar({
   code,
   defaultInitials = 'OR',
   label = 'Logo',
+  optional = false,
   helperText = 'Click to upload · PNG, JPG, WebP',
   disabled = false,
   sizeClass = 'w-20 h-20',
@@ -126,8 +145,13 @@ export function LogoUploadAvatar({
 
   return (
     <div className="shrink-0">
-      <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-        {label}
+      <span className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+        <span>{label}</span>
+        {optional && (
+          <span className="text-[11px] font-normal text-slate-400 dark:text-slate-500">
+            Optional
+          </span>
+        )}
       </span>
       <input
         ref={inputRef}

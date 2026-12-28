@@ -25,6 +25,7 @@ import {
   applicantStatusTextClass,
   buildApplicantDocumentChecklist,
   formatApplicantName,
+  formatInterviewDateTime,
   formatShortDate,
 } from '../components/admissions/applicantUtils.ts';
 import { apiFetch } from '../lib/api.ts';
@@ -260,15 +261,47 @@ export function MyApplicationsPage() {
                   )}
 
                   {selected.interviewDate && selected.status !== 'ENROLLED' && (
-                    <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2.5 text-xs text-slate-700 dark:text-slate-300">
-                      <Calendar className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
-                      <span>
-                        Interview scheduled for{' '}
-                        <span className="font-mono tabular-nums font-medium">
-                          {formatShortDate(selected.interviewDate)}
-                        </span>
-                        {selected.interviewLocation ? ` · ${selected.interviewLocation}` : ''}
-                      </span>
+                    <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300">
+                      <Calendar className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+                      <div>
+                        <p>
+                          Interview scheduled for{' '}
+                          <span className="font-mono tabular-nums font-medium">
+                            {formatInterviewDateTime(selected.interviewDate)}
+                          </span>
+                          {selected.interviewLocation ? ` · ${selected.interviewLocation}` : ''}
+                        </p>
+                        {(() => {
+                          const facilitators =
+                            selected.interviewFacilitators &&
+                            selected.interviewFacilitators.length > 0
+                              ? selected.interviewFacilitators
+                              : selected.interviewFacilitatorName
+                                ? [
+                                    {
+                                      id: selected.interviewFacilitatorId ?? 'legacy',
+                                      fullName: selected.interviewFacilitatorName,
+                                      roleLabel: selected.interviewFacilitatorRole ?? '',
+                                    },
+                                  ]
+                                : [];
+                          if (facilitators.length === 0) return null;
+                          return (
+                            <p className="mt-0.5 text-slate-500 dark:text-slate-400">
+                              {facilitators.length === 1 ? 'Facilitator:' : 'Facilitators:'}{' '}
+                              {facilitators.map((f, idx) => (
+                                <React.Fragment key={f.id}>
+                                  {idx > 0 && ', '}
+                                  <span className="font-medium text-slate-700 dark:text-slate-200">
+                                    {f.fullName}
+                                  </span>
+                                  {f.roleLabel ? ` (${f.roleLabel.split(' · ')[0]})` : ''}
+                                </React.Fragment>
+                              ))}
+                            </p>
+                          );
+                        })()}
+                      </div>
                     </div>
                   )}
 

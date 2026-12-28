@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { Eye, FileText, Loader2, Plus, Trash2, Upload } from 'lucide-react';
+import React, { useState } from 'react';
+import { Eye, FileText, Plus, Trash2 } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import {
   DOCUMENT_FORMAT_LABELS,
@@ -7,13 +7,18 @@ import {
   safeDocumentDataUrl,
   type DocumentPreviewItem,
 } from './DocumentPreviewModal.tsx';
+import {
+  DocumentUploader,
+  type SupportedDocumentMimeType,
+  type UploadedDocumentFile,
+} from './DocumentUploader.tsx';
 import { useToast } from './ToastProvider.tsx';
 
 export interface EntityDocumentItem {
   id: string;
   type: string;
   name: string;
-  mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+  mimeType: SupportedDocumentMimeType;
   sizeBytes: number;
   dataUrl: string;
   uploadedAt: string;
@@ -22,29 +27,6 @@ export interface EntityDocumentItem {
 export interface EntityDocumentTypeOption {
   value: string;
   label: string;
-}
-
-const ALLOWED_MIME_TYPES = new Set([
-  'application/pdf',
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-]);
-const MAX_BYTES = 2 * 1024 * 1024;
-
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-      } else {
-        reject(new Error('Unable to read file contents.'));
-      }
-    };
-    reader.onerror = () => reject(new Error('Unable to read file contents.'));
-    reader.readAsDataURL(file);
-  });
 }
 
 function formatUploadedDate(iso: string | undefined): string {
@@ -65,7 +47,7 @@ interface EntityDocumentsSectionProps {
   onUpload?: (payload: {
     type: string;
     name: string;
-    mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+    mimeType: SupportedDocumentMimeType;
     sizeBytes: number;
     dataUrl: string;
   }) => Promise<void>;
@@ -84,7 +66,6 @@ export function EntityDocumentsSection({
   onDelete,
 }: EntityDocumentsSectionProps) {
   const { notify } = useToast();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [selectedType, setSelectedType] = useState(typeOptions[0]?.value ?? 'OTHER');
   const [uploading, setUploading] = useState(false);
@@ -93,39 +74,27 @@ export function EntityDocumentsSection({
 
   const labelByType = new Map(typeOptions.map((o) => [o.value, o.label]));
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+  const handleFilesSelected = async (
+    files: UploadedDocumentFile[],
+    meta: { type: string }
+  ) => {
+    const file = files[0];
     if (!file || !onUpload) return;
-
-    const mime = file.type === 'image/jpg' ? 'image/jpeg' : file.type;
-    if (!ALLOWED_MIME_TYPES.has(mime)) {
-      notify('error', 'Only PDF, PNG, JPG, or WebP files are allowed.');
-      return;
-    }
-    if (file.size <= 0) {
-      notify('error', 'The selected file is empty.');
-      return;
-    }
-    if (file.size > MAX_BYTES) {
-      notify('error', 'Document must be 2 MB or smaller.');
-      return;
-    }
-
     setUploading(true);
     try {
-      const dataUrl = await readFileAsDataUrl(file);
       await onUpload({
-        type: selectedType,
+        type: meta.type,
         name: file.name,
-        mimeType: mime as 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp',
-        sizeBytes: file.size,
-        dataUrl,
+        mimeType: file.mimeType,
+        sizeBytes: file.sizeBytes,
+        dataUrl: file.dataUrl,
       });
       setUploadOpen(false);
       notify('success', 'Document uploaded.');
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to upload document.');
+      const msg = err instanceof Error ? err.message : 'Unable to upload document.';
+      notify('error', msg);
+      throw err;
     } finally {
       setUploading(false);
     }
@@ -175,52 +144,17 @@ export function EntityDocumentsSection({
       </div>
 
       {uploadOpen && canManage && onUpload && (
-        <div className="rounded-xl border border-dashed border-[#228B22]/40 bg-[#228B22]/[0.03] dark:bg-[#228B22]/[0.08] p-4 flex flex-wrap items-end gap-3">
-          <div className="flex-1 min-w-[200px]">
-            <label
-              htmlFor="entity-doc-type"
-              className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1"
-            >
-              Document type
-            </label>
-            <select
-              id="entity-doc-type"
-              value={selectedType}
-              disabled={uploading}
-              onChange={(e) => setSelectedType(e.target.value)}
-              className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/30"
-            >
-              {typeOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
-            className="hidden"
-            onChange={(e) => void handleFileChange(e)}
-          />
-          <button
-            type="button"
-            disabled={uploading}
-            onClick={() => fileInputRef.current?.click()}
-            className="h-9 px-4 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
-          >
-            {uploading ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Upload className="w-3.5 h-3.5" />
-            )}
-            <span>{uploading ? 'Uploading…' : 'Choose file & upload'}</span>
-          </button>
-          <p className="w-full text-[11px] text-slate-500 dark:text-slate-400">
-            Accepted formats: PDF, PNG, JPG, or WebP (max 2 MB per file).
-          </p>
-        </div>
+        <DocumentUploader
+          variant="inline"
+          typeOptions={typeOptions}
+          selectedType={selectedType}
+          onTypeChange={setSelectedType}
+          busy={uploading}
+          maxFiles={12}
+          currentCount={documents.length}
+          onFilesSelected={handleFilesSelected}
+          onError={(message) => notify('error', message)}
+        />
       )}
 
       {documents.length === 0 ? (

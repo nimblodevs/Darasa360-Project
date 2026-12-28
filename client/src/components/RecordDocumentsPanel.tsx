@@ -8,7 +8,6 @@ import {
   FileImage,
   FileText,
   FolderOpen,
-  Loader2,
   Search,
   Trash2,
   Upload,
@@ -21,6 +20,11 @@ import {
   safeDocumentDataUrl,
   type DocumentPreviewItem,
 } from './DocumentPreviewModal.tsx';
+import {
+  DocumentUploader,
+  type SupportedDocumentMimeType,
+  type UploadedDocumentFile,
+} from './DocumentUploader.tsx';
 import type { EntityDocumentItem, EntityDocumentTypeOption } from './EntityDocumentsSection.tsx';
 import { useToast } from './ToastProvider.tsx';
 
@@ -55,34 +59,11 @@ interface RecordDocumentsPanelProps {
   onUpload: (payload: {
     type: string;
     name: string;
-    mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+    mimeType: SupportedDocumentMimeType;
     sizeBytes: number;
     dataUrl: string;
   }) => Promise<void>;
   onDelete: (documentId: string) => Promise<void>;
-}
-
-const ALLOWED_MIME_TYPES = new Set([
-  'application/pdf',
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-]);
-const MAX_BYTES = 2 * 1024 * 1024;
-
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-      } else {
-        reject(new Error('Unable to read file contents.'));
-      }
-    };
-    reader.onerror = () => reject(new Error('Unable to read file contents.'));
-    reader.readAsDataURL(file);
-  });
 }
 
 function formatUploadedDate(iso: string | undefined): string {
@@ -114,12 +95,10 @@ export function RecordDocumentsPanel({
   onDelete,
 }: RecordDocumentsPanelProps) {
   const { notify } = useToast();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadSectionRef = useRef<HTMLDivElement | null>(null);
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [selectedType, setSelectedType] = useState(typeOptions[0]?.value ?? 'OTHER');
-  const [dragActive, setDragActive] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
@@ -186,31 +165,21 @@ export function RecordDocumentsPanel({
     });
   };
 
-  const processFile = async (file: File) => {
+  const handleFilesSelected = async (
+    files: UploadedDocumentFile[],
+    meta: { type: string }
+  ) => {
+    const file = files[0];
+    if (!file) return;
     setUploadError(null);
-    const mime = file.type === 'image/jpg' ? 'image/jpeg' : file.type;
-    if (!ALLOWED_MIME_TYPES.has(mime)) {
-      setUploadError('Only PDF, PNG, JPG, or WebP files are supported.');
-      return;
-    }
-    if (file.size <= 0) {
-      setUploadError('The selected file is empty.');
-      return;
-    }
-    if (file.size > MAX_BYTES) {
-      setUploadError('File exceeds the 2 MB size limit. Compress or resize and try again.');
-      return;
-    }
-
     setUploading(true);
     try {
-      const dataUrl = await readFileAsDataUrl(file);
       await onUpload({
-        type: selectedType,
+        type: meta.type,
         name: file.name,
-        mimeType: mime as 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp',
-        sizeBytes: file.size,
-        dataUrl,
+        mimeType: file.mimeType,
+        sizeBytes: file.sizeBytes,
+        dataUrl: file.dataUrl,
       });
       setUploadOpen(false);
       setUploadError(null);
@@ -221,25 +190,6 @@ export function RecordDocumentsPanel({
       notify('error', message);
     } finally {
       setUploading(false);
-    }
-  };
-
-  const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (file) {
-      void processFile(file);
-    }
-  };
-
-  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragActive(false);
-    if (uploading || !canManage || atLimit) return;
-    const file = e.dataTransfer.files?.[0];
-    if (file) {
-      void processFile(file);
     }
   };
 
@@ -323,101 +273,24 @@ export function RecordDocumentsPanel({
         {uploadOpen && canManage && !atLimit && (
           <div
             ref={uploadSectionRef}
-            className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-950/40 space-y-3"
+            className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-950/40"
           >
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-              <div className="sm:col-span-5">
-                <label
-                  htmlFor="record-doc-type"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                >
-                  Document type
-                </label>
-                <select
-                  id="record-doc-type"
-                  value={selectedType}
-                  disabled={uploading}
-                  onChange={(e) => {
-                    setSelectedType(e.target.value);
-                    setUploadError(null);
-                  }}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/25 focus:border-[#228B22]"
-                >
-                  {typeOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="sm:col-span-7">
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onDragEnter={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setDragActive(true);
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setDragActive(true);
-                  }}
-                  onDragLeave={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setDragActive(false);
-                  }}
-                  onDrop={handleDrop}
-                  onClick={() => {
-                    if (!uploading) fileInputRef.current?.click();
-                  }}
-                  onKeyDown={(e) => {
-                    if (!uploading && (e.key === 'Enter' || e.key === ' ')) {
-                      e.preventDefault();
-                      fileInputRef.current?.click();
-                    }
-                  }}
-                  aria-label="Choose or drop a file to upload"
-                  className={`h-10 px-3.5 rounded-lg border border-dashed flex items-center justify-between gap-3 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22] ${
-                    dragActive
-                      ? 'border-[#228B22] bg-[#228B22]/[0.07]'
-                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-[#228B22]/60'
-                  } ${uploading ? 'opacity-65 cursor-wait' : ''}`}
-                >
-                  <span className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 min-w-0 truncate">
-                    {uploading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#228B22] shrink-0" />
-                    ) : (
-                      <Upload className="w-3.5 h-3.5 text-[#1B6E1B] dark:text-[#4ade80] shrink-0" />
-                    )}
-                    <span className="truncate">
-                      {uploading
-                        ? 'Uploading document…'
-                        : dragActive
-                          ? 'Drop file to upload'
-                          : 'Drop file here or click to browse'}
-                    </span>
-                  </span>
-                  <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500 whitespace-nowrap shrink-0">
-                    PDF / IMG · 2 MB
-                  </span>
-                </div>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
-                  className="hidden"
-                  onChange={handleFileInput}
-                />
-              </div>
-            </div>
-
-            {uploadError && (
-              <p className="text-xs font-medium text-red-600 dark:text-red-400">{uploadError}</p>
-            )}
+            <DocumentUploader
+              id="record-doc-uploader"
+              variant="compact"
+              typeOptions={typeOptions}
+              selectedType={selectedType}
+              onTypeChange={(value) => {
+                setSelectedType(value);
+                setUploadError(null);
+              }}
+              busy={uploading}
+              error={uploadError}
+              maxFiles={maxDocuments}
+              currentCount={documents.length}
+              onFilesSelected={handleFilesSelected}
+              onError={(message) => setUploadError(message)}
+            />
           </div>
         )}
 

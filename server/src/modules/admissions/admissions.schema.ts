@@ -25,6 +25,8 @@ export const applicantGuardianInputSchema = z.object({
     .optional()
     .or(z.literal('')),
   occupation: z.string().trim().max(80).optional().nullable(),
+  nationalId: z.string().trim().max(40).optional().nullable(),
+  address: z.string().trim().max(240).optional().nullable(),
   relationship: z.enum(['MOTHER', 'FATHER', 'GUARDIAN', 'SPONSOR', 'OTHER']),
   isPrimary: z.boolean().default(true),
   isEmergencyContact: z.boolean().default(true),
@@ -59,6 +61,10 @@ export const applicantDocumentSchema = z.object({
     ),
 });
 
+const intakeTermEnum = z.enum(['TERM_1', 'TERM_2', 'TERM_3']);
+const boardingPreferenceEnum = z.enum(['DAY', 'BOARDING', 'FLEXIBLE']);
+const mealPlanPreferenceEnum = z.enum(['SCHOOL_LUNCH', 'PACKED_LUNCH', 'NOT_APPLICABLE']);
+
 export const createApplicantSchema = z.object({
   campusId: z.string().uuid().optional(),
   alternateCampusId: z.string().uuid().optional().nullable(),
@@ -70,20 +76,48 @@ export const createApplicantSchema = z.object({
   targetGradeLevel: z.string().trim().min(1, 'Target grade level is required').max(40),
   preferredStream: z.string().trim().max(40).optional().nullable(),
   academicYearId: z.string().uuid().optional().nullable(),
+  intakeYear: z.string().trim().max(12).optional().nullable(),
+  intakeTerm: intakeTermEnum.optional().nullable(),
+  boardingPreference: boardingPreferenceEnum.optional().nullable(),
   previousSchool: z.string().trim().max(140).optional().nullable(),
+  previousGradeCompleted: z.string().trim().max(40).optional().nullable(),
+  reasonForTransfer: z.string().trim().max(400).optional().nullable(),
+  transportRequired: z.boolean().optional().nullable(),
+  mealPlanPreference: mealPlanPreferenceEnum.optional().nullable(),
+  coCurricularInterests: z.string().trim().max(300).optional().nullable(),
   nationalNemisUpi: z.string().trim().max(32).optional().nullable(),
+  nationality: z.string().trim().max(80).optional().nullable(),
+  placeOfBirth: z.string().trim().max(100).optional().nullable(),
+  birthCertificateNumber: z.string().trim().max(60).optional().nullable(),
+  religion: z.string().trim().max(60).optional().nullable(),
+  county: z.string().trim().max(80).optional().nullable(),
+  subCounty: z.string().trim().max(80).optional().nullable(),
+  homeAddress: z.string().trim().max(240).optional().nullable(),
+  languagesSpoken: z.string().trim().max(160).optional().nullable(),
+  bloodGroup: z.string().trim().max(16).optional().nullable(),
+  allergies: z.string().trim().max(400).optional().nullable(),
+  specialNeeds: z.string().trim().max(400).optional().nullable(),
   medicalNotes: z.string().trim().max(1000).optional().nullable(),
   source: z.enum(['ONLINE', 'WALK_IN', 'TRANSFER']).default('WALK_IN'),
   notes: z.string().trim().max(600).optional().nullable(),
   guardian: applicantGuardianInputSchema.optional(),
+  guardians: z
+    .array(applicantGuardianInputSchema)
+    .min(1, 'At least one guardian is required')
+    .max(6, 'Maximum of 6 guardians allowed')
+    .optional(),
   documents: z.array(applicantDocumentSchema).max(12, 'Maximum of 12 documents allowed').optional(),
 });
 
-export const selfCreateApplicantSchema = createApplicantSchema.extend({
-  schoolId: z.string().uuid('Please select a target school'),
-  source: z.enum(['ONLINE', 'WALK_IN', 'TRANSFER']).default('ONLINE'),
-  guardian: applicantGuardianInputSchema,
-});
+export const selfCreateApplicantSchema = createApplicantSchema
+  .extend({
+    schoolId: z.string().uuid('Please select a target school'),
+    source: z.enum(['ONLINE', 'WALK_IN', 'TRANSFER']).default('ONLINE'),
+  })
+  .refine((d) => (d.guardians?.length ?? 0) > 0 || Boolean(d.guardian), {
+    message: 'At least one parent or guardian contact is required',
+    path: ['guardians'],
+  });
 
 export const updateApplicantSchema = z.object({
   firstName: z.string().trim().min(1).max(80).optional(),
@@ -95,8 +129,27 @@ export const updateApplicantSchema = z.object({
   preferredStream: z.string().trim().max(40).optional().nullable(),
   academicYearId: z.string().uuid().optional().nullable(),
   alternateCampusId: z.string().uuid().optional().nullable(),
+  intakeYear: z.string().trim().max(12).optional().nullable(),
+  intakeTerm: intakeTermEnum.optional().nullable(),
+  boardingPreference: boardingPreferenceEnum.optional().nullable(),
   previousSchool: z.string().trim().max(140).optional().nullable(),
+  previousGradeCompleted: z.string().trim().max(40).optional().nullable(),
+  reasonForTransfer: z.string().trim().max(400).optional().nullable(),
+  transportRequired: z.boolean().optional().nullable(),
+  mealPlanPreference: mealPlanPreferenceEnum.optional().nullable(),
+  coCurricularInterests: z.string().trim().max(300).optional().nullable(),
   nationalNemisUpi: z.string().trim().max(32).optional().nullable(),
+  nationality: z.string().trim().max(80).optional().nullable(),
+  placeOfBirth: z.string().trim().max(100).optional().nullable(),
+  birthCertificateNumber: z.string().trim().max(60).optional().nullable(),
+  religion: z.string().trim().max(60).optional().nullable(),
+  county: z.string().trim().max(80).optional().nullable(),
+  subCounty: z.string().trim().max(80).optional().nullable(),
+  homeAddress: z.string().trim().max(240).optional().nullable(),
+  languagesSpoken: z.string().trim().max(160).optional().nullable(),
+  bloodGroup: z.string().trim().max(16).optional().nullable(),
+  allergies: z.string().trim().max(400).optional().nullable(),
+  specialNeeds: z.string().trim().max(400).optional().nullable(),
   medicalNotes: z.string().trim().max(1000).optional().nullable(),
 });
 
@@ -115,6 +168,8 @@ export const transitionApplicantSchema = z.object({
   comment: z.string().trim().max(800).optional().nullable(),
   interviewDate: z.string().trim().max(40).optional().nullable(),
   interviewLocation: z.string().trim().max(160).optional().nullable(),
+  interviewFacilitatorId: z.string().trim().max(120).optional().nullable(),
+  interviewFacilitatorIds: z.array(z.string().trim().min(1).max(120)).max(12).optional().nullable(),
 });
 
 export const reassignBranchSchema = z.object({
@@ -126,10 +181,11 @@ export const enrollApplicantSchema = z.object({
   admissionNumber: z
     .string()
     .trim()
-    .min(2, 'Admission number is required')
+    .min(2, 'Admission number must be at least 2 characters')
     .max(32)
     .regex(/^[A-Za-z0-9/_-]+$/, 'Use letters, numbers, slashes, hyphens, or underscores')
-    .transform((v) => v.toUpperCase()),
+    .transform((v) => v.toUpperCase())
+    .optional(),
   campusId: z.string().uuid().optional(),
   gradeLevel: z.string().trim().min(1, 'Grade level is required').max(40),
   stream: z.string().trim().min(1, 'Stream is required').max(40),

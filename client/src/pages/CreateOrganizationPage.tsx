@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -8,10 +8,8 @@ import {
   ChevronRight,
   Copy,
   Crosshair,
-  Eye,
   FileText,
   GitBranch,
-  ImagePlus,
   Loader2,
   LogOut,
   MapPin,
@@ -23,7 +21,6 @@ import {
   ShieldCheck,
   Sun,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import type {
@@ -42,7 +39,12 @@ import {
   DocumentPreviewModal,
   type DocumentPreviewItem,
 } from '../components/DocumentPreviewModal.tsx';
+import {
+  DocumentSlotUploader,
+  type UploadedDocumentFile,
+} from '../components/DocumentUploader.tsx';
 import { FormFieldLabel as FieldLabel } from '../components/FormFieldLabel.tsx';
+import { LogoUploadAvatar } from '../components/LogoUploadAvatar.tsx';
 import { UserAvatar } from '../components/UserAvatar.tsx';
 import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
 import {
@@ -122,20 +124,6 @@ const REQUIRED_SCHOOL_DOC_TYPES: SchoolDocumentType[] = SCHOOL_DOCUMENT_SLOTS.fi
   (s) => s.required
 ).map((s) => s.type);
 
-const ALLOWED_DOC_TYPES: Array<DraftSchoolDocument['mimeType']> = [
-  'application/pdf',
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-];
-const MAX_DOC_FILE_BYTES = 2 * 1024 * 1024;
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
 interface DraftOrganizationDocument {
   type: OrganizationDocumentType;
   name: string;
@@ -192,54 +180,6 @@ const ORGANIZATION_DOCUMENT_SLOTS: OrgDocSlotConfig[] = [
 const REQUIRED_ORG_DOC_TYPES: OrganizationDocumentType[] = ORGANIZATION_DOCUMENT_SLOTS.filter(
   (s) => s.required
 ).map((s) => s.type);
-
-function readOrgDocumentFile(
-  file: File,
-  type: OrganizationDocumentType
-): Promise<DraftOrganizationDocument> {
-  return readSchoolDocumentFile(file, type as unknown as SchoolDocumentType).then((doc) => ({
-    ...doc,
-    type,
-  }));
-}
-
-function readSchoolDocumentFile(
-  file: File,
-  type: SchoolDocumentType
-): Promise<DraftSchoolDocument> {
-  return new Promise((resolve, reject) => {
-    const mime = file.type as DraftSchoolDocument['mimeType'];
-    if (!ALLOWED_DOC_TYPES.includes(mime)) {
-      reject(new Error('Upload a PDF, PNG, JPG, or WebP document.'));
-      return;
-    }
-    if (file.size === 0) {
-      reject(new Error('The selected file is empty.'));
-      return;
-    }
-    if (file.size > MAX_DOC_FILE_BYTES) {
-      reject(new Error('Document must be 2 MB or smaller.'));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Unable to read the selected file.'));
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl || !dataUrl.startsWith('data:')) {
-        reject(new Error('Unable to read the selected file.'));
-        return;
-      }
-      resolve({
-        type,
-        name: file.name.trim().slice(0, 160) || `${type.toLowerCase()}`,
-        mimeType: mime,
-        sizeBytes: file.size,
-        dataUrl,
-      });
-    };
-    reader.readAsDataURL(file);
-  });
-}
 
 interface DraftSchool {
   key: string;
@@ -430,9 +370,6 @@ const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const CODE_REGEX = /^[A-Za-z0-9_-]+$/;
 const REG_CODE_REGEX = /^[A-Za-z0-9/_-]+$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const ALLOWED_LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
-const MAX_LOGO_FILE_BYTES = 2 * 1024 * 1024;
-const MAX_LOGO_DIMENSION = 384;
 
 const INPUT_BASE =
   'w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-colors focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22]';
@@ -442,57 +379,6 @@ const INPUT_NORMAL = 'border-slate-300 dark:border-slate-700 hover:border-slate-
 const INPUT_ERROR = 'border-red-400 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500';
 const SELECT_BASE =
   'w-full h-10 pl-3 pr-9 rounded-lg border border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-600 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 appearance-none transition-colors focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22] disabled:bg-slate-100/80 dark:disabled:bg-slate-900/60 disabled:text-slate-400 dark:disabled:text-slate-500 disabled:hover:border-slate-300 dark:disabled:hover:border-slate-700 disabled:cursor-not-allowed';
-
-function readAndNormalizeLogo(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (!ALLOWED_LOGO_TYPES.includes(file.type)) {
-      reject(new Error('Upload a PNG, JPG, or WebP image file.'));
-      return;
-    }
-    if (file.size > MAX_LOGO_FILE_BYTES) {
-      reject(new Error('Logo file must be 2 MB or smaller.'));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Unable to read image file.'));
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) {
-        reject(new Error('Unable to read image file.'));
-        return;
-      }
-      const img = new Image();
-      img.onerror = () => reject(new Error('The selected file is not a valid image.'));
-      img.onload = () => {
-        const largest = Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height);
-        if (largest <= MAX_LOGO_DIMENSION && dataUrl.length <= 280_000) {
-          resolve(dataUrl);
-          return;
-        }
-        const scale = Math.min(1, MAX_LOGO_DIMENSION / Math.max(1, largest));
-        const targetW = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
-        const targetH = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = targetW;
-        canvas.height = targetH;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(dataUrl);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, targetW, targetH);
-        const outputType = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
-        const optimized =
-          outputType === 'image/jpeg'
-            ? canvas.toDataURL('image/jpeg', 0.88)
-            : canvas.toDataURL('image/png');
-        resolve(optimized);
-      };
-      img.src = dataUrl;
-    };
-    reader.readAsDataURL(file);
-  });
-}
 
 function CollapsibleSection({
   title,
@@ -552,9 +438,6 @@ export function CreateOrganizationPage() {
   const { notify } = useToast();
   const isFirstOrgOnboarding = contexts.length === 0;
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const docInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
-  const orgDocInputRefs = useRef<Partial<Record<OrganizationDocumentType, HTMLInputElement | null>>>({});
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
 
   // Step 1 state
@@ -564,9 +447,6 @@ export function CreateOrganizationPage() {
   const [slug, setSlug] = useState('');
   const [slugTouched, setSlugTouched] = useState(false);
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
-  const [logoError, setLogoError] = useState<string | null>(null);
-  const [logoDragging, setLogoDragging] = useState(false);
-  const [logoProcessing, setLogoProcessing] = useState(false);
   const [motto, setMotto] = useState('');
   const [vision, setVision] = useState('');
   const [mission, setMission] = useState('');
@@ -657,8 +537,6 @@ export function CreateOrganizationPage() {
     Record<string, { location?: boolean; contact?: boolean; regulatory?: boolean }>
   >({});
   const [docErrors, setDocErrors] = useState<Record<string, string>>({});
-  const [docDraggingKey, setDocDraggingKey] = useState<string | null>(null);
-  const [docProcessingKey, setDocProcessingKey] = useState<string | null>(null);
 
   // Step 4 state (Organization identity documents)
   const [orgDocuments, setOrgDocuments] = useState<
@@ -667,8 +545,6 @@ export function CreateOrganizationPage() {
   const [orgDocErrors, setOrgDocErrors] = useState<
     Partial<Record<OrganizationDocumentType, string>>
   >({});
-  const [orgDocDraggingType, setOrgDocDraggingType] = useState<OrganizationDocumentType | null>(null);
-  const [orgDocProcessingType, setOrgDocProcessingType] = useState<OrganizationDocumentType | null>(null);
 
   // Submission & chrome
   const [submitting, setSubmitting] = useState(false);
@@ -711,7 +587,6 @@ export function CreateOrganizationPage() {
     setOrgCodeAvail({ available: true, message: null });
     setOrgSlugAvail({ available: true, message: null });
     setLogoUrl(null);
-    setLogoError(null);
     setMotto('');
     setVision('');
     setMission('');
@@ -737,7 +612,6 @@ export function CreateOrganizationPage() {
     setShowStep2Errors(false);
     setShowStep3Errors(false);
     setShowStep4Errors(false);
-    if (fileInputRef.current) fileInputRef.current.value = '';
     notify('success', 'Form cleared.');
   };
 
@@ -1557,57 +1431,34 @@ export function CreateOrganizationPage() {
     );
   };
 
-  const handleLogoFile = async (file: File | undefined) => {
-    if (!file) return;
-    setLogoError(null);
-    setLogoProcessing(true);
-    try {
-      const normalized = await readAndNormalizeLogo(file);
-      if (normalized.length > 1_500_000) {
-        throw new Error('Processed logo is still too large. Please try a smaller image.');
-      }
-      setLogoUrl(normalized);
-    } catch (err) {
-      setLogoError(err instanceof Error ? err.message : 'Unable to load logo image.');
-    } finally {
-      setLogoProcessing(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  };
-
-  const handleSchoolDocFile = async (
+  const handleSchoolDocSelected = (
     schoolKey: string,
     docType: SchoolDocumentType,
-    file: File | undefined
+    file: UploadedDocumentFile
   ) => {
-    if (!file) return;
     const slotKey = `${schoolKey}:${docType}`;
     setDocErrors((prev) => {
       const next = { ...prev };
       delete next[slotKey];
       return next;
     });
-    setDocProcessingKey(slotKey);
-    try {
-      const doc = await readSchoolDocumentFile(file, docType);
-      setDraftSchools((prev) =>
-        prev.map((row) =>
-          row.key === schoolKey
-            ? { ...row, documents: { ...row.documents, [docType]: doc } }
-            : row
-        )
-      );
-      if (stepError) setStepError(null);
-    } catch (err) {
-      setDocErrors((prev) => ({
-        ...prev,
-        [slotKey]: err instanceof Error ? err.message : 'Unable to upload document.',
-      }));
-    } finally {
-      setDocProcessingKey(null);
-      const el = docInputRefs.current[slotKey];
-      if (el) el.value = '';
-    }
+    const doc: DraftSchoolDocument = { ...file, type: docType };
+    setDraftSchools((prev) =>
+      prev.map((row) =>
+        row.key === schoolKey
+          ? { ...row, documents: { ...row.documents, [docType]: doc } }
+          : row
+      )
+    );
+    if (stepError) setStepError(null);
+  };
+
+  const handleSchoolDocError = (schoolKey: string, docType: SchoolDocumentType, message: string) => {
+    const slotKey = `${schoolKey}:${docType}`;
+    setDocErrors((prev) => ({
+      ...prev,
+      [slotKey]: message,
+    }));
   };
 
   const handleRemoveSchoolDoc = (schoolKey: string, docType: SchoolDocumentType) => {
@@ -1627,28 +1478,21 @@ export function CreateOrganizationPage() {
     });
   };
 
-  const handleOrgDocFile = async (docType: OrganizationDocumentType, file: File | undefined) => {
-    if (!file) return;
+  const handleOrgDocSelected = (docType: OrganizationDocumentType, file: UploadedDocumentFile) => {
     setOrgDocErrors((prev) => {
       const next = { ...prev };
       delete next[docType];
       return next;
     });
-    setOrgDocProcessingType(docType);
-    try {
-      const doc = await readOrgDocumentFile(file, docType);
-      setOrgDocuments((prev) => ({ ...prev, [docType]: doc }));
-      if (stepError) setStepError(null);
-    } catch (err) {
-      setOrgDocErrors((prev) => ({
-        ...prev,
-        [docType]: err instanceof Error ? err.message : 'Unable to upload document.',
-      }));
-    } finally {
-      setOrgDocProcessingType(null);
-      const el = orgDocInputRefs.current[docType];
-      if (el) el.value = '';
-    }
+    setOrgDocuments((prev) => ({ ...prev, [docType]: { ...file, type: docType } }));
+    if (stepError) setStepError(null);
+  };
+
+  const handleOrgDocError = (docType: OrganizationDocumentType, message: string) => {
+    setOrgDocErrors((prev) => ({
+      ...prev,
+      [docType]: message,
+    }));
   };
 
   const handleRemoveOrgDoc = (docType: OrganizationDocumentType) => {
@@ -2391,90 +2235,19 @@ export function CreateOrganizationPage() {
                 </div>
 
                 <div className="flex flex-col sm:flex-row gap-6 items-start">
-                  {/* Logo Upload Dropzone */}
-                  <div className="shrink-0">
-                    <FieldLabel label="Logo" optional />
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      className="sr-only"
-                      onChange={(e) => {
-                        void handleLogoFile(e.target.files?.[0]);
-                      }}
-                    />
-                    <div className="relative w-28 h-28">
-                      <button
-                        type="button"
-                        disabled={logoProcessing}
-                        onClick={() => fileInputRef.current?.click()}
-                        onDragOver={(e) => {
-                          e.preventDefault();
-                          setLogoDragging(true);
-                        }}
-                        onDragLeave={() => setLogoDragging(false)}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          setLogoDragging(false);
-                          void handleLogoFile(e.dataTransfer.files?.[0]);
-                        }}
-                        aria-label={logoUrl ? 'Change organization logo' : 'Upload organization logo'}
-                        className={`group relative w-full h-full rounded-xl overflow-hidden flex flex-col items-center justify-center text-center transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22] ${
-                          logoUrl
-                            ? 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 p-2'
-                            : logoDragging
-                              ? 'border-2 border-dashed border-[#228B22] bg-[#228B22]/8 text-[#1B6E1B] dark:text-[#4ade80]'
-                              : 'border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 hover:border-[#228B22]/60 hover:bg-[#228B22]/[0.04] text-slate-500 dark:text-slate-400'
-                        }`}
-                      >
-                        {logoUrl ? (
-                          <>
-                            <img
-                              src={logoUrl}
-                              alt="Organization logo preview"
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-contain"
-                            />
-                            <span className="absolute inset-0 bg-slate-950/60 text-white text-xs font-medium flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">
-                              Change
-                            </span>
-                          </>
-                        ) : logoProcessing ? (
-                          <Loader2 className="w-5 h-5 animate-spin text-[#228B22]" />
-                        ) : (
-                          <>
-                            <ImagePlus className="w-5 h-5 mb-1.5 text-slate-400 dark:text-slate-500 group-hover:text-[#228B22] dark:group-hover:text-[#4ade80] transition-colors" />
-                            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                              Upload
-                            </span>
-                            <span className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
-                              PNG, JPG · 2 MB
-                            </span>
-                          </>
-                        )}
-                      </button>
-                      {logoUrl && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setLogoUrl(null);
-                            setLogoError(null);
-                            if (fileInputRef.current) fileInputRef.current.value = '';
-                          }}
-                          aria-label="Remove logo"
-                          className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-600 dark:hover:text-red-400 shadow-xs flex items-center justify-center transition-colors"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                    {logoError && (
-                      <p className="mt-1.5 text-[11px] text-red-600 dark:text-red-400 max-w-[7rem] leading-tight">
-                        {logoError}
-                      </p>
-                    )}
-                  </div>
+                  {/* Logo Upload */}
+                  <LogoUploadAvatar
+                    logoUrl={logoUrl}
+                    name={orgName}
+                    code={orgCode}
+                    defaultInitials="OR"
+                    label="Logo"
+                    optional
+                    helperText="PNG, JPG, WebP · max 2 MB"
+                    sizeClass="w-28 h-28"
+                    textClass="text-2xl"
+                    onChange={setLogoUrl}
+                  />
 
                   {/* Organization Name, Code & Workspace Identifier */}
                   <div className="flex-1 min-w-0 w-full space-y-4">
@@ -4107,179 +3880,28 @@ export function CreateOrganizationPage() {
                           const uploaded = draft.documents[slot.type];
                           const slotError = docErrors[slotKey];
                           const isMissing = showStep3Errors && slot.required && !uploaded;
-                          const isDragging = docDraggingKey === slotKey;
-                          const isProcessing = docProcessingKey === slotKey;
-                          const inputId = `doc-${draft.key}-${slot.type}`;
 
                           return (
-                            <div
+                            <DocumentSlotUploader
                               key={slot.type}
-                              onDragOver={(e) => {
-                                e.preventDefault();
-                                setDocDraggingKey(slotKey);
-                              }}
-                              onDragLeave={() => setDocDraggingKey((cur) => (cur === slotKey ? null : cur))}
-                              onDrop={(e) => {
-                                e.preventDefault();
-                                setDocDraggingKey(null);
-                                void handleSchoolDocFile(
-                                  draft.key,
-                                  slot.type,
-                                  e.dataTransfer.files?.[0]
-                                );
-                              }}
-                              className={`rounded-xl border p-4 transition-colors ${
-                                isDragging
-                                  ? 'border-[#228B22] bg-[#228B22]/[0.05]'
-                                  : isMissing || slotError
-                                    ? 'border-red-300 dark:border-red-800/80 bg-red-50/40 dark:bg-red-950/15'
-                                    : uploaded
-                                      ? 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'
-                                      : 'border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-950/40'
-                              }`}
-                            >
-                              <input
-                                id={inputId}
-                                ref={(el) => {
-                                  docInputRefs.current[slotKey] = el;
-                                }}
-                                type="file"
-                                accept="application/pdf,image/png,image/jpeg,image/webp"
-                                className="sr-only"
-                                onChange={(e) => {
-                                  void handleSchoolDocFile(
-                                    draft.key,
-                                    slot.type,
-                                    e.target.files?.[0]
-                                  );
-                                }}
-                              />
-
-                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                                <div className="flex items-start gap-3 min-w-0 flex-1">
-                                  <span
-                                    className={`w-9 h-9 rounded-lg inline-flex items-center justify-center shrink-0 mt-0.5 ${
-                                      uploaded
-                                        ? 'bg-[#228B22]/12 text-[#1B6E1B] dark:text-[#4ade80]'
-                                        : isMissing || slotError
-                                          ? 'bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400'
-                                          : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500'
-                                    }`}
-                                    aria-hidden="true"
-                                  >
-                                    {uploaded ? (
-                                      <Check className="w-4 h-4 stroke-[2.5]" />
-                                    ) : (
-                                      <FileText className="w-4 h-4" />
-                                    )}
-                                  </span>
-                                  <div className="min-w-0 flex-1">
-                                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 flex-wrap">
-                                      <span>{slot.label}</span>
-                                      {slot.required ? (
-                                        <span className="text-red-600 dark:text-red-400" aria-hidden="true">
-                                          *
-                                        </span>
-                                      ) : (
-                                        <span className="text-[11px] font-normal text-slate-400 dark:text-slate-500">
-                                          optional
-                                        </span>
-                                      )}
-                                    </p>
-                                    {uploaded ? (
-                                      <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400 flex items-center gap-1.5 min-w-0 flex-wrap">
-                                        <span className="font-medium text-slate-800 dark:text-slate-200 truncate max-w-[260px]">
-                                          {uploaded.name}
-                                        </span>
-                                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
-                                          ·
-                                        </span>
-                                        <span className="font-mono uppercase text-[10px]">
-                                          {uploaded.mimeType === 'application/pdf'
-                                            ? 'PDF'
-                                            : uploaded.mimeType.replace('image/', '').toUpperCase()}
-                                        </span>
-                                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
-                                          ·
-                                        </span>
-                                        <span className="font-mono tabular-nums">
-                                          {formatBytes(uploaded.sizeBytes)}
-                                        </span>
-                                      </p>
-                                    ) : (
-                                      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                                        {slot.description}
-                                      </p>
-                                    )}
-                                    {(slotError || isMissing) && (
-                                      <p className="mt-1.5 text-xs text-red-600 dark:text-red-400">
-                                        {slotError || 'This document is required to complete setup.'}
-                                      </p>
-                                    )}
-                                  </div>
-                                </div>
-
-                                <div className="flex items-center gap-2 shrink-0 sm:self-center">
-                                  {uploaded ? (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setPreviewDoc({
-                                            title: slot.label,
-                                            name: uploaded.name,
-                                            mimeType: uploaded.mimeType,
-                                            sizeBytes: uploaded.sizeBytes,
-                                            dataUrl: uploaded.dataUrl,
-                                          })
-                                        }
-                                        aria-label={`Preview ${uploaded.name}`}
-                                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                                      >
-                                        <Eye className="w-3.5 h-3.5" />
-                                        <span className="hidden sm:inline">Preview</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={isProcessing || submitting}
-                                        onClick={() => docInputRefs.current[slotKey]?.click()}
-                                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors whitespace-nowrap"
-                                      >
-                                        Replace
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={submitting}
-                                        onClick={() => handleRemoveSchoolDoc(draft.key, slot.type)}
-                                        aria-label={`Remove ${slot.label}`}
-                                        className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center justify-center transition-colors shrink-0"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                      </button>
-                                    </>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      disabled={isProcessing || submitting}
-                                      onClick={() => docInputRefs.current[slotKey]?.click()}
-                                      className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-[#228B22] hover:text-[#1B6E1B] dark:hover:text-[#4ade80] text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors whitespace-nowrap"
-                                    >
-                                      {isProcessing ? (
-                                        <>
-                                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                          <span>Reading…</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Upload className="w-3.5 h-3.5" />
-                                          <span>Upload file</span>
-                                        </>
-                                      )}
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
+                              id={`doc-${draft.key}-${slot.type}`}
+                              label={slot.label}
+                              description={slot.description}
+                              required={slot.required}
+                              missing={isMissing}
+                              missingMessage="This document is required to complete setup."
+                              value={uploaded ?? null}
+                              error={slotError ?? null}
+                              disabled={submitting}
+                              onFileSelected={(file) =>
+                                handleSchoolDocSelected(draft.key, slot.type, file)
+                              }
+                              onError={(message) =>
+                                handleSchoolDocError(draft.key, slot.type, message)
+                              }
+                              onPreview={(doc) => setPreviewDoc(doc)}
+                              onRemove={() => handleRemoveSchoolDoc(draft.key, slot.type)}
+                            />
                           );
                         })}
                       </div>
@@ -4322,173 +3944,24 @@ export function CreateOrganizationPage() {
                   const uploaded = orgDocuments[slot.type];
                   const slotError = orgDocErrors[slot.type];
                   const isMissing = showStep4Errors && slot.required && !uploaded;
-                  const isDragging = orgDocDraggingType === slot.type;
-                  const isProcessing = orgDocProcessingType === slot.type;
-                  const inputId = `org-doc-${slot.type}`;
 
                   return (
-                    <div
+                    <DocumentSlotUploader
                       key={slot.type}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        setOrgDocDraggingType(slot.type);
-                      }}
-                      onDragLeave={() =>
-                        setOrgDocDraggingType((cur) => (cur === slot.type ? null : cur))
-                      }
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        setOrgDocDraggingType(null);
-                        void handleOrgDocFile(slot.type, e.dataTransfer.files?.[0]);
-                      }}
-                      className={`rounded-xl border p-4 transition-colors ${
-                        isDragging
-                          ? 'border-[#228B22] bg-[#228B22]/[0.05]'
-                          : isMissing || slotError
-                            ? 'border-red-300 dark:border-red-800/80 bg-red-50/40 dark:bg-red-950/15'
-                            : uploaded
-                              ? 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'
-                              : 'border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-950/40'
-                      }`}
-                    >
-                      <input
-                        id={inputId}
-                        ref={(el) => {
-                          orgDocInputRefs.current[slot.type] = el;
-                        }}
-                        type="file"
-                        accept="application/pdf,image/png,image/jpeg,image/webp"
-                        className="sr-only"
-                        onChange={(e) => {
-                          void handleOrgDocFile(slot.type, e.target.files?.[0]);
-                        }}
-                      />
-
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="flex items-start gap-3 min-w-0 flex-1">
-                          <span
-                            className={`w-9 h-9 rounded-lg inline-flex items-center justify-center shrink-0 mt-0.5 ${
-                              uploaded
-                                ? 'bg-[#228B22]/12 text-[#1B6E1B] dark:text-[#4ade80]'
-                                : isMissing || slotError
-                                  ? 'bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400'
-                                  : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500'
-                            }`}
-                            aria-hidden="true"
-                          >
-                            {uploaded ? (
-                              <Check className="w-4 h-4 stroke-[2.5]" />
-                            ) : (
-                              <FileText className="w-4 h-4" />
-                            )}
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 flex-wrap">
-                              <span>{slot.label}</span>
-                              {slot.required ? (
-                                <span className="text-red-600 dark:text-red-400" aria-hidden="true">
-                                  *
-                                </span>
-                              ) : (
-                                <span className="text-[11px] font-normal text-slate-400 dark:text-slate-500">
-                                  optional
-                                </span>
-                              )}
-                            </p>
-                            {uploaded ? (
-                              <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400 flex items-center gap-1.5 min-w-0 flex-wrap">
-                                <span className="font-medium text-slate-800 dark:text-slate-200 truncate max-w-[260px]">
-                                  {uploaded.name}
-                                </span>
-                                <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
-                                  ·
-                                </span>
-                                <span className="font-mono uppercase text-[10px]">
-                                  {uploaded.mimeType === 'application/pdf'
-                                    ? 'PDF'
-                                    : uploaded.mimeType.replace('image/', '').toUpperCase()}
-                                </span>
-                                <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
-                                  ·
-                                </span>
-                                <span className="font-mono tabular-nums">
-                                  {formatBytes(uploaded.sizeBytes)}
-                                </span>
-                              </p>
-                            ) : (
-                              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                                {slot.description}
-                              </p>
-                            )}
-                            {(slotError || isMissing) && (
-                              <p className="mt-1.5 text-xs text-red-600 dark:text-red-400">
-                                {slotError || 'This document is required to create the organization.'}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0 sm:self-center">
-                          {uploaded ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPreviewDoc({
-                                    title: slot.label,
-                                    name: uploaded.name,
-                                    mimeType: uploaded.mimeType,
-                                    sizeBytes: uploaded.sizeBytes,
-                                    dataUrl: uploaded.dataUrl,
-                                  })
-                                }
-                                aria-label={`Preview ${uploaded.name}`}
-                                className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                                <span className="hidden sm:inline">Preview</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isProcessing || submitting}
-                                onClick={() => orgDocInputRefs.current[slot.type]?.click()}
-                                className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors whitespace-nowrap"
-                              >
-                                Replace
-                              </button>
-                              <button
-                                type="button"
-                                disabled={submitting}
-                                onClick={() => handleRemoveOrgDoc(slot.type)}
-                                aria-label={`Remove ${slot.label}`}
-                                className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center justify-center transition-colors shrink-0"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={isProcessing || submitting}
-                              onClick={() => orgDocInputRefs.current[slot.type]?.click()}
-                              className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-[#228B22] hover:text-[#1B6E1B] dark:hover:text-[#4ade80] text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors whitespace-nowrap"
-                            >
-                              {isProcessing ? (
-                                <>
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                  <span>Reading…</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Upload className="w-3.5 h-3.5" />
-                                  <span>Upload file</span>
-                                </>
-                              )}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
+                      id={`org-doc-${slot.type}`}
+                      label={slot.label}
+                      description={slot.description}
+                      required={slot.required}
+                      missing={isMissing}
+                      missingMessage="This document is required to create the organization."
+                      value={uploaded ?? null}
+                      error={slotError ?? null}
+                      disabled={submitting}
+                      onFileSelected={(file) => handleOrgDocSelected(slot.type, file)}
+                      onError={(message) => handleOrgDocError(slot.type, message)}
+                      onPreview={(doc) => setPreviewDoc(doc)}
+                      onRemove={() => handleRemoveOrgDoc(slot.type)}
+                    />
                   );
                 })}
               </section>

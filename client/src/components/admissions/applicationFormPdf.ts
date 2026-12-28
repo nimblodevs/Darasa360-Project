@@ -1,11 +1,26 @@
 import type {
   ApplicantDocumentType,
   ApplicationSource,
+  BoardingPreference,
   Gender,
   GuardianRelationship,
+  IntakeTerm,
+  MealPlanPreference,
 } from '@shared/types.ts';
 import { APPLICANT_DOCUMENT_TYPES } from './applicantUtils.ts';
 import { formatDocumentSize } from '../DocumentPreviewModal.tsx';
+
+export interface PdfGuardianItem {
+  fullName: string;
+  relationship: GuardianRelationship;
+  phone: string;
+  email?: string;
+  occupation?: string;
+  nationalId?: string;
+  address?: string;
+  isPrimary: boolean;
+  isEmergencyContact: boolean;
+}
 
 export interface ApplicationFormPdfData {
   applicationNumber?: string | null;
@@ -18,15 +33,34 @@ export interface ApplicationFormPdfData {
   campusName?: string | null;
   alternateCampusName?: string | null;
   source: ApplicationSource;
+  intakeYear?: string;
+  intakeTerm?: IntakeTerm | '';
+  boardingPreference?: BoardingPreference | '';
   targetGradeLevel: string;
   preferredStream: string;
   previousSchool: string;
+  previousGradeCompleted?: string;
+  reasonForTransfer?: string;
+  transportRequired?: boolean;
+  mealPlanPreference?: MealPlanPreference | '';
+  coCurricularInterests?: string;
   firstName: string;
   middleName: string;
   lastName: string;
   dateOfBirth: string;
   gender: Gender;
   nationalNemisUpi: string;
+  nationality?: string;
+  placeOfBirth?: string;
+  birthCertificateNumber?: string;
+  religion?: string;
+  county?: string;
+  subCounty?: string;
+  homeAddress?: string;
+  languagesSpoken?: string;
+  bloodGroup?: string;
+  allergies?: string;
+  specialNeeds?: string;
   medicalNotes: string;
   guardianName: string;
   guardianRelationship: GuardianRelationship;
@@ -35,6 +69,7 @@ export interface ApplicationFormPdfData {
   guardianOccupation: string;
   isPrimary: boolean;
   isEmergencyContact: boolean;
+  guardians?: PdfGuardianItem[];
   notes: string;
   documents: Array<{
     type: ApplicantDocumentType | string;
@@ -67,6 +102,24 @@ const RELATIONSHIP_LABELS: Record<GuardianRelationship, string> = {
   GUARDIAN: 'Guardian',
   SPONSOR: 'Sponsor',
   OTHER: 'Other',
+};
+
+const INTAKE_TERM_LABELS: Record<IntakeTerm, string> = {
+  TERM_1: 'Term 1',
+  TERM_2: 'Term 2',
+  TERM_3: 'Term 3',
+};
+
+const BOARDING_LABELS: Record<BoardingPreference, string> = {
+  DAY: 'Day scholar',
+  BOARDING: 'Boarding',
+  FLEXIBLE: 'Day / Boarding flexible',
+};
+
+const MEAL_LABELS: Record<MealPlanPreference, string> = {
+  SCHOOL_LUNCH: 'School lunch',
+  PACKED_LUNCH: 'Packed lunch',
+  NOT_APPLICABLE: 'N/A',
 };
 
 /** Normalize Unicode punctuation into clean single-byte WinAnsi-safe text for standard PDF Helvetica. */
@@ -206,12 +259,27 @@ function drawFieldBox(
   canvas.setFill(1, 1, 1);
   canvas.setStroke(0.82, 0.85, 0.89, 0.55);
   canvas.rect(x, y, w, h, 'fillStroke');
-  canvas.text(label.toUpperCase(), x + 7, y + 10.5, 6.2, true, [0.39, 0.45, 0.55]);
+  const compact = h <= 26;
+  canvas.text(
+    label.toUpperCase(),
+    x + 6,
+    y + (compact ? 8.2 : 10.5),
+    compact ? 5.6 : 6.2,
+    true,
+    [0.39, 0.45, 0.55]
+  );
   if (!blank && value.trim()) {
-    const maxChars = Math.max(12, Math.floor((w - 14) / 4.7));
+    const maxChars = Math.max(12, Math.floor((w - 12) / (compact ? 4.35 : 4.7)));
     const lines = wrapText(value, maxChars, h > 36 ? 3 : 1);
     lines.forEach((line, idx) => {
-      canvas.text(line, x + 7, y + 23 + idx * 10.5, 8.7, false, [0.06, 0.09, 0.16]);
+      canvas.text(
+        line,
+        x + 6,
+        y + (compact ? 18.5 : 23) + idx * 10.5,
+        compact ? 8.0 : 8.7,
+        false,
+        [0.06, 0.09, 0.16]
+      );
     });
   }
 }
@@ -331,7 +399,7 @@ export function generateApplicationFormPdf(data: ApplicationFormPdfData): Uint8A
 
   // Section 1: School & Placement
   y = drawSectionTitle(c, y, '1', 'School & Placement');
-  const rowH = 27.5;
+  const rowH = 23.5;
   const halfW = CONTENT_WIDTH / 2;
   const thirdW = CONTENT_WIDTH / 3;
 
@@ -381,8 +449,42 @@ export function generateApplicationFormPdf(data: ApplicationFormPdfData): Uint8A
 
   drawFieldBox(c, MARGIN_X, y, thirdW, rowH, 'Target Grade / Class', data.targetGradeLevel, blank);
   drawFieldBox(c, MARGIN_X + thirdW, y, thirdW, rowH, 'Preferred Stream', data.preferredStream, blank);
-  drawFieldBox(c, MARGIN_X + thirdW * 2, y, thirdW, rowH, 'Previous School', data.previousSchool, blank);
-  y += rowH + 9;
+  const intakeSummary = [
+    data.intakeTerm ? INTAKE_TERM_LABELS[data.intakeTerm] : '',
+    data.intakeYear ?? '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  drawFieldBox(c, MARGIN_X + thirdW * 2, y, thirdW, rowH, 'Intake Term / Year', intakeSummary, blank);
+  y += rowH;
+
+  drawFieldBox(
+    c,
+    MARGIN_X,
+    y,
+    thirdW,
+    rowH,
+    'Boarding / Day Preference',
+    data.boardingPreference ? BOARDING_LABELS[data.boardingPreference] : '',
+    blank
+  );
+  drawFieldBox(c, MARGIN_X + thirdW, y, thirdW, rowH, 'Previous School', data.previousSchool, blank);
+  drawFieldBox(
+    c,
+    MARGIN_X + thirdW * 2,
+    y,
+    thirdW,
+    rowH,
+    'Transport / Meal Plan',
+    [
+      data.transportRequired ? 'School transport' : '',
+      data.mealPlanPreference ? MEAL_LABELS[data.mealPlanPreference] : '',
+    ]
+      .filter(Boolean)
+      .join(' - '),
+    blank
+  );
+  y += rowH + 6;
 
   // Section 2: Applicant Details
   y = drawSectionTitle(c, y, '2', 'Applicant Details');
@@ -396,21 +498,45 @@ export function generateApplicationFormPdf(data: ApplicationFormPdfData): Uint8A
   drawFieldBox(c, MARGIN_X + thirdW * 2, y, thirdW, rowH, 'NEMIS / UPI Number', data.nationalNemisUpi, blank);
   y += rowH;
 
-  drawFieldBox(
-    c,
-    MARGIN_X,
-    y,
-    CONTENT_WIDTH,
-    34,
-    'Medical or Learning Support Notes (allergies, medication, accommodations)',
-    data.medicalNotes,
-    blank
-  );
-  y += 34 + 9;
+  drawFieldBox(c, MARGIN_X, y, thirdW, rowH, 'Nationality', data.nationality ?? '', blank);
+  drawFieldBox(c, MARGIN_X + thirdW, y, thirdW, rowH, 'Birth Cert. Number', data.birthCertificateNumber ?? '', blank);
+  drawFieldBox(c, MARGIN_X + thirdW * 2, y, thirdW, rowH, 'Blood Group / Religion', [data.bloodGroup, data.religion].filter(Boolean).join(' - '), blank);
+  y += rowH;
 
-  // Section 3: Primary Guardian Contact
-  y = drawSectionTitle(c, y, '3', 'Primary Parent / Guardian Contact');
-  drawFieldBox(c, MARGIN_X, y, halfW * 1.2, rowH, 'Guardian Full Name', data.guardianName, blank);
+  const locationSummary = [data.homeAddress, data.subCounty, data.county].filter(Boolean).join(', ');
+  drawFieldBox(c, MARGIN_X, y, halfW, rowH, 'Home Address & County', locationSummary, blank);
+  const healthSummary = [data.allergies ? `Allergies: ${data.allergies}` : '', data.specialNeeds ? `Support: ${data.specialNeeds}` : '', data.medicalNotes]
+    .filter(Boolean)
+    .join(' | ');
+  drawFieldBox(c, MARGIN_X + halfW, y, halfW, rowH, 'Allergies, Support & Medical Notes', healthSummary, blank);
+  y += rowH + 6;
+
+  // Section 3: Parents / Guardians Contact
+  const pdfGuardians: PdfGuardianItem[] =
+    data.guardians && data.guardians.length > 0
+      ? data.guardians
+      : [
+          {
+            fullName: data.guardianName,
+            relationship: data.guardianRelationship,
+            phone: data.guardianPhone,
+            email: data.guardianEmail,
+            occupation: data.guardianOccupation,
+            isPrimary: data.isPrimary,
+            isEmergencyContact: data.isEmergencyContact,
+          },
+        ];
+  const primaryGuardian = pdfGuardians[0];
+  const extraGuardians = pdfGuardians.slice(1);
+  y = drawSectionTitle(
+    c,
+    y,
+    '3',
+    pdfGuardians.length > 1
+      ? `Parents / Guardians (${pdfGuardians.length} Contacts)`
+      : 'Primary Parent / Guardian Contact'
+  );
+  drawFieldBox(c, MARGIN_X, y, halfW * 1.2, rowH, 'Guardian 1 Full Name', primaryGuardian.fullName, blank);
   drawFieldBox(
     c,
     MARGIN_X + halfW * 1.2,
@@ -418,26 +544,60 @@ export function generateApplicationFormPdf(data: ApplicationFormPdfData): Uint8A
     CONTENT_WIDTH - halfW * 1.2,
     rowH,
     'Relationship',
-    RELATIONSHIP_LABELS[data.guardianRelationship] ?? '',
+    RELATIONSHIP_LABELS[primaryGuardian.relationship] ?? '',
     blank
   );
   y += rowH;
 
-  drawFieldBox(c, MARGIN_X, y, halfW, rowH, 'Mobile / Phone Number', data.guardianPhone, blank);
-  drawFieldBox(c, MARGIN_X + halfW, y, halfW, rowH, 'Email Address', data.guardianEmail, blank);
+  drawFieldBox(c, MARGIN_X, y, halfW, rowH, 'Mobile / Phone Number', primaryGuardian.phone, blank);
+  drawFieldBox(c, MARGIN_X + halfW, y, halfW, rowH, 'Email Address', primaryGuardian.email ?? '', blank);
   y += rowH;
 
-  drawFieldBox(c, MARGIN_X, y, halfW, rowH, 'Occupation', data.guardianOccupation, blank);
-  // Contact role checkboxes cell
+  drawFieldBox(
+    c,
+    MARGIN_X,
+    y,
+    halfW,
+    rowH,
+    'Occupation / National ID',
+    [primaryGuardian.occupation, primaryGuardian.nationalId].filter(Boolean).join(' - '),
+    blank
+  );
   c.setFill(1, 1, 1);
   c.setStroke(0.82, 0.85, 0.89, 0.55);
   c.rect(MARGIN_X + halfW, y, halfW, rowH, 'fillStroke');
   c.text('DESIGNATIONS', MARGIN_X + halfW + 7, y + 9.5, 6, true, [0.39, 0.45, 0.55]);
-  c.checkbox(MARGIN_X + halfW + 7, y + 14, 8.5, !blank && data.isPrimary);
+  c.checkbox(MARGIN_X + halfW + 7, y + 14, 8.5, !blank && primaryGuardian.isPrimary);
   c.text('Primary contact', MARGIN_X + halfW + 19, y + 21, 7.8, false, [0.15, 0.2, 0.28]);
-  c.checkbox(MARGIN_X + halfW + 108, y + 14, 8.5, !blank && data.isEmergencyContact);
+  c.checkbox(MARGIN_X + halfW + 108, y + 14, 8.5, !blank && primaryGuardian.isEmergencyContact);
   c.text('Emergency contact', MARGIN_X + halfW + 120, y + 21, 7.8, false, [0.15, 0.2, 0.28]);
-  y += rowH + 9;
+  y += rowH;
+
+  if (!blank && extraGuardians.length > 0) {
+    const additionalSummary = extraGuardians
+      .map((g, idx) => {
+        const flags = [
+          g.isPrimary ? 'Primary' : '',
+          g.isEmergencyContact ? 'Emergency' : '',
+        ]
+          .filter(Boolean)
+          .join('/');
+        return `G${idx + 2}: ${g.fullName} (${RELATIONSHIP_LABELS[g.relationship]}${flags ? `, ${flags}` : ''}) - ${g.phone}${g.email ? `, ${g.email}` : ''}`;
+      })
+      .join(' | ');
+    drawFieldBox(
+      c,
+      MARGIN_X,
+      y,
+      CONTENT_WIDTH,
+      25,
+      'Additional Guardian Contacts',
+      additionalSummary,
+      blank
+    );
+    y += 25;
+  }
+  y += 6;
 
   // Section 4: Supporting Documents Checklist
   y = drawSectionTitle(c, y, '4', 'Supporting Documents Checklist');
@@ -451,8 +611,8 @@ export function generateApplicationFormPdf(data: ApplicationFormPdfData): Uint8A
   const docRows = APPLICANT_DOCUMENT_TYPES;
   const colCount = 2;
   const rowCount = Math.ceil(docRows.length / colCount);
-  const docRowH = 18;
-  const boxH = rowCount * docRowH + 8;
+  const docRowH = 15.5;
+  const boxH = rowCount * docRowH + 7;
 
   c.setFill(1, 1, 1);
   c.setStroke(0.82, 0.85, 0.89, 0.55);
@@ -476,7 +636,7 @@ export function generateApplicationFormPdf(data: ApplicationFormPdfData): Uint8A
       c.text(detail, cellX + 116, cellY + 8.5, 6.6, false, [0.11, 0.43, 0.11]);
     }
   });
-  y += boxH + 9;
+  y += boxH + 6;
 
   // Section 5: Additional Notes
   y = drawSectionTitle(c, y, '5', 'Additional Notes for Admissions');
@@ -485,56 +645,56 @@ export function generateApplicationFormPdf(data: ApplicationFormPdfData): Uint8A
     MARGIN_X,
     y,
     CONTENT_WIDTH,
-    34,
+    27,
     'Notes (siblings enrolled, transport, scheduling)',
     data.notes,
     blank
   );
-  y += 34 + 9;
+  y += 27 + 6;
 
   // Declaration & Signatures
   y = drawSectionTitle(c, y, '6', 'Declaration & Signatures');
-  const sigBoxH = 54;
+  const sigBoxH = 44;
   c.setFill(1, 1, 1);
   c.setStroke(0.82, 0.85, 0.89, 0.55);
   c.rect(MARGIN_X, y, CONTENT_WIDTH, sigBoxH, 'fillStroke');
   c.text(
     'I declare that the information provided in this application is accurate and complete to the best of my knowledge.',
     MARGIN_X + 9,
-    y + 13,
-    7.4,
+    y + 11.5,
+    7.2,
     false,
     [0.24, 0.3, 0.38]
   );
 
   c.setStroke(0.58, 0.64, 0.72, 0.7);
-  c.line(MARGIN_X + 9, y + 36, MARGIN_X + 200, y + 36);
-  c.text('Parent / Guardian Signature', MARGIN_X + 9, y + 46, 6.8, false, [0.39, 0.45, 0.55]);
+  c.line(MARGIN_X + 9, y + 30, MARGIN_X + 200, y + 30);
+  c.text('Parent / Guardian Signature', MARGIN_X + 9, y + 39, 6.6, false, [0.39, 0.45, 0.55]);
 
-  c.line(MARGIN_X + 216, y + 36, MARGIN_X + 350, y + 36);
-  c.text('Full Name (Printed)', MARGIN_X + 216, y + 46, 6.8, false, [0.39, 0.45, 0.55]);
+  c.line(MARGIN_X + 216, y + 30, MARGIN_X + 350, y + 30);
+  c.text('Full Name (Printed)', MARGIN_X + 216, y + 39, 6.6, false, [0.39, 0.45, 0.55]);
 
-  c.line(MARGIN_X + 368, y + 36, MARGIN_X + CONTENT_WIDTH - 10, y + 36);
-  c.text('Date (DD / MM / YYYY)', MARGIN_X + 368, y + 46, 6.8, false, [0.39, 0.45, 0.55]);
-  y += sigBoxH + 8;
+  c.line(MARGIN_X + 368, y + 30, MARGIN_X + CONTENT_WIDTH - 10, y + 30);
+  c.text('Date (DD / MM / YYYY)', MARGIN_X + 368, y + 39, 6.6, false, [0.39, 0.45, 0.55]);
+  y += sigBoxH + 6;
 
   // For Official Use Only
-  const offH = 48;
+  const offH = 42;
   c.setFill(0.97, 0.98, 0.99);
   c.setStroke(0.75, 0.8, 0.86, 0.7);
   c.rect(MARGIN_X, y, CONTENT_WIDTH, offH, 'fillStroke');
-  c.text('FOR OFFICIAL ADMISSIONS OFFICE USE ONLY', MARGIN_X + 9, y + 11.5, 6.5, true, [0.24, 0.3, 0.38]);
-  c.text('Received By: _______________________', MARGIN_X + 9, y + 25.5, 7.4, false, [0.3, 0.35, 0.42]);
-  c.text('Date Received: _______________', MARGIN_X + 185, y + 25.5, 7.4, false, [0.3, 0.35, 0.42]);
-  c.text('Adm. No.: ___________________', MARGIN_X + 345, y + 25.5, 7.4, false, [0.3, 0.35, 0.42]);
-  c.text('Decision:', MARGIN_X + 9, y + 40, 7.4, true, [0.24, 0.3, 0.38]);
-  c.checkbox(MARGIN_X + 56, y + 32.5, 8, false);
-  c.text('Approved', MARGIN_X + 67, y + 39.5, 7.3, false, [0.24, 0.3, 0.38]);
-  c.checkbox(MARGIN_X + 122, y + 32.5, 8, false);
-  c.text('Waitlisted', MARGIN_X + 133, y + 39.5, 7.3, false, [0.24, 0.3, 0.38]);
-  c.checkbox(MARGIN_X + 188, y + 32.5, 8, false);
-  c.text('Rejected', MARGIN_X + 199, y + 39.5, 7.3, false, [0.24, 0.3, 0.38]);
-  c.text('Status on File: ' + (data.status ?? 'Pending'), MARGIN_X + 345, y + 39.5, 7.1, false, [0.3, 0.35, 0.42]);
+  c.text('FOR OFFICIAL ADMISSIONS OFFICE USE ONLY', MARGIN_X + 9, y + 10.5, 6.3, true, [0.24, 0.3, 0.38]);
+  c.text('Received By: _______________________', MARGIN_X + 9, y + 23, 7.2, false, [0.3, 0.35, 0.42]);
+  c.text('Date Received: _______________', MARGIN_X + 185, y + 23, 7.2, false, [0.3, 0.35, 0.42]);
+  c.text('Adm. No.: ___________________', MARGIN_X + 345, y + 23, 7.2, false, [0.3, 0.35, 0.42]);
+  c.text('Decision:', MARGIN_X + 9, y + 36, 7.2, true, [0.24, 0.3, 0.38]);
+  c.checkbox(MARGIN_X + 56, y + 29, 7.5, false);
+  c.text('Approved', MARGIN_X + 66, y + 35.5, 7.1, false, [0.24, 0.3, 0.38]);
+  c.checkbox(MARGIN_X + 122, y + 29, 7.5, false);
+  c.text('Waitlisted', MARGIN_X + 132, y + 35.5, 7.1, false, [0.24, 0.3, 0.38]);
+  c.checkbox(MARGIN_X + 188, y + 29, 7.5, false);
+  c.text('Rejected', MARGIN_X + 198, y + 35.5, 7.1, false, [0.24, 0.3, 0.38]);
+  c.text('Status on File: ' + (data.status ?? 'Pending'), MARGIN_X + 345, y + 35.5, 7, false, [0.3, 0.35, 0.42]);
 
   // Footer
   const footerY = A4_HEIGHT - 22;

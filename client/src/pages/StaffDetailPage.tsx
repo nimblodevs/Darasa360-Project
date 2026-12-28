@@ -878,256 +878,352 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
           {/* Tab Panels */}
           <div role="tabpanel">
             {activeTab === 'overview' && (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-                <div className="lg:col-span-2 space-y-6">
-                  {/* Editable Profile Details */}
-                  <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-                    <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-                      <div>
-                        <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                          Staff Profile
-                        </h3>
-                        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                          Role, department, employment contract, and contact information
-                        </p>
-                      </div>
-                      {effectiveCanManage && (
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/app/staff/${encodeURIComponent(staff.id)}/edit`)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                          <span>Edit</span>
-                        </button>
-                      )}
-                    </div>
+              <div className="space-y-6">
+                {/* At-a-glance operational strip */}
+                <section
+                  aria-label="Staff overview summary"
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 dark:divide-slate-800/80 overflow-hidden"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('assignments')}
+                    className="px-5 py-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                  >
+                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Teaching load
+                    </p>
+                    <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                      {staff.assignments.length}
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      <span className="font-mono tabular-nums">{classTeacherCount}</span> class ·{' '}
+                      <span className="font-mono tabular-nums">{subjectTeacherCount}</span> subject
+                    </p>
+                  </button>
 
-                    <dl className="grid grid-cols-1 sm:grid-cols-2">
-                      {[
-                        { label: 'Full name', value: staff.fullName },
-                        { label: 'Designation', value: staff.designation },
-                        { label: 'Department', value: staff.department ?? 'Not assigned' },
-                        { label: 'Employment type', value: EMPLOYMENT_LABEL[staff.employmentType] },
-                        { label: 'School', value: staff.schoolName ?? '—' },
-                        { label: 'Campus', value: staff.campusName ?? '—' },
-                        { label: 'Email', value: staff.email },
-                        {
-                          label: 'Status',
-                          value: staff.deletedAt ? 'Archived' : STATUS_LABEL[staff.status],
-                          className: statusTextClass(staff.status),
-                        },
-                      ].map((item, idx) => (
-                        <div
-                          key={item.label}
-                          className={`px-5 py-3.5 ${
-                            idx >= 1
-                              ? 'border-t border-slate-100 dark:border-slate-800/80 sm:border-t-0'
-                              : ''
-                          } ${
-                            idx >= 2
-                              ? 'sm:border-t sm:border-slate-100 sm:dark:border-slate-800/80'
-                              : ''
-                          } ${
-                            idx % 2 === 1
-                              ? 'sm:border-l sm:border-slate-100 sm:dark:border-slate-800/80'
-                              : ''
-                          }`}
-                        >
-                          <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                            {item.label}
-                          </dt>
-                          <dd
-                            className={`mt-1 text-sm text-slate-900 dark:text-slate-100 break-words ${
-                              item.className ?? ''
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('leave')}
+                    className="px-5 py-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                  >
+                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Active leave
+                    </p>
+                    <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                      {medicalSummary.activeLeavesCount}
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      <span className="font-mono tabular-nums">{medical.leaves.length}</span> total
+                      recorded · <span className="font-mono tabular-nums">{medicalSummary.historyTotal}</span>{' '}
+                      medical notes
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('documents')}
+                    className="px-5 py-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                  >
+                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Files &amp; documents
+                    </p>
+                    <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                      {staffDocuments.length}
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      {staffDocuments.length === 1 ? 'Document on file' : 'Documents on file'}
+                    </p>
+                  </button>
+                </section>
+
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+                  <div className="lg:col-span-2 space-y-6">
+                    {/* Teaching Assignments Snapshot */}
+                    <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                      <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                            Teaching Assignments
+                          </h3>
+                          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                            Current class and subject allocations across active academic years
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          {effectiveCanManage &&
+                            availableClasses.length > 0 &&
+                            academicYears.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setAssignFormOpen(true)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>Assign</span>
+                              </button>
+                            )}
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('assignments')}
+                            className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline whitespace-nowrap shrink-0"
+                          >
+                            View all
+                          </button>
+                        </div>
+                      </div>
+
+                      {staff.assignments.length === 0 ? (
+                        <div className="px-5 py-8 text-center">
+                          <p className="text-sm text-slate-600 dark:text-slate-400">
+                            No active class or subject assignments yet.
+                          </p>
+                          <p className="mt-1 text-xs text-slate-500 dark:text-slate-500">
+                            Assign this staff member to a class or subject from the Assignments tab.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs">
+                            <thead className="border-b border-slate-100 dark:border-slate-800/80 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              <tr>
+                                <th className="px-5 py-2.5 font-medium">Class &amp; Subject</th>
+                                <th className="px-4 py-2.5 font-medium">Role</th>
+                                <th className="px-4 py-2.5 font-medium">Academic Year</th>
+                                <th className="px-5 py-2.5 font-medium text-right">Campus</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                              {staff.assignments.slice(0, 5).map((a) => (
+                                <tr
+                                  key={a.id}
+                                  className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                                >
+                                  <td className="px-5 py-3 font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                                    {a.className ?? 'Class'}
+                                    {a.subjectName && (
+                                      <span className="font-normal text-slate-500 dark:text-slate-400">
+                                        {' '}
+                                        · {a.subjectName}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-4 py-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                                    {a.roleType === 'CLASS_TEACHER'
+                                      ? 'Class teacher'
+                                      : 'Subject teacher'}
+                                  </td>
+                                  <td className="px-4 py-3 font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                                    {a.academicYearName ?? '—'}
+                                  </td>
+                                  <td className="px-5 py-3 text-right text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                                    {a.campusName ?? '—'}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </section>
+
+                    {/* Employment & Verification Summary */}
+                    <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                      <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                        <div>
+                          <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                            Employment &amp; Verification
+                          </h3>
+                          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                            Contract standing, school placement, and verified contact channels
+                          </p>
+                        </div>
+                        {effectiveCanManage && (
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/app/staff/${encodeURIComponent(staff.id)}/edit`)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>Edit</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <dl className="grid grid-cols-1 sm:grid-cols-2">
+                        {[
+                          {
+                            label: 'Employment type',
+                            value: EMPLOYMENT_LABEL[staff.employmentType],
+                          },
+                          {
+                            label: 'Department',
+                            value: staff.department ?? 'Not assigned',
+                          },
+                          {
+                            label: 'Email verification',
+                            value: staff.emailVerifiedAt
+                              ? `Verified · ${formatDateTime(staff.emailVerifiedAt)}`
+                              : 'Pending verification',
+                            tone: staff.emailVerifiedAt
+                              ? 'text-[#1B6E1B] dark:text-[#4ade80]'
+                              : 'text-amber-700 dark:text-amber-400',
+                          },
+                          {
+                            label: 'Phone verification',
+                            value: !staff.phone
+                              ? 'No phone recorded'
+                              : staff.phoneVerifiedAt
+                                ? `Verified · ${formatDateTime(staff.phoneVerifiedAt)}`
+                                : 'Pending verification',
+                            tone: !staff.phone
+                              ? 'text-slate-500 dark:text-slate-400'
+                              : staff.phoneVerifiedAt
+                                ? 'text-[#1B6E1B] dark:text-[#4ade80]'
+                                : 'text-amber-700 dark:text-amber-400',
+                          },
+                          {
+                            label: 'Institution',
+                            value:
+                              [staff.schoolName, staff.organizationName]
+                                .filter(Boolean)
+                                .join(' · ') || '—',
+                            full: true,
+                          },
+                        ].map((item, idx) => (
+                          <div
+                            key={item.label}
+                            className={`px-5 py-3.5 ${item.full ? 'sm:col-span-2' : ''} ${
+                              idx >= 1
+                                ? 'border-t border-slate-100 dark:border-slate-800/80 sm:border-t-0'
+                                : ''
+                            } ${
+                              idx >= 2
+                                ? 'sm:border-t sm:border-slate-100 sm:dark:border-slate-800/80'
+                                : ''
+                            } ${
+                              !item.full && idx % 2 === 1
+                                ? 'sm:border-l sm:border-slate-100 sm:dark:border-slate-800/80'
+                                : ''
                             }`}
                           >
-                            {item.value}
-                          </dd>
-                        </div>
-                      ))}
-                    </dl>
-                  </section>
-
-                  {/* Teaching Assignments Snapshot */}
-                  <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-                    <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-                      <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        Teaching Assignments
-                      </h3>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('assignments')}
-                        className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline whitespace-nowrap"
-                      >
-                        Manage all
-                      </button>
-                    </div>
-                    {staff.assignments.length === 0 ? (
-                      <p className="px-5 py-6 text-xs text-slate-500 dark:text-slate-400">
-                        No active class or subject assignments yet.
-                      </p>
-                    ) : (
-                      <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                        {staff.assignments.slice(0, 4).map((a) => (
-                          <div
-                            key={a.id}
-                            className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
-                          >
-                            <div className="min-w-0">
-                              <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                                {a.className ?? 'Class'}
-                                {a.subjectName ? ` · ${a.subjectName}` : ''}
-                              </p>
-                              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                                {a.roleType === 'CLASS_TEACHER'
-                                  ? 'Class Teacher'
-                                  : 'Subject Teacher'}
-                                {a.academicYearName ? ` · ${a.academicYearName}` : ''}
-                              </p>
-                            </div>
-                            {a.campusName && (
-                              <span className="text-xs text-slate-500 dark:text-slate-400">
-                                {a.campusName}
-                              </span>
-                            )}
+                            <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              {item.label}
+                            </dt>
+                            <dd
+                              className={`mt-1 text-sm ${
+                                item.tone ?? 'text-slate-900 dark:text-slate-100'
+                              }`}
+                            >
+                              {item.value}
+                            </dd>
                           </div>
                         ))}
-                      </div>
-                    )}
-                  </section>
-                </div>
+                      </dl>
+                    </section>
+                  </div>
 
-                {/* Right Rail */}
-                <aside className="space-y-6">
-                  <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-                    <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <HeartPulse className="w-4 h-4 text-slate-400 shrink-0" />
-                        <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          Medical & Support Notes
-                        </h3>
+                  {/* Right Rail */}
+                  <aside className="space-y-6">
+                    <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                      <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <HeartPulse className="w-4 h-4 text-slate-400 shrink-0" />
+                          <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            Health &amp; Leave
+                          </h3>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('medical')}
+                          className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline whitespace-nowrap shrink-0"
+                        >
+                          Open medical
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('medical')}
-                        className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline whitespace-nowrap shrink-0"
-                      >
-                        Open medical
-                      </button>
-                    </div>
-                    <div className="px-5 py-4 space-y-3">
-                      <div className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                      <div className="px-5 py-4 space-y-3">
                         {medical.medicalNotes || staff.medicalNotes ? (
-                          <p className="whitespace-pre-wrap">
+                          <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">
                             {medical.medicalNotes ?? staff.medicalNotes}
                           </p>
                         ) : (
-                          <p className="text-xs text-slate-500 dark:text-slate-400">
-                            No medical or support notes recorded for this staff member.
+                          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                            No medical or workplace support notes recorded for this staff member.
                           </p>
                         )}
+                        <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs">
+                          <span className="text-slate-500 dark:text-slate-400">
+                            Sick off &amp; leave records
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('leave')}
+                            className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80]"
+                          >
+                            {medicalSummary.activeLeavesCount} active / {medical.leaves.length}
+                          </button>
+                        </div>
                       </div>
-                      <dl className="pt-3 border-t border-slate-100 dark:border-slate-800/80 grid grid-cols-2 gap-3 text-xs">
-                        <div>
-                          <dt className="text-slate-500 dark:text-slate-400">History entries</dt>
-                          <dd className="mt-0.5 font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                            {medicalSummary.historyTotal}
+                    </section>
+
+                    <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                      <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+                        <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          Record History
+                        </h3>
+                      </div>
+                      <dl className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                        <div className="px-5 py-3 flex items-center justify-between gap-3">
+                          <dt className="text-slate-500 dark:text-slate-400">Created</dt>
+                          <dd className="font-mono tabular-nums text-slate-700 dark:text-slate-300 text-right">
+                            {formatDateTime(staff.createdAt)}
                           </dd>
                         </div>
-                        <div>
-                          <dt className="text-slate-500 dark:text-slate-400">Active leave</dt>
-                          <dd className="mt-0.5">
-                            <button
-                              type="button"
-                              onClick={() => setActiveTab('leave')}
-                              className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] transition-colors"
-                            >
-                              {medicalSummary.activeLeavesCount}
-                              <span className="font-sans font-normal text-slate-500 dark:text-slate-400 ml-1">
-                                ({medical.leaves.length} total)
-                              </span>
-                            </button>
+                        <div className="px-5 py-3 flex items-center justify-between gap-3">
+                          <dt className="text-slate-500 dark:text-slate-400">Last updated</dt>
+                          <dd className="font-mono tabular-nums text-slate-700 dark:text-slate-300 text-right">
+                            {formatDateTime(staff.updatedAt)}
                           </dd>
                         </div>
+                        {staff.deletedAt && (
+                          <div className="px-5 py-3 flex items-center justify-between gap-3">
+                            <dt className="text-red-600 dark:text-red-400">Archived</dt>
+                            <dd className="font-mono tabular-nums text-red-600 dark:text-red-400 text-right">
+                              {formatDateTime(staff.deletedAt)}
+                            </dd>
+                          </div>
+                        )}
                       </dl>
-                    </div>
-                  </section>
+                    </section>
 
-                  <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-                    <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-                      <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        Record Summary
-                      </h3>
-                    </div>
-                    <dl className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
-                      {staff.schoolName && (
-                        <div className="px-5 py-3 flex items-center justify-between gap-3">
-                          <dt className="text-slate-500 dark:text-slate-400">School</dt>
-                          <dd className="font-medium text-slate-900 dark:text-slate-100 text-right truncate">
-                            {staff.schoolName}
-                          </dd>
-                        </div>
-                      )}
-                      {staff.organizationName && (
-                        <div className="px-5 py-3 flex items-center justify-between gap-3">
-                          <dt className="text-slate-500 dark:text-slate-400">Organization</dt>
-                          <dd className="text-slate-700 dark:text-slate-300 text-right truncate">
-                            {staff.organizationName}
-                          </dd>
-                        </div>
-                      )}
-                      <div className="px-5 py-3 flex items-center justify-between gap-3">
-                        <dt className="text-slate-500 dark:text-slate-400">Created</dt>
-                        <dd className="font-mono tabular-nums text-slate-700 dark:text-slate-300 text-right">
-                          {formatDateTime(staff.createdAt)}
-                        </dd>
+                    <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                      <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+                        <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          Quick Actions
+                        </h3>
                       </div>
-                      <div className="px-5 py-3 flex items-center justify-between gap-3">
-                        <dt className="text-slate-500 dark:text-slate-400">Updated</dt>
-                        <dd className="font-mono tabular-nums text-slate-700 dark:text-slate-300 text-right">
-                          {formatDateTime(staff.updatedAt)}
-                        </dd>
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => navigate('/app/academics')}
+                          className="w-full px-5 py-3 flex items-center justify-between gap-2 text-left text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+                        >
+                          <span>Open school Academics</span>
+                          <BookOpen className="w-3.5 h-3.5 text-slate-400" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('activity')}
+                          className="w-full px-5 py-3 flex items-center justify-between gap-2 text-left text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+                        >
+                          <span>Inspect Activity &amp; Audit Trail</span>
+                          <span className="font-mono tabular-nums text-slate-400">
+                            {activity.length}
+                          </span>
+                        </button>
                       </div>
-                      {staff.deletedAt && (
-                        <div className="px-5 py-3 flex items-center justify-between gap-3">
-                          <dt className="text-red-600 dark:text-red-400">Archived</dt>
-                          <dd className="font-mono tabular-nums text-red-600 dark:text-red-400 text-right">
-                            {formatDateTime(staff.deletedAt)}
-                          </dd>
-                        </div>
-                      )}
-                    </dl>
-                  </section>
-
-                  <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-                    <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-                      <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        Quick Actions
-                      </h3>
-                    </div>
-                    <div className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => navigate('/app/academics')}
-                        className="w-full px-5 py-3 flex items-center justify-between gap-2 text-left text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
-                      >
-                        <span>Open school Academics</span>
-                        <BookOpen className="w-3.5 h-3.5 text-slate-400" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('activity')}
-                        className="w-full px-5 py-3 flex items-center justify-between gap-2 text-left text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
-                      >
-                        <span>Inspect Activity & Audit Trail</span>
-                        <span className="font-mono tabular-nums text-slate-400">
-                          {activity.length}
-                        </span>
-                      </button>
-                    </div>
-                  </section>
-                </aside>
+                    </section>
+                  </aside>
+                </div>
               </div>
             )}
 

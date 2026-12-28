@@ -688,6 +688,53 @@ export class DarasaDatabase {
     }
   }
 
+  // ---- School Admission Number prefix & sequence helpers ----
+  public getSchoolAdmissionPrefix(schoolId: string): string {
+    const raw = this.state.settings?.schools?.[schoolId]?.admissionPrefix;
+    const cleaned =
+      typeof raw === 'string'
+        ? raw
+            .trim()
+            .toUpperCase()
+            .replace(/[^A-Z0-9/_-]/g, '')
+        : '';
+    return cleaned || 'ADM-';
+  }
+
+  public generateNextAdmissionNumber(schoolId: string, prefixOverride?: string): string {
+    const rawPrefix = prefixOverride ?? this.getSchoolAdmissionPrefix(schoolId);
+    const prefix =
+      rawPrefix
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9/_-]/g, '') || 'ADM-';
+    let maxSeq = 0;
+    const existing = new Set<string>();
+
+    for (const s of this.state.students) {
+      if (s.schoolId !== schoolId) continue;
+      const adm = s.admissionNumber?.trim().toUpperCase();
+      if (!adm) continue;
+      existing.add(adm);
+      if (!adm.startsWith(prefix)) continue;
+      const suffix = adm.slice(prefix.length);
+      if (/^\d+$/.test(suffix)) {
+        const parsed = Number.parseInt(suffix, 10);
+        if (Number.isFinite(parsed) && parsed > maxSeq) {
+          maxSeq = parsed;
+        }
+      }
+    }
+
+    let next = maxSeq + 1;
+    let candidate = `${prefix}${String(next).padStart(4, '0')}`;
+    while (existing.has(candidate.toUpperCase())) {
+      next += 1;
+      candidate = `${prefix}${String(next).padStart(4, '0')}`;
+    }
+    return candidate;
+  }
+
   // ---- Constraint-enforced writes ----
   public insertUser(row: DbUserRow): DbUserRow {
     const normalized = row.email.toLowerCase();
@@ -1337,7 +1384,9 @@ export class DarasaDatabase {
         'Composite FK violation: (campus_id, school_id, organization_id) does not match any campus.'
       );
     }
-    const normalizedAdm = row.admissionNumber.trim().toUpperCase();
+    const normalizedAdm = row.admissionNumber?.trim()
+      ? row.admissionNumber.trim().toUpperCase()
+      : this.generateNextAdmissionNumber(row.schoolId);
     const dup = this.state.students.some(
       (s) =>
         s.schoolId === row.schoolId &&

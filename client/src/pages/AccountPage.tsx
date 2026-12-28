@@ -26,6 +26,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable } from '../components/DataTable.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
+import { readAndNormalizeLogo } from '../components/LogoUploadAvatar.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { UserAvatar } from '../components/UserAvatar.tsx';
 import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
@@ -35,9 +36,6 @@ import { useAuth } from '../lib/authContext.tsx';
 type AccountTab = 'profile' | 'security' | 'sessions';
 type SessionFilter = 'ALL' | 'ACTIVE' | 'REVOKED';
 
-const ALLOWED_AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
-const MAX_AVATAR_FILE_BYTES = 2 * 1024 * 1024;
-const MAX_AVATAR_DIMENSION = 256;
 const NAIROBI_TZ = 'Africa/Nairobi';
 
 const eatDateTimeFormatter = new Intl.DateTimeFormat('en-GB', {
@@ -143,57 +141,6 @@ function humanizeRoleKey(roleKey?: string | null): string {
 function humanizeStatus(status?: string | null): string {
   if (!status) return 'Active';
   return status.charAt(0).toUpperCase() + status.slice(1).toLowerCase();
-}
-
-function readAndNormalizeAvatar(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (!ALLOWED_AVATAR_TYPES.includes(file.type)) {
-      reject(new Error('Upload a PNG, JPG, or WebP image file.'));
-      return;
-    }
-    if (file.size > MAX_AVATAR_FILE_BYTES) {
-      reject(new Error('Profile picture must be 2 MB or smaller.'));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Unable to read image file.'));
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) {
-        reject(new Error('Unable to read image file.'));
-        return;
-      }
-      const img = new Image();
-      img.onerror = () => reject(new Error('The selected file is not a valid image.'));
-      img.onload = () => {
-        const largest = Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height);
-        if (largest <= MAX_AVATAR_DIMENSION && dataUrl.length <= 240_000) {
-          resolve(dataUrl);
-          return;
-        }
-        const scale = Math.min(1, MAX_AVATAR_DIMENSION / Math.max(1, largest));
-        const targetW = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
-        const targetH = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = targetW;
-        canvas.height = targetH;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(dataUrl);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, targetW, targetH);
-        const outputType = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
-        const optimized =
-          outputType === 'image/jpeg'
-            ? canvas.toDataURL('image/jpeg', 0.88)
-            : canvas.toDataURL('image/png');
-        resolve(optimized);
-      };
-      img.src = dataUrl;
-    };
-    reader.readAsDataURL(file);
-  });
 }
 
 function CopyInlineButton({
@@ -387,7 +334,11 @@ export function AccountPage() {
     setAvatarError(null);
     setAvatarBusy(true);
     try {
-      const normalized = await readAndNormalizeAvatar(file);
+      const normalized = await readAndNormalizeLogo(file, {
+        maxDimension: 256,
+        maxRawLength: 240_000,
+        label: 'Profile picture',
+      });
       if (normalized.length > 1_500_000) {
         throw new Error('Processed image is still too large. Please choose a smaller photo.');
       }

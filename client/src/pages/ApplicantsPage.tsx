@@ -25,6 +25,7 @@ import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
 import { DatePicker } from '../components/DatePicker.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { FormModal } from '../components/FormModal.tsx';
+import { IconActionButton } from '../components/IconActionButton.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import {
@@ -105,13 +106,14 @@ export function ApplicantsPage() {
   const [enrollTarget, setEnrollTarget] = useState<ApplicantWithDetails | null>(null);
   const [enrolling, setEnrolling] = useState(false);
   const [enrollForm, setEnrollForm] = useState({
-    admissionNumber: '',
     campusId: '',
     gradeLevel: '',
     stream: 'East',
   });
 
+  const activeOrganizationId = activeContext?.organizationId ?? null;
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
+  const isPlatformAllMode = isPlatformAdmin && !activeOrganizationId;
   const canCreate = isPlatformAdmin || hasPermission('application.create');
   const canReview = isPlatformAdmin || hasPermission('application.review');
   const canApprove = isPlatformAdmin || hasPermission('application.approve');
@@ -123,29 +125,51 @@ export function ApplicantsPage() {
   );
   const isMultiCampus = selectedSchool?.operatingModel === 'MULTI_CAMPUS';
 
-  // Load accessible schools
+  // Load accessible schools using real scoped endpoints
   useEffect(() => {
     let active = true;
     const loadSchools = async () => {
       try {
-        const res = await apiFetch<{ schools: SchoolRecord[] }>('/schools');
+        let list: SchoolRecord[] = [];
+        if (isPlatformAllMode) {
+          const res = await apiFetch<{ schools: SchoolRecord[] }>('/platform/schools');
+          list = res.schools ?? [];
+        } else if (activeOrganizationId) {
+          const res = await apiFetch<{ schools: SchoolRecord[] }>(
+            `/organizations/${activeOrganizationId}/schools`
+          );
+          list = res.schools ?? [];
+        } else {
+          setSchools([]);
+          setSelectedSchoolId('');
+          return;
+        }
         if (!active) return;
-        const list = res.schools ?? [];
         setSchools(list);
         const preferred =
           (activeContext?.schoolId && list.some((s) => s.id === activeContext.schoolId)
             ? activeContext.schoolId
             : list[0]?.id) ?? '';
-        setSelectedSchoolId(preferred);
-      } catch {
-        if (active) setSchools([]);
+        setSelectedSchoolId((prev) =>
+          activeContext?.schoolId && list.some((s) => s.id === activeContext.schoolId)
+            ? activeContext.schoolId
+            : prev && list.some((s) => s.id === prev)
+              ? prev
+              : preferred
+        );
+      } catch (err) {
+        if (active) {
+          notify('error', err instanceof Error ? err.message : 'Unable to load schools.');
+          setSchools([]);
+          setSelectedSchoolId('');
+        }
       }
     };
     void loadSchools();
     return () => {
       active = false;
     };
-  }, [activeContext?.schoolId]);
+  }, [isPlatformAllMode, activeOrganizationId, activeContext?.schoolId, notify]);
 
   // Load active campuses for selected school
   useEffect(() => {
@@ -302,11 +326,7 @@ export function ApplicantsPage() {
   };
 
   const openEnrollModal = (row: ApplicantWithDetails) => {
-    const code = (selectedSchool?.code ?? 'ADM').replace(/[^A-Z0-9]/g, '').slice(0, 4) || 'ADM';
-    const year = new Date().getFullYear();
-    const numSuffix = row.applicationNumber.split('-').pop() ?? '001';
     setEnrollForm({
-      admissionNumber: `${code}-${year}-${numSuffix}`,
       campusId: row.campusId,
       gradeLevel: row.targetGradeLevel,
       stream: row.preferredStream || 'East',
@@ -324,7 +344,6 @@ export function ApplicantsPage() {
       }>(`/applicants/${enrollTarget.id}/enroll`, {
         method: 'POST',
         body: JSON.stringify({
-          admissionNumber: enrollForm.admissionNumber.trim().toUpperCase(),
           ...(isMultiCampus ? { campusId: enrollForm.campusId } : {}),
           gradeLevel: enrollForm.gradeLevel.trim(),
           stream: enrollForm.stream.trim(),
@@ -453,77 +472,77 @@ export function ApplicantsPage() {
       {
         key: 'actions',
         header: 'Actions',
-        render: (row) => (
-          <div
-            className="flex items-center justify-end gap-1.5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              onClick={() => navigate(`/app/applicants/${row.id}`)}
-              title="View applicant"
-              aria-label={`View ${formatApplicantName(row)}`}
-              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+        align: 'right',
+        render: (row) => {
+          const applicantName = formatApplicantName(row);
+          return (
+            <div
+              className="inline-flex items-center justify-end gap-1 whitespace-nowrap"
+              onClick={(e) => e.stopPropagation()}
             >
-              <Eye className="w-3.5 h-3.5" />
-            </button>
-            {canReview && row.status === 'SUBMITTED' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setActionComment('');
-                  setActionTarget({ applicant: row, action: 'START_REVIEW' });
-                }}
-                title="Start review"
-                aria-label={`Start review for ${formatApplicantName(row)}`}
-                className="p-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 transition-colors"
+              <IconActionButton
+                tooltip="View applicant"
+                ariaLabel={`View ${applicantName}`}
+                onClick={() => navigate(`/app/applicants/${row.id}`)}
+                className="text-slate-600 dark:text-slate-300 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] hover:bg-[#228B22]/10 dark:hover:bg-[#228B22]/20"
               >
-                <ClipboardCheck className="w-3.5 h-3.5" />
-              </button>
-            )}
-            {canApprove &&
-              ['SUBMITTED', 'UNDER_REVIEW', 'INTERVIEW_SCHEDULED', 'WAITLISTED'].includes(
-                row.status
-              ) && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActionComment('');
-                      setActionTarget({ applicant: row, action: 'APPROVE' });
-                    }}
-                    title="Approve slot"
-                    aria-label={`Approve ${formatApplicantName(row)}`}
-                    className="p-1.5 rounded-lg text-[#228B22] dark:text-[#4ade80] hover:bg-[#228B22]/10 transition-colors"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActionComment('');
-                      setActionTarget({ applicant: row, action: 'REJECT' });
-                    }}
-                    title="Reject application"
-                    aria-label={`Reject ${formatApplicantName(row)}`}
-                    className="p-1.5 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
-                  >
-                    <XCircle className="w-3.5 h-3.5" />
-                  </button>
-                </>
+                <Eye className="w-[15px] h-[15px]" />
+              </IconActionButton>
+              {canReview && row.status === 'SUBMITTED' && (
+                <IconActionButton
+                  tooltip="Start review"
+                  ariaLabel={`Start review for ${applicantName}`}
+                  onClick={() => {
+                    setActionComment('');
+                    setActionTarget({ applicant: row, action: 'START_REVIEW' });
+                  }}
+                  className="text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/10"
+                >
+                  <ClipboardCheck className="w-[15px] h-[15px]" />
+                </IconActionButton>
               )}
-            {canEnroll && row.status === 'APPROVED' && (
-              <button
-                type="button"
-                onClick={() => openEnrollModal(row)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors whitespace-nowrap"
-              >
-                <GraduationCap className="w-3.5 h-3.5" />
-                <span>Enroll</span>
-              </button>
-            )}
-          </div>
-        ),
+              {canApprove &&
+                ['SUBMITTED', 'UNDER_REVIEW', 'INTERVIEW_SCHEDULED', 'WAITLISTED'].includes(
+                  row.status
+                ) && (
+                  <>
+                    <IconActionButton
+                      tooltip="Approve slot"
+                      ariaLabel={`Approve ${applicantName}`}
+                      onClick={() => {
+                        setActionComment('');
+                        setActionTarget({ applicant: row, action: 'APPROVE' });
+                      }}
+                      className="text-[#228B22] dark:text-[#4ade80] hover:bg-[#228B22]/10 dark:hover:bg-[#228B22]/20"
+                    >
+                      <CheckCircle2 className="w-[15px] h-[15px]" />
+                    </IconActionButton>
+                    <IconActionButton
+                      tooltip="Reject application"
+                      ariaLabel={`Reject ${applicantName}`}
+                      onClick={() => {
+                        setActionComment('');
+                        setActionTarget({ applicant: row, action: 'REJECT' });
+                      }}
+                      className="text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10"
+                    >
+                      <XCircle className="w-[15px] h-[15px]" />
+                    </IconActionButton>
+                  </>
+                )}
+              {canEnroll && row.status === 'APPROVED' && (
+                <button
+                  type="button"
+                  onClick={() => openEnrollModal(row)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-md bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors whitespace-nowrap"
+                >
+                  <GraduationCap className="w-3.5 h-3.5" />
+                  <span>Enroll</span>
+                </button>
+              )}
+            </div>
+          );
+        },
       },
     ];
     return base;
@@ -1028,18 +1047,18 @@ export function ApplicantsPage() {
             links the student back to this application.
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <FormFieldLabel htmlFor="enr-adm" label="Admission number" required />
-              <input
-                id="enr-adm"
-                type="text"
-                required
-                value={enrollForm.admissionNumber}
-                onChange={(e) =>
-                  setEnrollForm((f) => ({ ...f, admissionNumber: e.target.value }))
-                }
-                className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-              />
+            <div className="sm:col-span-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 px-3.5 py-2.5 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                  Admission number
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Automatically generated by the system using this school&apos;s numbering prefix.
+                </p>
+              </div>
+              <span className="font-mono text-[11px] font-medium text-[#1B6E1B] dark:text-[#4ade80] whitespace-nowrap shrink-0">
+                Auto-assigned
+              </span>
             </div>
             {isMultiCampus && campuses.length > 0 && (
               <div>

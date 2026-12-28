@@ -18,6 +18,8 @@ export type {
   ApplicantWorkflowAction,
   ApplicantWorkflowEvent,
   ApplicationSource,
+  InterviewFacilitatorOption,
+  InterviewFacilitatorRef,
 } from './admissions.types.ts';
 
 export const ADMISSIONS_CONTRACT = Symbol('ADMISSIONS_CONTRACT');

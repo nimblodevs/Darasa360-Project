@@ -114,6 +114,22 @@ export interface DataTableProps<T> {
 
 const DEFAULT_PAGE_SIZE_OPTIONS = [25, 50, 100, 150, 200, 250, 300];
 
+function getPaginationItems(current: number, total: number): Array<number | 'ellipsis'> {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  const items: Array<number | 'ellipsis'> = [1];
+  const start = Math.max(2, current - 1);
+  const end = Math.min(total - 1, current + 1);
+  if (start > 2) items.push('ellipsis');
+  for (let i = start; i <= end; i += 1) {
+    items.push(i);
+  }
+  if (end < total - 1) items.push('ellipsis');
+  items.push(total);
+  return items;
+}
+
 type SortDirection = 'asc' | 'desc';
 
 function compareValues(a: unknown, b: unknown, dir: SortDirection): number {
@@ -965,7 +981,7 @@ export function DataTable<T>({
             <>
               <nav
                 aria-label="Table pagination"
-                className="inline-flex items-center justify-center gap-1.5 sm:justify-self-center"
+                className="inline-flex flex-wrap items-center justify-center gap-1 sm:justify-self-center"
               >
                 <button
                   type="button"
@@ -973,19 +989,47 @@ export function DataTable<T>({
                   disabled={currentPage <= 1}
                   aria-label="Previous page"
                   title="Previous page"
-                  className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white disabled:dark:hover:bg-slate-900 disabled:hover:border-slate-200 disabled:dark:hover:border-slate-700 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                  className="h-8 px-2.5 inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white disabled:dark:hover:bg-slate-900 disabled:hover:border-slate-200 disabled:dark:hover:border-slate-700 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22] whitespace-nowrap shrink-0"
                 >
-                  <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+                  <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Previous</span>
                 </button>
+                {getPaginationItems(currentPage, totalPages).map((item, idx) =>
+                  item === 'ellipsis' ? (
+                    <span
+                      key={`ellipsis-${idx}`}
+                      aria-hidden="true"
+                      className="h-8 min-w-6 px-1 inline-flex items-center justify-center text-xs text-slate-400 dark:text-slate-500 select-none"
+                    >
+                      …
+                    </span>
+                  ) : (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => setPage(item)}
+                      aria-label={`Page ${item}`}
+                      aria-current={item === currentPage ? 'page' : undefined}
+                      className={`h-8 min-w-8 px-2 inline-flex items-center justify-center rounded-lg border text-xs font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22] whitespace-nowrap shrink-0 ${
+                        item === currentPage
+                          ? 'bg-[#228B22] border-[#228B22] text-white'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600'
+                      }`}
+                    >
+                      {item}
+                    </button>
+                  )
+                )}
                 <button
                   type="button"
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                   disabled={currentPage >= totalPages}
                   aria-label="Next page"
                   title="Next page"
-                  className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white disabled:dark:hover:bg-slate-900 disabled:hover:border-slate-200 disabled:dark:hover:border-slate-700 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                  className="h-8 px-2.5 inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white disabled:dark:hover:bg-slate-900 disabled:hover:border-slate-200 disabled:dark:hover:border-slate-700 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22] whitespace-nowrap shrink-0"
                 >
-                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                  <span>Next</span>
+                  <ChevronRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 </button>
               </nav>
 

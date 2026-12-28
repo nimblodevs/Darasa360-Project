@@ -1,4 +1,5 @@
 import type { SchoolDocumentType } from '@shared/types.ts';
+import { validateAndReadDocumentFile } from '../components/DocumentUploader.tsx';
 
 export interface DraftSchoolDocument {
   type: SchoolDocumentType;
@@ -139,36 +140,12 @@ export function readSchoolDocumentFile(
   file: File,
   type: SchoolDocumentType
 ): Promise<DraftSchoolDocument> {
-  return new Promise((resolve, reject) => {
-    const mime = file.type as DraftSchoolDocument['mimeType'];
-    if (!ALLOWED_DOC_TYPES.includes(mime)) {
-      reject(new Error('Upload a PDF, PNG, JPG, or WebP document.'));
-      return;
-    }
-    if (file.size === 0) {
-      reject(new Error('The selected file is empty.'));
-      return;
-    }
-    if (file.size > MAX_DOC_FILE_BYTES) {
-      reject(new Error('Document must be 2 MB or smaller.'));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Unable to read the selected file.'));
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl || !dataUrl.startsWith('data:')) {
-        reject(new Error('Unable to read the selected file.'));
-        return;
-      }
-      resolve({
-        type,
-        name: file.name.trim().slice(0, 160) || type.toLowerCase(),
-        mimeType: mime,
-        sizeBytes: file.size,
-        dataUrl,
-      });
-    };
-    reader.readAsDataURL(file);
-  });
+  return validateAndReadDocumentFile(file, {
+    allowedMimeTypes: ALLOWED_DOC_TYPES,
+    maxSizeBytes: MAX_DOC_FILE_BYTES,
+    fallbackName: type.toLowerCase(),
+  }).then((doc) => ({
+    ...doc,
+    type,
+  }));
 }

@@ -11,19 +11,23 @@ import {
   FileImage,
   FileText,
   Loader2,
+  Plus,
   Search,
   Send,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import type {
   ApplicantDocumentType,
   ApplicantWithDetails,
   ApplicationSource,
+  BoardingPreference,
   Gender,
   GuardianRelationship,
+  IntakeTerm,
+  MealPlanPreference,
 } from '@shared/types.ts';
+import { KENYA_COUNTIES, getSubCountiesForCounty } from '@shared/kenyaLocations.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DatePicker } from '../components/DatePicker.tsx';
@@ -33,6 +37,10 @@ import {
   formatDocumentSize,
   type DocumentPreviewItem,
 } from '../components/DocumentPreviewModal.tsx';
+import {
+  DocumentUploader,
+  type UploadedDocumentFile,
+} from '../components/DocumentUploader.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { LoadingState } from '../components/LoadingState.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
@@ -89,9 +97,9 @@ const WIZARD_STEPS: ReadonlyArray<{
   },
   {
     id: 3,
-    label: 'Primary Guardian',
-    shortLabel: 'Guardian',
-    description: 'Parent, legal guardian, or sponsor contact linked upon enrollment.',
+    label: 'Parents / Guardians',
+    shortLabel: 'Guardians',
+    description: 'Add one or more parents, legal guardians, or sponsors. You may mark more than one as primary.',
   },
   {
     id: 4,
@@ -113,6 +121,26 @@ const SOURCE_LABELS: Record<ApplicationSource, string> = {
   WALK_IN: 'Walk-in / assisted',
 };
 
+const INTAKE_TERM_LABELS: Record<IntakeTerm, string> = {
+  TERM_1: 'Term 1',
+  TERM_2: 'Term 2',
+  TERM_3: 'Term 3',
+};
+
+const BOARDING_LABELS: Record<BoardingPreference, string> = {
+  DAY: 'Day scholar',
+  BOARDING: 'Boarding',
+  FLEXIBLE: 'Day or boarding (flexible)',
+};
+
+const MEAL_PLAN_LABELS: Record<MealPlanPreference, string> = {
+  SCHOOL_LUNCH: 'School lunch program',
+  PACKED_LUNCH: 'Packed lunch from home',
+  NOT_APPLICABLE: 'Not applicable',
+};
+
+const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'Unknown'] as const;
+
 const GENDER_LABELS: Record<Gender, string> = {
   FEMALE: 'Female',
   MALE: 'Male',
@@ -126,6 +154,37 @@ const RELATIONSHIP_LABELS: Record<GuardianRelationship, string> = {
   SPONSOR: 'Sponsor',
   OTHER: 'Other',
 };
+
+interface GuardianDraft {
+  localId: string;
+  fullName: string;
+  phone: string;
+  email: string;
+  occupation: string;
+  nationalId: string;
+  address: string;
+  relationship: GuardianRelationship;
+  isPrimary: boolean;
+  isEmergencyContact: boolean;
+}
+
+const MAX_GUARDIANS = 6;
+
+function createEmptyGuardian(overrides?: Partial<GuardianDraft>): GuardianDraft {
+  return {
+    localId: `g-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    fullName: '',
+    phone: '',
+    email: '',
+    occupation: '',
+    nationalId: '',
+    address: '',
+    relationship: 'MOTHER',
+    isPrimary: true,
+    isEmergencyContact: true,
+    ...overrides,
+  };
+}
 
 interface SearchableFieldItem {
   id: string;
@@ -143,19 +202,39 @@ const SEARCHABLE_FIELDS: ReadonlyArray<SearchableFieldItem> = [
   { id: 'alt-campus', label: 'Alternate branch', step: 1, elementId: 'apply-alt-campus', keywords: 'alternate second backup branch campus' },
   { id: 'grade', label: 'Target grade / class', step: 1, elementId: 'apply-grade', keywords: 'grade class form level year placement target' },
   { id: 'stream', label: 'Preferred stream', step: 1, elementId: 'apply-stream', keywords: 'stream section arm east west north south' },
+  { id: 'intake-year', label: 'Intake year', step: 1, elementId: 'apply-intake-year', keywords: 'intake year admission academic cycle' },
+  { id: 'intake-term', label: 'Intake term', step: 1, elementId: 'apply-intake-term', keywords: 'intake term semester start date' },
+  { id: 'boarding', label: 'Day / boarding preference', step: 1, elementId: 'apply-boarding', keywords: 'day boarding hostel scholar residence' },
   { id: 'prev-school', label: 'Previous school', step: 1, elementId: 'apply-prev', keywords: 'previous former last school transfer' },
+  { id: 'prev-grade', label: 'Previous grade completed', step: 1, elementId: 'apply-prev-grade', keywords: 'previous grade completed class last' },
+  { id: 'transfer-reason', label: 'Reason for transfer', step: 1, elementId: 'apply-transfer-reason', keywords: 'transfer reason relocation leaving' },
+  { id: 'meal-plan', label: 'Meal plan preference', step: 1, elementId: 'apply-meal', keywords: 'meal lunch food catering packed' },
+  { id: 'transport', label: 'School transport required', step: 1, elementId: 'apply-transport', keywords: 'bus transport van shuttle pick up drop' },
+  { id: 'cocurricular', label: 'Co-curricular interests', step: 1, elementId: 'apply-cocurricular', keywords: 'sports clubs music drama co-curricular activities' },
   { id: 'first-name', label: 'First name', step: 2, elementId: 'apply-first', keywords: 'first given student applicant name' },
   { id: 'middle-name', label: 'Middle name', step: 2, elementId: 'apply-mid', keywords: 'middle second other name' },
   { id: 'last-name', label: 'Last name', step: 2, elementId: 'apply-last', keywords: 'last surname family name' },
   { id: 'dob', label: 'Date of birth', step: 2, elementId: 'apply-first', keywords: 'date of birth dob birthday age born' },
   { id: 'gender', label: 'Gender', step: 2, elementId: 'apply-gender', keywords: 'gender sex male female boy girl' },
   { id: 'nemis', label: 'NEMIS / UPI', step: 2, elementId: 'apply-nemis', keywords: 'nemis upi identifier id national learner number' },
+  { id: 'birth-cert', label: 'Birth certificate number', step: 2, elementId: 'apply-birth-cert', keywords: 'birth certificate entry number serial' },
+  { id: 'nationality', label: 'Nationality', step: 2, elementId: 'apply-nationality', keywords: 'nationality citizenship country kenyan' },
+  { id: 'pob', label: 'Place of birth', step: 2, elementId: 'apply-pob', keywords: 'place of birth town city hospital' },
+  { id: 'religion', label: 'Religion', step: 2, elementId: 'apply-religion', keywords: 'religion faith denomination' },
+  { id: 'county', label: 'County', step: 2, elementId: 'apply-county', keywords: 'county region location residence home' },
+  { id: 'sub-county', label: 'Sub-county / constituency', step: 2, elementId: 'apply-sub-county', keywords: 'sub-county subcounty constituency ward area' },
+  { id: 'home-address', label: 'Home address', step: 2, elementId: 'apply-address', keywords: 'home address estate street house postal box' },
+  { id: 'languages', label: 'Languages spoken', step: 2, elementId: 'apply-languages', keywords: 'languages spoken english kiswahili mother tongue' },
+  { id: 'blood-group', label: 'Blood group', step: 2, elementId: 'apply-blood-group', keywords: 'blood group type medical health' },
+  { id: 'allergies', label: 'Known allergies', step: 2, elementId: 'apply-allergies', keywords: 'allergies food drug asthma reaction health' },
+  { id: 'special-needs', label: 'Special needs / accommodations', step: 2, elementId: 'apply-special-needs', keywords: 'special needs disability accessibility iep accommodation' },
   { id: 'medical', label: 'Medical or learning support notes', step: 2, elementId: 'apply-medical', keywords: 'medical health allergy allergies medication disability learning support special needs' },
-  { id: 'g-name', label: 'Guardian full name', step: 3, elementId: 'apply-gname', keywords: 'guardian parent mother father sponsor contact name' },
-  { id: 'g-rel', label: 'Guardian relationship', step: 3, elementId: 'apply-grel', keywords: 'relationship mother father guardian sponsor relative' },
-  { id: 'g-phone', label: 'Guardian phone number', step: 3, elementId: 'apply-gphone', keywords: 'phone mobile telephone tel contact number guardian parent' },
-  { id: 'g-email', label: 'Guardian email address', step: 3, elementId: 'apply-gemail', keywords: 'email mail address contact guardian parent' },
-  { id: 'g-occ', label: 'Guardian occupation', step: 3, elementId: 'apply-gocc', keywords: 'occupation job work profession employer' },
+  { id: 'g-name', label: 'Guardian full name', step: 3, elementId: 'apply-gname-0', keywords: 'guardian parent mother father sponsor contact name primary' },
+  { id: 'g-rel', label: 'Guardian relationship', step: 3, elementId: 'apply-grel-0', keywords: 'relationship mother father guardian sponsor relative' },
+  { id: 'g-phone', label: 'Guardian phone number', step: 3, elementId: 'apply-gphone-0', keywords: 'phone mobile telephone tel contact number guardian parent' },
+  { id: 'g-email', label: 'Guardian email address', step: 3, elementId: 'apply-gemail-0', keywords: 'email mail address contact guardian parent' },
+  { id: 'g-occ', label: 'Guardian occupation', step: 3, elementId: 'apply-gocc-0', keywords: 'occupation job work profession employer' },
+  { id: 'g-id', label: 'Guardian National ID / Passport', step: 3, elementId: 'apply-gid-0', keywords: 'national id passport guardian parent number' },
   { id: 'docs-upload', label: 'Supporting documents upload', step: 4, elementId: 'apply-doc-type', keywords: 'document file upload attach pdf image scan' },
   { id: 'notes', label: 'Additional notes for admissions', step: 4, elementId: 'apply-notes', keywords: 'notes sibling remarks comments scheduling transport' },
   { id: 'review', label: 'Review & Submit', step: 5, elementId: '', keywords: 'review summary confirm submit send final' },
@@ -169,13 +248,6 @@ const SEARCHABLE_FIELDS: ReadonlyArray<SearchableFieldItem> = [
   })),
 ];
 
-const ALLOWED_MIME_TYPES = new Set([
-  'application/pdf',
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-]);
-const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_DOCUMENTS = 12;
 
 const INPUT_CLASS =
@@ -183,21 +255,6 @@ const INPUT_CLASS =
 
 const INPUT_ERROR_CLASS =
   'w-full h-10 px-3 rounded-lg border border-red-400 dark:border-red-500 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-500';
-
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-      } else {
-        reject(new Error('Unable to read file contents.'));
-      }
-    };
-    reader.onerror = () => reject(new Error('Unable to read file contents.'));
-    reader.readAsDataURL(file);
-  });
-}
 
 function splitFullName(fullName: string | undefined): { first: string; middle: string; last: string } {
   const parts = (fullName ?? '').trim().split(/\s+/).filter(Boolean);
@@ -215,7 +272,6 @@ export function ApplicationFormPage() {
   const { user, activeContext, hasPermission, refreshContexts } = useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const formCardRef = useRef<HTMLFormElement | null>(null);
 
   const isStaffSubmit =
@@ -226,7 +282,6 @@ export function ApplicationFormPage() {
   const [loadingSchools, setLoadingSchools] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState<ApplicantWithDetails | null>(null);
-  const [dragActive, setDragActive] = useState(false);
   const [docType, setDocType] = useState<ApplicantDocumentType>('BIRTH_CERTIFICATE');
   const [stagedDocs, setStagedDocs] = useState<StagedDocument[]>([]);
   const [previewDoc, setPreviewDoc] = useState<DocumentPreviewItem | null>(null);
@@ -277,26 +332,86 @@ export function ApplicationFormPage() {
     schoolId: '',
     campusId: '',
     alternateCampusId: '',
+    intakeYear: String(new Date().getFullYear()),
+    intakeTerm: 'TERM_1' as IntakeTerm | '',
+    boardingPreference: 'DAY' as BoardingPreference | '',
+    targetGradeLevel: '',
+    preferredStream: '',
+    previousSchool: '',
+    previousGradeCompleted: '',
+    reasonForTransfer: '',
+    transportRequired: false,
+    mealPlanPreference: 'SCHOOL_LUNCH' as MealPlanPreference | '',
+    coCurricularInterests: '',
     firstName: nameParts.first,
     middleName: nameParts.middle,
     lastName: nameParts.last,
     dateOfBirth: '2014-05-10',
     gender: 'FEMALE' as Gender,
-    targetGradeLevel: '',
-    preferredStream: '',
-    previousSchool: '',
     nationalNemisUpi: '',
+    nationality: 'Kenyan',
+    placeOfBirth: '',
+    birthCertificateNumber: '',
+    religion: '',
+    county: '',
+    subCounty: '',
+    homeAddress: '',
+    languagesSpoken: 'English, Kiswahili',
+    bloodGroup: '',
+    allergies: '',
+    specialNeeds: '',
     source: (isStaffSubmit ? 'WALK_IN' : 'ONLINE') as ApplicationSource,
     medicalNotes: '',
     notes: '',
-    guardianName: '',
-    guardianPhone: '',
-    guardianEmail: isStaffSubmit ? '' : (user?.email ?? ''),
-    guardianOccupation: '',
-    guardianRelationship: 'MOTHER' as GuardianRelationship,
-    isPrimary: true,
-    isEmergencyContact: true,
+    guardians: [
+      createEmptyGuardian({
+        email: isStaffSubmit ? '' : (user?.email ?? ''),
+        relationship: 'MOTHER',
+        isPrimary: true,
+        isEmergencyContact: true,
+      }),
+    ] as GuardianDraft[],
   });
+
+  const subCountiesForCounty = useMemo(
+    () => (form.county ? getSubCountiesForCounty(form.county) : []),
+    [form.county]
+  );
+
+  const updateGuardian = (localId: string, patch: Partial<GuardianDraft>) => {
+    setForm((prev) => ({
+      ...prev,
+      guardians: prev.guardians.map((g) => (g.localId === localId ? { ...g, ...patch } : g)),
+    }));
+    if (stepError) setStepError(null);
+  };
+
+  const addGuardianDraft = () => {
+    if (form.guardians.length >= MAX_GUARDIANS) {
+      notify('error', `You can add up to ${MAX_GUARDIANS} guardians per application.`);
+      return;
+    }
+    const nextRel: GuardianRelationship = form.guardians.length === 1 ? 'FATHER' : 'GUARDIAN';
+    setForm((prev) => ({
+      ...prev,
+      guardians: [
+        ...prev.guardians,
+        createEmptyGuardian({
+          relationship: nextRel,
+          isPrimary: true,
+          isEmergencyContact: true,
+        }),
+      ],
+    }));
+  };
+
+  const removeGuardianDraft = (localId: string) => {
+    if (form.guardians.length <= 1) return;
+    setForm((prev) => ({
+      ...prev,
+      guardians: prev.guardians.filter((g) => g.localId !== localId),
+    }));
+  };
 
   useEffect(() => {
     let active = true;
@@ -442,15 +557,34 @@ export function ApplicationFormPage() {
         campusName: submitted.campusName ?? selectedCampus?.name,
         alternateCampusName: submitted.alternateCampusName ?? alternateCampus?.name,
         source: submitted.source,
+        intakeYear: submitted.intakeYear ?? '',
+        intakeTerm: submitted.intakeTerm ?? '',
+        boardingPreference: submitted.boardingPreference ?? '',
         targetGradeLevel: submitted.targetGradeLevel,
         preferredStream: submitted.preferredStream ?? '',
         previousSchool: submitted.previousSchool ?? '',
+        previousGradeCompleted: submitted.previousGradeCompleted ?? '',
+        reasonForTransfer: submitted.reasonForTransfer ?? '',
+        transportRequired: Boolean(submitted.transportRequired),
+        mealPlanPreference: submitted.mealPlanPreference ?? '',
+        coCurricularInterests: submitted.coCurricularInterests ?? '',
         firstName: submitted.firstName,
         middleName: submitted.middleName ?? '',
         lastName: submitted.lastName,
         dateOfBirth: submitted.dateOfBirth,
         gender: submitted.gender,
         nationalNemisUpi: submitted.nationalNemisUpi ?? '',
+        nationality: submitted.nationality ?? '',
+        placeOfBirth: submitted.placeOfBirth ?? '',
+        birthCertificateNumber: submitted.birthCertificateNumber ?? '',
+        religion: submitted.religion ?? '',
+        county: submitted.county ?? '',
+        subCounty: submitted.subCounty ?? '',
+        homeAddress: submitted.homeAddress ?? '',
+        languagesSpoken: submitted.languagesSpoken ?? '',
+        bloodGroup: submitted.bloodGroup ?? '',
+        allergies: submitted.allergies ?? '',
+        specialNeeds: submitted.specialNeeds ?? '',
         medicalNotes: submitted.medicalNotes ?? '',
         guardianName: primaryGuardian?.fullName ?? '',
         guardianRelationship: primaryGuardian?.relationship ?? 'MOTHER',
@@ -459,6 +593,17 @@ export function ApplicationFormPage() {
         guardianOccupation: primaryGuardian?.occupation ?? '',
         isPrimary: primaryGuardian?.isPrimary ?? true,
         isEmergencyContact: primaryGuardian?.isEmergencyContact ?? true,
+        guardians: (submitted.guardians ?? []).map((g) => ({
+          fullName: g.fullName,
+          relationship: g.relationship,
+          phone: g.phone,
+          email: g.email ?? '',
+          occupation: g.occupation ?? '',
+          nationalId: g.nationalId ?? '',
+          address: g.address ?? '',
+          isPrimary: g.isPrimary,
+          isEmergencyContact: g.isEmergencyContact,
+        })),
         notes: form.notes ?? '',
         documents: (submitted.documents ?? []).map((d) => ({
           type: d.type,
@@ -471,6 +616,7 @@ export function ApplicationFormPage() {
     }
 
     const isBlank = mode === 'blank';
+    const firstGuardian = form.guardians[0] ?? createEmptyGuardian();
     downloadApplicationFormPdf({
       blankMode: isBlank,
       schoolName: selectedSchool?.name ?? null,
@@ -480,23 +626,53 @@ export function ApplicationFormPage() {
       campusName: selectedCampus?.name ?? null,
       alternateCampusName: alternateCampus?.name ?? null,
       source: form.source,
+      intakeYear: form.intakeYear,
+      intakeTerm: form.intakeTerm,
+      boardingPreference: form.boardingPreference,
       targetGradeLevel: form.targetGradeLevel,
       preferredStream: form.preferredStream,
       previousSchool: form.previousSchool,
+      previousGradeCompleted: form.previousGradeCompleted,
+      reasonForTransfer: form.reasonForTransfer,
+      transportRequired: form.transportRequired,
+      mealPlanPreference: form.mealPlanPreference,
+      coCurricularInterests: form.coCurricularInterests,
       firstName: form.firstName,
       middleName: form.middleName,
       lastName: form.lastName,
       dateOfBirth: form.dateOfBirth,
       gender: form.gender,
       nationalNemisUpi: form.nationalNemisUpi,
+      nationality: form.nationality,
+      placeOfBirth: form.placeOfBirth,
+      birthCertificateNumber: form.birthCertificateNumber,
+      religion: form.religion,
+      county: form.county,
+      subCounty: form.subCounty,
+      homeAddress: form.homeAddress,
+      languagesSpoken: form.languagesSpoken,
+      bloodGroup: form.bloodGroup,
+      allergies: form.allergies,
+      specialNeeds: form.specialNeeds,
       medicalNotes: form.medicalNotes,
-      guardianName: form.guardianName,
-      guardianRelationship: form.guardianRelationship,
-      guardianPhone: form.guardianPhone,
-      guardianEmail: form.guardianEmail,
-      guardianOccupation: form.guardianOccupation,
-      isPrimary: form.isPrimary,
-      isEmergencyContact: form.isEmergencyContact,
+      guardianName: firstGuardian.fullName,
+      guardianRelationship: firstGuardian.relationship,
+      guardianPhone: firstGuardian.phone,
+      guardianEmail: firstGuardian.email,
+      guardianOccupation: firstGuardian.occupation,
+      isPrimary: firstGuardian.isPrimary,
+      isEmergencyContact: firstGuardian.isEmergencyContact,
+      guardians: form.guardians.map((g) => ({
+        fullName: g.fullName,
+        relationship: g.relationship,
+        phone: g.phone,
+        email: g.email,
+        occupation: g.occupation,
+        nationalId: g.nationalId,
+        address: g.address,
+        isPrimary: g.isPrimary,
+        isEmergencyContact: g.isEmergencyContact,
+      })),
       notes: form.notes,
       documents: isBlank
         ? []
@@ -521,15 +697,19 @@ export function ApplicationFormPage() {
       return null;
     }
     if (step === 3) {
-      if (!form.guardianName.trim()) return 'Enter the primary guardian’s full name.';
-      if (form.guardianPhone.trim().length < 7) {
-        return 'Enter a valid guardian phone number (at least 7 digits).';
+      if (form.guardians.length === 0) {
+        return 'Add at least one parent or guardian contact.';
       }
-      if (
-        form.guardianEmail.trim() &&
-        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.guardianEmail.trim())
-      ) {
-        return 'Enter a valid guardian email address or leave it blank.';
+      for (let i = 0; i < form.guardians.length; i += 1) {
+        const g = form.guardians[i];
+        const label = form.guardians.length === 1 ? 'guardian' : `guardian #${i + 1}`;
+        if (!g.fullName.trim()) return `Enter the full name for ${label}.`;
+        if (g.phone.trim().length < 7) {
+          return `Enter a valid phone number (at least 7 digits) for ${label}.`;
+        }
+        if (g.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(g.email.trim())) {
+          return `Enter a valid email address for ${label} or leave it blank.`;
+        }
       }
       return null;
     }
@@ -600,43 +780,18 @@ export function ApplicationFormPage() {
     scrollToCardTop();
   };
 
-  const stageFiles = async (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
-    const remaining = MAX_DOCUMENTS - stagedDocs.length;
-    if (remaining <= 0) {
-      notify('error', `Maximum of ${MAX_DOCUMENTS} documents allowed per application.`);
-      return;
-    }
-
-    const files = Array.from(fileList).slice(0, remaining);
-    const added: StagedDocument[] = [];
-    for (const file of files) {
-      if (!ALLOWED_MIME_TYPES.has(file.type)) {
-        notify('error', `${file.name}: Only PDF, PNG, JPG, or WebP files are allowed.`);
-        continue;
-      }
-      if (file.size <= 0) {
-        notify('error', `${file.name}: File appears to be empty.`);
-        continue;
-      }
-      if (file.size > MAX_BYTES) {
-        notify('error', `${file.name}: Exceeds maximum allowed size of 2 MB.`);
-        continue;
-      }
-      try {
-        const dataUrl = await readFileAsDataUrl(file);
-        added.push({
-          localId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          type: docType,
-          name: file.name,
-          mimeType: file.type as StagedDocument['mimeType'],
-          sizeBytes: file.size,
-          dataUrl,
-        });
-      } catch (err) {
-        notify('error', err instanceof Error ? err.message : `Could not read ${file.name}.`);
-      }
-    }
+  const handleDocumentsSelected = (
+    files: UploadedDocumentFile[],
+    meta: { type: string }
+  ) => {
+    const added: StagedDocument[] = files.map((file) => ({
+      localId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      type: meta.type as ApplicantDocumentType,
+      name: file.name,
+      mimeType: file.mimeType,
+      sizeBytes: file.sizeBytes,
+      dataUrl: file.dataUrl,
+    }));
     if (added.length > 0) {
       setStagedDocs((prev) => [...prev, ...added]);
       notify('success', `${added.length} document${added.length > 1 ? 's' : ''} attached.`);
@@ -670,28 +825,51 @@ export function ApplicationFormPage() {
         sizeBytes: d.sizeBytes,
         dataUrl: d.dataUrl,
       }));
+      const guardiansPayload = form.guardians.map((g) => ({
+        fullName: g.fullName.trim(),
+        phone: g.phone.trim(),
+        email: g.email.trim() || '',
+        occupation: g.occupation.trim() || null,
+        nationalId: g.nationalId.trim() || null,
+        address: g.address.trim() || null,
+        relationship: g.relationship,
+        isPrimary: g.isPrimary,
+        isEmergencyContact: g.isEmergencyContact,
+      }));
       const basePayload: Record<string, unknown> = {
         firstName: form.firstName.trim(),
         middleName: form.middleName.trim() || null,
         lastName: form.lastName.trim(),
         dateOfBirth: form.dateOfBirth,
         gender: form.gender,
+        intakeYear: form.intakeYear.trim() || null,
+        intakeTerm: form.intakeTerm || null,
+        boardingPreference: form.boardingPreference || null,
         targetGradeLevel: form.targetGradeLevel.trim(),
         preferredStream: form.preferredStream.trim() || null,
         previousSchool: form.previousSchool.trim() || null,
+        previousGradeCompleted: form.previousGradeCompleted.trim() || null,
+        reasonForTransfer: form.reasonForTransfer.trim() || null,
+        transportRequired: form.transportRequired,
+        mealPlanPreference: form.mealPlanPreference || null,
+        coCurricularInterests: form.coCurricularInterests.trim() || null,
         nationalNemisUpi: form.nationalNemisUpi.trim() || null,
+        nationality: form.nationality.trim() || null,
+        placeOfBirth: form.placeOfBirth.trim() || null,
+        birthCertificateNumber: form.birthCertificateNumber.trim() || null,
+        religion: form.religion.trim() || null,
+        county: form.county.trim() || null,
+        subCounty: form.subCounty.trim() || null,
+        homeAddress: form.homeAddress.trim() || null,
+        languagesSpoken: form.languagesSpoken.trim() || null,
+        bloodGroup: form.bloodGroup.trim() || null,
+        allergies: form.allergies.trim() || null,
+        specialNeeds: form.specialNeeds.trim() || null,
         source: form.source,
         medicalNotes: form.medicalNotes.trim() || null,
         notes: form.notes.trim() || null,
-        guardian: {
-          fullName: form.guardianName.trim(),
-          phone: form.guardianPhone.trim(),
-          email: form.guardianEmail.trim() || '',
-          occupation: form.guardianOccupation.trim() || null,
-          relationship: form.guardianRelationship,
-          isPrimary: form.isPrimary,
-          isEmergencyContact: form.isEmergencyContact,
-        },
+        guardians: guardiansPayload,
+        guardian: guardiansPayload[0],
         documents: documentsPayload,
       };
       if (isMultiCampus && form.campusId) {
@@ -743,9 +921,30 @@ export function ApplicationFormPage() {
       targetGradeLevel: '',
       preferredStream: '',
       previousSchool: '',
+      previousGradeCompleted: '',
+      reasonForTransfer: '',
+      transportRequired: false,
+      coCurricularInterests: '',
       nationalNemisUpi: '',
+      placeOfBirth: '',
+      birthCertificateNumber: '',
+      religion: '',
+      county: '',
+      subCounty: '',
+      homeAddress: '',
+      bloodGroup: '',
+      allergies: '',
+      specialNeeds: '',
       medicalNotes: '',
       notes: '',
+      guardians: [
+        createEmptyGuardian({
+          email: isStaffSubmit ? '' : (user?.email ?? ''),
+          relationship: 'MOTHER',
+          isPrimary: true,
+          isEmergencyContact: true,
+        }),
+      ],
     }));
   };
 
@@ -1273,15 +1472,164 @@ export function ApplicationFormPage() {
                   />
                 </div>
                 <div>
-                  <FormFieldLabel htmlFor="apply-prev" label="Previous school" optional />
-                  <input
-                    id="apply-prev"
-                    type="text"
-                    placeholder="If transferring"
-                    value={form.previousSchool}
-                    onChange={(e) => setForm((f) => ({ ...f, previousSchool: e.target.value }))}
+                  <FormFieldLabel htmlFor="apply-boarding" label="Day / boarding" optional />
+                  <select
+                    id="apply-boarding"
+                    value={form.boardingPreference}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        boardingPreference: e.target.value as BoardingPreference | '',
+                      }))
+                    }
                     className={INPUT_CLASS}
+                  >
+                    <option value="">No preference</option>
+                    <option value="DAY">Day scholar</option>
+                    <option value="BOARDING">Boarding</option>
+                    <option value="FLEXIBLE">Day or boarding (flexible)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <FormFieldLabel htmlFor="apply-intake-year" label="Intake year" optional />
+                  <input
+                    id="apply-intake-year"
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="e.g. 2027"
+                    value={form.intakeYear}
+                    onChange={(e) => setForm((f) => ({ ...f, intakeYear: e.target.value }))}
+                    className={`${INPUT_CLASS} font-mono tabular-nums`}
                   />
+                </div>
+                <div>
+                  <FormFieldLabel htmlFor="apply-intake-term" label="Intake term" optional />
+                  <select
+                    id="apply-intake-term"
+                    value={form.intakeTerm}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, intakeTerm: e.target.value as IntakeTerm | '' }))
+                    }
+                    className={INPUT_CLASS}
+                  >
+                    <option value="">Select term</option>
+                    <option value="TERM_1">Term 1</option>
+                    <option value="TERM_2">Term 2</option>
+                    <option value="TERM_3">Term 3</option>
+                  </select>
+                </div>
+                <div>
+                  <FormFieldLabel htmlFor="apply-meal" label="Meal plan preference" optional />
+                  <select
+                    id="apply-meal"
+                    value={form.mealPlanPreference}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        mealPlanPreference: e.target.value as MealPlanPreference | '',
+                      }))
+                    }
+                    className={INPUT_CLASS}
+                  >
+                    <option value="">No preference</option>
+                    <option value="SCHOOL_LUNCH">School lunch program</option>
+                    <option value="PACKED_LUNCH">Packed lunch from home</option>
+                    <option value="NOT_APPLICABLE">Not applicable</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-4">
+                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Prior schooling & student preferences
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <FormFieldLabel htmlFor="apply-prev" label="Previous school" optional />
+                    <input
+                      id="apply-prev"
+                      type="text"
+                      placeholder="Name of last school attended"
+                      value={form.previousSchool}
+                      onChange={(e) => setForm((f) => ({ ...f, previousSchool: e.target.value }))}
+                      className={INPUT_CLASS}
+                    />
+                  </div>
+                  <div>
+                    <FormFieldLabel
+                      htmlFor="apply-prev-grade"
+                      label="Previous grade completed"
+                      optional
+                    />
+                    <input
+                      id="apply-prev-grade"
+                      type="text"
+                      placeholder="e.g. Grade 4"
+                      value={form.previousGradeCompleted}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, previousGradeCompleted: e.target.value }))
+                      }
+                      className={INPUT_CLASS}
+                    />
+                  </div>
+                </div>
+                {form.source === 'TRANSFER' && (
+                  <div>
+                    <FormFieldLabel
+                      htmlFor="apply-transfer-reason"
+                      label="Reason for transfer"
+                      optional
+                    />
+                    <textarea
+                      id="apply-transfer-reason"
+                      rows={2}
+                      placeholder="e.g. Family relocation, curriculum transition, sibling enrolled..."
+                      value={form.reasonForTransfer}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, reasonForTransfer: e.target.value }))
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/25 focus:border-[#228B22]"
+                    />
+                  </div>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                  <div>
+                    <FormFieldLabel
+                      htmlFor="apply-cocurricular"
+                      label="Co-curricular interests"
+                      optional
+                    />
+                    <input
+                      id="apply-cocurricular"
+                      type="text"
+                      placeholder="e.g. Football, Music, Robotics, Debate"
+                      value={form.coCurricularInterests}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, coCurricularInterests: e.target.value }))
+                      }
+                      className={INPUT_CLASS}
+                    />
+                  </div>
+                  <div className="pb-2.5">
+                    <label
+                      htmlFor="apply-transport"
+                      className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer"
+                    >
+                      <input
+                        id="apply-transport"
+                        type="checkbox"
+                        checked={form.transportRequired}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, transportRequired: e.target.checked }))
+                        }
+                        className="rounded border-slate-300 text-[#228B22] focus:ring-[#228B22]"
+                      />
+                      School transport / bus service required
+                    </label>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1372,129 +1720,403 @@ export function ApplicationFormPage() {
                 </div>
               </div>
 
-              <div>
-                <FormFieldLabel
-                  htmlFor="apply-medical"
-                  label="Medical or learning support notes"
-                  optional
-                />
-                <textarea
-                  id="apply-medical"
-                  rows={3}
-                  placeholder="Allergies, ongoing medication, or accessibility accommodations..."
-                  value={form.medicalNotes}
-                  onChange={(e) => setForm((f) => ({ ...f, medicalNotes: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/25 focus:border-[#228B22]"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <FormFieldLabel
+                    htmlFor="apply-birth-cert"
+                    label="Birth certificate no."
+                    optional
+                  />
+                  <input
+                    id="apply-birth-cert"
+                    type="text"
+                    placeholder="Entry / serial number"
+                    value={form.birthCertificateNumber}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, birthCertificateNumber: e.target.value }))
+                    }
+                    className={`${INPUT_CLASS} font-mono`}
+                  />
+                </div>
+                <div>
+                  <FormFieldLabel htmlFor="apply-nationality" label="Nationality" optional />
+                  <input
+                    id="apply-nationality"
+                    type="text"
+                    placeholder="e.g. Kenyan"
+                    value={form.nationality}
+                    onChange={(e) => setForm((f) => ({ ...f, nationality: e.target.value }))}
+                    className={INPUT_CLASS}
+                  />
+                </div>
+                <div>
+                  <FormFieldLabel htmlFor="apply-pob" label="Place of birth" optional />
+                  <input
+                    id="apply-pob"
+                    type="text"
+                    placeholder="Town or county"
+                    value={form.placeOfBirth}
+                    onChange={(e) => setForm((f) => ({ ...f, placeOfBirth: e.target.value }))}
+                    className={INPUT_CLASS}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <FormFieldLabel htmlFor="apply-religion" label="Religion" optional />
+                  <input
+                    id="apply-religion"
+                    type="text"
+                    placeholder="Optional"
+                    value={form.religion}
+                    onChange={(e) => setForm((f) => ({ ...f, religion: e.target.value }))}
+                    className={INPUT_CLASS}
+                  />
+                </div>
+                <div>
+                  <FormFieldLabel htmlFor="apply-languages" label="Languages spoken" optional />
+                  <input
+                    id="apply-languages"
+                    type="text"
+                    placeholder="e.g. English, Kiswahili"
+                    value={form.languagesSpoken}
+                    onChange={(e) => setForm((f) => ({ ...f, languagesSpoken: e.target.value }))}
+                    className={INPUT_CLASS}
+                  />
+                </div>
+                <div>
+                  <FormFieldLabel htmlFor="apply-blood-group" label="Blood group" optional />
+                  <select
+                    id="apply-blood-group"
+                    value={form.bloodGroup}
+                    onChange={(e) => setForm((f) => ({ ...f, bloodGroup: e.target.value }))}
+                    className={INPUT_CLASS}
+                  >
+                    <option value="">Select blood group</option>
+                    {BLOOD_GROUPS.map((bg) => (
+                      <option key={bg} value={bg}>
+                        {bg}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-4">
+                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Residential address
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <FormFieldLabel htmlFor="apply-county" label="County" optional />
+                    <select
+                      id="apply-county"
+                      value={form.county}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, county: e.target.value, subCounty: '' }))
+                      }
+                      className={INPUT_CLASS}
+                    >
+                      <option value="">Select county</option>
+                      {KENYA_COUNTIES.map((c) => (
+                        <option key={c.code} value={c.name}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <FormFieldLabel htmlFor="apply-sub-county" label="Sub-county" optional />
+                    <select
+                      id="apply-sub-county"
+                      value={form.subCounty}
+                      disabled={!form.county}
+                      onChange={(e) => setForm((f) => ({ ...f, subCounty: e.target.value }))}
+                      className={`${INPUT_CLASS} disabled:opacity-60`}
+                    >
+                      <option value="">
+                        {form.county ? 'Select sub-county' : 'Select county first'}
+                      </option>
+                      {subCountiesForCounty.map((sc) => (
+                        <option key={sc} value={sc}>
+                          {sc}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <FormFieldLabel htmlFor="apply-address" label="Home address / estate" optional />
+                  <input
+                    id="apply-address"
+                    type="text"
+                    placeholder="Estate, road, apartment, or P.O. Box"
+                    value={form.homeAddress}
+                    onChange={(e) => setForm((f) => ({ ...f, homeAddress: e.target.value }))}
+                    className={INPUT_CLASS}
+                  />
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-4">
+                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Health & learning support
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <FormFieldLabel htmlFor="apply-allergies" label="Known allergies" optional />
+                    <input
+                      id="apply-allergies"
+                      type="text"
+                      placeholder="Food, medication, or environmental"
+                      value={form.allergies}
+                      onChange={(e) => setForm((f) => ({ ...f, allergies: e.target.value }))}
+                      className={INPUT_CLASS}
+                    />
+                  </div>
+                  <div>
+                    <FormFieldLabel
+                      htmlFor="apply-special-needs"
+                      label="Special needs / accommodations"
+                      optional
+                    />
+                    <input
+                      id="apply-special-needs"
+                      type="text"
+                      placeholder="Accessibility, sensory, or IEP needs"
+                      value={form.specialNeeds}
+                      onChange={(e) => setForm((f) => ({ ...f, specialNeeds: e.target.value }))}
+                      className={INPUT_CLASS}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <FormFieldLabel
+                    htmlFor="apply-medical"
+                    label="Medical or learning support notes"
+                    optional
+                  />
+                  <textarea
+                    id="apply-medical"
+                    rows={3}
+                    placeholder="Ongoing medication, dietary restrictions, or emergency medical guidance..."
+                    value={form.medicalNotes}
+                    onChange={(e) => setForm((f) => ({ ...f, medicalNotes: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#228B22]/25 focus:border-[#228B22]"
+                  />
+                </div>
               </div>
             </div>
           )}
 
-          {/* STEP 3: Primary Guardian */}
+          {/* STEP 3: Parents / Guardians (supports multiple primary guardians) */}
           {currentStep === 3 && (
-            <div className="px-6 py-5 space-y-5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <FormFieldLabel htmlFor="apply-gname" label="Guardian full name" required />
-                  <input
-                    id="apply-gname"
-                    type="text"
-                    value={form.guardianName}
-                    onChange={(e) => {
-                      setForm((f) => ({ ...f, guardianName: e.target.value }));
-                      if (stepError) setStepError(null);
-                    }}
-                    className={
-                      showErrors && !form.guardianName.trim() ? INPUT_ERROR_CLASS : INPUT_CLASS
-                    }
-                  />
-                </div>
-                <div>
-                  <FormFieldLabel htmlFor="apply-grel" label="Relationship" required />
-                  <select
-                    id="apply-grel"
-                    value={form.guardianRelationship}
-                    onChange={(e) =>
-                      setForm((f) => ({
-                        ...f,
-                        guardianRelationship: e.target.value as GuardianRelationship,
-                      }))
-                    }
-                    className={INPUT_CLASS}
+            <div className="px-6 py-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Add up to {MAX_GUARDIANS} parents or guardians. You can mark more than one as a
+                  primary guardian.
+                </p>
+                <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                  {form.guardians.length} / {MAX_GUARDIANS} contacts
+                </span>
+              </div>
+
+              <div className="space-y-4">
+                {form.guardians.map((g, idx) => (
+                  <div
+                    key={g.localId}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30 p-4 space-y-4"
                   >
-                    <option value="MOTHER">Mother</option>
-                    <option value="FATHER">Father</option>
-                    <option value="GUARDIAN">Guardian</option>
-                    <option value="SPONSOR">Sponsor</option>
-                    <option value="OTHER">Other</option>
-                  </select>
-                </div>
-                <div>
-                  <FormFieldLabel htmlFor="apply-gphone" label="Phone number" required />
-                  <input
-                    id="apply-gphone"
-                    type="tel"
-                    placeholder="+254 712 345 678"
-                    value={form.guardianPhone}
-                    onChange={(e) => {
-                      setForm((f) => ({ ...f, guardianPhone: e.target.value }));
-                      if (stepError) setStepError(null);
-                    }}
-                    className={`${
-                      showErrors && form.guardianPhone.trim().length < 7
-                        ? INPUT_ERROR_CLASS
-                        : INPUT_CLASS
-                    } font-mono`}
-                  />
-                </div>
-                <div>
-                  <FormFieldLabel htmlFor="apply-gemail" label="Email address" optional />
-                  <input
-                    id="apply-gemail"
-                    type="email"
-                    value={form.guardianEmail}
-                    onChange={(e) => {
-                      setForm((f) => ({ ...f, guardianEmail: e.target.value }));
-                      if (stepError) setStepError(null);
-                    }}
-                    className={INPUT_CLASS}
-                  />
-                </div>
+                    <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/70 dark:border-slate-800">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          Guardian {idx + 1}
+                        </span>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {g.fullName.trim() ? g.fullName.trim() : RELATIONSHIP_LABELS[g.relationship]}
+                          {g.isPrimary ? ' · Primary' : ''}
+                        </span>
+                      </div>
+                      {form.guardians.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => removeGuardianDraft(g.localId)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
+                          aria-label={`Remove guardian ${idx + 1}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Remove
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <FormFieldLabel
+                          htmlFor={`apply-gname-${idx}`}
+                          label="Guardian full name"
+                          required
+                        />
+                        <input
+                          id={`apply-gname-${idx}`}
+                          type="text"
+                          value={g.fullName}
+                          onChange={(e) => updateGuardian(g.localId, { fullName: e.target.value })}
+                          className={
+                            showErrors && !g.fullName.trim() ? INPUT_ERROR_CLASS : INPUT_CLASS
+                          }
+                        />
+                      </div>
+                      <div>
+                        <FormFieldLabel
+                          htmlFor={`apply-grel-${idx}`}
+                          label="Relationship"
+                          required
+                        />
+                        <select
+                          id={`apply-grel-${idx}`}
+                          value={g.relationship}
+                          onChange={(e) =>
+                            updateGuardian(g.localId, {
+                              relationship: e.target.value as GuardianRelationship,
+                            })
+                          }
+                          className={INPUT_CLASS}
+                        >
+                          <option value="MOTHER">Mother</option>
+                          <option value="FATHER">Father</option>
+                          <option value="GUARDIAN">Guardian</option>
+                          <option value="SPONSOR">Sponsor</option>
+                          <option value="OTHER">Other</option>
+                        </select>
+                      </div>
+                      <div>
+                        <FormFieldLabel
+                          htmlFor={`apply-gphone-${idx}`}
+                          label="Phone number"
+                          required
+                        />
+                        <input
+                          id={`apply-gphone-${idx}`}
+                          type="tel"
+                          placeholder="+254 712 345 678"
+                          value={g.phone}
+                          onChange={(e) => updateGuardian(g.localId, { phone: e.target.value })}
+                          className={`${
+                            showErrors && g.phone.trim().length < 7
+                              ? INPUT_ERROR_CLASS
+                              : INPUT_CLASS
+                          } font-mono`}
+                        />
+                      </div>
+                      <div>
+                        <FormFieldLabel
+                          htmlFor={`apply-gemail-${idx}`}
+                          label="Email address"
+                          optional
+                        />
+                        <input
+                          id={`apply-gemail-${idx}`}
+                          type="email"
+                          value={g.email}
+                          onChange={(e) => updateGuardian(g.localId, { email: e.target.value })}
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+                      <div>
+                        <FormFieldLabel
+                          htmlFor={`apply-gocc-${idx}`}
+                          label="Occupation"
+                          optional
+                        />
+                        <input
+                          id={`apply-gocc-${idx}`}
+                          type="text"
+                          value={g.occupation}
+                          onChange={(e) =>
+                            updateGuardian(g.localId, { occupation: e.target.value })
+                          }
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+                      <div>
+                        <FormFieldLabel
+                          htmlFor={`apply-gid-${idx}`}
+                          label="National ID / Passport"
+                          optional
+                        />
+                        <input
+                          id={`apply-gid-${idx}`}
+                          type="text"
+                          placeholder="Optional ID number"
+                          value={g.nationalId}
+                          onChange={(e) =>
+                            updateGuardian(g.localId, { nationalId: e.target.value })
+                          }
+                          className={`${INPUT_CLASS} font-mono`}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                      <div>
+                        <FormFieldLabel
+                          htmlFor={`apply-gaddr-${idx}`}
+                          label="Address"
+                          optional
+                        />
+                        <input
+                          id={`apply-gaddr-${idx}`}
+                          type="text"
+                          placeholder="Leave blank if same as applicant"
+                          value={g.address}
+                          onChange={(e) => updateGuardian(g.localId, { address: e.target.value })}
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-5 pb-2.5">
+                        <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={g.isPrimary}
+                            onChange={(e) =>
+                              updateGuardian(g.localId, { isPrimary: e.target.checked })
+                            }
+                            className="rounded border-slate-300 text-[#228B22] focus:ring-[#228B22]"
+                          />
+                          Primary guardian
+                        </label>
+                        <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={g.isEmergencyContact}
+                            onChange={(e) =>
+                              updateGuardian(g.localId, {
+                                isEmergencyContact: e.target.checked,
+                              })
+                            }
+                            className="rounded border-slate-300 text-[#228B22] focus:ring-[#228B22]"
+                          />
+                          Emergency contact
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <FormFieldLabel htmlFor="apply-gocc" label="Occupation" optional />
-                  <input
-                    id="apply-gocc"
-                    type="text"
-                    value={form.guardianOccupation}
-                    onChange={(e) => setForm((f) => ({ ...f, guardianOccupation: e.target.value }))}
-                    className={INPUT_CLASS}
-                  />
-                </div>
-                <div className="flex items-end gap-5 pb-2">
-                  <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={form.isPrimary}
-                      onChange={(e) => setForm((f) => ({ ...f, isPrimary: e.target.checked }))}
-                      className="rounded border-slate-300 text-[#228B22] focus:ring-[#228B22]"
-                    />
-                    Primary contact
-                  </label>
-                  <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={form.isEmergencyContact}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, isEmergencyContact: e.target.checked }))
-                      }
-                      className="rounded border-slate-300 text-[#228B22] focus:ring-[#228B22]"
-                    />
-                    Emergency contact
-                  </label>
-                </div>
-              </div>
+
+              {form.guardians.length < MAX_GUARDIANS && (
+                <button
+                  type="button"
+                  onClick={addGuardianDraft}
+                  className="w-full h-10 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 hover:border-[#228B22] dark:hover:border-[#4ade80] text-xs font-medium text-slate-700 dark:text-slate-200 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] inline-flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add another guardian</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -1508,65 +2130,23 @@ export function ApplicationFormPage() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-                <div className="sm:col-span-5">
-                  <FormFieldLabel htmlFor="apply-doc-type" label="Document type" />
-                  <select
-                    id="apply-doc-type"
-                    value={docType}
-                    onChange={(e) => setDocType(e.target.value as ApplicantDocumentType)}
-                    className={INPUT_CLASS}
-                  >
-                    {APPLICANT_DOCUMENT_TYPES.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label} · {opt.category}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="sm:col-span-7">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    accept="application/pdf,image/png,image/jpeg,image/webp"
-                    onChange={(e) => {
-                      void stageFiles(e.target.files);
-                      e.target.value = '';
-                    }}
-                    className="hidden"
-                  />
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => fileInputRef.current?.click()}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        fileInputRef.current?.click();
-                      }
-                    }}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setDragActive(true);
-                    }}
-                    onDragLeave={() => setDragActive(false)}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      setDragActive(false);
-                      void stageFiles(e.dataTransfer.files);
-                    }}
-                    className={`h-10 px-4 rounded-lg border border-dashed flex items-center justify-center gap-2 text-xs font-medium cursor-pointer transition-colors ${
-                      dragActive
-                        ? 'border-[#228B22] bg-[#228B22]/8 text-[#1B6E1B] dark:text-[#4ade80]'
-                        : 'border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 text-slate-600 dark:text-slate-300 hover:border-[#228B22]'
-                    }`}
-                  >
-                    <Upload className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">Drop PDF or image here, or browse</span>
-                  </div>
-                </div>
-              </div>
+              <DocumentUploader
+                id="apply-doc-uploader"
+                variant="compact"
+                multiple
+                maxFiles={MAX_DOCUMENTS}
+                currentCount={stagedDocs.length}
+                typeOptions={APPLICANT_DOCUMENT_TYPES.map((opt) => ({
+                  value: opt.value,
+                  label: `${opt.label} · ${opt.category}`,
+                }))}
+                selectedType={docType}
+                onTypeChange={(value) => setDocType(value as ApplicantDocumentType)}
+                placeholder="Drop PDF or image here, or browse"
+                onFilesSelected={handleDocumentsSelected}
+                onError={(message) => notify('error', message)}
+                showError={false}
+              />
 
               {stagedDocs.length > 0 ? (
                 <ul className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
@@ -1716,6 +2296,59 @@ export function ApplicationFormPage() {
                       <dt className="text-slate-500 dark:text-slate-400">Previous school</dt>
                       <dd className="mt-0.5 text-slate-800 dark:text-slate-200">
                         {form.previousSchool.trim()}
+                        {form.previousGradeCompleted.trim()
+                          ? ` (${form.previousGradeCompleted.trim()})`
+                          : ''}
+                      </dd>
+                    </div>
+                  )}
+                  {(form.intakeTerm || form.intakeYear.trim()) && (
+                    <div>
+                      <dt className="text-slate-500 dark:text-slate-400">Intake</dt>
+                      <dd className="mt-0.5 text-slate-800 dark:text-slate-200">
+                        {[
+                          form.intakeTerm ? INTAKE_TERM_LABELS[form.intakeTerm] : '',
+                          form.intakeYear.trim(),
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </dd>
+                    </div>
+                  )}
+                  {form.boardingPreference && (
+                    <div>
+                      <dt className="text-slate-500 dark:text-slate-400">Boarding / day</dt>
+                      <dd className="mt-0.5 text-slate-800 dark:text-slate-200">
+                        {BOARDING_LABELS[form.boardingPreference]}
+                      </dd>
+                    </div>
+                  )}
+                  {(form.transportRequired || form.mealPlanPreference) && (
+                    <div>
+                      <dt className="text-slate-500 dark:text-slate-400">Transport & meals</dt>
+                      <dd className="mt-0.5 text-slate-800 dark:text-slate-200">
+                        {[
+                          form.transportRequired ? 'School bus required' : '',
+                          form.mealPlanPreference ? MEAL_PLAN_LABELS[form.mealPlanPreference] : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </dd>
+                    </div>
+                  )}
+                  {form.coCurricularInterests.trim() && (
+                    <div className="sm:col-span-2">
+                      <dt className="text-slate-500 dark:text-slate-400">Co-curricular interests</dt>
+                      <dd className="mt-0.5 text-slate-800 dark:text-slate-200">
+                        {form.coCurricularInterests.trim()}
+                      </dd>
+                    </div>
+                  )}
+                  {form.reasonForTransfer.trim() && (
+                    <div className="sm:col-span-2">
+                      <dt className="text-slate-500 dark:text-slate-400">Reason for transfer</dt>
+                      <dd className="mt-0.5 text-slate-800 dark:text-slate-200">
+                        {form.reasonForTransfer.trim()}
                       </dd>
                     </div>
                   )}
@@ -1757,6 +2390,64 @@ export function ApplicationFormPage() {
                       </dd>
                     </div>
                   )}
+                  {form.birthCertificateNumber.trim() && (
+                    <div>
+                      <dt className="text-slate-500 dark:text-slate-400">Birth certificate no.</dt>
+                      <dd className="mt-0.5 font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                        {form.birthCertificateNumber.trim()}
+                      </dd>
+                    </div>
+                  )}
+                  {(form.nationality.trim() || form.placeOfBirth.trim()) && (
+                    <div>
+                      <dt className="text-slate-500 dark:text-slate-400">Nationality & birth place</dt>
+                      <dd className="mt-0.5 text-slate-800 dark:text-slate-200">
+                        {[form.nationality.trim(), form.placeOfBirth.trim()]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </dd>
+                    </div>
+                  )}
+                  {(form.homeAddress.trim() || form.subCounty || form.county) && (
+                    <div>
+                      <dt className="text-slate-500 dark:text-slate-400">Home location</dt>
+                      <dd className="mt-0.5 text-slate-800 dark:text-slate-200">
+                        {[form.homeAddress.trim(), form.subCounty, form.county]
+                          .filter(Boolean)
+                          .join(', ')}
+                      </dd>
+                    </div>
+                  )}
+                  {(form.religion.trim() || form.languagesSpoken.trim() || form.bloodGroup) && (
+                    <div>
+                      <dt className="text-slate-500 dark:text-slate-400">Background</dt>
+                      <dd className="mt-0.5 text-slate-800 dark:text-slate-200">
+                        {[
+                          form.religion.trim(),
+                          form.languagesSpoken.trim(),
+                          form.bloodGroup ? `Blood ${form.bloodGroup}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </dd>
+                    </div>
+                  )}
+                  {form.allergies.trim() && (
+                    <div>
+                      <dt className="text-slate-500 dark:text-slate-400">Allergies</dt>
+                      <dd className="mt-0.5 text-slate-800 dark:text-slate-200">
+                        {form.allergies.trim()}
+                      </dd>
+                    </div>
+                  )}
+                  {form.specialNeeds.trim() && (
+                    <div className="sm:col-span-2">
+                      <dt className="text-slate-500 dark:text-slate-400">Special needs / accommodations</dt>
+                      <dd className="mt-0.5 text-slate-800 dark:text-slate-200">
+                        {form.specialNeeds.trim()}
+                      </dd>
+                    </div>
+                  )}
                   {form.medicalNotes.trim() && (
                     <div className="sm:col-span-2">
                       <dt className="text-slate-500 dark:text-slate-400">Support notes</dt>
@@ -1768,11 +2459,11 @@ export function ApplicationFormPage() {
                 </dl>
               </div>
 
-              {/* Summary: Primary Guardian */}
+              {/* Summary: Parents / Guardians */}
               <div className="px-6 py-4">
                 <div className="flex items-center justify-between gap-2 mb-2.5">
                   <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    Primary Guardian
+                    Parents / Guardians ({form.guardians.length})
                   </h3>
                   <button
                     type="button"
@@ -1782,37 +2473,29 @@ export function ApplicationFormPage() {
                     Edit
                   </button>
                 </div>
-                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs">
-                  <div>
-                    <dt className="text-slate-500 dark:text-slate-400">Name & relationship</dt>
-                    <dd className="mt-0.5 font-medium text-slate-900 dark:text-slate-100">
-                      {form.guardianName.trim() || '—'} ·{' '}
-                      {RELATIONSHIP_LABELS[form.guardianRelationship]}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500 dark:text-slate-400">Phone number</dt>
-                    <dd className="mt-0.5 font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                      {form.guardianPhone.trim() || '—'}
-                    </dd>
-                  </div>
-                  {form.guardianEmail.trim() && (
-                    <div>
-                      <dt className="text-slate-500 dark:text-slate-400">Email</dt>
-                      <dd className="mt-0.5 text-slate-800 dark:text-slate-200">
-                        {form.guardianEmail.trim()}
-                      </dd>
-                    </div>
-                  )}
-                  {form.guardianOccupation.trim() && (
-                    <div>
-                      <dt className="text-slate-500 dark:text-slate-400">Occupation</dt>
-                      <dd className="mt-0.5 text-slate-800 dark:text-slate-200">
-                        {form.guardianOccupation.trim()}
-                      </dd>
-                    </div>
-                  )}
-                </dl>
+                <ul className="space-y-3 text-xs">
+                  {form.guardians.map((g, idx) => (
+                    <li
+                      key={g.localId}
+                      className="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/30 px-3.5 py-2.5"
+                    >
+                      <p className="font-medium text-slate-900 dark:text-slate-100">
+                        {g.fullName.trim() || `Guardian ${idx + 1}`}
+                        <span className="ml-1.5 font-normal text-slate-500 dark:text-slate-400">
+                          · {RELATIONSHIP_LABELS[g.relationship]}
+                          {g.isPrimary ? ' · Primary' : ''}
+                          {g.isEmergencyContact ? ' · Emergency' : ''}
+                        </span>
+                      </p>
+                      <p className="mt-1 text-slate-600 dark:text-slate-400">
+                        <span className="font-mono tabular-nums">{g.phone.trim() || '—'}</span>
+                        {g.email.trim() ? ` · ${g.email.trim()}` : ''}
+                        {g.occupation.trim() ? ` · ${g.occupation.trim()}` : ''}
+                        {g.nationalId.trim() ? ` · ID ${g.nationalId.trim()}` : ''}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
               </div>
 
               {/* Summary: Attached Documents */}
@@ -1986,7 +2669,12 @@ export function ApplicationFormPage() {
                 } else if (step.id === 2) {
                   detail = applicantDisplayName || 'Name, DOB & gender';
                 } else if (step.id === 3) {
-                  detail = form.guardianName.trim() || 'Name & phone required';
+                  const namedCount = form.guardians.filter((g) => g.fullName.trim()).length;
+                  const primaryCount = form.guardians.filter((g) => g.isPrimary).length;
+                  detail =
+                    namedCount > 0
+                      ? `${namedCount} guardian${namedCount === 1 ? '' : 's'}${primaryCount > 1 ? ` · ${primaryCount} primary` : ''}`
+                      : 'Add at least 1 guardian';
                 } else if (step.id === 4) {
                   detail =
                     stagedDocs.length > 0

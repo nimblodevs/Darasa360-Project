@@ -47,7 +47,7 @@ export interface EnrollStudentInput {
   allowedCampusIds: string[] | null;
   data: {
     campusId?: string;
-    admissionNumber: string;
+    admissionNumber?: string;
     firstName: string;
     middleName?: string | null;
     lastName: string;
@@ -386,12 +386,15 @@ export class StudentsService {
     }
 
     const record = this.db.transaction(() => {
+      const resolvedAdmissionNumber =
+        input.data.admissionNumber?.trim().toUpperCase() ||
+        this.db.generateNextAdmissionNumber(input.schoolId);
       const created = this.db.insertStudent({
         id: generateUuid(),
         organizationId: input.organizationId,
         schoolId: input.schoolId,
         campusId,
-        admissionNumber: input.data.admissionNumber,
+        admissionNumber: resolvedAdmissionNumber,
         firstName: input.data.firstName,
         middleName: input.data.middleName?.trim() || null,
         lastName: input.data.lastName,

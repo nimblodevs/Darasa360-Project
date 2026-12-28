@@ -144,6 +144,31 @@ export class AdmissionsController {
     });
   }
 
+  @Get('schools/:schoolId/interview-facilitators')
+  listInterviewFacilitators(
+    @Param('schoolId') schoolId: string,
+    @Query('campusId') campusId: string | undefined,
+    @Query('search') search: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'application.review',
+      this.authz,
+      this.memberships
+    );
+    const facilitators = this.admissions.listInterviewFacilitators({
+      organizationId,
+      schoolId,
+      allowedCampusIds,
+      campusId: campusId?.trim() || undefined,
+      search: search?.trim() || undefined,
+    });
+    return { facilitators };
+  }
+
   @Post('schools/:schoolId/applicants')
   @HttpCode(201)
   createApplicant(
@@ -273,6 +298,8 @@ export class AdmissionsController {
       comment: data.comment,
       interviewDate: data.interviewDate,
       interviewLocation: data.interviewLocation,
+      interviewFacilitatorId: data.interviewFacilitatorId,
+      interviewFacilitatorIds: data.interviewFacilitatorIds,
       actorUserId: ctx.userId,
       requestId: req.requestId ?? 'unknown',
       ip: req.ip,

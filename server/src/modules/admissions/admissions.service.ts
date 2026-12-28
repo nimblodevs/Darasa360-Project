@@ -18,7 +18,68 @@ import type {
   ApplicantWorkflowAction,
   ApplicantWorkflowEvent,
   ApplicationSource,
+  BoardingPreference,
+  IntakeTerm,
+  InterviewFacilitatorOption,
+  InterviewFacilitatorRef,
+  MealPlanPreference,
 } from './admissions.types.ts';
+
+function matchEligibleRoleLabel(roleKey: string, roleName?: string): string | null {
+  const key = roleKey.trim().toLowerCase();
+  const name = (roleName ?? '').trim().toLowerCase();
+  if (key === 'school_admin' || name === 'school admin' || name === 'school administrator') {
+    return 'School Admin';
+  }
+  if (key === 'campus_admin' || name === 'campus admin' || name === 'campus administrator') {
+    return 'Campus Admin';
+  }
+  if (key === 'teacher' || name === 'teacher') {
+    return 'Teacher';
+  }
+  const combined = `${key} ${name}`;
+  if (
+    combined.includes('office_secretary') ||
+    combined.includes('office secretary') ||
+    combined.includes('administrative_assistant') ||
+    combined.includes('administrative assistant') ||
+    combined.includes('admin assistant') ||
+    /\bsecretary\b/.test(combined)
+  ) {
+    return 'Office Secretary / Administrative Assistant';
+  }
+  return null;
+}
+
+function matchEligibleDesignationLabel(designation: string | null | undefined): string | null {
+  const text = (designation ?? '').trim();
+  if (!text) return null;
+  if (/\b(school admin|school administrator|deputy principal|principal)\b/i.test(text)) {
+    return 'School Admin';
+  }
+  if (/\b(campus admin|campus administrator)\b/i.test(text)) {
+    return 'Campus Admin';
+  }
+  if (/\b(office secretary|administrative assistant|admin assistant|secretary)\b/i.test(text)) {
+    return 'Office Secretary / Administrative Assistant';
+  }
+  if (/\b(teacher|educator|tutor|hod|head of)\b/i.test(text)) {
+    return 'Teacher';
+  }
+  return null;
+}
+
+export interface ApplicantGuardianInput {
+  fullName: string;
+  phone: string;
+  email?: string;
+  occupation?: string | null;
+  nationalId?: string | null;
+  address?: string | null;
+  relationship: GuardianRelationship;
+  isPrimary?: boolean;
+  isEmergencyContact?: boolean;
+}
 
 export interface ApplicantDocumentInput {
   type: ApplicantDocumentType;
@@ -57,20 +118,32 @@ export interface CreateApplicantInput {
     targetGradeLevel: string;
     preferredStream?: string | null;
     academicYearId?: string | null;
+    intakeYear?: string | null;
+    intakeTerm?: IntakeTerm | null;
+    boardingPreference?: BoardingPreference | null;
     previousSchool?: string | null;
+    previousGradeCompleted?: string | null;
+    reasonForTransfer?: string | null;
+    transportRequired?: boolean | null;
+    mealPlanPreference?: MealPlanPreference | null;
+    coCurricularInterests?: string | null;
     nationalNemisUpi?: string | null;
+    nationality?: string | null;
+    placeOfBirth?: string | null;
+    birthCertificateNumber?: string | null;
+    religion?: string | null;
+    county?: string | null;
+    subCounty?: string | null;
+    homeAddress?: string | null;
+    languagesSpoken?: string | null;
+    bloodGroup?: string | null;
+    allergies?: string | null;
+    specialNeeds?: string | null;
     medicalNotes?: string | null;
     source?: ApplicationSource;
     notes?: string | null;
-    guardian?: {
-      fullName: string;
-      phone: string;
-      email?: string;
-      occupation?: string | null;
-      relationship: GuardianRelationship;
-      isPrimary?: boolean;
-      isEmergencyContact?: boolean;
-    };
+    guardian?: ApplicantGuardianInput;
+    guardians?: ApplicantGuardianInput[];
     documents?: ApplicantDocumentInput[];
   };
   applicantUserId?: string | null;
@@ -96,8 +169,27 @@ export interface UpdateApplicantInput {
     preferredStream?: string | null;
     academicYearId?: string | null;
     alternateCampusId?: string | null;
+    intakeYear?: string | null;
+    intakeTerm?: IntakeTerm | null;
+    boardingPreference?: BoardingPreference | null;
     previousSchool?: string | null;
+    previousGradeCompleted?: string | null;
+    reasonForTransfer?: string | null;
+    transportRequired?: boolean | null;
+    mealPlanPreference?: MealPlanPreference | null;
+    coCurricularInterests?: string | null;
     nationalNemisUpi?: string | null;
+    nationality?: string | null;
+    placeOfBirth?: string | null;
+    birthCertificateNumber?: string | null;
+    religion?: string | null;
+    county?: string | null;
+    subCounty?: string | null;
+    homeAddress?: string | null;
+    languagesSpoken?: string | null;
+    bloodGroup?: string | null;
+    allergies?: string | null;
+    specialNeeds?: string | null;
     medicalNotes?: string | null;
   };
   actorUserId: string;
@@ -126,6 +218,8 @@ export interface TransitionApplicantInput {
   comment?: string | null;
   interviewDate?: string | null;
   interviewLocation?: string | null;
+  interviewFacilitatorId?: string | null;
+  interviewFacilitatorIds?: string[] | null;
   actorUserId: string;
   requestId: string;
   ip?: string | null;
@@ -137,7 +231,7 @@ export interface EnrollApplicantInput {
   schoolId: string;
   applicantId: string;
   allowedCampusIds: string[] | null;
-  admissionNumber: string;
+  admissionNumber?: string;
   campusId?: string;
   gradeLevel: string;
   stream: string;
@@ -150,7 +244,7 @@ export interface EnrollApplicantInput {
 
 const ALLOWED_FROM_STATUS: Record<Exclude<TransitionAction, 'ADD_NOTE'>, ApplicantStatus[]> = {
   START_REVIEW: ['SUBMITTED', 'WAITLISTED'],
-  SCHEDULE_INTERVIEW: ['SUBMITTED', 'UNDER_REVIEW', 'WAITLISTED'],
+  SCHEDULE_INTERVIEW: ['SUBMITTED', 'UNDER_REVIEW', 'WAITLISTED', 'INTERVIEW_SCHEDULED'],
   RECOMMEND: ['UNDER_REVIEW', 'INTERVIEW_SCHEDULED'],
   WAITLIST: ['SUBMITTED', 'UNDER_REVIEW', 'INTERVIEW_SCHEDULED'],
   APPROVE: ['SUBMITTED', 'UNDER_REVIEW', 'INTERVIEW_SCHEDULED', 'WAITLISTED'],
@@ -216,6 +310,172 @@ export class AdmissionsService {
     return { school, campusNameById, yearNameById };
   }
 
+  public listInterviewFacilitators(input: {
+    organizationId: string;
+    schoolId: string;
+    allowedCampusIds: string[] | null;
+    campusId?: string;
+    search?: string;
+  }): InterviewFacilitatorOption[] {
+    const maps = this.buildMaps(input.organizationId, input.schoolId);
+    const roleById = new Map(this.db.tables.roles.map((r) => [r.id, r]));
+
+    // Collect active school memberships and their eligible roles + campus IDs
+    const memberships = this.db.tables.schoolMemberships.filter(
+      (m) =>
+        m.organizationId === input.organizationId &&
+        m.schoolId === input.schoolId &&
+        m.status === 'ACTIVE' &&
+        m.deletedAt === null
+    );
+    const memberInfoByUserId = new Map<
+      string,
+      {
+        scope: 'SCHOOL' | 'CAMPUS';
+        campusIds: string[];
+        eligibleRoleLabel: string | null;
+      }
+    >();
+    for (const m of memberships) {
+      const assignedRoles = this.db.tables.membershipRoles
+        .filter((mr) => mr.schoolMembershipId === m.id)
+        .map((mr) => roleById.get(mr.roleId))
+        .filter((r): r is NonNullable<typeof r> => Boolean(r));
+      let eligibleRoleLabel: string | null = null;
+      for (const role of assignedRoles) {
+        const matched = matchEligibleRoleLabel(role.key, role.name);
+        if (matched) {
+          eligibleRoleLabel = matched;
+          break;
+        }
+      }
+      const campusIds = this.db.tables.campusMemberships
+        .filter((cm) => cm.schoolMembershipId === m.id && cm.deletedAt === null)
+        .map((cm) => cm.campusId);
+      memberInfoByUserId.set(m.userId, {
+        scope: m.scope,
+        campusIds,
+        eligibleRoleLabel,
+      });
+    }
+
+    const teacherStaffIds = new Set(
+      this.db.tables.teacherAssignments
+        .filter(
+          (a) =>
+            a.organizationId === input.organizationId &&
+            a.schoolId === input.schoolId &&
+            a.deletedAt === null
+        )
+        .map((a) => a.staffId)
+    );
+
+    const campusVisible = (
+      campusId: string | null,
+      isSchoolWide: boolean,
+      extraCampusIds: string[] = []
+    ): boolean => {
+      if (isSchoolWide) return true;
+      const candidateIds = campusId ? [campusId, ...extraCampusIds] : extraCampusIds;
+      if (input.allowedCampusIds) {
+        if (!candidateIds.some((id) => input.allowedCampusIds!.includes(id))) {
+          return false;
+        }
+      }
+      if (input.campusId) {
+        if (!candidateIds.includes(input.campusId)) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const results: InterviewFacilitatorOption[] = [];
+    const seenUserIds = new Set<string>();
+
+    // 1. Active staff profiles
+    const staffRows = this.db.tables.staffProfiles.filter(
+      (s) =>
+        s.organizationId === input.organizationId &&
+        s.schoolId === input.schoolId &&
+        s.deletedAt === null &&
+        s.status === 'ACTIVE'
+    );
+    for (const s of staffRows) {
+      const memberInfo = s.userId ? memberInfoByUserId.get(s.userId) : undefined;
+      const roleLabel =
+        memberInfo?.eligibleRoleLabel ??
+        matchEligibleDesignationLabel(s.designation) ??
+        (teacherStaffIds.has(s.id) ? 'Teacher' : null);
+      if (!roleLabel) continue;
+
+      const isSchoolWide =
+        roleLabel === 'School Admin' && memberInfo?.scope === 'SCHOOL';
+      if (!campusVisible(s.campusId, isSchoolWide, memberInfo?.campusIds ?? [])) {
+        continue;
+      }
+
+      if (s.userId) seenUserIds.add(s.userId);
+      results.push({
+        id: s.id,
+        staffId: s.id,
+        userId: s.userId,
+        fullName: s.fullName,
+        email: s.email,
+        roleLabel,
+        designation: s.designation || null,
+        campusId: s.campusId,
+        campusName: maps.campusNameById.get(s.campusId) ?? null,
+      });
+    }
+
+    // 2. Active school/campus members with eligible roles who do not have a staff profile yet
+    for (const [userId, memberInfo] of memberInfoByUserId.entries()) {
+      if (seenUserIds.has(userId) || !memberInfo.eligibleRoleLabel) continue;
+      const user = this.db.tables.users.find(
+        (u) => u.id === userId && u.deletedAt === null && u.status === 'ACTIVE'
+      );
+      if (!user) continue;
+
+      const isSchoolWide = memberInfo.scope === 'SCHOOL';
+      const primaryCampusId = memberInfo.campusIds[0] ?? null;
+      if (!campusVisible(primaryCampusId, isSchoolWide, memberInfo.campusIds)) {
+        continue;
+      }
+
+      seenUserIds.add(userId);
+      results.push({
+        id: `user:${user.id}`,
+        staffId: null,
+        userId: user.id,
+        fullName: user.fullName || user.email,
+        email: user.email,
+        roleLabel: memberInfo.eligibleRoleLabel,
+        designation: null,
+        campusId: isSchoolWide ? null : primaryCampusId,
+        campusName: isSchoolWide
+          ? 'All branches'
+          : primaryCampusId
+            ? (maps.campusNameById.get(primaryCampusId) ?? null)
+            : null,
+      });
+    }
+
+    const q = (input.search ?? '').trim().toLowerCase();
+    const filtered = q
+      ? results.filter(
+          (item) =>
+            item.fullName.toLowerCase().includes(q) ||
+            item.email.toLowerCase().includes(q) ||
+            item.roleLabel.toLowerCase().includes(q) ||
+            (item.designation ?? '').toLowerCase().includes(q) ||
+            (item.campusName ?? '').toLowerCase().includes(q)
+        )
+      : results;
+
+    return filtered.sort((a, b) => a.fullName.localeCompare(b.fullName));
+  }
+
   private enrich(
     row: ApplicantRecord,
     maps: ReturnType<AdmissionsService['buildMaps']>
@@ -223,9 +483,22 @@ export class AdmissionsService {
     const linkedUser = row.applicantUserId
       ? this.db.tables.users.find((u) => u.id === row.applicantUserId && u.deletedAt === null)
       : undefined;
+    const normalizedFacilitators: InterviewFacilitatorRef[] =
+      Array.isArray(row.interviewFacilitators) && row.interviewFacilitators.length > 0
+        ? row.interviewFacilitators
+        : row.interviewFacilitatorId && row.interviewFacilitatorName
+          ? [
+              {
+                id: row.interviewFacilitatorId,
+                fullName: row.interviewFacilitatorName,
+                roleLabel: row.interviewFacilitatorRole ?? 'Facilitator',
+              },
+            ]
+          : [];
     return {
       ...row,
       documents: row.documents ?? [],
+      interviewFacilitators: normalizedFacilitators,
       schoolName: maps.school?.name,
       operatingModel: maps.school?.operatingModel,
       campusName: maps.campusNameById.get(row.campusId),
@@ -625,20 +898,27 @@ export class AdmissionsService {
       alternateCampusId = altMatch.id;
     }
 
-    const guardians: ApplicantGuardianRecord[] = [];
-    if (input.data.guardian) {
-      const normalizedPhone = assertValidMpesaPhone(input.data.guardian.phone).e164;
-      guardians.push({
+    const rawGuardians: ApplicantGuardianInput[] =
+      input.data.guardians && input.data.guardians.length > 0
+        ? input.data.guardians
+        : input.data.guardian
+          ? [input.data.guardian]
+          : [];
+    const guardians: ApplicantGuardianRecord[] = rawGuardians.slice(0, 6).map((g) => {
+      const normalizedPhone = assertValidMpesaPhone(g.phone).e164;
+      return {
         id: generateUuid(),
-        fullName: input.data.guardian.fullName.trim(),
+        fullName: g.fullName.trim(),
         phone: normalizedPhone,
-        email: input.data.guardian.email?.trim().toLowerCase() || null,
-        occupation: input.data.guardian.occupation?.trim() || null,
-        relationship: input.data.guardian.relationship,
-        isPrimary: input.data.guardian.isPrimary ?? true,
-        isEmergencyContact: input.data.guardian.isEmergencyContact ?? true,
-      });
-    }
+        email: g.email?.trim().toLowerCase() || null,
+        occupation: g.occupation?.trim() || null,
+        nationalId: g.nationalId?.trim() || null,
+        address: g.address?.trim() || null,
+        relationship: g.relationship,
+        isPrimary: g.isPrimary ?? true,
+        isEmergencyContact: g.isEmergencyContact ?? true,
+      };
+    });
 
     const now = new Date().toISOString();
     const year = new Date().getFullYear();
@@ -673,14 +953,37 @@ export class AdmissionsService {
         targetGradeLevel: input.data.targetGradeLevel.trim(),
         preferredStream: input.data.preferredStream?.trim() || null,
         academicYearId: input.data.academicYearId ?? null,
+        intakeYear: input.data.intakeYear?.trim() || null,
+        intakeTerm: input.data.intakeTerm ?? null,
+        boardingPreference: input.data.boardingPreference ?? null,
         previousSchool: input.data.previousSchool?.trim() || null,
+        previousGradeCompleted: input.data.previousGradeCompleted?.trim() || null,
+        reasonForTransfer: input.data.reasonForTransfer?.trim() || null,
+        transportRequired: input.data.transportRequired ?? null,
+        mealPlanPreference: input.data.mealPlanPreference ?? null,
+        coCurricularInterests: input.data.coCurricularInterests?.trim() || null,
         nationalNemisUpi: input.data.nationalNemisUpi?.trim().toUpperCase() || null,
+        nationality: input.data.nationality?.trim() || null,
+        placeOfBirth: input.data.placeOfBirth?.trim() || null,
+        birthCertificateNumber: input.data.birthCertificateNumber?.trim().toUpperCase() || null,
+        religion: input.data.religion?.trim() || null,
+        county: input.data.county?.trim() || null,
+        subCounty: input.data.subCounty?.trim() || null,
+        homeAddress: input.data.homeAddress?.trim() || null,
+        languagesSpoken: input.data.languagesSpoken?.trim() || null,
+        bloodGroup: input.data.bloodGroup?.trim().toUpperCase() || null,
+        allergies: input.data.allergies?.trim() || null,
+        specialNeeds: input.data.specialNeeds?.trim() || null,
         medicalNotes: input.data.medicalNotes?.trim() || null,
         documents,
         source: input.data.source ?? 'WALK_IN',
         status: 'SUBMITTED',
         interviewDate: null,
         interviewLocation: null,
+        interviewFacilitatorId: null,
+        interviewFacilitatorName: null,
+        interviewFacilitatorRole: null,
+        interviewFacilitators: [],
         recommendedByUserId: null,
         recommendedByName: null,
         recommendedAt: null,
@@ -821,11 +1124,68 @@ export class AdmissionsService {
         ...(input.patch.alternateCampusId !== undefined
           ? { alternateCampusId: input.patch.alternateCampusId ?? null }
           : {}),
+        ...(input.patch.intakeYear !== undefined
+          ? { intakeYear: input.patch.intakeYear?.trim() || null }
+          : {}),
+        ...(input.patch.intakeTerm !== undefined
+          ? { intakeTerm: input.patch.intakeTerm ?? null }
+          : {}),
+        ...(input.patch.boardingPreference !== undefined
+          ? { boardingPreference: input.patch.boardingPreference ?? null }
+          : {}),
         ...(input.patch.previousSchool !== undefined
           ? { previousSchool: input.patch.previousSchool?.trim() || null }
           : {}),
+        ...(input.patch.previousGradeCompleted !== undefined
+          ? { previousGradeCompleted: input.patch.previousGradeCompleted?.trim() || null }
+          : {}),
+        ...(input.patch.reasonForTransfer !== undefined
+          ? { reasonForTransfer: input.patch.reasonForTransfer?.trim() || null }
+          : {}),
+        ...(input.patch.transportRequired !== undefined
+          ? { transportRequired: input.patch.transportRequired ?? null }
+          : {}),
+        ...(input.patch.mealPlanPreference !== undefined
+          ? { mealPlanPreference: input.patch.mealPlanPreference ?? null }
+          : {}),
+        ...(input.patch.coCurricularInterests !== undefined
+          ? { coCurricularInterests: input.patch.coCurricularInterests?.trim() || null }
+          : {}),
         ...(input.patch.nationalNemisUpi !== undefined
           ? { nationalNemisUpi: input.patch.nationalNemisUpi?.trim().toUpperCase() || null }
+          : {}),
+        ...(input.patch.nationality !== undefined
+          ? { nationality: input.patch.nationality?.trim() || null }
+          : {}),
+        ...(input.patch.placeOfBirth !== undefined
+          ? { placeOfBirth: input.patch.placeOfBirth?.trim() || null }
+          : {}),
+        ...(input.patch.birthCertificateNumber !== undefined
+          ? { birthCertificateNumber: input.patch.birthCertificateNumber?.trim().toUpperCase() || null }
+          : {}),
+        ...(input.patch.religion !== undefined
+          ? { religion: input.patch.religion?.trim() || null }
+          : {}),
+        ...(input.patch.county !== undefined
+          ? { county: input.patch.county?.trim() || null }
+          : {}),
+        ...(input.patch.subCounty !== undefined
+          ? { subCounty: input.patch.subCounty?.trim() || null }
+          : {}),
+        ...(input.patch.homeAddress !== undefined
+          ? { homeAddress: input.patch.homeAddress?.trim() || null }
+          : {}),
+        ...(input.patch.languagesSpoken !== undefined
+          ? { languagesSpoken: input.patch.languagesSpoken?.trim() || null }
+          : {}),
+        ...(input.patch.bloodGroup !== undefined
+          ? { bloodGroup: input.patch.bloodGroup?.trim().toUpperCase() || null }
+          : {}),
+        ...(input.patch.allergies !== undefined
+          ? { allergies: input.patch.allergies?.trim() || null }
+          : {}),
+        ...(input.patch.specialNeeds !== undefined
+          ? { specialNeeds: input.patch.specialNeeds?.trim() || null }
           : {}),
         ...(input.patch.medicalNotes !== undefined
           ? { medicalNotes: input.patch.medicalNotes?.trim() || null }
@@ -858,15 +1218,7 @@ export class AdmissionsService {
     schoolId: string;
     applicantId: string;
     allowedCampusIds: string[] | null;
-    guardian: {
-      fullName: string;
-      phone: string;
-      email?: string;
-      occupation?: string | null;
-      relationship: GuardianRelationship;
-      isPrimary?: boolean;
-      isEmergencyContact?: boolean;
-    };
+    guardian: ApplicantGuardianInput;
     actorUserId: string;
     requestId: string;
     ip?: string | null;
@@ -892,15 +1244,15 @@ export class AdmissionsService {
       phone: normalizedPhone,
       email: input.guardian.email?.trim().toLowerCase() || null,
       occupation: input.guardian.occupation?.trim() || null,
+      nationalId: input.guardian.nationalId?.trim() || null,
+      address: input.guardian.address?.trim() || null,
       relationship: input.guardian.relationship,
       isPrimary: Boolean(input.guardian.isPrimary),
       isEmergencyContact: input.guardian.isEmergencyContact ?? true,
     };
 
-    const nextGuardians = [
-      ...existing.guardians.map((g) => (newGuardian.isPrimary ? { ...g, isPrimary: false } : g)),
-      newGuardian,
-    ];
+    // Multiple primary guardians are allowed.
+    const nextGuardians = [...existing.guardians, newGuardian];
 
     const updated = this.db.transaction(() => {
       const row = this.repo.update(existing.id, input.schoolId, input.organizationId, {
@@ -1209,8 +1561,54 @@ export class AdmissionsService {
       status: toStatus,
     };
     if (input.action === 'SCHEDULE_INTERVIEW') {
+      const location = input.interviewLocation?.trim() || '';
+      if (!location) {
+        throw new ApiError(400, 'VALIDATION_ERROR', 'Please enter the interview location or room.');
+      }
+      const rawIds =
+        Array.isArray(input.interviewFacilitatorIds) && input.interviewFacilitatorIds.length > 0
+          ? input.interviewFacilitatorIds
+          : input.interviewFacilitatorId?.trim()
+            ? [input.interviewFacilitatorId.trim()]
+            : [];
+      const uniqueIds = Array.from(new Set(rawIds.map((id) => id.trim()).filter(Boolean)));
+      if (uniqueIds.length === 0) {
+        throw new ApiError(
+          400,
+          'VALIDATION_ERROR',
+          'Please select at least one interview facilitator.'
+        );
+      }
+      const eligible = this.listInterviewFacilitators({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        allowedCampusIds: input.allowedCampusIds,
+      });
+      const eligibleById = new Map(eligible.map((f) => [f.id, f]));
+      const matchedFacilitators: InterviewFacilitatorRef[] = [];
+      for (const facilitatorId of uniqueIds) {
+        const match = eligibleById.get(facilitatorId);
+        if (!match) {
+          throw new ApiError(
+            400,
+            'VALIDATION_ERROR',
+            'All facilitators must be active Teachers, Campus Admins, Office Secretaries / Administrative Assistants, or School Admins in this school.'
+          );
+        }
+        matchedFacilitators.push({
+          id: match.id,
+          fullName: match.fullName,
+          roleLabel: match.designation
+            ? `${match.roleLabel} · ${match.designation}`
+            : match.roleLabel,
+        });
+      }
       patch.interviewDate = input.interviewDate?.trim() || null;
-      patch.interviewLocation = input.interviewLocation?.trim() || null;
+      patch.interviewLocation = location;
+      patch.interviewFacilitators = matchedFacilitators;
+      patch.interviewFacilitatorId = matchedFacilitators[0].id;
+      patch.interviewFacilitatorName = matchedFacilitators[0].fullName;
+      patch.interviewFacilitatorRole = matchedFacilitators[0].roleLabel;
     }
     if (input.action === 'RECOMMEND') {
       patch.recommendedByUserId = input.actorUserId;
@@ -1251,6 +1649,11 @@ export class AdmissionsService {
             ? {
                 interviewDate: patch.interviewDate ?? null,
                 interviewLocation: patch.interviewLocation ?? null,
+                interviewFacilitatorId: patch.interviewFacilitatorId ?? null,
+                interviewFacilitatorName: patch.interviewFacilitatorName ?? null,
+                interviewFacilitatorRole: patch.interviewFacilitatorRole ?? null,
+                interviewFacilitators: patch.interviewFacilitators ?? [],
+                rescheduled: existing.status === 'INTERVIEW_SCHEDULED',
               }
             : undefined,
         actorUserId: input.actorUserId,
@@ -1421,13 +1824,16 @@ export class AdmissionsService {
 
     const result = this.db.transaction(() => {
       const carriedDocuments = (existing.documents ?? []).map((doc) => ({ ...doc }));
+      const resolvedAdmissionNumber =
+        input.admissionNumber?.trim().toUpperCase() ||
+        this.db.generateNextAdmissionNumber(input.schoolId);
       const student = this.db.insertStudent({
         id: generateUuid(),
         organizationId: input.organizationId,
         schoolId: input.schoolId,
         campusId,
         userId: existing.applicantUserId ?? null,
-        admissionNumber: input.admissionNumber,
+        admissionNumber: resolvedAdmissionNumber,
         firstName: existing.firstName,
         middleName: existing.middleName,
         lastName: existing.lastName,

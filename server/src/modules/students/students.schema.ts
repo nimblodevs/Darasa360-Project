@@ -7,10 +7,11 @@ export const createStudentSchema = z.object({
   admissionNumber: z
     .string()
     .trim()
-    .min(2, 'Admission number is required')
+    .min(2, 'Admission number must be at least 2 characters')
     .max(32)
     .regex(/^[A-Za-z0-9/_-]+$/, 'Use letters, numbers, slashes, hyphens, or underscores')
-    .transform((v) => v.toUpperCase()),
+    .transform((v) => v.toUpperCase())
+    .optional(),
   firstName: z.string().trim().min(1, 'First name is required').max(80),
   middleName: z.string().trim().max(80).optional().nullable(),
   lastName: z.string().trim().min(1, 'Last name is required').max(80),

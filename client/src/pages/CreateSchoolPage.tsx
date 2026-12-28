@@ -5,7 +5,6 @@ import {
   Building2,
   Check,
   Crosshair,
-  Eye,
   FileText,
   GitBranch,
   Loader2,
@@ -15,7 +14,6 @@ import {
   School,
   ShieldCheck,
   Trash2,
-  Upload,
 } from 'lucide-react';
 import type {
   OperatingModel,
@@ -31,6 +29,10 @@ import {
   DocumentPreviewModal,
   type DocumentPreviewItem,
 } from '../components/DocumentPreviewModal.tsx';
+import {
+  DocumentSlotUploader,
+  type UploadedDocumentFile,
+} from '../components/DocumentUploader.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
 import { useAuth } from '../lib/authContext.tsx';
@@ -42,10 +44,8 @@ import {
   REG_CODE_REGEX,
   REQUIRED_SCHOOL_DOC_TYPES,
   SCHOOL_DOCUMENT_SLOTS,
-  formatBytes,
   isValidPhoneNumber,
   normalizePhoneForComparison,
-  readSchoolDocumentFile,
   suggestCampusCode,
   suggestSchoolCode,
   type DraftSchoolDocument,
@@ -291,9 +291,7 @@ export function CreateSchoolPage() {
   // Documents
   const [documents, setDocuments] = useState<Partial<Record<SchoolDocumentType, DraftSchoolDocument>>>({});
   const [docErrors, setDocErrors] = useState<Partial<Record<SchoolDocumentType, string>>>({});
-  const [docProcessing, setDocProcessing] = useState<SchoolDocumentType | null>(null);
   const [previewDoc, setPreviewDoc] = useState<DocumentPreviewItem | null>(null);
-  const docInputRefs = useRef<Partial<Record<SchoolDocumentType, HTMLInputElement | null>>>({});
 
   // Default campus & extra branches
   const [defaultCampusName, setDefaultCampusName] = useState('');
@@ -936,28 +934,21 @@ export function CreateSchoolPage() {
     );
   };
 
-  const handleDocFile = async (docType: SchoolDocumentType, file: File | undefined) => {
-    if (!file) return;
+  const handleDocSelected = (docType: SchoolDocumentType, file: UploadedDocumentFile) => {
     setDocErrors((prev) => {
       const next = { ...prev };
       delete next[docType];
       return next;
     });
-    setDocProcessing(docType);
-    try {
-      const doc = await readSchoolDocumentFile(file, docType);
-      setDocuments((prev) => ({ ...prev, [docType]: doc }));
-      if (formError) setFormError(null);
-    } catch (err) {
-      setDocErrors((prev) => ({
-        ...prev,
-        [docType]: err instanceof Error ? err.message : 'Unable to upload document.',
-      }));
-    } finally {
-      setDocProcessing(null);
-      const el = docInputRefs.current[docType];
-      if (el) el.value = '';
-    }
+    setDocuments((prev) => ({ ...prev, [docType]: { ...file, type: docType } }));
+    if (formError) setFormError(null);
+  };
+
+  const handleDocError = (docType: SchoolDocumentType, message: string) => {
+    setDocErrors((prev) => ({
+      ...prev,
+      [docType]: message,
+    }));
   };
 
   const handleRemoveDoc = (docType: SchoolDocumentType) => {
@@ -2560,116 +2551,23 @@ export function CreateSchoolPage() {
                   const uploaded = documents[slot.type];
                   const slotError = docErrors[slot.type];
                   const missing = showErrors && slot.required && !uploaded;
-                  const processing = docProcessing === slot.type;
-                  const inputId = `new-school-doc-${slot.type}`;
                   return (
-                    <div
+                    <DocumentSlotUploader
                       key={slot.type}
-                      className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                        missing ? 'bg-red-50/40 dark:bg-red-950/15' : 'bg-white dark:bg-slate-900'
-                      }`}
-                    >
-                      <div className="flex items-start gap-3 min-w-0">
-                        <div
-                          className={`w-9 h-9 rounded-lg inline-flex items-center justify-center shrink-0 ${
-                            uploaded
-                              ? 'bg-[#228B22]/12 text-[#1B6E1B] dark:text-[#4ade80]'
-                              : missing
-                                ? 'bg-red-100/70 dark:bg-red-900/30 text-red-600 dark:text-red-400'
-                                : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
-                          }`}
-                        >
-                          {uploaded ? (
-                            <Check className="w-4 h-4" />
-                          ) : (
-                            <FileText className="w-4 h-4" />
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                            {slot.label}
-                            {slot.required ? (
-                              <span
-                                className="ml-0.5 text-red-600 dark:text-red-400"
-                                aria-hidden="true"
-                              >
-                                *
-                              </span>
-                            ) : (
-                              <span className="ml-1.5 text-[11px] font-normal text-slate-400 dark:text-slate-500">
-                                Optional
-                              </span>
-                            )}
-                          </div>
-                          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                            {uploaded
-                              ? `${uploaded.name} · ${formatBytes(uploaded.sizeBytes)}`
-                              : slot.description}
-                          </p>
-                          {(slotError || missing) && (
-                            <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                              {slotError || 'This document is required.'}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <input
-                          ref={(el) => {
-                            docInputRefs.current[slot.type] = el;
-                          }}
-                          id={inputId}
-                          type="file"
-                          accept=".pdf,image/png,image/jpeg,image/webp"
-                          className="sr-only"
-                          onChange={(e) => void handleDocFile(slot.type, e.target.files?.[0])}
-                        />
-                        {uploaded && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPreviewDoc({
-                                title: slot.label,
-                                name: uploaded.name,
-                                mimeType: uploaded.mimeType,
-                                sizeBytes: uploaded.sizeBytes,
-                                dataUrl: uploaded.dataUrl,
-                              })
-                            }
-                            className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>Preview</span>
-                          </button>
-                        )}
-                        <label
-                          htmlFor={inputId}
-                          className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                            uploaded
-                              ? 'border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
-                              : 'border border-[#228B22]/45 text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/[0.06]'
-                          }`}
-                        >
-                          {processing ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Upload className="w-3.5 h-3.5" />
-                          )}
-                          <span>{processing ? 'Reading…' : uploaded ? 'Replace' : 'Upload'}</span>
-                        </label>
-                        {uploaded && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveDoc(slot.type)}
-                            aria-label={`Remove ${slot.label}`}
-                            className="h-8 w-8 rounded-lg text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center justify-center transition-colors"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
+                      id={`new-school-doc-${slot.type}`}
+                      appearance="row"
+                      label={slot.label}
+                      description={slot.description}
+                      required={slot.required}
+                      missing={missing}
+                      missingMessage="This document is required."
+                      value={uploaded ?? null}
+                      error={slotError ?? null}
+                      onFileSelected={(file) => handleDocSelected(slot.type, file)}
+                      onError={(message) => handleDocError(slot.type, message)}
+                      onPreview={(doc) => setPreviewDoc(doc)}
+                      onRemove={() => handleRemoveDoc(slot.type)}
+                    />
                   );
                 })}
               </div>

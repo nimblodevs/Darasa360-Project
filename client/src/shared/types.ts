@@ -474,6 +474,12 @@ export type ApplicantStatus =
 
 export type ApplicationSource = 'ONLINE' | 'WALK_IN' | 'TRANSFER';
 
+export type IntakeTerm = 'TERM_1' | 'TERM_2' | 'TERM_3';
+
+export type BoardingPreference = 'DAY' | 'BOARDING' | 'FLEXIBLE';
+
+export type MealPlanPreference = 'SCHOOL_LUNCH' | 'PACKED_LUNCH' | 'NOT_APPLICABLE';
+
 export type ApplicantWorkflowAction =
   | 'SUBMITTED'
   | 'STARTED_REVIEW'
@@ -494,6 +500,8 @@ export interface ApplicantGuardianRecord {
   phone: string;
   email: string | null;
   occupation: string | null;
+  nationalId?: string | null;
+  address?: string | null;
   relationship: GuardianRelationship;
   isPrimary: boolean;
   isEmergencyContact: boolean;
@@ -544,14 +552,37 @@ export interface ApplicantRecord {
   targetGradeLevel: string;
   preferredStream: string | null;
   academicYearId: string | null;
+  intakeYear?: string | null;
+  intakeTerm?: IntakeTerm | null;
+  boardingPreference?: BoardingPreference | null;
   previousSchool: string | null;
+  previousGradeCompleted?: string | null;
+  reasonForTransfer?: string | null;
+  transportRequired?: boolean | null;
+  mealPlanPreference?: MealPlanPreference | null;
+  coCurricularInterests?: string | null;
   nationalNemisUpi: string | null;
+  nationality?: string | null;
+  placeOfBirth?: string | null;
+  birthCertificateNumber?: string | null;
+  religion?: string | null;
+  county?: string | null;
+  subCounty?: string | null;
+  homeAddress?: string | null;
+  languagesSpoken?: string | null;
+  bloodGroup?: string | null;
+  allergies?: string | null;
+  specialNeeds?: string | null;
   medicalNotes: string | null;
   documents?: ApplicantDocumentRecord[];
   source: ApplicationSource;
   status: ApplicantStatus;
   interviewDate: string | null;
   interviewLocation: string | null;
+  interviewFacilitatorId?: string | null;
+  interviewFacilitatorName?: string | null;
+  interviewFacilitatorRole?: string | null;
+  interviewFacilitators?: InterviewFacilitatorRef[];
   recommendedByUserId: string | null;
   recommendedByName: string | null;
   recommendedAt: string | null;
@@ -577,6 +608,24 @@ export interface ApplicantWithDetails extends ApplicantRecord {
   academicYearName?: string | null;
   applicantUserEmail?: string | null;
   applicantUserRole?: string | null;
+}
+
+export interface InterviewFacilitatorRef {
+  id: string;
+  fullName: string;
+  roleLabel: string;
+}
+
+export interface InterviewFacilitatorOption {
+  id: string;
+  staffId: string | null;
+  userId: string | null;
+  fullName: string;
+  email: string;
+  roleLabel: string;
+  designation: string | null;
+  campusId: string | null;
+  campusName: string | null;
 }
 
 export interface ApplicantSummaryStats {
