@@ -24,6 +24,47 @@ export const updateCurriculumSchema = z.object({
   isEnabled: z.boolean().optional(),
 });
 
+export const createGradingScaleBandSchema = z
+  .object({
+    curriculumCode: curriculumCodeSchema,
+    grade: z.string().trim().min(1, 'Grade symbol is required').max(12),
+    label: z.string().trim().min(2, 'Descriptor label is required').max(60),
+    minPercentage: z.coerce.number().min(0, 'Minimum must be at least 0').max(100, 'Minimum cannot exceed 100'),
+    maxPercentage: z.coerce.number().min(0, 'Maximum must be at least 0').max(100, 'Maximum cannot exceed 100'),
+    points: z.coerce.number().min(0).max(100).optional().nullable(),
+    remark: z.string().trim().max(240).optional().nullable(),
+    sequenceOrder: z.coerce.number().int().min(1).max(100).default(1),
+  })
+  .refine((data) => data.maxPercentage >= data.minPercentage, {
+    message: 'Maximum percentage must be greater than or equal to minimum percentage.',
+    path: ['maxPercentage'],
+  });
+
+export const updateGradingScaleBandSchema = z
+  .object({
+    grade: z.string().trim().min(1, 'Grade symbol is required').max(12).optional(),
+    label: z.string().trim().min(2, 'Descriptor label is required').max(60).optional(),
+    minPercentage: z.coerce.number().min(0).max(100).optional(),
+    maxPercentage: z.coerce.number().min(0).max(100).optional(),
+    points: z.coerce.number().min(0).max(100).optional().nullable(),
+    remark: z.string().trim().max(240).optional().nullable(),
+    sequenceOrder: z.coerce.number().int().min(1).max(100).optional(),
+  })
+  .refine(
+    (data) =>
+      data.minPercentage === undefined ||
+      data.maxPercentage === undefined ||
+      data.maxPercentage >= data.minPercentage,
+    {
+      message: 'Maximum percentage must be greater than or equal to minimum percentage.',
+      path: ['maxPercentage'],
+    }
+  );
+
+export const resetGradingScaleSchema = z.object({
+  curriculumCode: curriculumCodeSchema.optional(),
+});
+
 const academicCodeSchema = z
   .string()
   .trim()

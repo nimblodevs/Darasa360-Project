@@ -11,6 +11,7 @@ import type {
   CampusCurriculumRecord,
   ClassRecord,
   GradeLevelRecord,
+  GradingScaleBandRecord,
   SchoolCurriculumRecord,
   StudentAssignmentRecord,
   StudentAssignmentSubmissionRecord,
@@ -167,6 +168,7 @@ export interface DarasaSchemaState {
   organizationRolePermissionOverrides: DbOrganizationRolePermissionOverrideRow[];
   schoolCurricula: SchoolCurriculumRecord[];
   campusCurricula: CampusCurriculumRecord[];
+  gradingScaleBands: GradingScaleBandRecord[];
   academicYears: AcademicYearRecord[];
   terms: TermRecord[];
   gradeLevels: GradeLevelRecord[];
@@ -266,6 +268,7 @@ function createEmptyState(): DarasaSchemaState {
     organizationRolePermissionOverrides: [],
     schoolCurricula: [],
     campusCurricula: [],
+    gradingScaleBands: [],
     academicYears: [],
     terms: [],
     gradeLevels: [],
@@ -361,6 +364,7 @@ export class DarasaDatabase {
           : [];
         base.schoolCurricula = Array.isArray(base.schoolCurricula) ? base.schoolCurricula : [];
         base.campusCurricula = Array.isArray(base.campusCurricula) ? base.campusCurricula : [];
+        base.gradingScaleBands = Array.isArray(base.gradingScaleBands) ? base.gradingScaleBands : [];
         base.academicYears = Array.isArray(base.academicYears) ? base.academicYears : [];
         base.terms = Array.isArray(base.terms) ? base.terms : [];
         const usedYearCodesBySchool = new Map<string, Set<string>>();
@@ -1623,6 +1627,12 @@ export class DarasaDatabase {
     return this.state.campusCurricula.filter((c) => this.organizationVisible(c.organizationId));
   }
 
+  public selectGradingScaleBands(): GradingScaleBandRecord[] {
+    return this.state.gradingScaleBands.filter(
+      (b) => b.deletedAt === null && this.organizationVisible(b.organizationId)
+    );
+  }
+
   public selectAcademicYears(): AcademicYearRecord[] {
     return this.state.academicYears.filter((y) => y.deletedAt === null && this.organizationVisible(y.organizationId));
   }
@@ -1704,6 +1714,117 @@ export class DarasaDatabase {
     }
     this.flushIfNeeded();
     return idx === -1 ? row : this.state.campusCurricula[idx];
+  }
+
+  public insertGradingScaleBand(row: GradingScaleBandRecord): GradingScaleBandRecord {
+    const schoolMatch = this.state.schools.find(
+      (s) => s.id === row.schoolId && s.organizationId === row.organizationId && s.deletedAt === null
+    );
+    if (!schoolMatch) {
+      throw new DbConstraintError('fk_grading_scale_bands_school', 'Composite FK violation: school mismatch.');
+    }
+    if (row.maxPercentage < row.minPercentage) {
+      throw new DbConstraintError('chk_grading_scale_range', 'Maximum percentage must be greater than or equal to minimum percentage.');
+    }
+    const currKey = row.curriculumCode.trim().toUpperCase();
+    const gradeKey = row.grade.trim().toUpperCase();
+    if (
+      this.state.gradingScaleBands.some(
+        (b) =>
+          b.deletedAt === null &&
+          b.schoolId === row.schoolId &&
+          b.curriculumCode.trim().toUpperCase() === currKey &&
+          b.grade.trim().toUpperCase() === gradeKey
+      )
+    ) {
+      throw new DbConstraintError(
+        'uq_grading_scale_band_grade',
+        `Grade "${row.grade}" already exists for ${currKey}.`
+      );
+    }
+    this.state.gradingScaleBands.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public updateGradingScaleBand(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    patch: Partial<
+      Pick<
+        GradingScaleBandRecord,
+        'grade' | 'label' | 'minPercentage' | 'maxPercentage' | 'points' | 'remark' | 'sequenceOrder'
+      >
+    >
+  ): GradingScaleBandRecord | null {
+    const idx = this.state.gradingScaleBands.findIndex(
+      (b) =>
+        b.id === id &&
+        b.schoolId === schoolId &&
+        b.organizationId === organizationId &&
+        b.deletedAt === null
+    );
+    if (idx === -1) return null;
+    const current = this.state.gradingScaleBands[idx];
+    const nextMin = patch.minPercentage ?? current.minPercentage;
+    const nextMax = patch.maxPercentage ?? current.maxPercentage;
+    if (nextMax < nextMin) {
+      throw new DbConstraintError(
+        'chk_grading_scale_range',
+        'Maximum percentage must be greater than or equal to minimum percentage.'
+      );
+    }
+    const nextGrade = patch.grade !== undefined ? patch.grade.trim() : current.grade;
+    if (nextGrade.toUpperCase() !== current.grade.toUpperCase()) {
+      const currKey = current.curriculumCode.trim().toUpperCase();
+      if (
+        this.state.gradingScaleBands.some(
+          (b) =>
+            b.id !== id &&
+            b.deletedAt === null &&
+            b.schoolId === schoolId &&
+            b.curriculumCode.trim().toUpperCase() === currKey &&
+            b.grade.trim().toUpperCase() === nextGrade.toUpperCase()
+        )
+      ) {
+        throw new DbConstraintError(
+          'uq_grading_scale_band_grade',
+          `Grade "${nextGrade}" already exists for ${currKey}.`
+        );
+      }
+    }
+    this.state.gradingScaleBands[idx] = {
+      ...current,
+      ...patch,
+      grade: nextGrade,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.gradingScaleBands[idx];
+  }
+
+  public softDeleteGradingScaleBand(
+    id: string,
+    schoolId: string,
+    organizationId: string
+  ): GradingScaleBandRecord | null {
+    const idx = this.state.gradingScaleBands.findIndex(
+      (b) =>
+        b.id === id &&
+        b.schoolId === schoolId &&
+        b.organizationId === organizationId &&
+        b.deletedAt === null
+    );
+    if (idx === -1) return null;
+    const now = new Date().toISOString();
+    this.state.gradingScaleBands[idx] = {
+      ...this.state.gradingScaleBands[idx],
+      updatedAt: now,
+      deletedAt: now,
+    };
+    this.flushIfNeeded();
+    return this.state.gradingScaleBands[idx];
   }
 
   public insertAcademicYear(row: AcademicYearRecord): AcademicYearRecord {

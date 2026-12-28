@@ -6,6 +6,7 @@ import type {
   CampusRecord,
   ClassRecord,
   GradeLevelRecord,
+  GradingScaleBandRecord,
   SchoolCurriculumRecord,
   SchoolRecord,
   StudentEnrollmentRecord,
@@ -32,6 +33,7 @@ export type AcademicsSection =
 export interface AcademicsOverviewResponse {
   schoolCurricula: SchoolCurriculumRecord[];
   campusCurricula: CampusCurriculumRecord[];
+  gradingScaleBands?: GradingScaleBandRecord[];
   academicYears: AcademicYearRecord[];
   terms: TermRecord[];
   gradeLevels: GradeLevelRecord[];
@@ -91,6 +93,7 @@ const SELECTED_SCHOOL_STORAGE_KEY = 'darasa360:academicsSelectedSchoolId';
 const EMPTY_OVERVIEW: AcademicsOverviewResponse = {
   schoolCurricula: [],
   campusCurricula: [],
+  gradingScaleBands: [],
   academicYears: [],
   terms: [],
   gradeLevels: [],

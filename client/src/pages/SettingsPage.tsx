@@ -82,7 +82,7 @@ const CALENDAR_OPTIONS: Array<{ value: SettingsCalendarSystem; label: string }> 
 ];
 
 const GRADING_OPTIONS: Array<{ value: SettingsGradingScale; label: string }> = [
-  { value: 'CBC_RUBRICS', label: 'CBC Rubrics (EE, ME, AE, BE)' },
+  { value: 'CBC_RUBRICS', label: 'Kenya CBE Rubrics (EE1–BE2, 8-level)' },
   { value: 'KCSE_A_E', label: 'KCSE Grade Bands (A – E)' },
   { value: 'PERCENTAGE', label: 'Percentage Score (0 – 100%)' },
 ];

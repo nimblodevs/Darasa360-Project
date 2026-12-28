@@ -7,6 +7,7 @@ import type {
   CurriculumCode,
   EnrollmentStatus,
   GradeLevelRecord,
+  GradingScaleBandRecord,
   SchoolCurriculumRecord,
   StudentAssignmentRecord,
   StudentAssignmentStatus,
@@ -39,6 +40,7 @@ export interface AcademicsActorMeta {
 export interface AcademicsOverview {
   schoolCurricula: SchoolCurriculumRecord[];
   campusCurricula: CampusCurriculumRecord[];
+  gradingScaleBands: GradingScaleBandRecord[];
   academicYears: AcademicYearRecord[];
   terms: TermRecord[];
   gradeLevels: GradeLevelRecord[];
@@ -46,6 +48,177 @@ export interface AcademicsOverview {
   subjects: SubjectRecord[];
   enrollments: StudentEnrollmentRecord[];
 }
+
+export interface GradingScalePresetBand {
+  grade: string;
+  label: string;
+  minPercentage: number;
+  maxPercentage: number;
+  points: number | null;
+  remark: string;
+  sequenceOrder: number;
+}
+
+const DEFAULT_GRADING_SCALES: Record<string, GradingScalePresetBand[]> = {
+  // Official KNEC / Ministry of Education Kenya CBE (KJSEA) 8-level achievement scale
+  CBE: [
+    {
+      grade: 'EE1',
+      label: 'Exceeding Expectations (Exceptional)',
+      minPercentage: 90,
+      maxPercentage: 100,
+      points: 8,
+      remark: 'Exceptional / outstanding mastery; applies competencies creatively beyond requirements.',
+      sequenceOrder: 1,
+    },
+    {
+      grade: 'EE2',
+      label: 'Exceeding Expectations (Very Good)',
+      minPercentage: 75,
+      maxPercentage: 89,
+      points: 7,
+      remark: 'Very good mastery; consistently exceeds core learning outcomes.',
+      sequenceOrder: 2,
+    },
+    {
+      grade: 'ME1',
+      label: 'Meeting Expectations (Good)',
+      minPercentage: 58,
+      maxPercentage: 74,
+      points: 6,
+      remark: 'Good competency; reliably achieves expected learning outcomes.',
+      sequenceOrder: 3,
+    },
+    {
+      grade: 'ME2',
+      label: 'Meeting Expectations (Fair)',
+      minPercentage: 41,
+      maxPercentage: 57,
+      points: 5,
+      remark: 'Fair / satisfactory performance; meets baseline curriculum requirements.',
+      sequenceOrder: 4,
+    },
+    {
+      grade: 'AE1',
+      label: 'Approaching Expectations (Needs Improvement)',
+      minPercentage: 31,
+      maxPercentage: 40,
+      points: 4,
+      remark: 'Needs improvement; developing understanding with minor learning gaps.',
+      sequenceOrder: 5,
+    },
+    {
+      grade: 'AE2',
+      label: 'Approaching Expectations (Below Average)',
+      minPercentage: 21,
+      maxPercentage: 30,
+      points: 3,
+      remark: 'Below average; inconsistent grasp requiring targeted support.',
+      sequenceOrder: 6,
+    },
+    {
+      grade: 'BE1',
+      label: 'Below Expectations (Well Below Average)',
+      minPercentage: 11,
+      maxPercentage: 20,
+      points: 2,
+      remark: 'Well below average; requires foundational intervention and guided revision.',
+      sequenceOrder: 7,
+    },
+    {
+      grade: 'BE2',
+      label: 'Below Expectations (Minimal)',
+      minPercentage: 0,
+      maxPercentage: 10,
+      points: 1,
+      remark: 'Minimal achievement; requires intensive foundational support.',
+      sequenceOrder: 8,
+    },
+  ],
+  IGCSE: [
+    {
+      grade: 'A*',
+      label: 'Exceptional',
+      minPercentage: 90,
+      maxPercentage: 100,
+      points: 8,
+      remark: 'Outstanding performance across core and extended syllabus.',
+      sequenceOrder: 1,
+    },
+    {
+      grade: 'A',
+      label: 'Excellent',
+      minPercentage: 80,
+      maxPercentage: 89,
+      points: 7,
+      remark: 'High level of comprehension and analytical skill.',
+      sequenceOrder: 2,
+    },
+    {
+      grade: 'B',
+      label: 'Very Good',
+      minPercentage: 70,
+      maxPercentage: 79,
+      points: 6,
+      remark: 'Strong grasp of subject concepts and application.',
+      sequenceOrder: 3,
+    },
+    {
+      grade: 'C',
+      label: 'Good / Credit',
+      minPercentage: 60,
+      maxPercentage: 69,
+      points: 5,
+      remark: 'Solid competency; meets standard progression requirements.',
+      sequenceOrder: 4,
+    },
+    {
+      grade: 'D',
+      label: 'Satisfactory',
+      minPercentage: 50,
+      maxPercentage: 59,
+      points: 4,
+      remark: 'Basic understanding demonstrated across key areas.',
+      sequenceOrder: 5,
+    },
+    {
+      grade: 'E',
+      label: 'Pass',
+      minPercentage: 40,
+      maxPercentage: 49,
+      points: 3,
+      remark: 'Minimum passing standard achieved.',
+      sequenceOrder: 6,
+    },
+    {
+      grade: 'F',
+      label: 'Below Pass',
+      minPercentage: 30,
+      maxPercentage: 39,
+      points: 2,
+      remark: 'Partial knowledge; requires revision and reinforcement.',
+      sequenceOrder: 7,
+    },
+    {
+      grade: 'G',
+      label: 'Weak',
+      minPercentage: 20,
+      maxPercentage: 29,
+      points: 1,
+      remark: 'Limited recall of foundational syllabus material.',
+      sequenceOrder: 8,
+    },
+    {
+      grade: 'U',
+      label: 'Ungraded',
+      minPercentage: 0,
+      maxPercentage: 19,
+      points: 0,
+      remark: 'Does not meet minimum assessable standard.',
+      sequenceOrder: 9,
+    },
+  ],
+};
 
 export interface SetCurriculumInput extends AcademicsActorMeta {
   organizationId: string;
@@ -458,9 +631,24 @@ export class AcademicsService {
         })
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
+      this.ensureDefaultGradingScaleBands(organizationId, schoolId);
+      const gradingScaleBands = this.db
+        .selectGradingScaleBands()
+        .filter((b) => b.schoolId === schoolId)
+        .sort((a, b) => {
+          if (a.curriculumCode !== b.curriculumCode) {
+            return a.curriculumCode.localeCompare(b.curriculumCode);
+          }
+          if (a.sequenceOrder !== b.sequenceOrder) {
+            return a.sequenceOrder - b.sequenceOrder;
+          }
+          return b.maxPercentage - a.maxPercentage;
+        });
+
       return {
         schoolCurricula,
         campusCurricula,
+        gradingScaleBands,
         academicYears,
         terms,
         gradeLevels,
@@ -618,6 +806,306 @@ export class AcademicsService {
       return upserted;
     });
     return record;
+  }
+
+  private ensureDefaultGradingScaleBands(organizationId: string, schoolId: string): void {
+    const legacyCbeActive = this.db.tables.gradingScaleBands.filter(
+      (b) =>
+        b.schoolId === schoolId &&
+        b.organizationId === organizationId &&
+        b.curriculumCode.trim().toUpperCase() === 'CBE' &&
+        b.deletedAt === null
+    );
+    const isUntouchedLegacy4BandCbe =
+      legacyCbeActive.length === 4 &&
+      ['EE', 'ME', 'AE', 'BE'].every((grade, idx) => {
+        const expected = [
+          { min: 80, max: 100, pts: 4 },
+          { min: 65, max: 79, pts: 3 },
+          { min: 50, max: 64, pts: 2 },
+          { min: 0, max: 49, pts: 1 },
+        ][idx];
+        return legacyCbeActive.some(
+          (b) =>
+            b.grade === grade &&
+            b.minPercentage === expected.min &&
+            b.maxPercentage === expected.max &&
+            b.points === expected.pts
+        );
+      });
+
+    const missingCodes = Object.keys(DEFAULT_GRADING_SCALES).filter(
+      (code) =>
+        (code === 'CBE' && isUntouchedLegacy4BandCbe) ||
+        !this.db.tables.gradingScaleBands.some(
+          (b) => b.schoolId === schoolId && b.curriculumCode.trim().toUpperCase() === code
+        )
+    );
+    if (missingCodes.length === 0) return;
+    const now = new Date().toISOString();
+    this.db.transaction(() => {
+      if (isUntouchedLegacy4BandCbe) {
+        for (const row of legacyCbeActive) {
+          this.db.softDeleteGradingScaleBand(row.id, schoolId, organizationId);
+        }
+      }
+      for (const code of missingCodes) {
+        const defaults = DEFAULT_GRADING_SCALES[code] ?? [];
+        for (const band of defaults) {
+          this.db.insertGradingScaleBand({
+            id: generateUuid(),
+            organizationId,
+            schoolId,
+            curriculumCode: code,
+            grade: band.grade,
+            label: band.label,
+            minPercentage: band.minPercentage,
+            maxPercentage: band.maxPercentage,
+            points: band.points,
+            remark: band.remark,
+            sequenceOrder: band.sequenceOrder,
+            createdAt: now,
+            updatedAt: now,
+            deletedAt: null,
+          });
+        }
+      }
+    });
+  }
+
+  public getGradingScaleBandById(bandId: string): GradingScaleBandRecord | null {
+    return (
+      this.db.tables.gradingScaleBands.find((b) => b.id === bandId && b.deletedAt === null) ?? null
+    );
+  }
+
+  public createGradingScaleBand(
+    input: AcademicsActorMeta & {
+      organizationId: string;
+      schoolId: string;
+      curriculumCode: CurriculumCode;
+      grade: string;
+      label: string;
+      minPercentage: number;
+      maxPercentage: number;
+      points?: number | null;
+      remark?: string | null;
+      sequenceOrder: number;
+    }
+  ): GradingScaleBandRecord {
+    const normCode = input.curriculumCode.trim().toUpperCase();
+    const now = new Date().toISOString();
+    try {
+      return this.db.transaction(() => {
+        const created = this.db.insertGradingScaleBand({
+          id: generateUuid(),
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          curriculumCode: normCode,
+          grade: input.grade.trim(),
+          label: input.label.trim(),
+          minPercentage: input.minPercentage,
+          maxPercentage: input.maxPercentage,
+          points: input.points ?? null,
+          remark: input.remark?.trim() || null,
+          sequenceOrder: input.sequenceOrder,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        });
+        this.audit.record({
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: null,
+          actorUserId: input.actorUserId,
+          action: 'grading_scale.band_created',
+          entityType: 'grading_scale_band',
+          entityId: created.id,
+          metadata: {
+            curriculumCode: created.curriculumCode,
+            grade: created.grade,
+            minPercentage: created.minPercentage,
+            maxPercentage: created.maxPercentage,
+          },
+          requestId: input.requestId,
+          ip: input.ip,
+          userAgent: input.userAgent,
+        });
+        return created;
+      });
+    } catch (err) {
+      if (err instanceof DbConstraintError) {
+        throw new ApiError(409, 'GRADING_SCALE_CONFLICT', err.message);
+      }
+      throw err;
+    }
+  }
+
+  public updateGradingScaleBand(
+    input: AcademicsActorMeta & {
+      organizationId: string;
+      schoolId: string;
+      bandId: string;
+      grade?: string;
+      label?: string;
+      minPercentage?: number;
+      maxPercentage?: number;
+      points?: number | null;
+      remark?: string | null;
+      sequenceOrder?: number;
+    }
+  ): GradingScaleBandRecord {
+    try {
+      return this.db.transaction(() => {
+        const updated = this.db.updateGradingScaleBand(
+          input.bandId,
+          input.schoolId,
+          input.organizationId,
+          {
+            ...(input.grade !== undefined ? { grade: input.grade.trim() } : {}),
+            ...(input.label !== undefined ? { label: input.label.trim() } : {}),
+            ...(input.minPercentage !== undefined ? { minPercentage: input.minPercentage } : {}),
+            ...(input.maxPercentage !== undefined ? { maxPercentage: input.maxPercentage } : {}),
+            ...(input.points !== undefined ? { points: input.points } : {}),
+            ...(input.remark !== undefined ? { remark: input.remark?.trim() || null } : {}),
+            ...(input.sequenceOrder !== undefined ? { sequenceOrder: input.sequenceOrder } : {}),
+          }
+        );
+        if (!updated) {
+          throw new ApiError(404, 'GRADING_BAND_NOT_FOUND', 'Grading scale band not found.');
+        }
+        this.audit.record({
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: null,
+          actorUserId: input.actorUserId,
+          action: 'grading_scale.band_updated',
+          entityType: 'grading_scale_band',
+          entityId: updated.id,
+          metadata: {
+            curriculumCode: updated.curriculumCode,
+            grade: updated.grade,
+            minPercentage: updated.minPercentage,
+            maxPercentage: updated.maxPercentage,
+          },
+          requestId: input.requestId,
+          ip: input.ip,
+          userAgent: input.userAgent,
+        });
+        return updated;
+      });
+    } catch (err) {
+      if (err instanceof DbConstraintError) {
+        throw new ApiError(409, 'GRADING_SCALE_CONFLICT', err.message);
+      }
+      throw err;
+    }
+  }
+
+  public deleteGradingScaleBand(
+    input: AcademicsActorMeta & {
+      organizationId: string;
+      schoolId: string;
+      bandId: string;
+    }
+  ): GradingScaleBandRecord {
+    return this.db.transaction(() => {
+      const removed = this.db.softDeleteGradingScaleBand(
+        input.bandId,
+        input.schoolId,
+        input.organizationId
+      );
+      if (!removed) {
+        throw new ApiError(404, 'GRADING_BAND_NOT_FOUND', 'Grading scale band not found.');
+      }
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: null,
+        actorUserId: input.actorUserId,
+        action: 'grading_scale.band_deleted',
+        entityType: 'grading_scale_band',
+        entityId: removed.id,
+        metadata: {
+          curriculumCode: removed.curriculumCode,
+          grade: removed.grade,
+        },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+      return removed;
+    });
+  }
+
+  public resetGradingScaleDefaults(
+    input: AcademicsActorMeta & {
+      organizationId: string;
+      schoolId: string;
+      curriculumCode?: CurriculumCode;
+    }
+  ): GradingScaleBandRecord[] {
+    const targetCodes = input.curriculumCode
+      ? [input.curriculumCode.trim().toUpperCase()]
+      : Object.keys(DEFAULT_GRADING_SCALES);
+    const validCodes = targetCodes.filter((code) => Boolean(DEFAULT_GRADING_SCALES[code]));
+    if (validCodes.length === 0) {
+      throw new ApiError(
+        400,
+        'NO_DEFAULT_GRADING_SCALE',
+        'No built-in default grading scale exists for this curriculum.'
+      );
+    }
+    const now = new Date().toISOString();
+    return this.db.transaction(() => {
+      const created: GradingScaleBandRecord[] = [];
+      for (const code of validCodes) {
+        const existing = this.db.tables.gradingScaleBands.filter(
+          (b) =>
+            b.schoolId === input.schoolId &&
+            b.organizationId === input.organizationId &&
+            b.curriculumCode.trim().toUpperCase() === code &&
+            b.deletedAt === null
+        );
+        for (const row of existing) {
+          this.db.softDeleteGradingScaleBand(row.id, input.schoolId, input.organizationId);
+        }
+        for (const band of DEFAULT_GRADING_SCALES[code]) {
+          created.push(
+            this.db.insertGradingScaleBand({
+              id: generateUuid(),
+              organizationId: input.organizationId,
+              schoolId: input.schoolId,
+              curriculumCode: code,
+              grade: band.grade,
+              label: band.label,
+              minPercentage: band.minPercentage,
+              maxPercentage: band.maxPercentage,
+              points: band.points,
+              remark: band.remark,
+              sequenceOrder: band.sequenceOrder,
+              createdAt: now,
+              updatedAt: now,
+              deletedAt: null,
+            })
+          );
+        }
+      }
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: null,
+        actorUserId: input.actorUserId,
+        action: 'grading_scale.defaults_restored',
+        entityType: 'grading_scale_band',
+        entityId: input.schoolId,
+        metadata: { curricula: validCodes, bandsCreated: created.length },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+      return created;
+    });
   }
 
   public updateAcademicYear(

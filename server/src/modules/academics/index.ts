@@ -25,6 +25,7 @@ export type {
   CurriculumCode,
   EnrollmentStatus,
   GradeLevelRecord,
+  GradingScaleBandRecord,
   SchoolCurriculumRecord,
   StudentAssignmentRecord,
   StudentAssignmentStatus,

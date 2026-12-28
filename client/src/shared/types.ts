@@ -811,6 +811,23 @@ export interface CampusCurriculumRecord {
   updatedAt: string;
 }
 
+export interface GradingScaleBandRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  curriculumCode: CurriculumCode;
+  grade: string;
+  label: string;
+  minPercentage: number;
+  maxPercentage: number;
+  points: number | null;
+  remark: string | null;
+  sequenceOrder: number;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
 export interface AcademicYearRecord {
   id: string;
   organizationId: string;

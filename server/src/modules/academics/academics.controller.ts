@@ -20,10 +20,12 @@ import {
   createAcademicYearSchema,
   createClassSchema,
   createGradeLevelSchema,
+  createGradingScaleBandSchema,
   createStudentAssignmentSchema,
   createSubjectSchema,
   createTermSchema,
   placeStudentSchema,
+  resetGradingScaleSchema,
   setCurriculumSchema,
   studentAssignmentQuerySchema,
   transitionEnrollmentSchema,
@@ -32,6 +34,7 @@ import {
   updateCurriculumSchema,
   updateEnrollmentSchema,
   updateGradeLevelSchema,
+  updateGradingScaleBandSchema,
   updateStudentAssignmentSchema,
   updateSubjectSchema,
   updateTermSchema,
@@ -155,6 +158,128 @@ export class AcademicsController {
       userAgent: ctx.userAgent,
     });
     return { schoolCurriculum };
+  }
+
+  @Post('schools/:schoolId/grading-scales')
+  @HttpCode(201)
+  createGradingScaleBand(
+    @Param('schoolId') schoolId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'academic.manage',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or organization admins can manage grading scales.');
+    }
+    const body = createGradingScaleBandSchema.parse(rawBody);
+    const gradingScaleBand = this.academics.createGradingScaleBand({
+      organizationId,
+      schoolId,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { gradingScaleBand };
+  }
+
+  @Post('schools/:schoolId/grading-scales/reset')
+  @HttpCode(200)
+  resetGradingScaleDefaults(
+    @Param('schoolId') schoolId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'academic.manage',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or organization admins can reset grading scales.');
+    }
+    const body = resetGradingScaleSchema.parse(rawBody ?? {});
+    const gradingScaleBands = this.academics.resetGradingScaleDefaults({
+      organizationId,
+      schoolId,
+      curriculumCode: body.curriculumCode,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { gradingScaleBands };
+  }
+
+  @Patch('grading-scales/:bandId')
+  updateGradingScaleBand(
+    @Param('bandId') bandId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.academics.getGradingScaleBandById(bandId);
+    if (!raw) throw new ApiError(404, 'GRADING_BAND_NOT_FOUND', 'Grading scale band not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'academic.manage',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or organization admins can edit grading scales.');
+    }
+    const body = updateGradingScaleBandSchema.parse(rawBody);
+    const gradingScaleBand = this.academics.updateGradingScaleBand({
+      organizationId,
+      schoolId: raw.schoolId,
+      bandId,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { gradingScaleBand };
+  }
+
+  @Delete('grading-scales/:bandId')
+  deleteGradingScaleBand(@Param('bandId') bandId: string, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const raw = this.academics.getGradingScaleBandById(bandId);
+    if (!raw) throw new ApiError(404, 'GRADING_BAND_NOT_FOUND', 'Grading scale band not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'academic.manage',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or organization admins can delete grading scales.');
+    }
+    const gradingScaleBand = this.academics.deleteGradingScaleBand({
+      organizationId,
+      schoolId: raw.schoolId,
+      bandId,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { gradingScaleBand };
   }
 
   @Post('schools/:schoolId/academic-years')
