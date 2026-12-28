@@ -391,6 +391,7 @@ export const updateOrganizationSchema = z.object({
   phoneNumber: z.string().trim().max(40, 'Phone number must be 40 characters or fewer').nullable().optional(),
   email: z.string().trim().email('Enter a valid organization email').max(255).toLowerCase().nullable().optional().or(z.literal('')),
   status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional(),
+  reason: z.string().trim().max(500, 'Reason must be 500 characters or fewer').optional(),
   emailVerificationToken: z.string().trim().min(1).max(1024).optional(),
   phoneVerificationToken: z.string().trim().min(1).max(1024).optional(),
 });
@@ -442,6 +443,7 @@ export const updateSchoolSchema = z.object({
   longitude: z.number().finite().min(-180, 'Longitude must be between -180 and 180').max(180, 'Longitude must be between -180 and 180').optional(),
   nearestLandmark: z.string().trim().max(160).nullable().optional(),
   status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional(),
+  reason: z.string().trim().max(500, 'Reason must be 500 characters or fewer').optional(),
   emailVerificationToken: z.string().trim().min(1).max(1024).optional(),
   phoneVerificationToken: z.string().trim().min(1).max(1024).optional(),
 });
@@ -548,8 +550,13 @@ export const updateCampusSchema = z.object({
     .nullable()
     .optional(),
   status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional(),
+  reason: z.string().trim().max(500, 'Reason must be 500 characters or fewer').optional(),
   emailVerificationToken: z.string().trim().min(1).max(1024).optional(),
   phoneVerificationToken: z.string().trim().min(1).max(1024).optional(),
+});
+
+export const deactivateCampusSchema = z.object({
+  reason: z.string().trim().max(500, 'Reason must be 500 characters or fewer').optional(),
 });
 
 export const branchExportQuerySchema = z.object({

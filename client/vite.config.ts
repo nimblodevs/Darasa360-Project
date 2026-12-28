@@ -9,22 +9,20 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, __dirname, '');
-  const apiUrl = env.API_URL?.trim();
-  if (!apiUrl) {
-    throw new Error('API_URL is required. Set it in client/.env (see client/.env.example).');
-  }
-
-  let parsedApiUrl: URL;
-  try {
-    parsedApiUrl = new URL(apiUrl);
-  } catch {
-    throw new Error('API_URL must be a valid absolute HTTP or HTTPS URL.');
-  }
-  if (!['http:', 'https:'].includes(parsedApiUrl.protocol)) {
-    throw new Error('API_URL must use HTTP or HTTPS.');
-  }
-  if (parsedApiUrl.username || parsedApiUrl.password) {
-    throw new Error('API_URL must not contain embedded credentials.');
+  const apiUrl = (env.API_URL ?? '').trim().replace(/\/+$/, '');
+  if (apiUrl) {
+    let parsedApiUrl: URL;
+    try {
+      parsedApiUrl = new URL(apiUrl);
+    } catch {
+      throw new Error('API_URL must be a valid absolute HTTP or HTTPS URL.');
+    }
+    if (!['http:', 'https:'].includes(parsedApiUrl.protocol)) {
+      throw new Error('API_URL must use HTTP or HTTPS.');
+    }
+    if (parsedApiUrl.username || parsedApiUrl.password) {
+      throw new Error('API_URL must not contain embedded credentials.');
+    }
   }
 
   return {
@@ -71,9 +69,11 @@ export default defineConfig(({ mode }) => {
       'import.meta.env.API_URL': JSON.stringify(apiUrl),
     },
     server: {
+      host: '0.0.0.0',
+      port: 3000,
       proxy: {
         '/api': {
-          target: apiUrl,
+          target: apiUrl || 'http://127.0.0.1:3000',
           changeOrigin: true,
         },
       },

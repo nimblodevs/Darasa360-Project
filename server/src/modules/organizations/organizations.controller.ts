@@ -19,6 +19,7 @@ import {
   createCampusSchema,
   createSchoolSchema,
   createOrganizationSchema,
+  deactivateCampusSchema,
   organizationExportQuerySchema,
   schoolExportQuerySchema,
   sendSchoolEmailOtpSchema,
@@ -1224,6 +1225,7 @@ export class OrganizationsController {
         emailVerifiedAt: organizationEmailVerifiedAt,
         phoneVerifiedAt: organizationPhoneVerifiedAt,
         status: body.status,
+        reason: body.reason,
         actorUserId: ctx.userId,
         actorIsPlatformAdmin: isPlatformAdmin,
         requestId: req.requestId,
@@ -1820,6 +1822,7 @@ export class OrganizationsController {
         longitude: body.longitude,
         nearestLandmark: body.nearestLandmark,
         status: body.status,
+        reason: body.reason,
         actorUserId: ctx.userId,
         requestId: req.requestId,
         ip: ctx.ip,
@@ -2014,6 +2017,7 @@ export class OrganizationsController {
         phoneVerifiedAt: campusPhoneVerifiedAt,
         poAddress: body.poAddress,
         status: body.status,
+        reason: body.reason,
         actorUserId: ctx.userId,
         requestId: req.requestId,
         ip: ctx.ip,
@@ -2025,7 +2029,11 @@ export class OrganizationsController {
 
   @Post('campuses/:campusId/deactivate')
   @HttpCode(200)
-  deactivateCampus(@Param('campusId') campusId: string, @Req() req: AuthFastifyRequest) {
+  deactivateCampus(
+    @Param('campusId') campusId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
     const ctx = getAuthContext(req);
     const { organizationId, schoolId } = this.authz.assertCampusAccess(ctx, campusId);
     if (ctx.isPlatformAdmin || ctx.isDevRoleOverride) {
@@ -2048,11 +2056,13 @@ export class OrganizationsController {
         );
       }
     }
+    const body = deactivateCampusSchema.parse(rawBody ?? {});
     const campus = this.db.transaction(() =>
       this.organizations.deactivateCampus({
         organizationId,
         schoolId,
         campusId,
+        reason: body.reason,
         actorUserId: ctx.userId,
         requestId: req.requestId,
         ip: ctx.ip,

@@ -16,4 +16,10 @@ export type {
   StudentWithGuardians,
 } from './students.types.ts';
 
+export {
+  buildStudentExportColumns,
+  formatStudentStatusLabel,
+  type StudentExportRow,
+} from './students.export.ts';
+
 export const STUDENTS_CONTRACT = Symbol('STUDENTS_CONTRACT');

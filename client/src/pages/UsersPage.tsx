@@ -7,8 +7,8 @@ import {
   GitBranch,
   Layers,
   PauseCircle,
+  Power,
   PowerOff,
-  RotateCcw,
   Shield,
   ShieldCheck,
   ShieldPlus,
@@ -344,14 +344,17 @@ export function UsersPage({
     await Promise.all(tasks);
   };
 
-  const handleConfirmUserStatus = async () => {
+  const handleConfirmUserStatus = async (reason?: string) => {
     if (!statusTarget) return;
     setUpdatingStatus(true);
     try {
       const { user: targetUser, nextStatus } = statusTarget;
       await apiFetch(`/users/${targetUser.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: nextStatus }),
+        body: JSON.stringify({
+          status: nextStatus,
+          ...(nextStatus !== 'ACTIVE' && reason ? { reason } : {}),
+        }),
       });
       setStatusTarget(null);
       await refreshAll();
@@ -669,7 +672,7 @@ export function UsersPage({
               onClick={() => setStatusTarget({ user: u, nextStatus: 'ACTIVE' })}
               className={ICON_ACTION_CLASSES.activate}
             >
-              <RotateCcw className="w-[15px] h-[15px]" />
+              <Power className="w-[15px] h-[15px]" />
             </IconActionButton>
           )}
           {canManageStatus && u.status !== 'SUSPENDED' && (
@@ -1773,6 +1776,19 @@ export function UsersPage({
               : 'Activate'
         }
         destructive={statusTarget?.nextStatus === 'INACTIVE'}
+        showReason={
+          statusTarget?.nextStatus === 'SUSPENDED' || statusTarget?.nextStatus === 'INACTIVE'
+        }
+        reasonLabel={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'Reason for suspension'
+            : 'Reason for deactivation'
+        }
+        reasonPlaceholder={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'Provide the reason for suspending this user account...'
+            : 'Provide the reason for deactivating this user account...'
+        }
         busy={updatingStatus}
         onCancel={() => setStatusTarget(null)}
         onConfirm={handleConfirmUserStatus}

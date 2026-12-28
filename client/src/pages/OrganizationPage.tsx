@@ -8,8 +8,8 @@ import {
   Layers,
   PauseCircle,
   Plus,
+  Power,
   PowerOff,
-  RotateCcw,
 } from 'lucide-react';
 import type {
   OrganizationSchoolStructure,
@@ -277,14 +277,17 @@ export function OrganizationPage() {
     await Promise.all([loadOrganizationsList(true), refreshContexts(activeContext?.key)]);
   };
 
-  const handleConfirmOrgStatus = async () => {
+  const handleConfirmOrgStatus = async (reason?: string) => {
     if (!statusTarget) return;
     setUpdatingStatus(true);
     try {
       const { org, nextStatus } = statusTarget;
       const res = await apiFetch<{ organization: OrganizationRecord }>(`/organizations/${org.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: nextStatus }),
+        body: JSON.stringify({
+          status: nextStatus,
+          ...(nextStatus !== 'ACTIVE' && reason ? { reason } : {}),
+        }),
       });
       setStatusTarget(null);
       await handleOrgUpdated(res.organization);
@@ -698,7 +701,7 @@ export function OrganizationPage() {
                           onClick={() => setStatusTarget({ org: o, nextStatus: 'ACTIVE' })}
                           className={ICON_ACTION_CLASSES.activate}
                         >
-                          <RotateCcw className="w-[15px] h-[15px]" />
+                          <Power className="w-[15px] h-[15px]" />
                         </IconActionButton>
                       )}
                       {isPlatformAdmin && o.status !== 'SUSPENDED' && (
@@ -773,6 +776,19 @@ export function OrganizationPage() {
               : 'Activate'
         }
         destructive={statusTarget?.nextStatus === 'INACTIVE'}
+        showReason={
+          statusTarget?.nextStatus === 'SUSPENDED' || statusTarget?.nextStatus === 'INACTIVE'
+        }
+        reasonLabel={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'Reason for suspension'
+            : 'Reason for deactivation'
+        }
+        reasonPlaceholder={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'Provide the reason for suspending this organization...'
+            : 'Provide the reason for deactivating this organization...'
+        }
         busy={updatingStatus}
         onCancel={() => setStatusTarget(null)}
         onConfirm={handleConfirmOrgStatus}

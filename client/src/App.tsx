@@ -25,6 +25,8 @@ import { AccountPage } from './pages/AccountPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { UsersPage } from './pages/UsersPage.tsx';
 import { UserDetailPage } from './pages/UserDetailPage.tsx';
+import { StudentDetailPage } from './pages/StudentDetailPage.tsx';
+import { StaffDetailPage } from './pages/StaffDetailPage.tsx';
 
 function AppRoutes() {
   const { user, activeContext, activeRoleKey, contexts, contextsLoaded, hasPermission } = useAuth();
@@ -39,11 +41,21 @@ function AppRoutes() {
 
   const userDetailMatch = path.match(/^\/app\/users\/([^/]+)$/);
   const userDetailId = userDetailMatch ? decodeURIComponent(userDetailMatch[1]) : null;
+  const studentDetailMatch = path.match(/^\/app\/students\/([^/]+)$/);
+  const studentDetailId = studentDetailMatch ? decodeURIComponent(studentDetailMatch[1]) : null;
+  const staffDetailMatch = path.match(/^\/app\/staff\/([^/]+)$/);
+  const staffDetailId = staffDetailMatch ? decodeURIComponent(staffDetailMatch[1]) : null;
 
   const canAccessRoute = (routePath: string): boolean => {
     if (isPlatformAdmin) return true;
     if (/^\/app\/users\/[^/]+$/.test(routePath)) {
       return Boolean(activeContext && hasPermission('membership.read'));
+    }
+    if (/^\/app\/students\/[^/]+$/.test(routePath)) {
+      return Boolean(activeContext && hasPermission('student.read'));
+    }
+    if (/^\/app\/staff\/[^/]+$/.test(routePath)) {
+      return Boolean(activeContext && hasPermission('staff.read'));
     }
     switch (routePath) {
       case '/app/isolation':
@@ -148,6 +160,14 @@ function AppRoutes() {
 
   if (userDetailId && (isPlatformAdmin || Boolean(activeContext && hasPermission('membership.read')))) {
     return <UserDetailPage userId={userDetailId} />;
+  }
+
+  if (studentDetailId && (isPlatformAdmin || Boolean(activeContext && hasPermission('student.read')))) {
+    return <StudentDetailPage studentId={studentDetailId} />;
+  }
+
+  if (staffDetailId && (isPlatformAdmin || Boolean(activeContext && hasPermission('staff.read')))) {
+    return <StaffDetailPage staffId={staffDetailId} />;
   }
 
   switch (path) {

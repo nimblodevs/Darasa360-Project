@@ -64,7 +64,7 @@ export class ConfigService {
     options: { validateRequired?: boolean } = {}
   ) {
     const parsed = envSchema.parse(env);
-    if (options.validateRequired !== false && parsed.NODE_ENV !== 'test') {
+    if (options.validateRequired !== false && parsed.NODE_ENV === 'production') {
       const invalidSettings: string[] = [];
       if (!parsed.DATABASE_URL.trim() || !isPostgresUrl(parsed.DATABASE_URL)) {
         invalidSettings.push('DATABASE_URL (valid PostgreSQL connection URL)');

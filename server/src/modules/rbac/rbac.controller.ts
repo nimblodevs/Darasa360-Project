@@ -1054,6 +1054,7 @@ export class RbacController {
           fullName: updated.fullName,
           previousStatus: target.status,
           status: updated.status,
+          ...(body.reason ? { reason: body.reason } : {}),
         },
         requestId: req.requestId,
         ip: ctx.ip,

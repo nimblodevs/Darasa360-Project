@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  GraduationCap,
   PauseCircle,
   Plus,
+  Power,
   PowerOff,
   RotateCcw,
-  Search,
+  ShieldCheck,
+  UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 import type {
@@ -18,17 +22,18 @@ import type {
 } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
-import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
+import { DataTable, type ColumnDef, type ExportFormat } from '../components/DataTable.tsx';
 import { DatePicker } from '../components/DatePicker.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { ICON_ACTION_CLASSES, IconActionButton } from '../components/IconActionButton.tsx';
-import { InfoCard } from '../components/InfoCard.tsx';
+import { InfoCardStrip } from '../components/InfoCard.tsx';
 import {
   StudentDetailModal,
   type StudentDetailRecord,
 } from '../components/StudentDetailModal.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
-import { apiFetch } from '../lib/api.ts';
+import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
+import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 import {
@@ -77,6 +82,13 @@ function formatStudentName(s: StudentWithGuardians): string {
   return [s.firstName, s.middleName, s.lastName].filter(Boolean).join(' ');
 }
 
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'ST';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 function statusTextClass(status: StudentStatus): string {
   switch (status) {
     case 'ACTIVE':
@@ -115,6 +127,8 @@ export function StudentsPage() {
     archived: 0,
   });
   const [loading, setLoading] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(null);
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | StudentStatus>('ALL');
@@ -335,6 +349,7 @@ export function StudentsPage() {
         setTotal(0);
       } finally {
         setLoading(false);
+        setHasLoaded(true);
       }
       return;
     }
@@ -368,6 +383,7 @@ export function StudentsPage() {
       setTotal(0);
     } finally {
       setLoading(false);
+      setHasLoaded(true);
     }
   }, [selectedSchoolId, search, statusFilter, campusFilter, isMultiCampus, notify, isPlatformAllMode, canViewArchived, archiveScope]);
 
@@ -479,6 +495,54 @@ export function StudentsPage() {
     }
   };
 
+  const handleExport = useCallback(
+    async (format: ExportFormat) => {
+      const effectiveArchiveScope = canViewArchived ? archiveScope : 'active';
+      const params = new URLSearchParams({ format });
+      if (search.trim()) params.set('search', search.trim());
+      if (statusFilter !== 'ALL') params.set('status', statusFilter);
+      if (effectiveArchiveScope !== 'active') params.set('archiveScope', effectiveArchiveScope);
+
+      const endpoint = isAllSchools
+        ? `/platform/students/export?${params.toString()}`
+        : (() => {
+            if (!selectedSchoolId) return null;
+            if (isMultiCampus && campusFilter !== 'ALL') params.set('campusId', campusFilter);
+            return `/schools/${selectedSchoolId}/students/export?${params.toString()}`;
+          })();
+
+      if (!endpoint) {
+        notify('error', 'Select a school before exporting students.');
+        return;
+      }
+
+      setExportingFormat(format);
+      try {
+        const { blob, filename } = await apiFetchBlob(endpoint);
+        downloadBlob(blob, filename ?? `students.${format}`);
+        notify(
+          'success',
+          format === 'xlsx' ? 'Students exported to Excel.' : 'Students exported to CSV.'
+        );
+      } catch (err) {
+        notify('error', err instanceof Error ? err.message : 'Unable to export student registry.');
+      } finally {
+        setExportingFormat(null);
+      }
+    },
+    [
+      archiveScope,
+      campusFilter,
+      canViewArchived,
+      isAllSchools,
+      isMultiCampus,
+      notify,
+      search,
+      selectedSchoolId,
+      statusFilter,
+    ]
+  );
+
   const handleSaveEdit = async (e: React.FormEvent): Promise<boolean> => {
     e.preventDefault();
     if (!selectedStudent || selectedStudent.deletedAt) return false;
@@ -524,11 +588,14 @@ export function StudentsPage() {
     }
   };
 
-  const handleArchiveConfirm = async () => {
+  const handleArchiveConfirm = async (reason?: string) => {
     if (!archiveTarget) return;
     setArchiving(true);
     try {
-      await apiFetch(`/students/${archiveTarget.id}`, { method: 'DELETE' });
+      await apiFetch(`/students/${archiveTarget.id}`, {
+        method: 'DELETE',
+        body: JSON.stringify(reason ? { reason } : {}),
+      });
       notify('success', `Archived ${formatStudentName(archiveTarget)}.`);
       setArchiveTarget(null);
       if (selectedStudent?.id === archiveTarget.id) {
@@ -571,14 +638,17 @@ export function StudentsPage() {
     }
   };
 
-  const handleConfirmStudentStatus = async () => {
+  const handleConfirmStudentStatus = async (reason?: string) => {
     if (!statusTarget) return;
     setUpdatingStatus(true);
     try {
       const { student, nextStatus } = statusTarget;
       const res = await apiFetch<{ student: StudentWithGuardians }>(`/students/${student.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: nextStatus }),
+        body: JSON.stringify({
+          status: nextStatus,
+          ...(nextStatus !== 'ACTIVE' && reason ? { reason } : {}),
+        }),
       });
       setStatusTarget(null);
       if (selectedStudent?.id === student.id) {
@@ -682,6 +752,8 @@ export function StudentsPage() {
       {
         key: 'admissionNumber',
         header: 'Admission No.',
+        sortable: true,
+        sortValue: (row) => row.admissionNumber.toLowerCase(),
         render: (row) => (
           <span
             className={`font-mono text-xs font-medium tabular-nums whitespace-nowrap ${
@@ -697,25 +769,53 @@ export function StudentsPage() {
       {
         key: 'name',
         header: 'Student',
-        render: (row) => (
-          <div className={`min-w-0 ${row.deletedAt ? 'opacity-75' : ''}`}>
-            <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-              {formatStudentName(row)}
-            </p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              {GENDER_LABEL[row.gender]} · DOB <span className="font-mono tabular-nums">{row.dateOfBirth}</span>
-            </p>
-          </div>
-        ),
+        sortable: true,
+        sortValue: (row) => formatStudentName(row).toLowerCase(),
+        render: (row) => {
+          const fullName = formatStudentName(row);
+          return (
+            <div className={`flex items-center gap-3 min-w-0 ${row.deletedAt ? 'opacity-70' : ''}`}>
+              <span
+                aria-hidden="true"
+                className="w-8 h-8 rounded-lg bg-[#228B22]/10 dark:bg-[#228B22]/20 text-[#1B6E1B] dark:text-[#4ade80] font-display text-[11px] font-bold inline-flex items-center justify-center shrink-0"
+              >
+                {getInitials(fullName)}
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                  {fullName}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                  {GENDER_LABEL[row.gender]} · DOB{' '}
+                  <span className="font-mono tabular-nums">{row.dateOfBirth}</span>
+                  {row.nationalNemisUpi && (
+                    <>
+                      {' · '}
+                      <span className="font-mono tabular-nums">{row.nationalNemisUpi}</span>
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+          );
+        },
       },
       {
         key: 'grade',
         header: 'Grade / Stream',
+        sortable: true,
+        sortValue: (row) => `${row.gradeLevel} ${row.stream ?? ''}`.toLowerCase(),
         render: (row) => (
-          <span className="text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
-            {row.gradeLevel}
-            {row.stream ? ` · ${row.stream}` : ''}
-          </span>
+          <div className="whitespace-nowrap">
+            <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
+              {row.gradeLevel}
+            </p>
+            {row.stream && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                {row.stream}
+              </p>
+            )}
+          </div>
         ),
       },
     ];
@@ -724,13 +824,15 @@ export function StudentsPage() {
       base.push({
         key: 'school',
         header: 'School',
+        sortable: true,
+        sortValue: (row) => (row.schoolName ?? '').toLowerCase(),
         render: (row) => (
           <div className="min-w-0">
             <p className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
               {row.schoolName ?? '—'}
             </p>
             {row.organizationName && (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                 {row.organizationName}
               </p>
             )}
@@ -743,6 +845,8 @@ export function StudentsPage() {
       base.push({
         key: 'campus',
         header: 'Campus',
+        sortable: true,
+        sortValue: (row) => (row.campusName ?? '').toLowerCase(),
         render: (row) => (
           <span className="text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
             {row.campusName ?? 'Default'}
@@ -755,6 +859,8 @@ export function StudentsPage() {
       {
         key: 'status',
         header: 'Status',
+        sortable: true,
+        sortValue: (row) => row.status,
         render: (row) => (
           <span className="text-xs whitespace-nowrap">
             <span className={statusTextClass(row.status)}>{STATUS_LABEL[row.status]}</span>
@@ -780,9 +886,18 @@ export function StudentsPage() {
                   {' '}· {RELATIONSHIP_LABEL[primary.relationship]}
                 </span>
               </p>
-              <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                {primary.phone}
-              </p>
+              <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums truncate">
+                  {primary.phone}
+                </span>
+                {primary.phoneVerifiedAt && (
+                  <VerifiedBadgeIcon
+                    label="Verified guardian phone"
+                    verifiedAt={primary.phoneVerifiedAt}
+                    className="w-3.5 h-3.5"
+                  />
+                )}
+              </div>
             </div>
           );
         },
@@ -821,7 +936,7 @@ export function StudentsPage() {
                       onClick={() => setStatusTarget({ student: row, nextStatus: 'ACTIVE' })}
                       className={ICON_ACTION_CLASSES.activate}
                     >
-                      <RotateCcw className="w-[15px] h-[15px]" />
+                      <Power className="w-[15px] h-[15px]" />
                     </IconActionButton>
                   )}
                   {row.status !== 'SUSPENDED' && (
@@ -877,174 +992,213 @@ export function StudentsPage() {
     );
   }
 
+  const isInitialLoading = loading && !hasLoaded;
+  const isRefreshing = loading && hasLoaded;
+  const headerDisplayName = isAllSchools
+    ? 'All Organizations'
+    : selectedSchool?.name ?? 'Student Directory';
+  const headerSubtitle = isAllSchools
+    ? `Platform-wide student registry · ${total} matching record${total === 1 ? '' : 's'}`
+    : selectedSchool
+      ? `${selectedSchool.code ? `${selectedSchool.code} · ` : ''}${
+          selectedSchool.operatingModel === 'MULTI_CAMPUS' ? 'Multi-Campus' : 'Standalone'
+        } · Manage enrollment, placements, and guardian links`
+      : 'Choose a school to inspect student enrollment and guardians.';
+  const headerLogoUrl = isAllSchools ? null : selectedSchool?.logoUrl ?? null;
+
   return (
-    <AppShell
-      title="Students"
-      actions={
-        selectedSchoolId && !isAllSchools && canCreate ? (
-          <button
-            type="button"
-            onClick={() => setEnrollOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Enroll student</span>
-          </button>
-        ) : null
-      }
-    >
-      {/* School selector row */}
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-slate-200 dark:border-slate-800">
-        <div>
-          <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-            {isAllSchools ? 'All Organizations' : selectedSchool ? selectedSchool.name : 'Student Directory'}
-          </h2>
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            {isAllSchools
-              ? `Platform-wide student directory · ${total} matching record${total === 1 ? '' : 's'}`
-              : selectedSchool
-                ? `${selectedSchool.code} · ${
-                    selectedSchool.operatingModel === 'MULTI_CAMPUS' ? 'Multi-Campus' : 'Standalone'
-                  } · ${total} matching record${total === 1 ? '' : 's'}`
-                : 'Choose a school to inspect student enrollment and guardians.'}
-          </p>
-        </div>
-
-        {(schools.length > 1 || isPlatformAllMode) && (
-          <div className="flex items-center gap-2">
-            <label htmlFor="school-select" className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              School
-            </label>
-            <select
-              id="school-select"
-              value={selectedSchoolId}
-              onChange={(e) => setSelectedSchoolId(e.target.value)}
-              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-            >
-              {isPlatformAllMode && <option value="ALL">All schools (all organizations)</option>}
-              {schools.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name} ({s.code})
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-      </div>
-
-      {/* 4-column summary strip */}
-      <div className="mt-5 grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <InfoCard label="Total Students" value={stats.total} />
-        <InfoCard label="Active" value={stats.active} tone="positive" />
-        <InfoCard
-          label="Graduated / Transferred"
-          value={stats.graduated + stats.transferred}
-        />
-        <InfoCard label="Guardians Linked" value={stats.guardiansLinked} />
-      </div>
-
-      {/* Filters toolbar */}
-      <div className="mt-5 flex flex-col lg:flex-row lg:items-center gap-3">
-        <div className="relative flex-1 min-w-[220px]">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by admission no., name, grade, NEMIS, or guardian…"
-            className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {canViewArchived && (
-            <div
-              className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5"
-              role="group"
-              aria-label="Filter by archive state"
-            >
-              {(
-                [
-                  { value: 'active', label: 'Active' },
-                  {
-                    value: 'archived',
-                    label:
-                      (stats.archived ?? 0) > 0
-                        ? `Archived (${stats.archived})`
-                        : 'Archived',
-                  },
-                  { value: 'all', label: 'All' },
-                ] as const
-              ).map((opt) => {
-                const active = archiveScope === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setArchiveScope(opt.value)}
-                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap tabular-nums ${
-                      active
-                        ? 'bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
+    <AppShell title="Students">
+      <div className="space-y-6">
+        {/* Scoped Header Banner & Embedded KPI Strip */}
+        <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
+          <div className="px-5 sm:px-6 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-11 h-11 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden">
+                {headerLogoUrl ? (
+                  <img
+                    src={headerLogoUrl}
+                    alt={`${headerDisplayName} logo`}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <span className="font-display text-sm font-bold text-[#1B6E1B] dark:text-[#4ade80]">
+                    {getInitials(headerDisplayName)}
+                  </span>
+                )}
+              </div>
+              <div className="min-w-0">
+                <h2 className="font-display text-lg font-bold tracking-tight text-white truncate">
+                  {headerDisplayName}
+                </h2>
+                <p className="mt-0.5 text-xs text-emerald-100/90 truncate">
+                  {headerSubtitle}
+                </p>
+              </div>
             </div>
-          )}
 
-          <div
-            className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5 overflow-x-auto"
-            role="group"
-            aria-label="Filter by student status"
-          >
-            {STATUS_OPTIONS.map((opt) => {
-              const active = statusFilter === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setStatusFilter(opt.value)}
-                  className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    active
-                      ? 'bg-[#228B22] text-white'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                  }`}
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              {(schools.length > 1 || isPlatformAllMode) && (
+                <select
+                  id="school-select"
+                  aria-label="Select school"
+                  value={selectedSchoolId}
+                  onChange={(e) => setSelectedSchoolId(e.target.value)}
+                  className="h-9 px-3 rounded-lg border border-white/25 bg-white/15 hover:bg-white/20 text-xs font-medium text-white transition-colors focus:outline-none focus:ring-2 focus:ring-white/40"
                 >
-                  {opt.label}
-                </button>
-              );
-            })}
+                  {isPlatformAllMode && (
+                    <option value="ALL" className="text-slate-900 bg-white">
+                      All schools (all organizations)
+                    </option>
+                  )}
+                  {schools.map((s) => (
+                    <option key={s.id} value={s.id} className="text-slate-900 bg-white">
+                      {s.name} ({s.code})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
           </div>
 
-          {isMultiCampus && campuses.length > 0 && (
-            <select
-              aria-label="Filter by campus"
-              value={campusFilter}
-              onChange={(e) => setCampusFilter(e.target.value)}
-              className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-            >
-              <option value="ALL">All campuses</option>
-              {campuses.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-      </div>
+          <InfoCardStrip
+            embedded
+            loading={isInitialLoading}
+            items={[
+              {
+                label: 'Total students',
+                value: stats.total,
+                icon: Users,
+              },
+              {
+                label: 'Active',
+                value: stats.active,
+                tone: 'positive',
+                icon: UserCheck,
+                hint:
+                  stats.total > 0
+                    ? `${Math.round((stats.active / stats.total) * 100)}% of total`
+                    : undefined,
+              },
+              {
+                label: 'Graduated / Transferred',
+                value: stats.graduated + stats.transferred,
+                icon: GraduationCap,
+              },
+              {
+                label: 'Guardians linked',
+                value: stats.guardiansLinked,
+                icon: ShieldCheck,
+              },
+            ]}
+          />
+        </section>
 
-      {/* Students Table */}
-      <div className="mt-4">
+        {/* Unified Students Table */}
         <DataTable
           columns={columns}
           rows={students}
           rowKey={(r) => r.id}
-          loading={loading}
-          onRowClick={openDetail}
+          countLabel="students"
+          totalUnfilteredCount={total}
+          loading={isInitialLoading}
+          refreshing={isRefreshing}
+          refreshingLabel="Refreshing students…"
+          onRefresh={loadStudents}
+          searchable
+          searchPlaceholder="Search admission no., name, grade, NEMIS, guardian…"
+          searchValue={search}
+          onSearchChange={setSearch}
+          onRowClick={(student) => navigate(`/app/students/${encodeURIComponent(student.id)}`)}
+          toolbar={
+            <>
+              {canViewArchived && (
+                <div
+                  role="tablist"
+                  aria-label="Filter by archive state"
+                  className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg"
+                >
+                  {(
+                    [
+                      { value: 'active', label: 'Active' },
+                      {
+                        value: 'archived',
+                        label:
+                          (stats.archived ?? 0) > 0
+                            ? `Archived (${stats.archived})`
+                            : 'Archived',
+                      },
+                      { value: 'all', label: 'All' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = archiveScope === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setArchiveScope(opt.value)}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap tabular-nums ${
+                          active
+                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <select
+                aria-label="Filter by student status"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as 'ALL' | StudentStatus)}
+                className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+              >
+                {STATUS_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.value === 'ALL' ? 'All statuses' : opt.label}
+                  </option>
+                ))}
+              </select>
+
+              {isMultiCampus && campuses.length > 0 && (
+                <select
+                  aria-label="Filter by campus"
+                  value={campusFilter}
+                  onChange={(e) => setCampusFilter(e.target.value)}
+                  className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                >
+                  <option value="ALL">All campuses</option>
+                  {campuses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </>
+          }
+          exportConfig={{
+            onExport: handleExport,
+            exporting: Boolean(exportingFormat),
+            exportingFormat,
+          }}
+          actions={
+            selectedSchoolId && !isAllSchools && canCreate ? (
+              <button
+                type="button"
+                onClick={() => setEnrollOpen(true)}
+                className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Enroll student</span>
+              </button>
+            ) : undefined
+          }
           emptyTitle={
             archiveScope === 'archived'
               ? 'No archived students'
@@ -1072,7 +1226,7 @@ export function StudentsPage() {
                 <button
                   type="button"
                   onClick={() => setEnrollOpen(true)}
-                  className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors"
+                  className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors"
                 >
                   Enroll student
                 </button>
@@ -1080,7 +1234,7 @@ export function StudentsPage() {
                   type="button"
                   disabled={seeding}
                   onClick={handleSeedSample}
-                  className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-60"
+                  className="h-9 px-4 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-60"
                 >
                   {seeding ? 'Loading sample students…' : 'Load sample students'}
                 </button>
@@ -1357,6 +1511,9 @@ export function StudentsPage() {
         }
         confirmLabel="Archive student"
         destructive
+        showReason
+        reasonLabel="Reason for archiving"
+        reasonPlaceholder="Provide the reason for archiving this student record..."
         busy={archiving}
         onConfirm={handleArchiveConfirm}
         onCancel={() => setArchiveTarget(null)}
@@ -1402,6 +1559,19 @@ export function StudentsPage() {
               : 'Activate'
         }
         destructive={statusTarget?.nextStatus === 'INACTIVE'}
+        showReason={
+          statusTarget?.nextStatus === 'SUSPENDED' || statusTarget?.nextStatus === 'INACTIVE'
+        }
+        reasonLabel={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'Reason for suspension'
+            : 'Reason for deactivation'
+        }
+        reasonPlaceholder={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'Provide the reason for suspending this student...'
+            : 'Provide the reason for deactivating this student...'
+        }
         busy={updatingStatus}
         onConfirm={handleConfirmStudentStatus}
         onCancel={() => setStatusTarget(null)}

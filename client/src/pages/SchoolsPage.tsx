@@ -8,8 +8,8 @@ import {
   MapPin,
   PauseCircle,
   Plus,
+  Power,
   PowerOff,
-  RotateCcw,
 } from 'lucide-react';
 import type {
   OperatingModel,
@@ -308,14 +308,17 @@ export function SchoolsPage() {
     await Promise.all([loadOrganizationAndSchools(true), refreshContexts()]);
   };
 
-  const handleConfirmSchoolStatus = async () => {
+  const handleConfirmSchoolStatus = async (reason?: string) => {
     if (!statusTarget) return;
     setUpdatingStatus(true);
     try {
       const { school, nextStatus } = statusTarget;
       const res = await apiFetch<{ school: SchoolRecord }>(`/schools/${school.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: nextStatus }),
+        body: JSON.stringify({
+          status: nextStatus,
+          ...(nextStatus !== 'ACTIVE' && reason ? { reason } : {}),
+        }),
       });
       setStatusTarget(null);
       await handleSchoolUpdated(res.school);
@@ -846,7 +849,7 @@ export function SchoolsPage() {
                           onClick={() => setStatusTarget({ school: s, nextStatus: 'ACTIVE' })}
                           className={ICON_ACTION_CLASSES.activate}
                         >
-                          <RotateCcw className="w-[15px] h-[15px]" />
+                          <Power className="w-[15px] h-[15px]" />
                         </IconActionButton>
                       )}
                       {canManageStatus && s.status !== 'SUSPENDED' && (
@@ -935,6 +938,19 @@ export function SchoolsPage() {
               : 'Activate'
         }
         destructive={statusTarget?.nextStatus === 'INACTIVE'}
+        showReason={
+          statusTarget?.nextStatus === 'SUSPENDED' || statusTarget?.nextStatus === 'INACTIVE'
+        }
+        reasonLabel={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'Reason for suspension'
+            : 'Reason for deactivation'
+        }
+        reasonPlaceholder={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'Provide the reason for suspending this school...'
+            : 'Provide the reason for deactivating this school...'
+        }
         busy={updatingStatus}
         onCancel={() => setStatusTarget(null)}
         onConfirm={handleConfirmSchoolStatus}

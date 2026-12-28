@@ -10,9 +10,12 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
 import {
+  archiveStaffSchema,
   createStaffSchema,
   createTeacherAssignmentSchema,
   updateStaffSchema,
@@ -22,8 +25,18 @@ import type { DarasaDatabase } from '../../core/db.ts';
 import { ApiError } from '../../core/errors.ts';
 import type { AuthzService } from '../authz/index.ts';
 import type { MembershipService } from '../memberships/index.ts';
-import type { StaffService } from './index.ts';
+import {
+  buildStaffExportColumns,
+  formatStaffStatusLabel,
+  type StaffService,
+} from './index.ts';
 import { JwtAuthGuard } from '../../common/guards/auth.guard.ts';
+import {
+  buildCsvBuffer,
+  buildXlsxBuffer,
+  formatExportDate,
+  sanitizeExportFilename,
+} from '../../common/utils/export.helpers.ts';
 import { assertValidMpesaPhone } from '../../common/utils/phone.ts';
 import {
   getContactVerificationPolicy,
@@ -96,6 +109,108 @@ export class StaffController {
       ? this.staff.countArchivedStaff(organizationId, schoolId, allowedCampusIds)
       : undefined;
     return { staff: items, ...(archivedCount !== undefined ? { archivedCount } : {}) };
+  }
+
+  @Get('schools/:schoolId/staff/export')
+  async exportStaff(
+    @Param('schoolId') schoolId: string,
+    @Query() rawQuery: Record<string, unknown>,
+    @Req() req: AuthFastifyRequest,
+    @Res() reply: FastifyReply
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.read',
+      this.authz,
+      this.memberships
+    );
+    const format = rawQuery.format === 'csv' ? 'csv' : 'xlsx';
+    const search = typeof rawQuery.search === 'string' && rawQuery.search.trim() ? rawQuery.search.trim() : undefined;
+    const status =
+      rawQuery.status === 'ACTIVE' ||
+      rawQuery.status === 'ON_LEAVE' ||
+      rawQuery.status === 'SUSPENDED' ||
+      rawQuery.status === 'INACTIVE'
+        ? rawQuery.status
+        : undefined;
+    const campusId =
+      typeof rawQuery.campusId === 'string' && rawQuery.campusId && rawQuery.campusId !== 'ALL'
+        ? rawQuery.campusId
+        : undefined;
+    const archiveScope = parseArchiveScope(rawQuery.archiveScope);
+    const allowArchived = canViewArchivedRecords(ctx, organizationId, this.memberships);
+    if (archiveScope !== 'active' && !allowArchived) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN_PERMISSION',
+        'Only platform administrators and organization administrators can export archived staff.'
+      );
+    }
+
+    const items = this.staff.listStaff({
+      organizationId,
+      schoolId,
+      allowedCampusIds,
+      search,
+      status,
+      campusId,
+      archiveScope,
+    });
+
+    const school = this.db.tables.schools.find((s) => s.id === schoolId && s.deletedAt === null);
+    const schoolName = school?.name ?? 'School';
+    const schoolCode = school?.code ?? '';
+    const rows = items.map((s) => ({
+      ...s,
+      schoolName,
+      schoolCode,
+    }));
+    const columns = buildStaffExportColumns({ includeSchool: false });
+    const filename = sanitizeExportFilename(`${schoolName}-staff`, format);
+
+    if (format === 'xlsx') {
+      const campusName = campusId
+        ? this.db.tables.campuses.find((c) => c.id === campusId && c.deletedAt === null)?.name
+        : null;
+      const filterParts = [
+        campusName ? `Campus: ${campusName}` : 'All campuses',
+        status ? formatStaffStatusLabel(status) : 'All statuses',
+        archiveScope === 'archived'
+          ? 'Archived only'
+          : archiveScope === 'all'
+            ? 'Active & Archived'
+            : 'Active records',
+        search ? `Search: "${search}"` : null,
+      ].filter((part): part is string => Boolean(part));
+
+      const buffer = await buildXlsxBuffer('Staff', columns, rows, {
+        title: schoolName,
+        subtitle: 'Staff & Teacher Directory Report',
+        metadata: [
+          { label: 'Exported', value: formatExportDate(new Date()) },
+          { label: 'Records', value: String(rows.length) },
+          { label: 'Filters', value: filterParts.join(' · ') },
+          ...(ctx.email ? [{ label: 'By', value: ctx.email }] : []),
+        ],
+      });
+      return reply
+        .header(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        .header('Content-Disposition', `attachment; filename="${filename}"`)
+        .header('X-Content-Type-Options', 'nosniff')
+        .send(buffer);
+    }
+
+    const csv = buildCsvBuffer(columns, rows);
+    return reply
+      .header('Content-Type', 'text/csv; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="${filename}"`)
+      .header('X-Content-Type-Options', 'nosniff')
+      .send(csv);
   }
 
   @Post('schools/:schoolId/staff')
@@ -189,6 +304,46 @@ export class StaffController {
     });
   }
 
+  @Get('staff/:staffId')
+  getStaff(@Param('staffId') staffId: string, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const raw = this.staff.getStaffById(staffId, true);
+    if (!raw) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'staff.read',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this staff campus scope.');
+    }
+    const allowArchived = canViewArchivedRecords(ctx, organizationId, this.memberships);
+    if (raw.deletedAt !== null && !allowArchived) {
+      throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+    }
+    const member = this.staff.getStaffScoped(
+      organizationId,
+      raw.schoolId,
+      allowedCampusIds,
+      raw.id,
+      allowArchived
+    );
+    if (!member) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+    const school = this.db.tables.schools.find((s) => s.id === member.schoolId && s.deletedAt === null);
+    const organization = this.db.tables.organizations.find(
+      (o) => o.id === member.organizationId && o.deletedAt === null
+    );
+    return {
+      staff: {
+        ...member,
+        schoolName: school?.name,
+        organizationName: organization?.name,
+      },
+    };
+  }
+
   @Patch('staff/:staffId')
   updateStaff(
     @Param('staffId') staffId: string,
@@ -239,7 +394,11 @@ export class StaffController {
   }
 
   @Delete('staff/:staffId')
-  archiveStaff(@Param('staffId') staffId: string, @Req() req: AuthFastifyRequest) {
+  archiveStaff(
+    @Param('staffId') staffId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
     const ctx = getAuthContext(req);
     const raw = this.staff.getStaffById(staffId);
     if (!raw) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
@@ -253,11 +412,13 @@ export class StaffController {
     if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
       throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this staff campus scope.');
     }
+    const body = archiveStaffSchema.parse(rawBody ?? {});
     this.staff.archiveStaff({
       organizationId,
       schoolId: raw.schoolId,
       staffId: raw.id,
       allowedCampusIds,
+      reason: body.reason,
       actorUserId: ctx.userId,
       requestId: req.requestId,
       ip: ctx.ip,

@@ -655,6 +655,7 @@ export class OrganizationsService {
     emailVerifiedAt?: string | null;
     phoneVerifiedAt?: string | null;
     status?: 'ACTIVE' | 'INACTIVE' | 'SUSPENDED';
+    reason?: string;
     actorUserId: string;
     actorIsPlatformAdmin?: boolean;
     requestId: string;
@@ -785,6 +786,7 @@ export class OrganizationsService {
       ...(patch.phoneNumber !== undefined ? { hasPhone: Boolean(patch.phoneNumber) } : {}),
       ...(patch.email !== undefined ? { hasEmail: Boolean(patch.email) } : {}),
       ...(patch.status !== undefined ? { previousStatus: organization.status, status: patch.status } : {}),
+      ...(input.reason ? { reason: input.reason } : {}),
       ...(input.actorIsPlatformAdmin ? { updatedByPlatformAdmin: true } : {}),
     };
 
@@ -1100,6 +1102,7 @@ export class OrganizationsService {
     longitude?: number | null;
     nearestLandmark?: string | null;
     status?: RecordStatus;
+    reason?: string;
     actorUserId: string;
     requestId: string;
     ip?: string | null;
@@ -1268,6 +1271,7 @@ export class OrganizationsService {
       metadata: {
         ...schoolAuditPatch,
         ...(patch.logoUrl !== undefined ? { hasLogo: Boolean(patch.logoUrl) } : {}),
+        ...(input.reason ? { reason: input.reason } : {}),
       },
       requestId: input.requestId,
       ip: input.ip,
@@ -1442,6 +1446,7 @@ export class OrganizationsService {
     phoneVerifiedAt?: string | null;
     poAddress?: string | null;
     status?: RecordStatus;
+    reason?: string;
     actorUserId: string;
     requestId: string;
     ip?: string | null;
@@ -1557,6 +1562,7 @@ export class OrganizationsService {
         ...(input.status && input.status !== existing.status
           ? { previousStatus: existing.status }
           : {}),
+        ...(input.reason ? { reason: input.reason } : {}),
       },
       requestId: input.requestId,
       ip: input.ip,
@@ -1570,6 +1576,7 @@ export class OrganizationsService {
     organizationId: string;
     schoolId: string;
     campusId: string;
+    reason?: string;
     actorUserId: string;
     requestId: string;
     ip?: string | null;
@@ -1613,7 +1620,11 @@ export class OrganizationsService {
       action: 'campus.deactivated',
       entityType: 'campus',
       entityId: updated.id,
-      metadata: { name: updated.name, code: updated.code },
+      metadata: {
+        name: updated.name,
+        code: updated.code,
+        ...(input.reason ? { reason: input.reason } : {}),
+      },
       requestId: input.requestId,
       ip: input.ip,
       userAgent: input.userAgent,

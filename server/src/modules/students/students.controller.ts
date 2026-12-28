@@ -10,9 +10,12 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
 import {
+  archiveStudentSchema,
   createStudentSchema,
   linkGuardianSchema,
   studentQuerySchema,
@@ -24,8 +27,18 @@ import { ApiError } from '../../core/errors.ts';
 import { assertValidMpesaPhone } from '../../common/utils/phone.ts';
 import type { AuthzService } from '../authz/index.ts';
 import type { MembershipService } from '../memberships/index.ts';
-import type { StudentsService } from './index.ts';
+import {
+  buildStudentExportColumns,
+  formatStudentStatusLabel,
+  type StudentsService,
+} from './index.ts';
 import { JwtAuthGuard } from '../../common/guards/auth.guard.ts';
+import {
+  buildCsvBuffer,
+  buildXlsxBuffer,
+  formatExportDate,
+  sanitizeExportFilename,
+} from '../../common/utils/export.helpers.ts';
 import {
   getContactVerificationPolicy,
   verifyEmailVerificationProof,
@@ -34,6 +47,7 @@ import {
 import {
   canViewArchivedRecords,
   getAuthContext,
+  parseArchiveScope,
   resolveSchoolScopeAndPermission,
   type AuthFastifyRequest,
 } from '../../common/utils/http.helpers.ts';
@@ -85,6 +99,113 @@ export class StudentsController {
       limit: query.limit,
       offset: query.offset,
     });
+  }
+
+  @Get('schools/:schoolId/students/export')
+  async exportStudents(
+    @Param('schoolId') schoolId: string,
+    @Query() rawQuery: Record<string, unknown>,
+    @Req() req: AuthFastifyRequest,
+    @Res() reply: FastifyReply
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'student.read',
+      this.authz,
+      this.memberships
+    );
+    const format = rawQuery.format === 'csv' ? 'csv' : 'xlsx';
+    const search = typeof rawQuery.search === 'string' && rawQuery.search.trim() ? rawQuery.search.trim() : undefined;
+    const status =
+      rawQuery.status === 'ACTIVE' ||
+      rawQuery.status === 'SUSPENDED' ||
+      rawQuery.status === 'INACTIVE' ||
+      rawQuery.status === 'GRADUATED' ||
+      rawQuery.status === 'TRANSFERRED' ||
+      rawQuery.status === 'WITHDRAWN'
+        ? rawQuery.status
+        : undefined;
+    const campusId =
+      typeof rawQuery.campusId === 'string' && rawQuery.campusId && rawQuery.campusId !== 'ALL'
+        ? rawQuery.campusId
+        : undefined;
+    const archiveScope = parseArchiveScope(rawQuery.archiveScope);
+    const allowArchived = canViewArchivedRecords(ctx, organizationId, this.memberships);
+    if (archiveScope !== 'active' && !allowArchived) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN_PERMISSION',
+        'Only platform administrators and organization administrators can export archived students.'
+      );
+    }
+
+    const result = this.students.listStudents({
+      organizationId,
+      schoolId,
+      allowedCampusIds,
+      search,
+      status,
+      campusId,
+      archiveScope,
+      includeArchivedCount: false,
+      limit: 100000,
+      offset: 0,
+    });
+
+    const school = this.db.tables.schools.find((s) => s.id === schoolId && s.deletedAt === null);
+    const schoolName = school?.name ?? 'School';
+    const schoolCode = school?.code ?? '';
+    const rows = result.items.map((s) => ({
+      ...s,
+      schoolName,
+      schoolCode,
+    }));
+    const columns = buildStudentExportColumns({ includeSchool: false });
+    const filename = sanitizeExportFilename(`${schoolName}-students`, format);
+
+    if (format === 'xlsx') {
+      const campusName = campusId
+        ? this.db.tables.campuses.find((c) => c.id === campusId && c.deletedAt === null)?.name
+        : null;
+      const filterParts = [
+        campusName ? `Campus: ${campusName}` : 'All campuses',
+        status ? formatStudentStatusLabel(status) : 'All statuses',
+        archiveScope === 'archived'
+          ? 'Archived only'
+          : archiveScope === 'all'
+            ? 'Active & Archived'
+            : 'Active records',
+        search ? `Search: "${search}"` : null,
+      ].filter((part): part is string => Boolean(part));
+
+      const buffer = await buildXlsxBuffer('Students', columns, rows, {
+        title: schoolName,
+        subtitle: 'Student Enrollment & Guardian Registry',
+        metadata: [
+          { label: 'Exported', value: formatExportDate(new Date()) },
+          { label: 'Records', value: String(rows.length) },
+          { label: 'Filters', value: filterParts.join(' · ') },
+          ...(ctx.email ? [{ label: 'By', value: ctx.email }] : []),
+        ],
+      });
+      return reply
+        .header(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        .header('Content-Disposition', `attachment; filename="${filename}"`)
+        .header('X-Content-Type-Options', 'nosniff')
+        .send(buffer);
+    }
+
+    const csv = buildCsvBuffer(columns, rows);
+    return reply
+      .header('Content-Type', 'text/csv; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="${filename}"`)
+      .header('X-Content-Type-Options', 'nosniff')
+      .send(csv);
   }
 
   @Post('schools/:schoolId/students')
@@ -165,7 +286,83 @@ export class StudentsController {
       allowArchived
     );
     if (!student) throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
-    return { student };
+    const school = this.db.tables.schools.find((s) => s.id === student.schoolId && s.deletedAt === null);
+    const organization = this.db.tables.organizations.find(
+      (o) => o.id === student.organizationId && o.deletedAt === null
+    );
+    return {
+      student: {
+        ...student,
+        schoolName: school?.name,
+        organizationName: organization?.name,
+      },
+    };
+  }
+
+  @Get('students/:studentId/activity')
+  getStudentActivity(@Param('studentId') studentId: string, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const raw = this.students.getStudentById(studentId, true);
+    if (!raw) throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'student.read',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this student campus scope.');
+    }
+    const allowArchived = canViewArchivedRecords(ctx, organizationId, this.memberships);
+    if (raw.deletedAt !== null && !allowArchived) {
+      throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+    }
+
+    const items = this.db.withRls(
+      { currentOrganizationId: organizationId, currentUserId: ctx.userId, systemBypass: false },
+      () => {
+        const usersById = new Map(
+          this.db.tables.users.map((u) => [u.id, { email: u.email, fullName: u.fullName }])
+        );
+        const enrollmentIds = new Set(
+          this.db
+            .selectStudentEnrollments()
+            .filter((e) => e.studentId === raw.id)
+            .map((e) => e.id)
+        );
+        return this.db
+          .selectAuditLogs()
+          .filter((log) => {
+            if (log.entityType === 'student' && log.entityId === raw.id) return true;
+            if (
+              log.entityType === 'student_enrollment' &&
+              ((log.entityId && enrollmentIds.has(log.entityId)) ||
+                log.metadata?.studentId === raw.id)
+            ) {
+              return true;
+            }
+            return false;
+          })
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .slice(0, 100)
+          .map((log) => {
+            const actor = log.actorUserId ? usersById.get(log.actorUserId) : undefined;
+            return {
+              id: log.id,
+              action: log.action,
+              entityType: log.entityType,
+              entityId: log.entityId,
+              metadata: log.metadata ?? {},
+              actorEmail: actor?.email ?? null,
+              actorName: actor?.fullName ?? null,
+              createdAt: log.createdAt,
+            };
+          });
+      }
+    );
+
+    return { items };
   }
 
   @Patch('students/:studentId')
@@ -203,7 +400,11 @@ export class StudentsController {
   }
 
   @Delete('students/:studentId')
-  archiveStudent(@Param('studentId') studentId: string, @Req() req: AuthFastifyRequest) {
+  archiveStudent(
+    @Param('studentId') studentId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
     const ctx = getAuthContext(req);
     const raw = this.students.getStudentById(studentId);
     if (!raw) throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
@@ -217,11 +418,13 @@ export class StudentsController {
     if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
       throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this student campus scope.');
     }
+    const body = archiveStudentSchema.parse(rawBody ?? {});
     this.students.archiveStudent({
       organizationId,
       schoolId: raw.schoolId,
       studentId: raw.id,
       allowedCampusIds,
+      reason: body.reason,
       actorUserId: ctx.userId,
       requestId: req.requestId,
       ip: ctx.ip,

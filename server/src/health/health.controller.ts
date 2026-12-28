@@ -30,13 +30,20 @@ export class HealthController {
 
   @Get('ready')
   async ready() {
-    if (!this.postgres) {
+    if (!this.postgres || !this.postgres.isAvailable) {
       if (this.config.get().nodeEnv === 'production') {
         throw new Error('PostgreSQL is not configured.');
       }
       return { status: 'ok', database: 'development-json', timestamp: new Date().toISOString() };
     }
-    await this.postgres.healthCheck();
-    return { status: 'ok', database: 'postgresql', timestamp: new Date().toISOString() };
+    try {
+      await this.postgres.healthCheck();
+      return { status: 'ok', database: 'postgresql', timestamp: new Date().toISOString() };
+    } catch (err) {
+      if (this.config.get().nodeEnv === 'production') {
+        throw err;
+      }
+      return { status: 'ok', database: 'development-json', timestamp: new Date().toISOString() };
+    }
   }
 }

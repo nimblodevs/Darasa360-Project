@@ -33,8 +33,13 @@ export const updateStudentSchema = z.object({
   gradeLevel: z.string().trim().min(1).max(40).optional(),
   stream: z.string().trim().min(1, 'Stream is required').max(40).optional(),
   status: z.enum(['ACTIVE', 'SUSPENDED', 'INACTIVE', 'GRADUATED', 'TRANSFERRED', 'WITHDRAWN']).optional(),
+  reason: z.string().trim().max(500, 'Reason must be 500 characters or fewer').optional(),
   nationalNemisUpi: z.string().trim().max(32).optional().nullable(),
   medicalNotes: z.string().trim().max(500).optional().nullable(),
+});
+
+export const archiveStudentSchema = z.object({
+  reason: z.string().trim().max(500, 'Reason must be 500 characters or fewer').optional(),
 });
 
 export const linkGuardianSchema = z.object({

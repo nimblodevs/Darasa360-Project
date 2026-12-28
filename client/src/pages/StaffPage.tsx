@@ -1,5 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Briefcase, PauseCircle, Plus, PowerOff, RefreshCw, RotateCcw, Search, X } from 'lucide-react';
+import {
+  BookOpen,
+  Briefcase,
+  CalendarClock,
+  CheckCircle2,
+  ClipboardList,
+  PauseCircle,
+  Plus,
+  Power,
+  PowerOff,
+  RefreshCw,
+  RotateCcw,
+  Users,
+  X,
+} from 'lucide-react';
 import type {
   AcademicYearRecord,
   CampusRecord,
@@ -13,18 +27,20 @@ import type {
 } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
-import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
+import { DataTable, type ColumnDef, type ExportFormat } from '../components/DataTable.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { ICON_ACTION_CLASSES, IconActionButton } from '../components/IconActionButton.tsx';
-import { InfoCard } from '../components/InfoCard.tsx';
+import { InfoCardStrip } from '../components/InfoCard.tsx';
 import {
   StaffDetailModal,
   type StaffDetailRecord,
 } from '../components/StaffDetailModal.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
 import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
-import { apiFetch } from '../lib/api.ts';
+import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
+import { useRouter } from '../lib/router.tsx';
 import {
   useContactOtpVerification,
   useContactVerificationPolicy,
@@ -44,8 +60,27 @@ const STATUS_LABEL: Record<StaffStatus, string> = {
   INACTIVE: 'Inactive',
 };
 
+const EMPLOYMENT_LABEL: Record<EmploymentType, string> = {
+  PERMANENT: 'Permanent',
+  CONTRACT: 'Contract',
+  PART_TIME: 'Part-Time',
+  INTERN: 'Intern',
+};
+
+function getInitials(name: string): string {
+  const parts = name
+    .replace(/^(Dr\.|Mr\.|Mrs\.|Ms\.|Prof\.)\s+/i, '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'ST';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 export function StaffPage() {
   const { user, activeContext, activeRoleKey, serverContext, contexts, hasPermission } = useAuth();
+  const { navigate } = useRouter();
   const { notify } = useToast();
 
   const [schools, setSchools] = useState<SchoolRecord[]>([]);
@@ -58,7 +93,9 @@ export function StaffPage() {
   const [academicYears, setAcademicYears] = useState<AcademicYearRecord[]>([]);
 
   const [loading, setLoading] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | StaffStatus>('ALL');
   const [campusFilter, setCampusFilter] = useState('ALL');
@@ -258,6 +295,7 @@ export function StaffPage() {
         notify('error', err instanceof Error ? err.message : 'Unable to load platform staff directory.');
       } finally {
         setLoading(false);
+        setHasLoaded(true);
       }
       return;
     }
@@ -291,6 +329,7 @@ export function StaffPage() {
       notify('error', err instanceof Error ? err.message : 'Unable to load staff directory.');
     } finally {
       setLoading(false);
+      setHasLoaded(true);
     }
   }, [selectedSchoolId, search, statusFilter, campusFilter, notify, isPlatformAllMode, canViewArchived, archiveScope]);
 
@@ -301,19 +340,39 @@ export function StaffPage() {
   const stats = useMemo(() => {
     let total = 0;
     let active = 0;
+    let onLeave = 0;
+    let suspended = 0;
+    let inactive = 0;
+    let unassigned = 0;
     let totalAssignments = 0;
     const classTeacherIds = new Set<string>();
+    const subjectTeacherIds = new Set<string>();
+    const departments = new Set<string>();
     for (const s of staffList) {
       if (s.deletedAt && archiveScope === 'all') continue;
       total += 1;
       if (s.status === 'ACTIVE') active += 1;
+      else if (s.status === 'ON_LEAVE') onLeave += 1;
+      else if (s.status === 'SUSPENDED') suspended += 1;
+      else if (s.status === 'INACTIVE') inactive += 1;
+
+      if (s.department?.trim()) departments.add(s.department.trim().toLowerCase());
+
       totalAssignments += s.assignments.length;
+      if (s.assignments.length === 0) unassigned += 1;
       if (s.assignments.some((a) => a.roleType === 'CLASS_TEACHER')) classTeacherIds.add(s.id);
+      if (s.assignments.some((a) => a.roleType === 'SUBJECT_TEACHER')) subjectTeacherIds.add(s.id);
     }
     return {
       total,
       active,
+      onLeave,
+      suspended,
+      inactive,
+      unassigned,
+      departments: departments.size,
       classTeachers: classTeacherIds.size,
+      subjectTeachers: subjectTeacherIds.size,
       totalAssignments,
     };
   }, [staffList, archiveScope]);
@@ -354,6 +413,51 @@ export function StaffPage() {
       setSeeding(false);
     }
   };
+
+  const handleExport = useCallback(
+    async (format: ExportFormat) => {
+      const effectiveArchiveScope = canViewArchived ? archiveScope : 'active';
+      const params = new URLSearchParams({ format });
+      if (search.trim()) params.set('search', search.trim());
+      if (statusFilter !== 'ALL') params.set('status', statusFilter);
+      if (effectiveArchiveScope !== 'active') params.set('archiveScope', effectiveArchiveScope);
+
+      const endpoint = isAllSchools
+        ? `/platform/staff/export?${params.toString()}`
+        : (() => {
+            if (!selectedSchoolId) return null;
+            if (!isStandalone && campusFilter !== 'ALL') params.set('campusId', campusFilter);
+            return `/schools/${selectedSchoolId}/staff/export?${params.toString()}`;
+          })();
+
+      if (!endpoint) {
+        notify('error', 'Select a school before exporting staff.');
+        return;
+      }
+
+      setExportingFormat(format);
+      try {
+        const { blob, filename } = await apiFetchBlob(endpoint);
+        downloadBlob(blob, filename ?? `staff.${format}`);
+        notify('success', format === 'xlsx' ? 'Staff exported to Excel.' : 'Staff exported to CSV.');
+      } catch (err) {
+        notify('error', err instanceof Error ? err.message : 'Unable to export staff directory.');
+      } finally {
+        setExportingFormat(null);
+      }
+    },
+    [
+      archiveScope,
+      campusFilter,
+      canViewArchived,
+      isAllSchools,
+      isStandalone,
+      notify,
+      search,
+      selectedSchoolId,
+      statusFilter,
+    ]
+  );
 
   const closeAddModal = () => {
     setAddOpen(false);
@@ -501,11 +605,14 @@ export function StaffPage() {
     }
   };
 
-  const handleArchiveStaff = async () => {
+  const handleArchiveStaff = async (reason?: string) => {
     if (!archiveTarget) return;
     setSubmitting(true);
     try {
-      await apiFetch(`/staff/${archiveTarget.id}`, { method: 'DELETE' });
+      await apiFetch(`/staff/${archiveTarget.id}`, {
+        method: 'DELETE',
+        body: JSON.stringify(reason ? { reason } : {}),
+      });
       setArchiveTarget(null);
       setSelectedStaff(null);
       await loadData();
@@ -546,14 +653,17 @@ export function StaffPage() {
     }
   };
 
-  const handleConfirmStaffStatus = async () => {
+  const handleConfirmStaffStatus = async (reason?: string) => {
     if (!statusTarget) return;
     setUpdatingStatus(true);
     try {
       const { staff, nextStatus } = statusTarget;
       const res = await apiFetch<{ staff: StaffWithAssignments }>(`/staff/${staff.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: nextStatus }),
+        body: JSON.stringify({
+          status: nextStatus,
+          ...(nextStatus !== 'ACTIVE' && reason ? { reason } : {}),
+        }),
       });
       setStatusTarget(null);
       if (selectedStaff?.id === staff.id) {
@@ -582,20 +692,73 @@ export function StaffPage() {
       {
         key: 'name',
         header: 'Staff Member',
+        sortable: true,
+        sortValue: (row) => row.fullName.toLowerCase(),
         render: (row) => (
-          <div className={row.deletedAt ? 'opacity-75' : ''}>
-            <p className="font-medium text-slate-900 dark:text-slate-100">{row.fullName}</p>
-            <p className="text-xs font-mono text-slate-500 dark:text-slate-400">{row.staffNumber}</p>
+          <div className={`flex items-center gap-3 min-w-0 ${row.deletedAt ? 'opacity-70' : ''}`}>
+            <span
+              aria-hidden="true"
+              className="w-8 h-8 rounded-lg bg-[#228B22]/10 dark:bg-[#228B22]/20 text-[#1B6E1B] dark:text-[#4ade80] font-display text-[11px] font-bold inline-flex items-center justify-center shrink-0"
+            >
+              {getInitials(row.fullName)}
+            </span>
+            <div className="min-w-0">
+              <p className="font-medium text-slate-900 dark:text-slate-100 truncate">
+                {row.fullName}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                <span className="font-mono tabular-nums">{row.staffNumber}</span>
+                <span> · {EMPLOYMENT_LABEL[row.employmentType] ?? row.employmentType}</span>
+              </p>
+            </div>
           </div>
         ),
       },
       {
         key: 'role',
-        header: 'Designation',
+        header: 'Role & Department',
+        sortable: true,
+        sortValue: (row) => row.designation.toLowerCase(),
         render: (row) => (
-          <div className={row.deletedAt ? 'opacity-75' : ''}>
-            <p className="text-slate-900 dark:text-slate-100">{row.designation}</p>
-            <p className="text-xs text-slate-500 dark:text-slate-400">{row.department ?? 'General'}</p>
+          <div className={`min-w-0 ${row.deletedAt ? 'opacity-70' : ''}`}>
+            <p className="text-sm text-slate-900 dark:text-slate-100 truncate">{row.designation}</p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+              {row.department ?? 'General'}
+            </p>
+          </div>
+        ),
+      },
+      {
+        key: 'contact',
+        header: 'Contact',
+        render: (row) => (
+          <div className={`min-w-0 space-y-0.5 ${row.deletedAt ? 'opacity-70' : ''}`}>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-xs text-slate-700 dark:text-slate-300 truncate">{row.email}</span>
+              {row.emailVerifiedAt && (
+                <VerifiedBadgeIcon
+                  label="Verified email"
+                  verifiedAt={row.emailVerifiedAt}
+                  className="w-3.5 h-3.5"
+                />
+              )}
+            </div>
+            {row.phone ? (
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
+                  {row.phone}
+                </span>
+                {row.phoneVerifiedAt && (
+                  <VerifiedBadgeIcon
+                    label="Verified phone"
+                    verifiedAt={row.phoneVerifiedAt}
+                    className="w-3.5 h-3.5"
+                  />
+                )}
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-400 dark:text-slate-500">No phone</p>
+            )}
           </div>
         ),
       },
@@ -604,11 +767,17 @@ export function StaffPage() {
       cols.push({
         key: 'school',
         header: 'School',
+        sortable: true,
+        sortValue: (row) => (row.schoolName ?? '').toLowerCase(),
         render: (row) => (
-          <div>
-            <p className="text-xs font-medium text-slate-800 dark:text-slate-200">{row.schoolName ?? '—'}</p>
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+              {row.schoolName ?? '—'}
+            </p>
             {row.organizationName && (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">{row.organizationName}</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                {row.organizationName}
+              </p>
             )}
           </div>
         ),
@@ -618,7 +787,13 @@ export function StaffPage() {
       cols.push({
         key: 'campus',
         header: 'Campus',
-        render: (row) => row.campusName ?? '—',
+        sortable: true,
+        sortValue: (row) => (row.campusName ?? '').toLowerCase(),
+        render: (row) => (
+          <span className="text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
+            {row.campusName ?? '—'}
+          </span>
+        ),
       });
     }
     cols.push(
@@ -626,11 +801,29 @@ export function StaffPage() {
         key: 'assignments',
         header: 'Assignments',
         align: 'right',
-        render: (row) => <span className="font-mono text-xs tabular-nums">{row.assignments.length}</span>,
+        sortable: true,
+        sortValue: (row) => row.assignments.length,
+        render: (row) => {
+          const classTeacherCount = row.assignments.filter((a) => a.roleType === 'CLASS_TEACHER').length;
+          return (
+            <div className="text-right whitespace-nowrap">
+              <span className="font-mono text-xs font-medium tabular-nums text-slate-800 dark:text-slate-200">
+                {row.assignments.length}
+              </span>
+              {classTeacherCount > 0 && (
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  {classTeacherCount} class
+                </p>
+              )}
+            </div>
+          );
+        },
       },
       {
         key: 'status',
         header: 'Status',
+        sortable: true,
+        sortValue: (row) => row.status,
         render: (row) => (
           <span className="text-xs whitespace-nowrap">
             <span className={staffStatusClass(row.status)}>{STATUS_LABEL[row.status]}</span>
@@ -671,7 +864,7 @@ export function StaffPage() {
                     onClick={() => setStatusTarget({ staff: row, nextStatus: 'ACTIVE' })}
                     className={ICON_ACTION_CLASSES.activate}
                   >
-                    <RotateCcw className="w-[15px] h-[15px]" />
+                    <Power className="w-[15px] h-[15px]" />
                   </IconActionButton>
                 )}
                 {row.status !== 'SUSPENDED' && (
@@ -703,42 +896,22 @@ export function StaffPage() {
     return cols;
   }, [isStandalone, isAllSchools, canManage, canViewArchived]);
 
+  const isInitialLoading = loading && !hasLoaded;
+  const isRefreshing = loading && hasLoaded;
+  const headerDisplayName = isAllSchools
+    ? 'All Organizations'
+    : selectedSchool?.name ?? activeContext?.schoolName ?? 'Staff Directory';
+  const headerSubtitle = isAllSchools
+    ? 'Platform-wide staff roster · Manage faculty profiles, contacts, and teaching assignments'
+    : selectedSchool
+      ? `${selectedSchool.code ? `${selectedSchool.code} · ` : ''}${
+          selectedSchool.operatingModel === 'MULTI_CAMPUS' ? 'Multi-Campus' : 'Standalone'
+        } · Manage faculty profiles, contacts, and teaching assignments`
+      : 'Manage faculty profiles, contacts, and teaching assignments';
+  const headerLogoUrl = isAllSchools ? null : selectedSchool?.logoUrl ?? null;
+
   return (
-    <AppShell
-      title="Staff"
-      actions={
-        <div className="flex items-center gap-2">
-          {(schools.length > 1 || isPlatformAllMode) && (
-            <select
-              aria-label="Select school"
-              value={selectedSchoolId}
-              onChange={(e) => setSelectedSchoolId(e.target.value)}
-              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-            >
-              {isPlatformAllMode && <option value="ALL">All schools (all organizations)</option>}
-              {schools.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          )}
-          {canManage && selectedSchoolId && !isAllSchools && (
-            <button
-              type="button"
-              onClick={() => {
-                setCreateForm((f) => ({ ...f, campusId: campuses[0]?.id ?? '' }));
-                setAddOpen(true);
-              }}
-              className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add staff</span>
-            </button>
-          )}
-        </div>
-      }
-    >
+    <AppShell title="Staff">
       {!selectedSchool && !isAllSchools ? (
         <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 text-center">
           <Briefcase className="w-8 h-8 text-slate-400 mx-auto" />
@@ -750,128 +923,261 @@ export function StaffPage() {
           </p>
         </div>
       ) : (
-        <>
-          {/* 4-col summary strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <InfoCard label="Total Staff" value={stats.total} />
-            <InfoCard label="Active" value={stats.active} tone="positive" />
-            <InfoCard label="Class Teachers" value={stats.classTeachers} />
-            <InfoCard label="Assignments" value={stats.totalAssignments} />
-          </div>
+        <div className="space-y-6">
+          {/* Scoped Header Banner & Embedded KPI Strip */}
+          <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
+            <div className="px-5 sm:px-6 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-11 h-11 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden">
+                  {headerLogoUrl ? (
+                    <img
+                      src={headerLogoUrl}
+                      alt={`${headerDisplayName} logo`}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span className="font-display text-sm font-bold text-[#1B6E1B] dark:text-[#4ade80]">
+                      {getInitials(headerDisplayName)}
+                    </span>
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h2 className="font-display text-lg font-bold tracking-tight text-white truncate">
+                    {headerDisplayName}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-emerald-100/90 truncate">
+                    {headerSubtitle}
+                  </p>
+                </div>
+              </div>
 
-          {/* Search & Filters */}
-          <div className="mt-6 flex flex-wrap items-center gap-3">
-            <div className="relative flex-1 min-w-[220px]">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search name, staff number, email, department…"
-                className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-              />
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                {(schools.length > 1 || isPlatformAllMode) && (
+                  <select
+                    aria-label="Select school"
+                    value={selectedSchoolId}
+                    onChange={(e) => setSelectedSchoolId(e.target.value)}
+                    className="h-9 px-3 rounded-lg border border-white/25 bg-white/15 hover:bg-white/20 text-xs font-medium text-white transition-colors focus:outline-none focus:ring-2 focus:ring-white/40"
+                  >
+                    {isPlatformAllMode && (
+                      <option value="ALL" className="text-slate-900 bg-white">
+                        All schools (all organizations)
+                      </option>
+                    )}
+                    {schools.map((s) => (
+                      <option key={s.id} value={s.id} className="text-slate-900 bg-white">
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
             </div>
 
-            {canViewArchived && (
-              <div
-                className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5"
-                role="group"
-                aria-label="Filter by archive state"
-              >
-                {(
-                  [
-                    { value: 'active', label: 'Active' },
-                    {
-                      value: 'archived',
-                      label: archivedCount > 0 ? `Archived (${archivedCount})` : 'Archived',
-                    },
-                    { value: 'all', label: 'All' },
-                  ] as const
-                ).map((opt) => {
-                  const active = archiveScope === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => setArchiveScope(opt.value)}
-                      className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap tabular-nums ${
-                        active
-                          ? 'bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            <InfoCardStrip
+              embedded
+              loading={isInitialLoading}
+              items={[
+                {
+                  label: 'Total staff',
+                  value: stats.total,
+                  icon: Users,
+                  hint:
+                    canViewArchived && archivedCount > 0
+                      ? `${archivedCount} archived`
+                      : stats.departments > 0
+                        ? `${stats.departments} dept${stats.departments === 1 ? '' : 's'}`
+                        : undefined,
+                },
+                {
+                  label: 'Active',
+                  value: stats.active,
+                  tone: 'positive',
+                  icon: CheckCircle2,
+                  hint:
+                    stats.total > 0
+                      ? `${Math.round((stats.active / stats.total) * 100)}% of total`
+                      : undefined,
+                },
+                {
+                  label: 'On leave',
+                  value: stats.onLeave,
+                  tone: stats.onLeave > 0 ? 'warning' : 'default',
+                  icon: CalendarClock,
+                  hint:
+                    stats.suspended + stats.inactive > 0
+                      ? `${stats.suspended + stats.inactive} susp. / inact.`
+                      : stats.total > 0 && stats.onLeave > 0
+                        ? `${Math.round((stats.onLeave / stats.total) * 100)}% of total`
+                        : undefined,
+                },
+                {
+                  label: 'Class teachers',
+                  value: stats.classTeachers,
+                  icon: BookOpen,
+                  hint:
+                    stats.total > 0
+                      ? stats.unassigned > 0
+                        ? `${stats.unassigned} unassigned`
+                        : 'All assigned'
+                      : undefined,
+                },
+                {
+                  label: 'Assignments',
+                  value: stats.totalAssignments,
+                  icon: ClipboardList,
+                  hint:
+                    stats.subjectTeachers > 0
+                      ? `${stats.subjectTeachers} subj. teacher${stats.subjectTeachers === 1 ? '' : 's'}`
+                      : stats.departments > 0
+                        ? `${stats.departments} dept${stats.departments === 1 ? '' : 's'}`
+                        : undefined,
+                },
+              ]}
+            />
+          </section>
 
-            <select
-              aria-label="Filter by status"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as 'ALL' | StaffStatus)}
-              className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-            >
-              <option value="ALL">All statuses</option>
-              <option value="ACTIVE">Active</option>
-              <option value="ON_LEAVE">On Leave</option>
-              <option value="SUSPENDED">Suspended</option>
-              <option value="INACTIVE">Inactive</option>
-            </select>
+          {/* Unified Staff Directory Table */}
+          <DataTable
+            columns={columns}
+            rows={staffList}
+            rowKey={(r) => r.id}
+            countLabel="staff members"
+            loading={isInitialLoading}
+            refreshing={isRefreshing}
+            refreshingLabel="Refreshing staff…"
+            onRefresh={loadData}
+            searchable
+            searchPlaceholder="Search name, staff no., email, role, department…"
+            searchValue={search}
+            onSearchChange={setSearch}
+            onRowClick={(member) => navigate(`/app/staff/${encodeURIComponent(member.id)}`)}
+            toolbar={
+              <>
+                {canViewArchived && (
+                  <div
+                    role="tablist"
+                    aria-label="Filter by archive state"
+                    className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg"
+                  >
+                    {(
+                      [
+                        { value: 'active', label: 'Active' },
+                        {
+                          value: 'archived',
+                          label: archivedCount > 0 ? `Archived (${archivedCount})` : 'Archived',
+                        },
+                        { value: 'all', label: 'All' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = archiveScope === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setArchiveScope(opt.value)}
+                          className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap tabular-nums ${
+                            active
+                              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
-            {!isStandalone && campuses.length > 1 && (
-              <select
-                aria-label="Filter by campus"
-                value={campusFilter}
-                onChange={(e) => setCampusFilter(e.target.value)}
-                className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-              >
-                <option value="ALL">All campuses</option>
-                {campuses.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
+                <select
+                  aria-label="Filter by status"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as 'ALL' | StaffStatus)}
+                  className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                >
+                  <option value="ALL">All statuses</option>
+                  <option value="ACTIVE">Active</option>
+                  <option value="ON_LEAVE">On Leave</option>
+                  <option value="SUSPENDED">Suspended</option>
+                  <option value="INACTIVE">Inactive</option>
+                </select>
 
-          <div className="mt-4">
-            <DataTable
-              columns={columns}
-              rows={staffList}
-              rowKey={(r) => r.id}
-              loading={loading}
-              onRowClick={openDrawer}
-              emptyTitle={
-                archiveScope === 'archived'
-                  ? 'No archived staff profiles'
+                {!isStandalone && campuses.length > 1 && (
+                  <select
+                    aria-label="Filter by campus"
+                    value={campusFilter}
+                    onChange={(e) => setCampusFilter(e.target.value)}
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                  >
+                    <option value="ALL">All campuses</option>
+                    {campuses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </>
+            }
+            exportConfig={{
+              onExport: handleExport,
+              exporting: Boolean(exportingFormat),
+              exportingFormat,
+            }}
+            actions={
+              canManage && selectedSchoolId && !isAllSchools ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateForm((f) => ({ ...f, campusId: campuses[0]?.id ?? '' }));
+                    setAddOpen(true);
+                  }}
+                  className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add staff</span>
+                </button>
+              ) : undefined
+            }
+            emptyTitle={
+              archiveScope === 'archived'
+                ? 'No archived staff profiles'
+                : search || statusFilter !== 'ALL' || campusFilter !== 'ALL'
+                  ? 'No matching staff members'
                   : 'No staff profiles yet'
-              }
-              emptyDescription={
-                archiveScope === 'archived'
-                  ? 'Archived staff profiles will appear here for read-only review.'
+            }
+            emptyDescription={
+              archiveScope === 'archived'
+                ? 'Archived staff profiles will appear here for read-only review.'
+                : search || statusFilter !== 'ALL' || campusFilter !== 'ALL'
+                  ? 'Try adjusting your search or filter criteria.'
                   : isAllSchools
                     ? 'No staff records exist across organizations yet. Select a specific school to add faculty or administrative staff.'
                     : 'Add faculty and administrative staff or load realistic sample records.'
-              }
-              emptyAction={
-                archiveScope === 'active' && canManage && !isAllSchools ? (
-                  <button
-                    type="button"
-                    onClick={handleSeedSample}
-                    disabled={seeding}
-                    className="px-4 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${seeding ? 'animate-spin' : ''}`} />
-                    <span>{seeding ? 'Loading…' : 'Load sample staff'}</span>
-                  </button>
-                ) : undefined
-              }
-            />
-          </div>
-        </>
+            }
+            emptyAction={
+              archiveScope === 'active' &&
+              !search &&
+              statusFilter === 'ALL' &&
+              campusFilter === 'ALL' &&
+              canManage &&
+              !isAllSchools ? (
+                <button
+                  type="button"
+                  onClick={handleSeedSample}
+                  disabled={seeding}
+                  className="h-9 px-4 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${seeding ? 'animate-spin' : ''}`} />
+                  <span>{seeding ? 'Loading…' : 'Load sample staff'}</span>
+                </button>
+              ) : undefined
+            }
+          />
+        </div>
       )}
 
       {/* Add Staff Modal */}
@@ -1118,6 +1424,9 @@ export function StaffPage() {
         description="This soft-deletes the staff profile and ends active class/subject assignments while preserving audit history."
         confirmLabel="Archive"
         destructive
+        showReason
+        reasonLabel="Reason for archiving"
+        reasonPlaceholder="Provide the reason for archiving this staff profile..."
         busy={submitting}
         onCancel={() => setArchiveTarget(null)}
         onConfirm={handleArchiveStaff}
@@ -1157,6 +1466,19 @@ export function StaffPage() {
               : 'Activate'
         }
         destructive={statusTarget?.nextStatus === 'INACTIVE'}
+        showReason={
+          statusTarget?.nextStatus === 'SUSPENDED' || statusTarget?.nextStatus === 'INACTIVE'
+        }
+        reasonLabel={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'Reason for suspension'
+            : 'Reason for deactivation'
+        }
+        reasonPlaceholder={
+          statusTarget?.nextStatus === 'SUSPENDED'
+            ? 'Provide the reason for suspending this staff member...'
+            : 'Provide the reason for deactivating this staff member...'
+        }
         busy={updatingStatus}
         onCancel={() => setStatusTarget(null)}
         onConfirm={handleConfirmStaffStatus}

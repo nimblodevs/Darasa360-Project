@@ -48,8 +48,19 @@ import type {
   PlatformOrganizationMembershipItem,
   PlatformUserSummary,
 } from './platform.types.ts';
-import type { StaffWithAssignments } from '../staff/index.ts';
-import type { StudentSummaryStats, StudentWithGuardians } from '../students/index.ts';
+import {
+  buildStaffExportColumns,
+  formatStaffStatusLabel,
+  type StaffExportRow,
+  type StaffWithAssignments,
+} from '../staff/index.ts';
+import {
+  buildStudentExportColumns,
+  formatStudentStatusLabel,
+  type StudentExportRow,
+  type StudentSummaryStats,
+  type StudentWithGuardians,
+} from '../students/index.ts';
 import { generateUuid, hashPassword } from '../../core/crypto.ts';
 import type { DarasaDatabase, DbSchoolMembershipRow } from '../../core/db.ts';
 import { ApiError } from '../../core/errors.ts';
@@ -610,6 +621,146 @@ export class PlatformController {
     });
   }
 
+  @Get('staff/export')
+  async exportAllStaff(
+    @Query() rawQuery: Record<string, unknown>,
+    @Req() req: AuthFastifyRequest,
+    @Res() reply: FastifyReply
+  ) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+    const format = rawQuery.format === 'csv' ? 'csv' : 'xlsx';
+    const organizationFilter =
+      typeof rawQuery.organizationId === 'string' && rawQuery.organizationId && rawQuery.organizationId !== 'ALL'
+        ? rawQuery.organizationId
+        : null;
+    const schoolFilter =
+      typeof rawQuery.schoolId === 'string' && rawQuery.schoolId && rawQuery.schoolId !== 'ALL'
+        ? rawQuery.schoolId
+        : null;
+    const statusFilter =
+      rawQuery.status === 'ACTIVE' ||
+      rawQuery.status === 'ON_LEAVE' ||
+      rawQuery.status === 'SUSPENDED' ||
+      rawQuery.status === 'INACTIVE'
+        ? rawQuery.status
+        : null;
+    const searchRaw = typeof rawQuery.search === 'string' ? rawQuery.search.trim() : '';
+    const search = searchRaw.toLowerCase();
+    const archiveScope =
+      rawQuery.archiveScope === 'archived' || rawQuery.archiveScope === 'all'
+        ? rawQuery.archiveScope
+        : 'active';
+
+    const rows = this.withPlatformRead(ctx.userId, (): StaffExportRow[] => {
+      const organizationsById = new Map(
+        this.db.tables.organizations.filter((t) => t.deletedAt === null).map((t) => [t.id, t])
+      );
+      const schoolsById = new Map(
+        this.db.tables.schools.filter((s) => s.deletedAt === null).map((s) => [s.id, s])
+      );
+      const campusesById = new Map(
+        this.db.tables.campuses.filter((c) => c.deletedAt === null).map((c) => [c.id, c])
+      );
+      const yearsById = new Map(
+        this.db.tables.academicYears.filter((y) => y.deletedAt === null).map((y) => [y.id, y])
+      );
+      const classesById = new Map(
+        this.db.tables.classes.filter((c) => c.deletedAt === null).map((c) => [c.id, c])
+      );
+      const subjectsById = new Map(
+        this.db.tables.subjects.filter((s) => s.deletedAt === null).map((s) => [s.id, s])
+      );
+
+      return this.db.tables.staffProfiles
+        .filter((sp) => (!organizationFilter ? true : sp.organizationId === organizationFilter))
+        .filter((sp) => (!schoolFilter ? true : sp.schoolId === schoolFilter))
+        .filter((sp) =>
+          archiveScope === 'archived'
+            ? sp.deletedAt !== null
+            : archiveScope === 'all'
+              ? true
+              : sp.deletedAt === null
+        )
+        .filter((sp) => (!statusFilter ? true : sp.status === statusFilter))
+        .filter((sp) => {
+          if (!search) return true;
+          return (
+            sp.fullName.toLowerCase().includes(search) ||
+            sp.email.toLowerCase().includes(search) ||
+            sp.staffNumber.toLowerCase().includes(search) ||
+            sp.designation.toLowerCase().includes(search) ||
+            (sp.department ?? '').toLowerCase().includes(search)
+          );
+        })
+        .map((sp) => {
+          const school = schoolsById.get(sp.schoolId);
+          const assignments = this.db.tables.teacherAssignments
+            .filter((ta) => ta.staffId === sp.id && ta.deletedAt === null)
+            .map((ta) => ({
+              ...ta,
+              campusName: campusesById.get(ta.campusId)?.name,
+              staffName: sp.fullName,
+              academicYearName: yearsById.get(ta.academicYearId)?.name,
+              className: classesById.get(ta.classId)?.name,
+              subjectName: ta.subjectId ? subjectsById.get(ta.subjectId)?.name ?? null : null,
+            }));
+          return {
+            ...sp,
+            campusName: campusesById.get(sp.campusId)?.name,
+            organizationName: organizationsById.get(sp.organizationId)?.name ?? 'Unknown Organization',
+            schoolName: school?.name ?? 'Unknown School',
+            schoolCode: school?.code ?? '',
+            assignments,
+          };
+        })
+        .sort((a, b) => a.fullName.localeCompare(b.fullName));
+    });
+
+    const columns = buildStaffExportColumns({ includeOrganization: true, includeSchool: true });
+    const filename = sanitizeExportFilename('darasa360-all-staff', format);
+
+    if (format === 'xlsx') {
+      const filterParts = [
+        organizationFilter ? 'Filtered organization' : 'All organizations',
+        schoolFilter ? 'Filtered school' : 'All schools',
+        statusFilter ? formatStaffStatusLabel(statusFilter) : 'All statuses',
+        archiveScope === 'archived'
+          ? 'Archived only'
+          : archiveScope === 'all'
+            ? 'Active & Archived'
+            : 'Active records',
+        searchRaw ? `Search: "${searchRaw}"` : null,
+      ].filter((part): part is string => Boolean(part));
+
+      const buffer = await buildXlsxBuffer('Staff', columns, rows, {
+        title: 'Darasa360° Platform',
+        subtitle: 'All Schools Staff & Teacher Directory Report',
+        metadata: [
+          { label: 'Exported', value: formatExportDate(new Date()) },
+          { label: 'Records', value: String(rows.length) },
+          { label: 'Filters', value: filterParts.join(' · ') },
+          ...(ctx.email ? [{ label: 'By', value: ctx.email }] : []),
+        ],
+      });
+      return reply
+        .header(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        .header('Content-Disposition', `attachment; filename="${filename}"`)
+        .header('X-Content-Type-Options', 'nosniff')
+        .send(buffer);
+    }
+
+    const csv = buildCsvBuffer(columns, rows);
+    return reply
+      .header('Content-Type', 'text/csv; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="${filename}"`)
+      .header('X-Content-Type-Options', 'nosniff')
+      .send(csv);
+  }
+
   @Get('students')
   listAllStudents(@Query() rawQuery: Record<string, unknown>, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
@@ -726,6 +877,154 @@ export class PlatformController {
 
       return { students, total: students.length, stats };
     });
+  }
+
+  @Get('students/export')
+  async exportAllStudents(
+    @Query() rawQuery: Record<string, unknown>,
+    @Req() req: AuthFastifyRequest,
+    @Res() reply: FastifyReply
+  ) {
+    const ctx = getAuthContext(req);
+    this.authz.assertPlatformAdmin(ctx);
+    const format = rawQuery.format === 'csv' ? 'csv' : 'xlsx';
+    const organizationFilter =
+      typeof rawQuery.organizationId === 'string' && rawQuery.organizationId && rawQuery.organizationId !== 'ALL'
+        ? rawQuery.organizationId
+        : null;
+    const schoolFilter =
+      typeof rawQuery.schoolId === 'string' && rawQuery.schoolId && rawQuery.schoolId !== 'ALL'
+        ? rawQuery.schoolId
+        : null;
+    const statusFilter =
+      rawQuery.status === 'ACTIVE' ||
+      rawQuery.status === 'SUSPENDED' ||
+      rawQuery.status === 'INACTIVE' ||
+      rawQuery.status === 'GRADUATED' ||
+      rawQuery.status === 'TRANSFERRED' ||
+      rawQuery.status === 'WITHDRAWN'
+        ? rawQuery.status
+        : null;
+    const searchRaw = typeof rawQuery.search === 'string' ? rawQuery.search.trim() : '';
+    const search = searchRaw.toLowerCase();
+    const archiveScope =
+      rawQuery.archiveScope === 'archived' || rawQuery.archiveScope === 'all'
+        ? rawQuery.archiveScope
+        : 'active';
+
+    const rows = this.withPlatformRead(ctx.userId, (): StudentExportRow[] => {
+      const organizationsById = new Map(
+        this.db.tables.organizations.filter((t) => t.deletedAt === null).map((t) => [t.id, t])
+      );
+      const schoolsById = new Map(
+        this.db.tables.schools.filter((s) => s.deletedAt === null).map((s) => [s.id, s])
+      );
+      const campusesById = new Map(
+        this.db.tables.campuses.filter((c) => c.deletedAt === null).map((c) => [c.id, c])
+      );
+      const guardiansById = new Map(
+        this.db.tables.guardians.filter((g) => g.deletedAt === null).map((g) => [g.id, g])
+      );
+
+      return this.db.tables.students
+        .filter((s) => (!organizationFilter ? true : s.organizationId === organizationFilter))
+        .filter((s) => (!schoolFilter ? true : s.schoolId === schoolFilter))
+        .filter((s) =>
+          archiveScope === 'archived'
+            ? s.deletedAt !== null
+            : archiveScope === 'all'
+              ? true
+              : s.deletedAt === null
+        )
+        .filter((s) => (!statusFilter ? true : s.status === statusFilter))
+        .filter((s) => {
+          if (!search) return true;
+          const fullName = `${s.firstName} ${s.middleName ?? ''} ${s.lastName}`.toLowerCase();
+          return (
+            fullName.includes(search) ||
+            s.admissionNumber.toLowerCase().includes(search) ||
+            s.gradeLevel.toLowerCase().includes(search) ||
+            (s.stream ?? '').toLowerCase().includes(search) ||
+            (s.nationalNemisUpi ?? '').toLowerCase().includes(search)
+          );
+        })
+        .map((s) => {
+          const school = schoolsById.get(s.schoolId);
+          const guardians = this.db.tables.studentGuardians
+            .filter((sg) => sg.studentId === s.id && sg.deletedAt === null)
+            .map((sg) => {
+              const g = guardiansById.get(sg.guardianId);
+              if (!g) return null;
+              return {
+                linkId: sg.id,
+                guardianId: g.id,
+                fullName: g.fullName,
+                phone: g.phone,
+                email: g.email,
+                phoneVerifiedAt: g.phoneVerifiedAt ?? null,
+                emailVerifiedAt: g.emailVerifiedAt ?? null,
+                occupation: g.occupation,
+                relationship: sg.relationship,
+                isPrimary: sg.isPrimary,
+                isEmergencyContact: sg.isEmergencyContact,
+              };
+            })
+            .filter((item): item is NonNullable<typeof item> => item !== null)
+            .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary));
+          return {
+            ...s,
+            campusName: campusesById.get(s.campusId)?.name,
+            organizationName: organizationsById.get(s.organizationId)?.name ?? 'Unknown Organization',
+            schoolName: school?.name ?? 'Unknown School',
+            schoolCode: school?.code ?? '',
+            guardians,
+          };
+        })
+        .sort((a, b) => a.admissionNumber.localeCompare(b.admissionNumber));
+    });
+
+    const columns = buildStudentExportColumns({ includeOrganization: true, includeSchool: true });
+    const filename = sanitizeExportFilename('darasa360-all-students', format);
+
+    if (format === 'xlsx') {
+      const filterParts = [
+        organizationFilter ? 'Filtered organization' : 'All organizations',
+        schoolFilter ? 'Filtered school' : 'All schools',
+        statusFilter ? formatStudentStatusLabel(statusFilter) : 'All statuses',
+        archiveScope === 'archived'
+          ? 'Archived only'
+          : archiveScope === 'all'
+            ? 'Active & Archived'
+            : 'Active records',
+        searchRaw ? `Search: "${searchRaw}"` : null,
+      ].filter((part): part is string => Boolean(part));
+
+      const buffer = await buildXlsxBuffer('Students', columns, rows, {
+        title: 'Darasa360° Platform',
+        subtitle: 'All Schools Student Enrollment & Guardian Registry',
+        metadata: [
+          { label: 'Exported', value: formatExportDate(new Date()) },
+          { label: 'Records', value: String(rows.length) },
+          { label: 'Filters', value: filterParts.join(' · ') },
+          ...(ctx.email ? [{ label: 'By', value: ctx.email }] : []),
+        ],
+      });
+      return reply
+        .header(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        .header('Content-Disposition', `attachment; filename="${filename}"`)
+        .header('X-Content-Type-Options', 'nosniff')
+        .send(buffer);
+    }
+
+    const csv = buildCsvBuffer(columns, rows);
+    return reply
+      .header('Content-Type', 'text/csv; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="${filename}"`)
+      .header('X-Content-Type-Options', 'nosniff')
+      .send(csv);
   }
 
   @Get('roles')
@@ -1368,6 +1667,7 @@ export class PlatformController {
           fullName: updated.fullName,
           previousStatus: target.status,
           status: updated.status,
+          ...(body.reason ? { reason: body.reason } : {}),
         },
         requestId: req.requestId,
         ip: ctx.ip,
@@ -1417,7 +1717,11 @@ export class PlatformController {
         action: 'platform.user.status.updated',
         entityType: 'user',
         entityId: userId,
-        metadata: { previousStatus: target.status, status: body.status },
+        metadata: {
+          previousStatus: target.status,
+          status: body.status,
+          ...(body.reason ? { reason: body.reason } : {}),
+        },
         requestId: req.requestId,
         ip: ctx.ip,
         userAgent: ctx.userAgent,

@@ -64,6 +64,7 @@ export interface UpdateStaffInput extends StaffActorMeta {
     designation?: string;
     employmentType?: EmploymentType;
     status?: StaffStatus;
+    reason?: string;
   };
 }
 
@@ -382,7 +383,11 @@ export class StaffService {
         action: 'staff.updated',
         entityType: 'staff_profile',
         entityId: row.id,
-        metadata: { staffNumber: row.staffNumber, status: row.status },
+        metadata: {
+          staffNumber: row.staffNumber,
+          status: row.status,
+          ...(input.patch.reason ? { reason: input.patch.reason } : {}),
+        },
         requestId: input.requestId,
         ip: input.ip,
         userAgent: input.userAgent,
@@ -398,6 +403,7 @@ export class StaffService {
     schoolId: string;
     staffId: string;
     allowedCampusIds: string[] | null;
+    reason?: string;
   }): StaffProfileRecord {
     const existing = this.getStaffScoped(
       input.organizationId,
@@ -432,7 +438,11 @@ export class StaffService {
         action: 'staff.archived',
         entityType: 'staff_profile',
         entityId: row.id,
-        metadata: { staffNumber: row.staffNumber, softDeleted: true },
+        metadata: {
+          staffNumber: row.staffNumber,
+          softDeleted: true,
+          ...(input.reason ? { reason: input.reason } : {}),
+        },
         requestId: input.requestId,
         ip: input.ip,
         userAgent: input.userAgent,

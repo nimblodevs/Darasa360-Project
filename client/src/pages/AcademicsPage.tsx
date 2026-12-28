@@ -1,5 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Calendar, Check, Lock, Plus, RefreshCw, X } from 'lucide-react';
+import {
+  BookOpen,
+  Calendar,
+  Check,
+  GraduationCap,
+  Layers,
+  Lock,
+  Plus,
+  RefreshCw,
+  Users,
+  X,
+} from 'lucide-react';
 import type {
   AcademicYearRecord,
   CampusCurriculumRecord,
@@ -21,7 +32,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
 import { DatePicker } from '../components/DatePicker.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
-import { InfoCard } from '../components/InfoCard.tsx';
+import { InfoCardStrip } from '../components/InfoCard.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
@@ -71,8 +82,11 @@ export function AcademicsPage() {
     enrollments: [],
   });
   const [loading, setLoading] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>('years');
+  const [subjectTrackFilter, setSubjectTrackFilter] = useState<'ALL' | SubjectCurriculumScope>('ALL');
+  const [enrollmentStatusFilter, setEnrollmentStatusFilter] = useState<'ALL' | EnrollmentStatus>('ALL');
 
   // Modals / dialogs
   const [yearModalOpen, setYearModalOpen] = useState(false);
@@ -226,6 +240,7 @@ export function AcademicsPage() {
       notify('error', err instanceof Error ? err.message : 'Unable to load academic setup.');
     } finally {
       setLoading(false);
+      setHasLoaded(true);
     }
   }, [selectedSchoolId, notify]);
 
@@ -245,6 +260,33 @@ export function AcademicsPage() {
 
   const cbeCount = overview.subjects.filter((s) => s.curriculumCode === 'CBE').length;
   const igcseCount = overview.subjects.filter((s) => s.curriculumCode === 'IGCSE').length;
+  const cbeGradesCount = overview.gradeLevels.filter((g) => g.curriculumCode === 'CBE').length;
+  const igcseGradesCount = overview.gradeLevels.filter((g) => g.curriculumCode === 'IGCSE').length;
+  const currentTerm = useMemo(
+    () =>
+      currentYear
+        ? overview.terms.find((t) => t.academicYearId === currentYear.id && t.isCurrent) ?? null
+        : null,
+    [overview.terms, currentYear]
+  );
+  const activeEnrollmentsCount = useMemo(
+    () => overview.enrollments.filter((e) => e.status === 'ENROLLED').length,
+    [overview.enrollments]
+  );
+  const filteredSubjects = useMemo(
+    () =>
+      subjectTrackFilter === 'ALL'
+        ? overview.subjects
+        : overview.subjects.filter((s) => s.curriculumCode === subjectTrackFilter),
+    [overview.subjects, subjectTrackFilter]
+  );
+  const filteredEnrollments = useMemo(
+    () =>
+      enrollmentStatusFilter === 'ALL'
+        ? overview.enrollments
+        : overview.enrollments.filter((e) => e.status === enrollmentStatusFilter),
+    [overview.enrollments, enrollmentStatusFilter]
+  );
 
   const isSchoolCurriculumEnabled = (code: CurriculumCode) =>
     overview.schoolCurricula.some((c) => c.curriculumCode === code && c.isEnabled);
@@ -646,12 +688,12 @@ export function AcademicsPage() {
     return cols;
   }, [isStandalone, canManage, overview.classes]);
 
-  const tabs: Array<{ key: TabKey; label: string }> = [
-    { key: 'years', label: 'Years & Terms' },
-    { key: 'curricula', label: 'Curricula' },
-    { key: 'classes', label: 'Grades & Classes' },
-    { key: 'subjects', label: 'Subjects' },
-    { key: 'enrollments', label: 'Enrollments' },
+  const tabs: Array<{ key: TabKey; label: string; count?: number }> = [
+    { key: 'years', label: 'Years & Terms', count: overview.academicYears.length },
+    { key: 'curricula', label: 'Curricula', count: enabledCurricula.length },
+    { key: 'classes', label: 'Grades & Classes', count: overview.classes.length },
+    { key: 'subjects', label: 'Subjects', count: overview.subjects.length },
+    { key: 'enrollments', label: 'Enrollments', count: overview.enrollments.length },
   ];
 
   const isEmpty =
@@ -659,42 +701,22 @@ export function AcademicsPage() {
     overview.gradeLevels.length === 0 &&
     overview.classes.length === 0 &&
     overview.subjects.length === 0;
+  const isInitialLoading = loading && !hasLoaded;
+  const isRefreshing = loading && hasLoaded;
+
+  const schoolInitials = (selectedSchool?.name ?? 'AC')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0])
+    .join('')
+    .toUpperCase();
 
   return (
-    <AppShell
-      title="Academics"
-      actions={
-        <div className="flex items-center gap-2">
-          {schools.length > 1 && (
-            <select
-              aria-label="Select school"
-              value={selectedSchoolId}
-              onChange={(e) => setSelectedSchoolId(e.target.value)}
-              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-            >
-              {schools.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          )}
-          {canManage && selectedSchoolId && (
-            <button
-              type="button"
-              onClick={handleSeedSample}
-              disabled={seeding}
-              className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 flex items-center gap-1.5"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${seeding ? 'animate-spin' : ''}`} />
-              <span>{seeding ? 'Loading…' : 'Load sample CBE & IGCSE'}</span>
-            </button>
-          )}
-        </div>
-      }
-    >
+    <AppShell title="Academics">
       {!selectedSchool ? (
-        <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 text-center">
+        <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-10 text-center">
           <Calendar className="w-8 h-8 text-slate-400 mx-auto" />
           <h2 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
             No school selected
@@ -704,53 +726,116 @@ export function AcademicsPage() {
           </p>
         </div>
       ) : (
-        <>
-          {/* 4-column summary strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <InfoCard
-              label="Current Year"
-              value={currentYear?.name ?? 'Not configured'}
-              valueVariant="text"
-            />
-            <InfoCard
-              label="Curricula"
-              valueVariant="text"
-              value={
-                enabledCurricula.length === 0 ? (
-                  'None'
-                ) : (
-                  <span className="inline-flex items-center gap-2">
-                    {enabledCurricula.includes('CBE') && (
-                      <span className="text-[#228B22] dark:text-[#4ade80]">CBE</span>
-                    )}
-                    {enabledCurricula.length === 2 && (
-                      <span className="text-slate-300 dark:text-slate-700">·</span>
-                    )}
-                    {enabledCurricula.includes('IGCSE') && (
-                      <span className="text-[#FF6347] dark:text-[#FF8A75]">IGCSE</span>
-                    )}
-                  </span>
-                )
-              }
-            />
-            <InfoCard label="Classes & Streams" value={overview.classes.length} />
-            <InfoCard
-              label="Subjects"
-              value={overview.subjects.length}
-              hint={
-                overview.subjects.length > 0 ? (
-                  <span className="font-mono tabular-nums">
-                    <span className="text-[#1B6E1B] dark:text-[#4ade80]">{cbeCount} CBE</span>
-                    {' · '}
-                    <span className="text-[#FF6347] dark:text-[#FF8A75]">{igcseCount} IGCSE</span>
-                  </span>
-                ) : undefined
-              }
-            />
-          </div>
+        <div className="space-y-6">
+          {/* Scoped Header Banner & Embedded KPI Strip */}
+          <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
+            <div className="px-5 sm:px-6 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-11 h-11 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden">
+                  {selectedSchool.logoUrl ? (
+                    <img
+                      src={selectedSchool.logoUrl}
+                      alt={`${selectedSchool.name} logo`}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span className="font-display text-sm font-bold text-[#1B6E1B] dark:text-[#4ade80]">
+                      {schoolInitials}
+                    </span>
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h2 className="font-display text-lg font-bold tracking-tight text-white truncate">
+                    {selectedSchool.name}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-emerald-100/90 truncate">
+                    {selectedSchool.code ? `${selectedSchool.code} · ` : ''}
+                    {selectedSchool.operatingModel === 'MULTI_CAMPUS' ? 'Multi-Campus' : 'Standalone'}
+                    {' · Academic calendar, dual curricula, classes, subjects, and placements'}
+                  </p>
+                </div>
+              </div>
 
-          {/* Segmented Tab Bar */}
-          <div className="mt-6 flex items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 overflow-x-auto">
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                {schools.length > 1 && (
+                  <select
+                    aria-label="Select school"
+                    value={selectedSchoolId}
+                    onChange={(e) => setSelectedSchoolId(e.target.value)}
+                    className="h-9 px-3 rounded-lg border border-white/25 bg-white/15 hover:bg-white/20 text-xs font-medium text-white transition-colors focus:outline-none focus:ring-2 focus:ring-white/40"
+                  >
+                    {schools.map((s) => (
+                      <option key={s.id} value={s.id} className="text-slate-900 bg-white">
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {canManage && selectedSchoolId && (
+                  <button
+                    type="button"
+                    onClick={handleSeedSample}
+                    disabled={seeding}
+                    className="h-9 px-3.5 text-xs font-semibold rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${seeding ? 'animate-spin' : ''}`} />
+                    <span>{seeding ? 'Loading…' : 'Load sample CBE & IGCSE'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <InfoCardStrip
+              embedded
+              loading={isInitialLoading}
+              items={[
+                {
+                  label: 'Current year',
+                  value: currentYear?.name ?? 'Not set',
+                  valueVariant: 'text',
+                  icon: Calendar,
+                  hint: currentTerm ? `Active: ${currentTerm.name}` : 'No active term',
+                },
+                {
+                  label: 'Curricula',
+                  value:
+                    enabledCurricula.length === 0 ? 'None' : enabledCurricula.join(' · '),
+                  valueVariant: 'text',
+                  tone: enabledCurricula.length > 0 ? 'positive' : 'default',
+                  icon: Layers,
+                  hint: `${overview.gradeLevels.length} grade level${overview.gradeLevels.length === 1 ? '' : 's'}`,
+                },
+                {
+                  label: 'Classes & streams',
+                  value: overview.classes.length,
+                  icon: GraduationCap,
+                  hint: `${campuses.length} active campus${campuses.length === 1 ? '' : 'es'}`,
+                },
+                {
+                  label: 'Subjects',
+                  value: overview.subjects.length,
+                  icon: BookOpen,
+                  hint:
+                    overview.subjects.length > 0
+                      ? `${cbeCount} CBE · ${igcseCount} IGCSE`
+                      : 'None configured',
+                },
+                {
+                  label: 'Enrollments',
+                  value: overview.enrollments.length,
+                  icon: Users,
+                  hint:
+                    overview.enrollments.length > 0
+                      ? `${activeEnrollmentsCount} enrolled`
+                      : 'No placements yet',
+                },
+              ]}
+            />
+          </section>
+
+          {/* Clean Hairline Tab Bar with Tabular Counts */}
+          <div className="flex items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 overflow-x-auto">
             <div className="flex items-center gap-1" role="tablist" aria-label="Academic configuration sections">
               {tabs.map((tab) => {
                 const active = activeTab === tab.key;
@@ -761,13 +846,24 @@ export function AcademicsPage() {
                     role="tab"
                     aria-selected={active}
                     onClick={() => setActiveTab(tab.key)}
-                    className={`px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                    className={`px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-2 ${
                       active
                         ? 'border-[#228B22] text-slate-900 dark:text-slate-100'
                         : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                     }`}
                   >
-                    {tab.label}
+                    <span>{tab.label}</span>
+                    {tab.count !== undefined && (
+                      <span
+                        className={`font-mono text-[11px] tabular-nums ${
+                          active
+                            ? 'text-[#1B6E1B] dark:text-[#4ade80]'
+                            : 'text-slate-400 dark:text-slate-500'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -776,7 +872,7 @@ export function AcademicsPage() {
 
           {/* Empty state banner */}
           {isEmpty && !loading && (
-            <div className="mt-6 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <div>
                 <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
                   Initialize your dual-curriculum academic structure
@@ -800,7 +896,7 @@ export function AcademicsPage() {
 
           {/* TAB 1: Years & Terms */}
           {activeTab === 'years' && (
-            <div className="mt-6 space-y-5">
+            <div className="space-y-5">
               <div className="flex items-center justify-between gap-4">
                 <p className="text-sm text-slate-600 dark:text-slate-400">
                   Only one academic year and one active term per year may be current. Closed terms are locked against edits.
@@ -943,7 +1039,7 @@ export function AcademicsPage() {
 
           {/* TAB 2: Curricula */}
           {activeTab === 'curricula' && (
-            <div className="mt-6 space-y-6">
+            <div className="space-y-6">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {([
                   {
@@ -952,7 +1048,8 @@ export function AcademicsPage() {
                     description: 'Supports PP1–PP2, Lower & Upper Primary, Junior Secondary (Grades 7–9), Senior School pathways, and KICD-aligned subjects.',
                     accent: 'text-[#228B22] dark:text-[#4ade80]',
                     toggleBg: 'bg-[#228B22]',
-                    indicator: 'bg-[#228B22]',
+                    gradesCount: cbeGradesCount,
+                    subjectsCount: cbeCount,
                   },
                   {
                     code: 'IGCSE' as CurriculumCode,
@@ -960,45 +1057,48 @@ export function AcademicsPage() {
                     description: 'Supports international Year groups, syllabus reference codes (e.g., 0580, 0625, 0478), core/extended tracks, and electives.',
                     accent: 'text-[#FF6347] dark:text-[#FF8A75]',
                     toggleBg: 'bg-[#FF6347]',
-                    indicator: 'bg-[#FF6347]',
+                    gradesCount: igcseGradesCount,
+                    subjectsCount: igcseCount,
                   },
                 ]).map((curr) => {
                   const enabled = isSchoolCurriculumEnabled(curr.code);
                   return (
                     <div
                       key={curr.code}
-                      className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-6 flex flex-col justify-between gap-4"
+                      className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden flex flex-col justify-between"
                     >
-                      <div>
+                      <div className="p-6">
                         <div className="flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-2">
-                            <span className={`w-2 h-2 rounded-full ${enabled ? curr.indicator : 'bg-slate-300 dark:bg-slate-700'}`} />
-                            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                              {curr.code}
-                            </h3>
-                          </div>
+                          <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                            {curr.code}
+                          </h3>
                           <span className={`text-xs font-medium ${enabled ? curr.accent : 'text-slate-500 dark:text-slate-400'}`}>
                             {enabled ? 'Enabled' : 'Disabled'}
                           </span>
                         </div>
                         <p className="mt-1.5 text-sm font-medium text-slate-800 dark:text-slate-200">{curr.title}</p>
-                        <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                        <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                           {curr.description}
                         </p>
                       </div>
-                      {canManage && (
-                        <button
-                          type="button"
-                          onClick={() => handleToggleCurriculum(curr.code, !enabled)}
-                          className={`self-start px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
-                            enabled
-                              ? 'border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                              : `${curr.toggleBg} text-white hover:opacity-90`
-                          }`}
-                        >
-                          {enabled ? `Disable ${curr.code}` : `Enable ${curr.code}`}
-                        </button>
-                      )}
+                      <div className="px-6 py-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/20 flex items-center justify-between gap-3">
+                        <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          {curr.gradesCount} grade{curr.gradesCount === 1 ? '' : 's'} · {curr.subjectsCount} subject{curr.subjectsCount === 1 ? '' : 's'}
+                        </span>
+                        {canManage && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleCurriculum(curr.code, !enabled)}
+                            className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                              enabled
+                                ? 'border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+                                : `${curr.toggleBg} text-white hover:opacity-90`
+                            }`}
+                          >
+                            {enabled ? `Disable ${curr.code}` : `Enable ${curr.code}`}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -1048,7 +1148,7 @@ export function AcademicsPage() {
 
           {/* TAB 3: Grades & Classes */}
           {activeTab === 'classes' && (
-            <div className="mt-6 space-y-6">
+            <div className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600 dark:text-slate-400">
                   <span className="font-semibold text-slate-900 dark:text-slate-100">Grades:</span>
@@ -1098,7 +1198,12 @@ export function AcademicsPage() {
                 columns={classColumns}
                 rows={overview.classes}
                 rowKey={(r) => r.id}
-                loading={loading}
+                countLabel="classes"
+                loading={isInitialLoading}
+                refreshing={isRefreshing}
+                onRefresh={loadAcademics}
+                searchable
+                searchPlaceholder="Search class name, stream, grade, code…"
                 emptyTitle="No classes or streams yet"
                 emptyDescription="Add grade levels and classes, or load the sample CBE & IGCSE academic setup."
               />
@@ -1107,8 +1212,8 @@ export function AcademicsPage() {
 
           {/* TAB 4: Subjects */}
           {activeTab === 'subjects' && (
-            <div className="mt-6 space-y-4">
-              <div className="flex items-center justify-between gap-4">
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
                 <p className="text-sm text-slate-600 dark:text-slate-400">
                   Manage Kenyan CBE learning areas and Cambridge IGCSE syllabus codes side by side.
                 </p>
@@ -1116,7 +1221,7 @@ export function AcademicsPage() {
                   <button
                     type="button"
                     onClick={() => setSubjectModalOpen(true)}
-                    className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white flex items-center gap-1.5 shrink-0"
+                    className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white flex items-center gap-1.5 shrink-0 whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Add subject</span>
@@ -1126,10 +1231,46 @@ export function AcademicsPage() {
 
               <DataTable
                 columns={subjectColumns}
-                rows={overview.subjects}
+                rows={filteredSubjects}
                 rowKey={(r) => r.id}
-                loading={loading}
-                emptyTitle="No subjects configured"
+                countLabel="subjects"
+                totalUnfilteredCount={overview.subjects.length}
+                loading={isInitialLoading}
+                refreshing={isRefreshing}
+                onRefresh={loadAcademics}
+                searchable
+                searchPlaceholder="Search subject name, code, syllabus…"
+                toolbar={
+                  <div
+                    role="tablist"
+                    aria-label="Filter subjects by curriculum"
+                    className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg"
+                  >
+                    {(
+                      [
+                        { value: 'ALL', label: 'All' },
+                        { value: 'CBE', label: 'CBE' },
+                        { value: 'IGCSE', label: 'IGCSE' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="tab"
+                        aria-selected={subjectTrackFilter === opt.value}
+                        onClick={() => setSubjectTrackFilter(opt.value)}
+                        className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                          subjectTrackFilter === opt.value
+                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                }
+                emptyTitle="No subjects match this view"
                 emptyDescription="Add subjects for CBE, IGCSE, or shared tracks."
               />
             </div>
@@ -1137,8 +1278,8 @@ export function AcademicsPage() {
 
           {/* TAB 5: Enrollments */}
           {activeTab === 'enrollments' && (
-            <div className="mt-6 space-y-4">
-              <div className="flex items-center justify-between gap-4">
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
                 <p className="text-sm text-slate-600 dark:text-slate-400">
                   Place learners into classes by academic year and record promotions, transfers, or graduations with full history.
                 </p>
@@ -1155,7 +1296,7 @@ export function AcademicsPage() {
                       });
                       setPlaceModalOpen(true);
                     }}
-                    className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-50 shrink-0"
+                    className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-50 shrink-0 whitespace-nowrap"
                   >
                     Place student
                   </button>
@@ -1164,15 +1305,38 @@ export function AcademicsPage() {
 
               <DataTable
                 columns={enrollmentColumns}
-                rows={overview.enrollments}
+                rows={filteredEnrollments}
                 rowKey={(r) => r.id}
-                loading={loading}
+                countLabel="enrollments"
+                totalUnfilteredCount={overview.enrollments.length}
+                loading={isInitialLoading}
+                refreshing={isRefreshing}
+                onRefresh={loadAcademics}
+                searchable
+                searchPlaceholder="Search student, class, academic year…"
+                toolbar={
+                  <select
+                    aria-label="Filter enrollments by status"
+                    value={enrollmentStatusFilter}
+                    onChange={(e) =>
+                      setEnrollmentStatusFilter(e.target.value as 'ALL' | EnrollmentStatus)
+                    }
+                    className="h-9 px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
+                  >
+                    <option value="ALL">All statuses</option>
+                    <option value="ENROLLED">Enrolled</option>
+                    <option value="PROMOTED">Promoted</option>
+                    <option value="TRANSFERRED">Transferred</option>
+                    <option value="GRADUATED">Graduated</option>
+                    <option value="WITHDRAWN">Withdrawn</option>
+                  </select>
+                }
                 emptyTitle="No student placements yet"
                 emptyDescription="Enroll learners in Students and place them into classes for the active academic year."
               />
             </div>
           )}
-        </>
+        </div>
       )}
 
       {/* Modal: Create Academic Year */}

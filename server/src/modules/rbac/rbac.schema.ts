@@ -28,6 +28,7 @@ export const updatePlatformUserSchema = z
   .object({
     fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(120).optional(),
     status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional(),
+    reason: z.string().trim().max(500).optional(),
   })
   .refine((val) => val.fullName !== undefined || val.status !== undefined, {
     message: 'Provide at least one user field to update',

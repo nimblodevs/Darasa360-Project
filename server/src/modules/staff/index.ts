@@ -15,4 +15,11 @@ export type {
   TeacherAssignmentRole,
 } from './staff.types.ts';
 
+export {
+  buildStaffExportColumns,
+  formatEmploymentTypeLabel,
+  formatStaffStatusLabel,
+  type StaffExportRow,
+} from './staff.export.ts';
+
 export const STAFF_CONTRACT = Symbol('STAFF_CONTRACT');

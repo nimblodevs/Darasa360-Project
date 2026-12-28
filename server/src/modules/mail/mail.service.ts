@@ -14,7 +14,17 @@ import {
 
 export interface MailSendResult {
   sent: boolean;
-  reason?: 'not_configured' | 'send_failed';
+  reason?: 'not_configured' | 'invalid_recipient' | 'send_failed';
+}
+
+const VALID_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const NON_ROUTABLE_DOMAIN_RE = /\.(local|localhost|invalid)$/i;
+
+function isDeliverableEmail(address: string): boolean {
+  const trimmed = address.trim();
+  if (!VALID_EMAIL_RE.test(trimmed)) return false;
+  const domain = trimmed.slice(trimmed.lastIndexOf('@') + 1);
+  return !NON_ROUTABLE_DOMAIN_RE.test(domain);
 }
 
 export class MailService {
@@ -71,6 +81,11 @@ export class MailService {
   }
 
   private async send(to: string, rendered: RenderedEmail): Promise<MailSendResult> {
+    const recipient = typeof to === 'string' ? to.trim() : '';
+    if (!isDeliverableEmail(recipient)) {
+      return { sent: false, reason: 'invalid_recipient' };
+    }
+
     const transporter = this.getTransporter();
     if (!transporter) {
       return { sent: false, reason: 'not_configured' };
@@ -79,7 +94,7 @@ export class MailService {
     try {
       await transporter.sendMail({
         from: this.resolveFromAddress(),
-        to,
+        to: recipient,
         subject: rendered.subject,
         html: rendered.html,
         text: rendered.text,

@@ -67,6 +67,7 @@ export interface UpdateStudentInput {
     gradeLevel?: string;
     stream?: string;
     status?: StudentStatus;
+    reason?: string;
     nationalNemisUpi?: string | null;
     medicalNotes?: string | null;
   };
@@ -494,6 +495,7 @@ export class StudentsService {
           admissionNumber: row.admissionNumber,
           updatedFields,
           status: row.status,
+          ...(input.patch.reason ? { reason: input.patch.reason } : {}),
         },
         requestId: input.requestId,
         ip: input.ip,
@@ -518,7 +520,7 @@ export class StudentsService {
     return this.enrichStudent(updated, campusNameById, guardiansByStudentId);
   }
 
-  public archiveStudent(input: StudentActionMeta): StudentRecord {
+  public archiveStudent(input: StudentActionMeta & { reason?: string }): StudentRecord {
     const existing = this.getStudentScoped(
       input.organizationId,
       input.schoolId,
@@ -549,6 +551,7 @@ export class StudentsService {
         metadata: {
           admissionNumber: row.admissionNumber,
           softDeleted: true,
+          ...(input.reason ? { reason: input.reason } : {}),
         },
         requestId: input.requestId,
         ip: input.ip,

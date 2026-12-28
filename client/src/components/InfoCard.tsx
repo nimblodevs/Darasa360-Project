@@ -121,16 +121,22 @@ export function InfoCard({
 export function InfoCardStrip({
   items,
   embedded = false,
+  compact = false,
   loading = false,
   className = '',
 }: {
   items: InfoCardItem[];
   embedded?: boolean;
+  compact?: boolean;
   loading?: boolean;
   className?: string;
 }) {
   const isFive = items.length === 5;
-  const gridColsClass = isFive ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-2 sm:grid-cols-4';
+  const gridColsClass = isFive
+    ? 'grid-cols-2 sm:grid-cols-5'
+    : compact
+      ? 'grid-cols-2 sm:grid-cols-4 xl:grid-cols-8'
+      : 'grid-cols-2 sm:grid-cols-4';
   const wrapperClasses = embedded
     ? `border-t border-slate-200/80 dark:border-slate-800 grid ${gridColsClass} ${className}`
     : `rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 grid ${gridColsClass} overflow-hidden ${className}`;
@@ -151,13 +157,71 @@ export function InfoCardStrip({
               .join(' ')
           : [
               idx % 2 === 1 ? 'border-l border-slate-100 dark:border-slate-800' : '',
-              idx >= 2 ? 'border-t border-slate-100 dark:border-slate-800 sm:border-t-0' : '',
-              idx === 2 ? 'sm:border-l sm:border-slate-100 sm:dark:border-slate-800' : '',
+              idx >= 2 ? 'border-t border-slate-100 dark:border-slate-800' : '',
+              idx < 4 ? 'sm:border-t-0' : 'sm:border-t sm:border-slate-100 sm:dark:border-slate-800',
+              idx % 4 === 0
+                ? 'sm:border-l-0'
+                : 'sm:border-l sm:border-slate-100 sm:dark:border-slate-800',
+              compact ? 'xl:border-t-0' : '',
+              compact
+                ? idx === 0
+                  ? 'xl:border-l-0'
+                  : 'xl:border-l xl:border-slate-100 xl:dark:border-slate-800'
+                : '',
             ]
               .filter(Boolean)
               .join(' ');
 
-        const inner = (
+        const inner = compact ? (
+          <>
+            <div className="w-full min-w-0">
+              <div className="flex items-center justify-between gap-1.5 min-w-0">
+                <p
+                  className="text-[11px] font-medium tracking-[0.01em] text-slate-500 dark:text-slate-400 leading-snug truncate"
+                  title={item.label}
+                >
+                  {item.label}
+                </p>
+                {Icon && (
+                  <span
+                    className={`w-6 h-6 rounded-md inline-flex items-center justify-center shrink-0 transition-transform duration-150 ${
+                      item.onClick ? 'group-hover:scale-105' : ''
+                    } ${ICON_TONE_CLASS[tone]}`}
+                    aria-hidden="true"
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                  </span>
+                )}
+              </div>
+              {loading ? (
+                <div className="mt-1.5 h-6 w-10 rounded-md bg-slate-100 dark:bg-slate-800 animate-pulse" />
+              ) : item.valueVariant === 'text' ? (
+                <p
+                  className={`mt-1.5 font-display text-sm font-semibold tracking-tight leading-snug truncate ${VALUE_TONE_CLASS[tone]}`}
+                >
+                  {item.value}
+                </p>
+              ) : (
+                <p
+                  className={`mt-1.5 font-mono text-xl font-semibold tracking-tight leading-none tabular-nums ${VALUE_TONE_CLASS[tone]}`}
+                >
+                  {item.value}
+                </p>
+              )}
+              {item.hint !== undefined && item.hint !== null && item.hint !== '' && (
+                <p className="mt-1.5 text-[10px] text-slate-500 dark:text-slate-400 truncate leading-none tabular-nums">
+                  {item.hint}
+                </p>
+              )}
+            </div>
+            {item.active && (
+              <span
+                aria-hidden="true"
+                className={`absolute inset-x-0 bottom-0 h-[2px] ${ACTIVE_BAR_CLASS[tone]}`}
+              />
+            )}
+          </>
+        ) : (
           <>
             <div className="flex items-center gap-3.5 min-w-0">
               {Icon && (
@@ -208,6 +272,7 @@ export function InfoCardStrip({
         const activeSurface = item.active
           ? 'bg-slate-50/90 dark:bg-slate-800/50'
           : 'bg-white dark:bg-slate-900';
+        const paddingClass = compact ? 'px-3 py-3' : 'px-5 py-4';
 
         if (item.onClick) {
           return (
@@ -216,7 +281,7 @@ export function InfoCardStrip({
               type="button"
               aria-pressed={item.active}
               onClick={item.onClick}
-              className={`group relative flex items-center px-5 py-4 text-left transition-colors duration-150 cursor-pointer hover:bg-slate-50/90 dark:hover:bg-slate-800/45 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#228B22] ${activeSurface} ${borderClasses}`}
+              className={`group relative flex items-center ${paddingClass} text-left transition-colors duration-150 cursor-pointer hover:bg-slate-50/90 dark:hover:bg-slate-800/45 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#228B22] ${activeSurface} ${borderClasses}`}
             >
               {inner}
             </button>
@@ -226,7 +291,7 @@ export function InfoCardStrip({
         return (
           <div
             key={item.label}
-            className={`relative flex items-center px-5 py-4 ${activeSurface} ${borderClasses}`}
+            className={`relative flex ${compact ? 'items-start' : 'items-center'} ${paddingClass} ${activeSurface} ${borderClasses}`}
           >
             {inner}
           </div>

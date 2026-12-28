@@ -13,6 +13,7 @@ export class PostgresClient {
   public readonly sql: postgres.Sql | null;
   public readonly db: PostgresJsDatabase<typeof schema> | NeonDatabase<typeof schema>;
   private readonly neonPool: NeonPool | null;
+  private _available = true;
 
   constructor(databaseUrl: string) {
     const isNeon = databaseUrl.includes('neon.tech') || databaseUrl.includes('neon.aws');
@@ -163,6 +164,19 @@ export class PostgresClient {
     }
 
     return newlyApplied;
+  }
+
+  get isAvailable(): boolean {
+    return this._available;
+  }
+
+  async markUnavailable(): Promise<void> {
+    this._available = false;
+    try {
+      await this.close();
+    } catch {
+      // Ignore close errors when pool failed to connect
+    }
   }
 
   async close(): Promise<void> {

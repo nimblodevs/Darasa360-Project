@@ -69,18 +69,29 @@ export async function createDarasaNestApp(): Promise<NestFastifyApplication> {
   app.useLogger(nestLogger);
   const startupLogger = app.get(Logger);
   if (runtime.postgres) {
-    await runtime.postgres.healthCheck();
-    const appliedMigrations = await runtime.postgres.migrate();
-    startupLogger.log('Database connected successfully; PostgreSQL migrations are current.', 'Bootstrap');
-    if (appliedMigrations.length > 0) {
-      startupLogger.log(`Applied database migrations: ${appliedMigrations.join(', ')}`, 'Bootstrap');
+    try {
+      await runtime.postgres.healthCheck();
+      const appliedMigrations = await runtime.postgres.migrate();
+      startupLogger.log('Database connected successfully; PostgreSQL migrations are current.', 'Bootstrap');
+      if (appliedMigrations.length > 0) {
+        startupLogger.log(`Applied database migrations: ${appliedMigrations.join(', ')}`, 'Bootstrap');
+      }
+      startupLogger.warn(
+        'Application services still use the legacy JSON data store; PostgreSQL is currently used for migrations and readiness.',
+        'Bootstrap'
+      );
+    } catch (err) {
+      if (isProd) {
+        throw err;
+      }
+      await runtime.postgres.markUnavailable();
+      startupLogger.log(
+        'PostgreSQL is not reachable in this environment; using built-in JSON store.',
+        'Bootstrap'
+      );
     }
-    startupLogger.warn(
-      'Application services still use the legacy JSON data store; PostgreSQL is currently used for migrations and readiness.',
-      'Bootstrap'
-    );
   } else {
-    startupLogger.warn('PostgreSQL is not configured; application data uses the JSON store.', 'Bootstrap');
+    startupLogger.log('PostgreSQL is not configured; using built-in JSON store.', 'Bootstrap');
   }
 
   if (cfg.smtp.configured) {
@@ -164,39 +175,47 @@ export async function createDarasaNestApp(): Promise<NestFastifyApplication> {
     setupSwagger(app);
   }
 
-  // Serve the built client in production; development runs Vite separately.
-  if (isProd) {
-    const distDir = path.resolve(clientDir, 'dist');
-    const indexHtmlPath = path.join(distDir, 'index.html');
-    if (fs.existsSync(distDir)) {
-      await fastify.register(fastifyStatic, {
-        root: distDir,
-        wildcard: false,
-        decorateReply: false,
-      });
+  // Serve the built client whenever client/dist exists (single-port AI Studio & production).
+  // Use an onRequest SPA fallback instead of setNotFoundHandler because NestJS registers
+  // its own Fastify notFoundHandler during app.init().
+  const distDir = path.resolve(clientDir, 'dist');
+  const indexHtmlPath = path.join(distDir, 'index.html');
+  if (fs.existsSync(distDir) && fs.existsSync(indexHtmlPath)) {
+    const distRootWithSep = distDir.endsWith(path.sep) ? distDir : `${distDir}${path.sep}`;
+    await fastify.register(fastifyStatic, {
+      root: distDir,
+      wildcard: false,
+      decorateReply: false,
+    });
 
-      fastify.setNotFoundHandler((req, reply) => {
-        const authReq = req as AuthFastifyRequest;
-        const url = req.url || '';
-        const pathname = url.split('?')[0] || '';
-        if (pathname === '/api' || pathname.startsWith('/api/')) {
-          reply
-            .code(404)
-            .send(
-              formatErrorEnvelope(
-                new ApiError(404, 'NOT_FOUND', 'API endpoint not found.'),
-                authReq.requestId ?? 'unknown'
-              )
-            );
-          return;
-        }
-        if (req.method === 'GET' && fs.existsSync(indexHtmlPath)) {
-          reply.type('text/html; charset=utf-8').send(fs.readFileSync(indexHtmlPath, 'utf8'));
-          return;
-        }
-        reply.code(404).send('Not Found');
-      });
-    }
+    fastify.addHook('onRequest', async (req: FastifyRequest, reply: FastifyReply) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return;
+      const rawUrl = req.url || '';
+      const pathname = rawUrl.split('?')[0] || '/';
+      if (pathname === '/api' || pathname.startsWith('/api/')) return;
+      if (pathname === '/') return;
+
+      let decodedPath = pathname;
+      try {
+        decodedPath = decodeURIComponent(pathname);
+      } catch {
+        return;
+      }
+      const candidatePath = path.resolve(distDir, `.${decodedPath}`);
+      if (
+        candidatePath.startsWith(distRootWithSep) &&
+        fs.existsSync(candidatePath) &&
+        fs.statSync(candidatePath).isFile()
+      ) {
+        return;
+      }
+
+      if (path.extname(decodedPath)) {
+        return;
+      }
+
+      reply.code(200).type('text/html; charset=utf-8').send(fs.readFileSync(indexHtmlPath, 'utf8'));
+    });
   }
 
   await app.init();

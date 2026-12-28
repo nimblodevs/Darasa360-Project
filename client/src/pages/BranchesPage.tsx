@@ -7,8 +7,8 @@ import {
   GitBranch,
   PauseCircle,
   Plus,
+  Power,
   PowerOff,
-  RotateCcw,
 } from 'lucide-react';
 import type { OrganizationRecord } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
@@ -223,13 +223,16 @@ export function BranchesPage() {
     return { total: branches.length, active, suspended, inactive, schoolsCount: schools.length };
   }, [branches, schools.length]);
 
-  const handleConfirmStatusAction = async () => {
+  const handleConfirmStatusAction = async (reason?: string) => {
     if (!statusAction) return;
     const { branch, kind } = statusAction;
     setUpdatingStatus(true);
     try {
       if (kind === 'DEACTIVATE') {
-        await apiFetch(`/campuses/${branch.id}/deactivate`, { method: 'POST' });
+        await apiFetch(`/campuses/${branch.id}/deactivate`, {
+          method: 'POST',
+          body: JSON.stringify(reason ? { reason } : {}),
+        });
         notify('success', `Branch "${branch.name}" deactivated.`);
         setSelectedBranch((prev) =>
           prev && prev.id === branch.id ? { ...prev, status: 'INACTIVE' } : prev
@@ -238,7 +241,10 @@ export function BranchesPage() {
         const nextStatus = kind === 'ACTIVATE' ? 'ACTIVE' : 'SUSPENDED';
         await apiFetch(`/campuses/${branch.id}`, {
           method: 'PATCH',
-          body: JSON.stringify({ status: nextStatus }),
+          body: JSON.stringify({
+            status: nextStatus,
+            ...(kind === 'SUSPEND' && reason ? { reason } : {}),
+          }),
         });
         notify(
           'success',
@@ -730,7 +736,7 @@ export function BranchesPage() {
                           onClick={() => setStatusAction({ branch: b, kind: 'ACTIVATE' })}
                           className={ICON_ACTION_CLASSES.activate}
                         >
-                          <RotateCcw className="w-[15px] h-[15px]" />
+                          <Power className="w-[15px] h-[15px]" />
                         </IconActionButton>
                       )}
                       {b.status !== 'SUSPENDED' && (
@@ -823,6 +829,15 @@ export function BranchesPage() {
               : 'Deactivate branch'
         }
         destructive={statusAction?.kind !== 'ACTIVATE'}
+        showReason={statusAction?.kind === 'SUSPEND' || statusAction?.kind === 'DEACTIVATE'}
+        reasonLabel={
+          statusAction?.kind === 'SUSPEND' ? 'Reason for suspension' : 'Reason for deactivation'
+        }
+        reasonPlaceholder={
+          statusAction?.kind === 'SUSPEND'
+            ? 'Provide the reason for suspending this branch...'
+            : 'Provide the reason for deactivating this branch...'
+        }
         busy={updatingStatus}
         onConfirm={handleConfirmStatusAction}
         onCancel={() => setStatusAction(null)}

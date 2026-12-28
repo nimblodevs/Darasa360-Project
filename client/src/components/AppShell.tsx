@@ -9,6 +9,7 @@ import {
   GitBranch,
   Globe,
   GraduationCap,
+  IdCard,
   KeyRound,
   Landmark,
   LayoutDashboard,
@@ -20,6 +21,7 @@ import {
   Shield,
   ShieldCheck,
   UserCircle2,
+  UserRound,
   Users,
   X,
 } from 'lucide-react';
@@ -37,13 +39,31 @@ interface NavItem {
   icon: React.ComponentType<{ className?: string }>;
   permission?: string;
   platformAdminOnly?: boolean;
+  detailKind?: 'student' | 'staff';
 }
+
+const LAST_STUDENT_ID_KEY = 'darasa360:lastStudentId';
+const LAST_STAFF_ID_KEY = 'darasa360:lastStaffId';
 
 const NAV_ITEMS: NavItem[] = [
   { label: 'Overview', path: '/app/dashboard', icon: LayoutDashboard },
   { label: 'Academics', path: '/app/academics', icon: BookOpen, permission: 'academic.read' },
   { label: 'Students', path: '/app/students', icon: GraduationCap, permission: 'student.read' },
+  {
+    label: 'Student Details',
+    path: '/app/students/details',
+    icon: UserRound,
+    permission: 'student.read',
+    detailKind: 'student',
+  },
   { label: 'Staff', path: '/app/staff', icon: Briefcase, permission: 'staff.read' },
+  {
+    label: 'Staff Details',
+    path: '/app/staff/details',
+    icon: IdCard,
+    permission: 'staff.read',
+    detailKind: 'staff',
+  },
   { label: 'Organization', path: '/app/organization', icon: Landmark, permission: 'organization.read' },
   { label: 'Schools', path: '/app/schools', icon: Building2 },
   { label: 'Branches', path: '/app/branches', icon: GitBranch },
@@ -111,11 +131,13 @@ export function AppShell({
   title,
   breadcrumb,
   actions,
+  flushTop = false,
   children,
 }: {
   title: string;
   breadcrumb?: string;
   actions?: React.ReactNode;
+  flushTop?: boolean;
   children: React.ReactNode;
 }) {
   const {
@@ -807,6 +829,111 @@ export function AppShell({
     navigate('/login', true);
   };
 
+  useEffect(() => {
+    try {
+      const studentMatch = path.match(/^\/app\/students\/([^/]+)$/);
+      if (studentMatch && studentMatch[1] !== 'details') {
+        localStorage.setItem(LAST_STUDENT_ID_KEY, decodeURIComponent(studentMatch[1]));
+      }
+      const staffMatch = path.match(/^\/app\/staff\/([^/]+)$/);
+      if (staffMatch && staffMatch[1] !== 'details') {
+        localStorage.setItem(LAST_STAFF_ID_KEY, decodeURIComponent(staffMatch[1]));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [path]);
+
+  const handleOpenDetailNav = async (kind: 'student' | 'staff') => {
+    setSidebarOpen(false);
+    const storageKey = kind === 'student' ? LAST_STUDENT_ID_KEY : LAST_STAFF_ID_KEY;
+    const baseRoute = kind === 'student' ? '/app/students' : '/app/staff';
+    const detailRegex = kind === 'student' ? /^\/app\/students\/[^/]+$/ : /^\/app\/staff\/[^/]+$/;
+
+    if (detailRegex.test(path)) {
+      return;
+    }
+
+    let rememberedId: string | null = null;
+    try {
+      rememberedId = localStorage.getItem(storageKey);
+    } catch {
+      rememberedId = null;
+    }
+
+    if (rememberedId) {
+      try {
+        await apiFetch(
+          kind === 'student'
+            ? `/students/${encodeURIComponent(rememberedId)}`
+            : `/staff/${encodeURIComponent(rememberedId)}`
+        );
+        navigate(`${baseRoute}/${encodeURIComponent(rememberedId)}`);
+        return;
+      } catch {
+        // Fall through to look up an accessible record in the current scope
+      }
+    }
+
+    try {
+      let targetId: string | null = null;
+      if (kind === 'student') {
+        if (activeContext?.schoolId) {
+          const data = await apiFetch<{ items?: Array<{ id: string }>; students?: Array<{ id: string }> }>(
+            `/schools/${encodeURIComponent(activeContext.schoolId)}/students?limit=1`
+          );
+          targetId = data.items?.[0]?.id ?? data.students?.[0]?.id ?? null;
+        } else if (user?.isPlatformAdmin) {
+          const params = new URLSearchParams({ limit: '1' });
+          if (activeContext?.organizationId) {
+            params.set('organizationId', activeContext.organizationId);
+          }
+          const data = await apiFetch<{ students?: Array<{ id: string }> }>(
+            `/platform/students?${params.toString()}`
+          );
+          targetId = data.students?.[0]?.id ?? null;
+        }
+      } else {
+        if (activeContext?.schoolId) {
+          const data = await apiFetch<{ staff?: Array<{ id: string }> }>(
+            `/schools/${encodeURIComponent(activeContext.schoolId)}/staff`
+          );
+          targetId = data.staff?.[0]?.id ?? null;
+        } else if (user?.isPlatformAdmin) {
+          const params = new URLSearchParams();
+          if (activeContext?.organizationId) {
+            params.set('organizationId', activeContext.organizationId);
+          }
+          const qs = params.toString();
+          const data = await apiFetch<{ staff?: Array<{ id: string }> }>(
+            `/platform/staff${qs ? `?${qs}` : ''}`
+          );
+          targetId = data.staff?.[0]?.id ?? null;
+        }
+      }
+
+      if (targetId) {
+        try {
+          localStorage.setItem(storageKey, targetId);
+        } catch {
+          // ignore storage errors
+        }
+        navigate(`${baseRoute}/${encodeURIComponent(targetId)}`);
+        return;
+      }
+    } catch {
+      // fall back to roster page below
+    }
+
+    notify(
+      'error',
+      kind === 'student'
+        ? 'No student records available yet. Select a student from the list.'
+        : 'No staff records available yet. Select a staff member from the list.'
+    );
+    navigate(baseRoute);
+  };
+
   const SidebarContent = (
     <div className="flex flex-col h-full">
       <div className="h-16 px-5 flex items-center justify-between shrink-0">
@@ -831,27 +958,38 @@ export function AppShell({
         {visibleNav.map((item) => {
           const Icon = item.icon;
           const active =
-            path === item.path ||
-            (item.path === '/app/organization' && path === '/app/organizations/new') ||
-            (item.path === '/app/schools' &&
-              (path.startsWith('/app/schools/') || path === '/app/organizations')) ||
-            (item.path === '/app/users' && path === '/app/memberships');
+            item.detailKind === 'student'
+              ? /^\/app\/students\/[^/]+$/.test(path)
+              : item.detailKind === 'staff'
+                ? /^\/app\/staff\/[^/]+$/.test(path)
+                : path === item.path ||
+                  (item.path === '/app/organization' && path === '/app/organizations/new') ||
+                  (item.path === '/app/schools' &&
+                    (path.startsWith('/app/schools/') || path === '/app/organizations')) ||
+                  (item.path === '/app/users' && path === '/app/memberships');
+          const isDetailItem = Boolean(item.detailKind);
           return (
             <button
               key={item.path}
               type="button"
               onClick={() => {
-                navigate(item.path);
-                setSidebarOpen(false);
+                if (item.detailKind) {
+                  void handleOpenDetailNav(item.detailKind);
+                } else {
+                  navigate(item.path);
+                  setSidebarOpen(false);
+                }
               }}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22] ${
+              className={`w-full flex items-center gap-2.5 ${
+                isDetailItem ? 'pl-8 pr-3 py-1.5 text-[13px]' : 'px-3 py-2 text-sm'
+              } rounded-lg font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22] ${
                 active
                   ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/50'
               }`}
             >
               <Icon
-                className={`w-4 h-4 shrink-0 ${
+                className={`${isDetailItem ? 'w-3.5 h-3.5' : 'w-4 h-4'} shrink-0 ${
                   active ? 'text-[#228B22] dark:text-[#4ade80]' : 'text-slate-400 dark:text-slate-500'
                 }`}
               />
@@ -1603,9 +1741,21 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="flex-1 w-full px-4 sm:px-5 lg:px-6 py-6 sm:py-8">
+        <main
+          className={
+            flushTop
+              ? 'flex-1 w-full pt-0 pb-6 sm:pb-8'
+              : 'flex-1 w-full px-4 sm:px-5 lg:px-6 py-6 sm:py-8'
+          }
+        >
           {actions && (
-            <div className="mb-5 flex flex-wrap items-center justify-end gap-2">
+            <div
+              className={
+                flushTop
+                  ? 'px-4 sm:px-5 lg:px-6 pt-3 mb-3 flex flex-wrap items-center justify-end gap-2'
+                  : 'mb-5 flex flex-wrap items-center justify-end gap-2'
+              }
+            >
               {actions}
             </div>
           )}
