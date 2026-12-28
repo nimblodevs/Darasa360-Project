@@ -1,16 +1,19 @@
-import type { ErrorEnvelope } from '../../../shared/types.ts';
+import type { ErrorEnvelope } from '@shared/types.ts';
+
+const API_URL = import.meta.env.DEV ? '' : (import.meta.env.API_URL ?? '').replace(/\/+$/, '');
+const API_BASE = `${API_URL}/api`;
 
 export class ApiClientError extends Error {
   public readonly status: number;
   public readonly code: string;
-  public readonly correlationId: string;
+  public readonly requestId: string;
 
-  constructor(status: number, code: string, message: string, correlationId = '') {
+  constructor(status: number, code: string, message: string, requestId = '') {
     super(message);
     this.name = 'ApiClientError';
     this.status = status;
     this.code = code;
-    this.correlationId = correlationId;
+    this.requestId = requestId;
   }
 }
 
@@ -43,15 +46,15 @@ export function getRefreshTokenInMemory(): string | null {
 }
 
 export function setActiveContextHeader(
-  tenantId: string | null,
+  organizationId: string | null,
   schoolId: string | null,
   campusId: string | null
 ) {
-  if (!tenantId) {
+  if (!organizationId) {
     activeContextHeaderMemory = null;
     return;
   }
-  activeContextHeaderMemory = `${tenantId}|${schoolId ?? ''}|${campusId ?? ''}`;
+  activeContextHeaderMemory = `${organizationId}|${schoolId ?? ''}|${campusId ?? ''}`;
 }
 
 export function setActiveRoleHeader(roleKey: string | null) {
@@ -68,7 +71,7 @@ async function tryRefreshTokens(): Promise<boolean> {
 
   refreshInFlight = (async () => {
     try {
-      const res = await fetch('/api/v1/auth/refresh', {
+      const res = await fetch(`${API_BASE}/auth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refreshToken: refreshTokenMemory }),
@@ -113,7 +116,7 @@ export async function apiFetch<T>(
     headers.set('x-darasa-active-role', activeRoleHeaderMemory);
   }
 
-  const res = await fetch(`/api/v1${path}`, { ...fetchInit, headers });
+  const res = await fetch(`${API_BASE}${path}`, { ...fetchInit, headers });
 
   if (res.status === 401 && !skipAuth && retryOn401 && refreshTokenMemory) {
     const refreshed = await tryRefreshTokens();
@@ -133,7 +136,7 @@ export async function apiFetch<T>(
       res.status,
       payload?.error?.code ?? `HTTP_${res.status}`,
       payload?.error?.message ?? 'Request failed. Please try again.',
-      payload?.error?.correlationId ?? ''
+      payload?.error?.requestId ?? ''
     );
   }
 
@@ -161,7 +164,7 @@ export async function apiFetchBlob(
     headers.set('x-darasa-active-role', activeRoleHeaderMemory);
   }
 
-  const res = await fetch(`/api/v1${path}`, { ...fetchInit, headers });
+  const res = await fetch(`${API_BASE}${path}`, { ...fetchInit, headers });
 
   if (res.status === 401 && retryOn401 && refreshTokenMemory) {
     const refreshed = await tryRefreshTokens();
@@ -181,7 +184,7 @@ export async function apiFetchBlob(
       res.status,
       payload?.error?.code ?? `HTTP_${res.status}`,
       payload?.error?.message ?? 'Export failed. Please try again.',
-      payload?.error?.correlationId ?? ''
+      payload?.error?.requestId ?? ''
     );
   }
 

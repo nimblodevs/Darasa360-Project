@@ -15,7 +15,7 @@ import type {
   SubjectCurriculumScope,
   SubjectRecord,
   TermRecord,
-} from '../../../shared/types.ts';
+} from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
@@ -135,10 +135,10 @@ export function AcademicsPage() {
   });
 
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
-  const isPlatformAllMode = isPlatformAdmin && !activeContext?.tenantId;
+  const isPlatformAllMode = isPlatformAdmin && !activeContext?.organizationId;
   const canManage = isPlatformAdmin || !activeContext || hasPermission('academic.manage');
 
-  // Load schools for active tenant (or all schools for platform admin global view)
+  // Load schools for the active organization (or all schools for platform admin global view)
   useEffect(() => {
     let cancelled = false;
     async function loadSchools() {
@@ -158,14 +158,14 @@ export function AcademicsPage() {
         }
         return;
       }
-      const tenantId = activeContext?.tenantId;
-      if (!tenantId) {
+      const organizationId = activeContext?.organizationId;
+      if (!organizationId) {
         setSchools([]);
         setSelectedSchoolId('');
         return;
       }
       try {
-        const res = await apiFetch<{ schools: SchoolRecord[] }>(`/tenants/${tenantId}/schools`);
+        const res = await apiFetch<{ schools: SchoolRecord[] }>(`/organizations/${organizationId}/schools`);
         if (cancelled) return;
         setSchools(res.schools);
         setSelectedSchoolId((prev) => {
@@ -177,10 +177,10 @@ export function AcademicsPage() {
         });
       } catch {
         const fallback = contexts
-          .filter((c) => c.tenantId === tenantId && c.schoolId)
+          .filter((c) => c.organizationId === organizationId && c.schoolId)
           .map((c) => ({
             id: c.schoolId!,
-            tenantId,
+            organizationId,
             name: c.schoolName ?? 'School',
             code: '',
             operatingModel: c.operatingModel ?? 'STANDALONE',
@@ -200,7 +200,7 @@ export function AcademicsPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeContext?.tenantId, activeContext?.schoolId, contexts, isPlatformAllMode, notify]);
+  }, [activeContext?.organizationId, activeContext?.schoolId, contexts, isPlatformAllMode, notify]);
 
   const selectedSchool = useMemo(
     () => schools.find((s) => s.id === selectedSchoolId) ?? null,

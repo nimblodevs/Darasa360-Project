@@ -5,7 +5,7 @@ import {
   Lock,
   RotateCcw,
 } from 'lucide-react';
-import type { PermissionRecord, RoleWithPermissions } from '../../../shared/types.ts';
+import type { PermissionRecord, RoleWithPermissions } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
@@ -18,7 +18,7 @@ type ViewMode = 'editor' | 'matrix';
 
 const RESOURCE_LABEL: Record<string, string> = {
   platform: 'Platform Governance',
-  tenant: 'Tenant & Organization',
+  organization: 'Organization',
   school: 'Schools',
   campus: 'Campuses',
   membership: 'Memberships & Roles',
@@ -31,7 +31,7 @@ const RESOURCE_LABEL: Record<string, string> = {
 
 const RESOURCE_ORDER = [
   'platform',
-  'tenant',
+  'organization',
   'school',
   'campus',
   'membership',
@@ -59,7 +59,7 @@ export function PermissionsPage() {
   const [view, setView] = useState<ViewMode>('editor');
   const [roles, setRoles] = useState<RoleWithPermissions[]>([]);
   const [permissions, setPermissions] = useState<PermissionRecord[]>([]);
-  const [lockedTenantAdminPerms, setLockedTenantAdminPerms] = useState<string[]>([]);
+  const [lockedOrganizationAdminPerms, setLockedOrganizationAdminPerms] = useState<string[]>([]);
   const [lockedPlatformAdminPerms, setLockedPlatformAdminPerms] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -70,7 +70,7 @@ export function PermissionsPage() {
   const [resetting, setResetting] = useState(false);
 
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
-  const isTenantAdmin = isPlatformAdmin || (serverContext?.scope ?? activeContext?.scope) === 'TENANT';
+  const isOrganizationAdmin = isPlatformAdmin || (serverContext?.scope ?? activeContext?.scope) === 'ORGANIZATION';
   const canEdit = isPlatformAdmin || hasPermission('membership.role.assign');
 
   const loadData = useCallback(async () => {
@@ -80,12 +80,12 @@ export function PermissionsPage() {
       const res = await apiFetch<{
         roles: RoleWithPermissions[];
         permissions: PermissionRecord[];
-        lockedTenantAdminPermissions: string[];
+        lockedOrganizationAdminPermissions: string[];
         lockedPlatformAdminPermissions?: string[];
       }>(endpoint);
       setRoles(res.roles);
       setPermissions(res.permissions);
-      setLockedTenantAdminPerms(res.lockedTenantAdminPermissions ?? []);
+      setLockedOrganizationAdminPerms(res.lockedOrganizationAdminPermissions ?? []);
       setLockedPlatformAdminPerms(res.lockedPlatformAdminPermissions ?? []);
 
       const urlRoleId = getInitialRoleIdFromUrl();
@@ -133,9 +133,9 @@ export function PermissionsPage() {
   const roleCanBeEdited = useMemo(() => {
     if (!selectedRole || !canEdit) return false;
     if (selectedRole.key === 'platform_admin' && !isPlatformAdmin) return false;
-    if (selectedRole.key === 'tenant_admin' && !isTenantAdmin) return false;
+    if (selectedRole.key === 'organization_admin' && !isOrganizationAdmin) return false;
     return true;
-  }, [selectedRole, canEdit, isPlatformAdmin, isTenantAdmin]);
+  }, [selectedRole, canEdit, isPlatformAdmin, isOrganizationAdmin]);
 
   const diff = useMemo(() => {
     if (!selectedRole) return { added: [] as string[], removed: [] as string[], dirty: false };
@@ -147,7 +147,7 @@ export function PermissionsPage() {
 
   const isLockedPerm = (role: RoleWithPermissions, permKey: string) =>
     (role.key === 'platform_admin' && lockedPlatformAdminPerms.includes(permKey)) ||
-    (role.key === 'tenant_admin' && lockedTenantAdminPerms.includes(permKey));
+    (role.key === 'organization_admin' && lockedOrganizationAdminPerms.includes(permKey));
 
   const togglePerm = (permKey: string) => {
     if (!selectedRole || !roleCanBeEdited) return;
@@ -224,7 +224,7 @@ export function PermissionsPage() {
     const editable =
       canEdit &&
       (role.key !== 'platform_admin' || isPlatformAdmin) &&
-      (role.key !== 'tenant_admin' || isTenantAdmin) &&
+      (role.key !== 'organization_admin' || isOrganizationAdmin) &&
       !isLockedPerm(role, permKey);
     if (!editable) return;
     const next = new Set(role.permissions);
@@ -257,7 +257,7 @@ export function PermissionsPage() {
             Select an organization first
           </h2>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-            Permission policies are customized per organization and stay strictly isolated across tenants.
+            Permission policies are customized per organization and stay strictly isolated across organizations.
           </p>
           <button
             type="button"
@@ -328,7 +328,7 @@ export function PermissionsPage() {
                 Select Role
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                {roles.length} roles in {activeContext ? activeContext.tenantName : 'all organizations'}
+                {roles.length} roles in {activeContext ? activeContext.organizationName : 'all organizations'}
               </p>
             </div>
             <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -386,7 +386,7 @@ export function PermissionsPage() {
                           : 'System default permissions'
                         : 'Custom organization role'}
                     </p>
-                    {(selectedRole.key === 'tenant_admin' ||
+                    {(selectedRole.key === 'organization_admin' ||
                       selectedRole.key === 'platform_admin') && (
                       <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                         <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -569,7 +569,7 @@ export function PermissionsPage() {
                 const editable =
                   canEdit &&
                   (r.key !== 'platform_admin' || isPlatformAdmin) &&
-                  (r.key !== 'tenant_admin' || isTenantAdmin) &&
+                  (r.key !== 'organization_admin' || isOrganizationAdmin) &&
                   !locked;
                 return (
                   <button
@@ -609,7 +609,7 @@ export function PermissionsPage() {
         title="Reset role permissions"
         description={
           selectedRole
-            ? `Restore "${selectedRole.name}" back to Darasa360's default permission set for this organization?`
+            ? `Restore "${selectedRole.name}" back to Darasa360°'s default permission set for this organization?`
             : ''
         }
         confirmLabel="Reset to default"

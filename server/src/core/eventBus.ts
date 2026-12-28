@@ -1,4 +1,4 @@
-import type { DomainEvent, DomainEventName } from '../../../shared/events.ts';
+import type { DomainEvent, DomainEventName } from '@shared/events';
 
 export type DomainEventHandler<T = Record<string, unknown>> = (
   event: DomainEvent<T>

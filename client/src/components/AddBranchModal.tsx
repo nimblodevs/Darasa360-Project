@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Crosshair, Loader2, X } from 'lucide-react';
-import type { CampusRecord, SchoolRecord } from '../../../shared/types.ts';
-import { KENYA_COUNTIES, getSubCountiesForCounty } from '../../../shared/kenyaLocations.ts';
+import type { CampusRecord, SchoolRecord } from '@shared/types.ts';
+import { KENYA_COUNTIES, getSubCountiesForCounty } from '@shared/kenyaLocations.ts';
 import { apiFetch } from '../lib/api.ts';
 import { isValidPhoneNumber } from '../lib/schoolFormUtils.ts';
 import {

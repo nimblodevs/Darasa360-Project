@@ -180,7 +180,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
         <div className="w-full max-w-[440px] rounded-2xl bg-white/95 dark:bg-slate-950/92 backdrop-blur-md shadow-2xl border border-white/30 dark:border-slate-800/90 p-6 sm:p-9">
           <div>
             <h1 className="font-display text-2xl sm:text-[1.7rem] font-bold tracking-tight text-slate-900 dark:text-slate-100 [text-wrap:balance]">
-              {isRegister ? 'Create your account' : 'Sign in to Darasa360'}
+              {isRegister ? 'Create your account' : 'Sign in to Darasa360°'}
             </h1>
             <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
               {isRegister
@@ -364,7 +364,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
 
       {/* Quiet footer */}
       <footer className="relative z-10 px-6 sm:px-10 pb-6 pt-2 text-center text-xs text-white/70">
-        <span>Darasa360</span>
+        <span>Darasa360°</span>
         <span aria-hidden="true" className="mx-2">·</span>
         <span>School Management Platform</span>
       </footer>

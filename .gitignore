@@ -6,6 +6,9 @@ build/
 dist/
 client/dist/
 server/dist/
+!server/dist/
+server/dist/*
+!server/dist/.gitkeep
 server/data/
 coverage/
 .DS_Store

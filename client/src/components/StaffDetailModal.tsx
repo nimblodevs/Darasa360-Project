@@ -17,7 +17,7 @@ import type {
   StaffWithAssignments,
   SubjectRecord,
   TeacherAssignmentRole,
-} from '../../../shared/types.ts';
+} from '@shared/types.ts';
 import { FormFieldLabel } from './FormFieldLabel.tsx';
 import { VerifiedBadgeIcon } from './VerifiedBadgeIcon.tsx';
 import { VerifiedContactField } from './VerifiedContactField.tsx';
@@ -29,7 +29,7 @@ import type {
 type ContactOtpController = ReturnType<typeof useContactOtpVerification>;
 
 export type StaffDetailRecord = StaffWithAssignments & {
-  tenantName?: string;
+  organizationName?: string;
   schoolName?: string;
 };
 
@@ -567,11 +567,11 @@ export function StaffDetailModal({
                     </div>
                   )}
 
-                  {staff.tenantName && (
+                  {staff.organizationName && (
                     <div className="grid grid-cols-3 gap-3 py-2.5 items-center">
                       <dt className="text-slate-500 dark:text-slate-400 font-medium">Organization</dt>
                       <dd className="col-span-2 text-slate-900 dark:text-slate-100">
-                        {staff.tenantName}
+                        {staff.organizationName}
                       </dd>
                     </div>
                   )}

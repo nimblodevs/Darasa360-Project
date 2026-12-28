@@ -1,11 +1,11 @@
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { SwaggerModule, type OpenAPIObject } from '@nestjs/swagger';
-import { buildOpenApiSpec } from '../modules/openapi/public.ts';
+import { buildOpenApiSpec } from '../modules/openapi/index.ts';
 
 export function setupSwagger(app: NestFastifyApplication): void {
   const openApiDocument = buildOpenApiSpec() as unknown as OpenAPIObject;
   SwaggerModule.setup('api/docs', app, openApiDocument, {
-    customSiteTitle: 'Darasa360 API Docs — Swagger UI',
+    customSiteTitle: 'Darasa360° API Docs — Swagger UI',
     swaggerOptions: {
       persistAuthorization: true,
       filter: true,

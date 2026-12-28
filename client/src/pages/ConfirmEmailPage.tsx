@@ -332,7 +332,7 @@ export function ConfirmEmailPage() {
                       : '…'}
                   </>
                 ) : (
-                  'Your email address is now verified. Sign in to access your Darasa360 workspace.'
+                  'Your email address is now verified. Sign in to access your Darasa360° workspace.'
                 )}
               </p>
               <button
@@ -525,7 +525,7 @@ export function ConfirmEmailPage() {
       </main>
 
       <footer className="relative z-10 px-6 sm:px-10 pb-6 pt-2 text-center text-xs text-white/70">
-        <span>Darasa360</span>
+        <span>Darasa360°</span>
         <span aria-hidden="true" className="mx-2">·</span>
         <span>School Management Platform</span>
       </footer>

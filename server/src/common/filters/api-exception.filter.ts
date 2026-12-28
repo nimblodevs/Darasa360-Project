@@ -12,7 +12,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
     const ctx = host.switchToHttp();
     const req = ctx.getRequest<AuthFastifyRequest>();
     const reply = ctx.getResponse<FastifyReply>();
-    const cid = req?.correlationId ?? 'unknown';
+    const cid = req?.requestId ?? 'unknown';
 
     if (err instanceof ApiError) {
       reply.code(err.statusCode).send(formatErrorEnvelope(err, cid));
@@ -84,7 +84,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
       return;
     }
 
-    this.logger.error({ err, correlationId: cid }, 'Unhandled API error');
+    this.logger.error({ err, requestId: cid }, 'Unhandled API error');
     reply
       .code(500)
       .send(

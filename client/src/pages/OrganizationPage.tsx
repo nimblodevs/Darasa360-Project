@@ -13,8 +13,8 @@ import {
 } from 'lucide-react';
 import type {
   OrganizationSchoolStructure,
-  TenantRecord,
-} from '../../../shared/types.ts';
+  OrganizationRecord,
+} from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ExportFormat } from '../components/DataTable.tsx';
@@ -100,10 +100,10 @@ export function OrganizationPage() {
   const [detailMode, setDetailMode] = useState<'view' | 'edit'>('view');
 
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
-  const canExportOrganizations = isPlatformAdmin || hasPermission('tenant.read');
-  const tenantId = isPlatformAdmin
-    ? activeContext?.tenantId ?? null
-    : activeContext?.tenantId ?? contexts[0]?.tenantId ?? null;
+  const canExportOrganizations = isPlatformAdmin || hasPermission('organization.read');
+  const organizationId = isPlatformAdmin
+    ? activeContext?.organizationId ?? null
+    : activeContext?.organizationId ?? contexts[0]?.organizationId ?? null;
 
   const exportMutation = useMutation({
     mutationFn: async (format: ExportFormat) => {
@@ -115,8 +115,8 @@ export function OrganizationPage() {
         params.set('search', search.trim());
       }
       const endpoint = isPlatformAdmin
-        ? `/platform/tenants/export?${params.toString()}`
-        : `/tenants/export?${params.toString()}`;
+        ? `/platform/organizations/export?${params.toString()}`
+        : `/organizations/export?${params.toString()}`;
       return apiFetchBlob(endpoint);
     },
     onSuccess: ({ blob, filename }, format) => {
@@ -131,11 +131,11 @@ export function OrganizationPage() {
     },
   });
 
-  const tenantContextsById = useMemo(() => {
+  const organizationContextsById = useMemo(() => {
     const map = new Map<string, (typeof contexts)[number]>();
     for (const c of contexts) {
-      if (!map.has(c.tenantId) || c.scope === 'TENANT') {
-        map.set(c.tenantId, c);
+      if (!map.has(c.organizationId) || c.scope === 'ORGANIZATION') {
+        map.set(c.organizationId, c);
       }
     }
     return map;
@@ -145,9 +145,9 @@ export function OrganizationPage() {
     (org: OrganizationDetailRecord) => {
       if (isPlatformAdmin) return true;
       if (org.canEdit) return true;
-      return tenantContextsById.get(org.id)?.scope === 'TENANT';
+      return organizationContextsById.get(org.id)?.scope === 'ORGANIZATION';
     },
-    [isPlatformAdmin, tenantContextsById]
+    [isPlatformAdmin, organizationContextsById]
   );
 
   const loadOrganizationsList = useCallback(
@@ -158,9 +158,9 @@ export function OrganizationPage() {
         setLoadingList(true);
       }
       try {
-        const endpoint = isPlatformAdmin ? '/platform/tenants' : '/tenants';
-        const data = await apiFetch<{ tenants: OrganizationDetailRecord[] }>(endpoint);
-        setOrganizations(data.tenants);
+        const endpoint = isPlatformAdmin ? '/platform/organizations' : '/organizations';
+        const data = await apiFetch<{ organizations: OrganizationDetailRecord[] }>(endpoint);
+        setOrganizations(data.organizations);
       } catch (err) {
         notify('error', err instanceof Error ? err.message : 'Unable to load organizations.');
       } finally {
@@ -168,7 +168,7 @@ export function OrganizationPage() {
         setRefreshingList(false);
       }
     },
-    [isPlatformAdmin, activeRoleKey, activeContext?.tenantId, notify]
+    [isPlatformAdmin, activeRoleKey, activeContext?.organizationId, notify]
   );
 
   useEffect(() => {
@@ -205,17 +205,17 @@ export function OrganizationPage() {
     };
   }, [organizations]);
 
-  const handleSwitchOrg = async (targetTenantId: string, goToSchools = false) => {
-    const org = organizations.find((o) => o.id === targetTenantId);
+  const handleSwitchOrg = async (targetOrganizationId: string, goToSchools = false) => {
+    const org = organizations.find((o) => o.id === targetOrganizationId);
     const targetCtx =
-      tenantContextsById.get(targetTenantId) ??
-      (activeContext?.tenantId === targetTenantId ? activeContext : null) ??
+      organizationContextsById.get(targetOrganizationId) ??
+      (activeContext?.organizationId === targetOrganizationId ? activeContext : null) ??
       (isPlatformAdmin && org
         ? {
-            key: `TENANT:${org.id}`,
-            scope: 'TENANT' as const,
-            tenantId: org.id,
-            tenantName: org.name,
+            key: `ORGANIZATION:${org.id}`,
+            scope: 'ORGANIZATION' as const,
+            organizationId: org.id,
+            organizationName: org.name,
             schoolId: null,
             schoolName: null,
             schoolCode: null,
@@ -224,7 +224,7 @@ export function OrganizationPage() {
             campusName: null,
             campusCode: null,
             isDefaultCampus: false,
-            roleKeys: ['platform_admin', 'tenant_admin'],
+            roleKeys: ['platform_admin', 'organization_admin'],
             permissions: [],
           }
         : null);
@@ -241,7 +241,7 @@ export function OrganizationPage() {
           navigate('/app/branches');
         }
       } else {
-        notify('success', `Switched to ${targetCtx.tenantName}.`);
+        notify('success', `Switched to ${targetCtx.organizationName}.`);
       }
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to switch organization.');
@@ -253,7 +253,7 @@ export function OrganizationPage() {
     setSelectedOrg(org);
   };
 
-  const handleOrgUpdated = async (updated: TenantRecord) => {
+  const handleOrgUpdated = async (updated: OrganizationRecord) => {
     setOrganizations((prev) =>
       prev.map((row) =>
         row.id === updated.id
@@ -282,12 +282,12 @@ export function OrganizationPage() {
     setUpdatingStatus(true);
     try {
       const { org, nextStatus } = statusTarget;
-      const res = await apiFetch<{ tenant: TenantRecord }>(`/tenants/${org.id}`, {
+      const res = await apiFetch<{ organization: OrganizationRecord }>(`/organizations/${org.id}`, {
         method: 'PATCH',
         body: JSON.stringify({ status: nextStatus }),
       });
       setStatusTarget(null);
-      await handleOrgUpdated(res.tenant);
+      await handleOrgUpdated(res.organization);
       notify(
         'success',
         nextStatus === 'SUSPENDED'
@@ -304,24 +304,24 @@ export function OrganizationPage() {
   };
 
   const activeOrgName = useMemo(() => {
-    if (!tenantId) return null;
+    if (!organizationId) return null;
     return (
-      organizations.find((o) => o.id === tenantId)?.name ??
-      activeContext?.tenantName ??
+      organizations.find((o) => o.id === organizationId)?.name ??
+      activeContext?.organizationName ??
       null
     );
-  }, [tenantId, organizations, activeContext?.tenantName]);
+  }, [organizationId, organizations, activeContext?.organizationName]);
 
   const activeOrgLogo = useMemo(() => {
-    if (!tenantId) return null;
-    return organizations.find((o) => o.id === tenantId)?.logoUrl ?? null;
-  }, [tenantId, organizations]);
+    if (!organizationId) return null;
+    return organizations.find((o) => o.id === organizationId)?.logoUrl ?? null;
+  }, [organizationId, organizations]);
 
   const heroTitle = activeOrgName ?? 'All organizations';
 
   return (
     <AppShell title="Organization">
-      {!tenantId && organizations.length === 0 && !loadingList ? (
+      {!organizationId && organizations.length === 0 && !loadingList ? (
         <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 sm:p-12 text-center">
           <div className="w-12 h-12 rounded-xl bg-[#228B22]/10 text-[#228B22] dark:text-[#4ade80] flex items-center justify-center mx-auto">
             <Landmark className="w-6 h-6" />
@@ -376,7 +376,7 @@ export function OrganizationPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                {tenantId && (canViewSchools || canViewBranches) && (
+                {organizationId && (canViewSchools || canViewBranches) && (
                   <button
                     type="button"
                     onClick={() => navigate(canViewSchools ? '/app/schools' : '/app/branches')}
@@ -502,7 +502,7 @@ export function OrganizationPage() {
                 sortable: true,
                 sortValue: (o) => o.name,
                 render: (o) => {
-                  const isActive = o.id === tenantId;
+                  const isActive = o.id === organizationId;
                   return (
                     <div className="flex items-center gap-2.5 min-w-0">
                       <OrgLogoThumb logoUrl={o.logoUrl} name={o.name} />
@@ -674,8 +674,8 @@ export function OrganizationPage() {
                 header: 'Actions',
                 align: 'right',
                 render: (o) => {
-                  const isActive = o.id === tenantId;
-                  const isMember = isPlatformAdmin || tenantContextsById.has(o.id);
+                  const isActive = o.id === organizationId;
+                  const isMember = isPlatformAdmin || organizationContextsById.has(o.id);
                   return (
                     <div
                       className="inline-flex items-center justify-end gap-1 whitespace-nowrap"

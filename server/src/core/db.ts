@@ -1,37 +1,39 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import {
-  SYSTEM_PERMISSIONS,
-  SYSTEM_ROLES,
-  type AcademicYearRecord,
-  type AuditLogRecord,
-  type CampusCurriculumRecord,
-  type CampusRecord,
-  type CampusSettings,
-  type ClassRecord,
-  type ComplianceSettings,
-  type FinanceSettings,
-  type GradeLevelRecord,
-  type GuardianRelationship,
-  type PermissionRecord,
-  type PlatformSettings,
-  type RecordStatus,
-  type RoleRecord,
-  type SchoolCurriculumRecord,
-  type SchoolRecord,
-  type SchoolSettings,
-  type ScopeLevel,
-  type StaffProfileRecord,
-  type StudentEnrollmentRecord,
-  type StudentRecord,
-  type SubjectRecord,
-  type TeacherAssignmentRecord,
-  type TenantRecord,
-  type TenantSettings,
-  type TermRecord,
-  type UserPreferences,
-} from '../../../shared/types.ts';
+import { SYSTEM_PERMISSIONS, SYSTEM_ROLES } from '../modules/rbac/index.ts';
+import type {
+  PermissionRecord,
+  RoleRecord,
+} from '../modules/rbac/index.ts';
+import type {
+  AcademicYearRecord,
+  CampusCurriculumRecord,
+  ClassRecord,
+  GradeLevelRecord,
+  SchoolCurriculumRecord,
+  StudentEnrollmentRecord,
+  SubjectRecord,
+  TermRecord,
+} from '../modules/academics/index.ts';
+import type { AuditLogRecord } from '../modules/audit/index.ts';
+import type {
+  CampusRecord,
+  SchoolRecord,
+  OrganizationRecord,
+} from '../modules/organizations/index.ts';
+import type {
+  CampusSettings,
+  ComplianceSettings,
+  FinanceSettings,
+  PlatformSettings,
+  SchoolSettings,
+  OrganizationSettings,
+  UserPreferences,
+} from '../modules/settings/index.ts';
+import type { GuardianRelationship, StudentRecord } from '../modules/students/index.ts';
+import type { StaffProfileRecord, TeacherAssignmentRecord } from '../modules/staff/index.ts';
+import type { RecordStatus, ScopeLevel } from '../common/types/domain.ts';
 import { generateUuid, hashPassword } from './crypto.ts';
 import {
   normalizeCodeKey,
@@ -87,9 +89,9 @@ export interface DbRefreshTokenRow {
   createdAt: string;
 }
 
-export interface DbTenantMembershipRow {
+export interface DbOrganizationMembershipRow {
   id: string;
-  tenantId: string;
+  organizationId: string;
   userId: string;
   status: RecordStatus;
   createdAt: string;
@@ -99,7 +101,7 @@ export interface DbTenantMembershipRow {
 
 export interface DbSchoolMembershipRow {
   id: string;
-  tenantId: string;
+  organizationId: string;
   schoolId: string;
   userId: string;
   scope: 'SCHOOL' | 'CAMPUS';
@@ -113,7 +115,7 @@ export interface DbCampusMembershipRow {
   id: string;
   schoolMembershipId: string;
   campusId: string;
-  tenantId: string;
+  organizationId: string;
   schoolId: string;
   createdAt: string;
   deletedAt: string | null;
@@ -136,13 +138,13 @@ export interface DarasaSchemaState {
   users: DbUserRow[];
   sessions: DbSessionRow[];
   refreshTokens: DbRefreshTokenRow[];
-  tenants: TenantRecord[];
+  organizations: OrganizationRecord[];
   schools: SchoolRecord[];
   campuses: CampusRecord[];
   roles: RoleRecord[];
   permissions: PermissionRecord[];
   rolePermissions: DbRolePermissionRow[];
-  tenantMemberships: DbTenantMembershipRow[];
+  organizationMemberships: DbOrganizationMembershipRow[];
   schoolMemberships: DbSchoolMembershipRow[];
   campusMemberships: DbCampusMembershipRow[];
   membershipRoles: DbMembershipRoleRow[];
@@ -150,7 +152,7 @@ export interface DarasaSchemaState {
   students: StudentRecord[];
   guardians: DbGuardianRow[];
   studentGuardians: DbStudentGuardianRow[];
-  tenantRolePermissionOverrides: DbTenantRolePermissionOverrideRow[];
+  organizationRolePermissionOverrides: DbOrganizationRolePermissionOverrideRow[];
   schoolCurricula: SchoolCurriculumRecord[];
   campusCurricula: CampusCurriculumRecord[];
   academicYears: AcademicYearRecord[];
@@ -167,15 +169,15 @@ export interface DarasaSchemaState {
 export interface DbSettingsStore {
   platform?: PlatformSettings;
   userPreferences: Record<string, UserPreferences>;
-  tenants: Record<string, TenantSettings>;
+  organizations: Record<string, OrganizationSettings>;
   schools: Record<string, SchoolSettings>;
   campuses: Record<string, CampusSettings>;
   finance: Record<string, FinanceSettings>;
   compliance: Record<string, ComplianceSettings>;
 }
 
-export interface DbTenantRolePermissionOverrideRow {
-  tenantId: string;
+export interface DbOrganizationRolePermissionOverrideRow {
+  organizationId: string;
   roleId: string;
   permissionKeys: string[];
   updatedAt: string;
@@ -183,7 +185,7 @@ export interface DbTenantRolePermissionOverrideRow {
 
 export interface DbGuardianRow {
   id: string;
-  tenantId: string;
+  organizationId: string;
   schoolId: string;
   fullName: string;
   phone: string;
@@ -198,7 +200,7 @@ export interface DbGuardianRow {
 
 export interface DbStudentGuardianRow {
   id: string;
-  tenantId: string;
+  organizationId: string;
   schoolId: string;
   studentId: string;
   guardianId: string;
@@ -210,7 +212,7 @@ export interface DbStudentGuardianRow {
 }
 
 export interface RlsSessionContext {
-  currentTenantId: string | null;
+  currentOrganizationId: string | null;
   currentUserId: string | null;
   systemBypass?: boolean;
 }
@@ -229,13 +231,13 @@ function createEmptyState(): DarasaSchemaState {
     users: [],
     sessions: [],
     refreshTokens: [],
-    tenants: [],
+    organizations: [],
     schools: [],
     campuses: [],
     roles: [],
     permissions: [],
     rolePermissions: [],
-    tenantMemberships: [],
+    organizationMemberships: [],
     schoolMemberships: [],
     campusMemberships: [],
     membershipRoles: [],
@@ -243,7 +245,7 @@ function createEmptyState(): DarasaSchemaState {
     students: [],
     guardians: [],
     studentGuardians: [],
-    tenantRolePermissionOverrides: [],
+    organizationRolePermissionOverrides: [],
     schoolCurricula: [],
     campusCurricula: [],
     academicYears: [],
@@ -256,7 +258,7 @@ function createEmptyState(): DarasaSchemaState {
     teacherAssignments: [],
     settings: {
       userPreferences: {},
-      tenants: {},
+      organizations: {},
       schools: {},
       campuses: {},
       finance: {},
@@ -271,10 +273,10 @@ function deepClone<T>(value: T): T {
 
 /**
  * Transactional relational engine enforcing:
- *  - Composite foreign keys (tenant_id, school_id, campus_id)
+ *  - Composite foreign keys (organization_id, school_id, campus_id)
  *  - Partial unique index (one active default campus per school)
- *  - Unique constraints (email citext, tenant slug, school code per tenant, etc.)
- *  - Row-Level Security (RLS) keyed on app.current_tenant_id / app.current_user_id
+ *  - Unique constraints (email citext, organization slug, school code per organization, etc.)
+ *  - Row-Level Security (RLS) keyed on app.current_organization_id / app.current_user_id
  *  - Append-only audit_logs immutability
  *  - Transactional rollback on error
  *  - Atomic file persistence (write temp -> rename) when non-ephemeral
@@ -301,6 +303,15 @@ export class DarasaDatabase {
         const raw = fs.readFileSync(this.persistPath, 'utf8');
         const parsed = JSON.parse(raw) as Partial<DarasaSchemaState>;
         const base = { ...createEmptyState(), ...parsed };
+        base.auditLogs = (Array.isArray(base.auditLogs) ? base.auditLogs : []).map((row) => {
+          const { correlationId, ...auditLog } = row as AuditLogRecord & {
+            correlationId?: string;
+          };
+          return {
+            ...auditLog,
+            requestId: row.requestId ?? correlationId ?? 'unknown',
+          };
+        });
         base.users = (base.users ?? []).map((u) => ({
           ...u,
           userCode: typeof u.userCode === 'string' && u.userCode.trim() ? u.userCode.trim() : null,
@@ -321,8 +332,8 @@ export class DarasaDatabase {
         base.students = Array.isArray(base.students) ? base.students : [];
         base.guardians = Array.isArray(base.guardians) ? base.guardians : [];
         base.studentGuardians = Array.isArray(base.studentGuardians) ? base.studentGuardians : [];
-        base.tenantRolePermissionOverrides = Array.isArray(base.tenantRolePermissionOverrides)
-          ? base.tenantRolePermissionOverrides
+        base.organizationRolePermissionOverrides = Array.isArray(base.organizationRolePermissionOverrides)
+          ? base.organizationRolePermissionOverrides
           : [];
         base.schoolCurricula = Array.isArray(base.schoolCurricula) ? base.schoolCurricula : [];
         base.campusCurricula = Array.isArray(base.campusCurricula) ? base.campusCurricula : [];
@@ -338,7 +349,7 @@ export class DarasaDatabase {
         base.settings = {
           platform: existingSettings?.platform,
           userPreferences: existingSettings?.userPreferences ?? {},
-          tenants: existingSettings?.tenants ?? {},
+          organizations: existingSettings?.organizations ?? {},
           schools: existingSettings?.schools ?? {},
           campuses: existingSettings?.campuses ?? {},
           finance: existingSettings?.finance ?? {},
@@ -412,8 +423,12 @@ export class DarasaDatabase {
   }
 
   private seedPlatformAdmin(): void {
-    const adminEmail = (process.env.PLATFORM_ADMIN_EMAIL || 'admin').trim().toLowerCase();
-    const adminPassword = process.env.PLATFORM_ADMIN_PASSWORD || 'admin123';
+    const isProduction = process.env.NODE_ENV === 'production';
+    const adminEmail = (process.env.PLATFORM_ADMIN_EMAIL || (isProduction ? '' : 'admin')).trim().toLowerCase();
+    const adminPassword = process.env.PLATFORM_ADMIN_PASSWORD || (isProduction ? '' : 'admin123');
+    if (isProduction && (!adminEmail || adminPassword.length < 16)) {
+      throw new Error('Production platform administrator credentials are required.');
+    }
     const existing = this.state.users.find(
       (u) => u.email.toLowerCase() === adminEmail && u.deletedAt === null
     );
@@ -454,7 +469,7 @@ export class DarasaDatabase {
   public getRlsContext(): RlsSessionContext {
     return (
       this.rlsStorage.getStore() ?? {
-        currentTenantId: null,
+        currentOrganizationId: null,
         currentUserId: null,
         systemBypass: false,
       }
@@ -486,7 +501,7 @@ export class DarasaDatabase {
     if (!this.state.settings) {
       this.state.settings = {
         userPreferences: {},
-        tenants: {},
+        organizations: {},
         schools: {},
         campuses: {},
         finance: {},
@@ -502,8 +517,8 @@ export class DarasaDatabase {
     return this.state.schools.filter((s) => {
       if (s.deletedAt !== null) return false;
       if (rls.systemBypass) return true;
-      if (!rls.currentTenantId) return false;
-      return s.tenantId === rls.currentTenantId;
+      if (!rls.currentOrganizationId) return false;
+      return s.organizationId === rls.currentOrganizationId;
     });
   }
 
@@ -512,19 +527,19 @@ export class DarasaDatabase {
     return this.state.campuses.filter((c) => {
       if (c.deletedAt !== null) return false;
       if (rls.systemBypass) return true;
-      if (!rls.currentTenantId) return false;
-      return c.tenantId === rls.currentTenantId;
+      if (!rls.currentOrganizationId) return false;
+      return c.organizationId === rls.currentOrganizationId;
     });
   }
 
-  public selectTenantMemberships(): DbTenantMembershipRow[] {
+  public selectOrganizationMemberships(): DbOrganizationMembershipRow[] {
     const rls = this.getRlsContext();
-    return this.state.tenantMemberships.filter((m) => {
+    return this.state.organizationMemberships.filter((m) => {
       if (m.deletedAt !== null) return false;
       if (rls.systemBypass) return true;
-      if (!rls.currentTenantId && !rls.currentUserId) return false;
+      if (!rls.currentOrganizationId && !rls.currentUserId) return false;
       return (
-        (rls.currentTenantId !== null && m.tenantId === rls.currentTenantId) ||
+        (rls.currentOrganizationId !== null && m.organizationId === rls.currentOrganizationId) ||
         (rls.currentUserId !== null && m.userId === rls.currentUserId)
       );
     });
@@ -535,9 +550,9 @@ export class DarasaDatabase {
     return this.state.schoolMemberships.filter((m) => {
       if (m.deletedAt !== null) return false;
       if (rls.systemBypass) return true;
-      if (!rls.currentTenantId && !rls.currentUserId) return false;
+      if (!rls.currentOrganizationId && !rls.currentUserId) return false;
       return (
-        (rls.currentTenantId !== null && m.tenantId === rls.currentTenantId) ||
+        (rls.currentOrganizationId !== null && m.organizationId === rls.currentOrganizationId) ||
         (rls.currentUserId !== null && m.userId === rls.currentUserId)
       );
     });
@@ -548,8 +563,8 @@ export class DarasaDatabase {
     return this.state.campusMemberships.filter((m) => {
       if (m.deletedAt !== null) return false;
       if (rls.systemBypass) return true;
-      if (!rls.currentTenantId) return false;
-      return m.tenantId === rls.currentTenantId;
+      if (!rls.currentOrganizationId) return false;
+      return m.organizationId === rls.currentOrganizationId;
     });
   }
 
@@ -557,8 +572,8 @@ export class DarasaDatabase {
     const rls = this.getRlsContext();
     return this.state.auditLogs.filter((a) => {
       if (rls.systemBypass) return true;
-      if (!rls.currentTenantId) return false;
-      return a.tenantId !== null && a.tenantId === rls.currentTenantId;
+      if (!rls.currentOrganizationId) return false;
+      return a.organizationId !== null && a.organizationId === rls.currentOrganizationId;
     });
   }
 
@@ -567,8 +582,8 @@ export class DarasaDatabase {
     return this.state.students.filter((s) => {
       if (!includeArchived && s.deletedAt !== null) return false;
       if (rls.systemBypass) return true;
-      if (!rls.currentTenantId) return false;
-      return s.tenantId === rls.currentTenantId;
+      if (!rls.currentOrganizationId) return false;
+      return s.organizationId === rls.currentOrganizationId;
     });
   }
 
@@ -577,8 +592,8 @@ export class DarasaDatabase {
     return this.state.guardians.filter((g) => {
       if (g.deletedAt !== null) return false;
       if (rls.systemBypass) return true;
-      if (!rls.currentTenantId) return false;
-      return g.tenantId === rls.currentTenantId;
+      if (!rls.currentOrganizationId) return false;
+      return g.organizationId === rls.currentOrganizationId;
     });
   }
 
@@ -587,8 +602,8 @@ export class DarasaDatabase {
     return this.state.studentGuardians.filter((sg) => {
       if (sg.deletedAt !== null) return false;
       if (rls.systemBypass) return true;
-      if (!rls.currentTenantId) return false;
-      return sg.tenantId === rls.currentTenantId;
+      if (!rls.currentOrganizationId) return false;
+      return sg.organizationId === rls.currentOrganizationId;
     });
   }
 
@@ -711,128 +726,128 @@ export class DarasaDatabase {
     return this.state.refreshTokens[idx];
   }
 
-  public insertTenant(row: TenantRecord): TenantRecord {
-    if (this.state.tenants.some((t) => t.slug === row.slug && t.deletedAt === null)) {
-      throw new DbConstraintError('uq_tenants_slug', 'An organization with this slug already exists.');
+  public insertOrganization(row: OrganizationRecord): OrganizationRecord {
+    if (this.state.organizations.some((t) => t.slug === row.slug && t.deletedAt === null)) {
+      throw new DbConstraintError('uq_organizations_slug', 'An organization with this slug already exists.');
     }
     const normalizedCode = row.code?.trim().toUpperCase() || null;
     if (
       normalizedCode &&
-      this.state.tenants.some(
+      this.state.organizations.some(
         (t) => t.deletedAt === null && (t.code?.trim().toUpperCase() || null) === normalizedCode
       )
     ) {
-      throw new DbConstraintError('uq_tenants_code', 'An organization with this code already exists.');
+      throw new DbConstraintError('uq_organizations_code', 'An organization with this code already exists.');
     }
-    const stored: TenantRecord = normalizedCode ? { ...row, code: normalizedCode } : row;
-    this.state.tenants.push(stored);
+    const stored: OrganizationRecord = normalizedCode ? { ...row, code: normalizedCode } : row;
+    this.state.organizations.push(stored);
     this.flushIfNeeded();
     return stored;
   }
 
-  public updateTenant(id: string, patch: Partial<TenantRecord>): TenantRecord | null {
-    const idx = this.state.tenants.findIndex((t) => t.id === id && t.deletedAt === null);
+  public updateOrganization(id: string, patch: Partial<OrganizationRecord>): OrganizationRecord | null {
+    const idx = this.state.organizations.findIndex((t) => t.id === id && t.deletedAt === null);
     if (idx === -1) return null;
-    const normalizedPatch: Partial<TenantRecord> = { ...patch };
+    const normalizedPatch: Partial<OrganizationRecord> = { ...patch };
     if (patch.code !== undefined) {
       const normalizedCode = patch.code?.trim().toUpperCase() || null;
       if (
         normalizedCode &&
-        this.state.tenants.some(
+        this.state.organizations.some(
           (t) =>
             t.id !== id &&
             t.deletedAt === null &&
             (t.code?.trim().toUpperCase() || null) === normalizedCode
         )
       ) {
-        throw new DbConstraintError('uq_tenants_code', 'An organization with this code already exists.');
+        throw new DbConstraintError('uq_organizations_code', 'An organization with this code already exists.');
       }
       normalizedPatch.code = normalizedCode;
     }
-    this.state.tenants[idx] = {
-      ...this.state.tenants[idx],
+    this.state.organizations[idx] = {
+      ...this.state.organizations[idx],
       ...normalizedPatch,
       updatedAt: new Date().toISOString(),
     };
     this.flushIfNeeded();
-    return this.state.tenants[idx];
+    return this.state.organizations[idx];
   }
 
-  private assertSchoolUniqueInTenant(
+  private assertSchoolUniqueInOrganization(
     candidate: Partial<SchoolRecord>,
-    tenantId: string,
+    organizationId: string,
     excludeSchoolId?: string
   ): void {
     const siblings = this.state.schools.filter(
-      (s) => s.tenantId === tenantId && s.deletedAt === null && s.id !== excludeSchoolId
+      (s) => s.organizationId === organizationId && s.deletedAt === null && s.id !== excludeSchoolId
     );
     const nameKey = normalizeNameKey(candidate.name);
     if (nameKey && siblings.some((s) => normalizeNameKey(s.name) === nameKey)) {
       throw new DbConstraintError(
-        'uq_schools_tenant_name',
+        'uq_schools_organization_name',
         'A school with this name already exists in this organization.'
       );
     }
     const codeKey = normalizeCodeKey(candidate.code);
     if (codeKey && siblings.some((s) => normalizeCodeKey(s.code) === codeKey)) {
       throw new DbConstraintError(
-        'uq_schools_tenant_code',
+        'uq_schools_organization_code',
         'School code already exists in this organization.'
       );
     }
     const emailKey = normalizeEmailKey(candidate.email);
     if (emailKey && siblings.some((s) => normalizeEmailKey(s.email) === emailKey)) {
       throw new DbConstraintError(
-        'uq_schools_tenant_email',
+        'uq_schools_organization_email',
         'This email address is already used by another school in this organization.'
       );
     }
     const phoneKey = normalizePhoneCanonical(candidate.phoneNumber);
     if (phoneKey && siblings.some((s) => normalizePhoneCanonical(s.phoneNumber) === phoneKey)) {
       throw new DbConstraintError(
-        'uq_schools_tenant_phone',
+        'uq_schools_organization_phone',
         'This phone number is already used by another school in this organization.'
       );
     }
     const regKey = normalizeRegCodeKey(candidate.registrationNumber);
     if (regKey && siblings.some((s) => normalizeRegCodeKey(s.registrationNumber) === regKey)) {
       throw new DbConstraintError(
-        'uq_schools_tenant_reg_number',
+        'uq_schools_organization_reg_number',
         'This registration / MoE number is already used by another school in this organization.'
       );
     }
     const nemisKey = normalizeRegCodeKey(candidate.nemisNumber);
     if (nemisKey && siblings.some((s) => normalizeRegCodeKey(s.nemisNumber) === nemisKey)) {
       throw new DbConstraintError(
-        'uq_schools_tenant_nemis',
+        'uq_schools_organization_nemis',
         'This NEMIS code is already used by another school in this organization.'
       );
     }
     const knecKey = normalizeRegCodeKey(candidate.knecCentreNumber);
     if (knecKey && siblings.some((s) => normalizeRegCodeKey(s.knecCentreNumber) === knecKey)) {
       throw new DbConstraintError(
-        'uq_schools_tenant_knec',
+        'uq_schools_organization_knec',
         'This KNEC centre code is already used by another school in this organization.'
       );
     }
   }
 
   public insertSchool(row: SchoolRecord): SchoolRecord {
-    if (!this.state.tenants.some((t) => t.id === row.tenantId && t.deletedAt === null)) {
-      throw new DbConstraintError('fk_schools_tenant', 'Referenced tenant does not exist.');
+    if (!this.state.organizations.some((t) => t.id === row.organizationId && t.deletedAt === null)) {
+      throw new DbConstraintError('fk_schools_organization', 'Referenced organization does not exist.');
     }
-    this.assertSchoolUniqueInTenant(row, row.tenantId);
+    this.assertSchoolUniqueInOrganization(row, row.organizationId);
     this.state.schools.push(row);
     this.flushIfNeeded();
     return row;
   }
 
-  public updateSchool(id: string, tenantId: string, patch: Partial<SchoolRecord>): SchoolRecord | null {
+  public updateSchool(id: string, organizationId: string, patch: Partial<SchoolRecord>): SchoolRecord | null {
     const idx = this.state.schools.findIndex(
-      (s) => s.id === id && s.tenantId === tenantId && s.deletedAt === null
+      (s) => s.id === id && s.organizationId === organizationId && s.deletedAt === null
     );
     if (idx === -1) return null;
-    this.assertSchoolUniqueInTenant(patch, tenantId, id);
+    this.assertSchoolUniqueInOrganization(patch, organizationId, id);
     this.state.schools[idx] = {
       ...this.state.schools[idx],
       ...patch,
@@ -843,14 +858,14 @@ export class DarasaDatabase {
   }
 
   public insertCampus(row: CampusRecord): CampusRecord {
-    // Composite FK: (school_id, tenant_id) -> schools(id, tenant_id)
+    // Composite FK: (school_id, organization_id) -> schools(id, organization_id)
     const schoolMatch = this.state.schools.find(
-      (s) => s.id === row.schoolId && s.tenantId === row.tenantId && s.deletedAt === null
+      (s) => s.id === row.schoolId && s.organizationId === row.organizationId && s.deletedAt === null
     );
     if (!schoolMatch) {
       throw new DbConstraintError(
-        'fk_campuses_school_tenant',
-        'Composite FK violation: (school_id, tenant_id) does not match any school.'
+        'fk_campuses_school_organization',
+        'Composite FK violation: (school_id, organization_id) does not match any school.'
       );
     }
     if (
@@ -877,9 +892,9 @@ export class DarasaDatabase {
     return row;
   }
 
-  public updateCampus(id: string, schoolId: string, tenantId: string, patch: Partial<CampusRecord>): CampusRecord | null {
+  public updateCampus(id: string, schoolId: string, organizationId: string, patch: Partial<CampusRecord>): CampusRecord | null {
     const idx = this.state.campuses.findIndex(
-      (c) => c.id === id && c.schoolId === schoolId && c.tenantId === tenantId && c.deletedAt === null
+      (c) => c.id === id && c.schoolId === schoolId && c.organizationId === organizationId && c.deletedAt === null
     );
     if (idx === -1) return null;
     this.state.campuses[idx] = {
@@ -891,37 +906,37 @@ export class DarasaDatabase {
     return this.state.campuses[idx];
   }
 
-  public insertTenantMembership(row: DbTenantMembershipRow): DbTenantMembershipRow {
-    if (!this.state.tenants.some((t) => t.id === row.tenantId && t.deletedAt === null)) {
-      throw new DbConstraintError('fk_tenant_memberships_tenant', 'Referenced tenant does not exist.');
+  public insertOrganizationMembership(row: DbOrganizationMembershipRow): DbOrganizationMembershipRow {
+    if (!this.state.organizations.some((t) => t.id === row.organizationId && t.deletedAt === null)) {
+      throw new DbConstraintError('fk_organization_memberships_organization', 'Referenced organization does not exist.');
     }
     if (!this.state.users.some((u) => u.id === row.userId && u.deletedAt === null)) {
-      throw new DbConstraintError('fk_tenant_memberships_user', 'Referenced user does not exist.');
+      throw new DbConstraintError('fk_organization_memberships_user', 'Referenced user does not exist.');
     }
     if (
-      this.state.tenantMemberships.some(
-        (m) => m.tenantId === row.tenantId && m.userId === row.userId && m.deletedAt === null
+      this.state.organizationMemberships.some(
+        (m) => m.organizationId === row.organizationId && m.userId === row.userId && m.deletedAt === null
       )
     ) {
       throw new DbConstraintError(
-        'uq_tenant_memberships_tenant_user',
-        'User already holds a membership in this tenant.'
+        'uq_organization_memberships_organization_user',
+        'User already holds a membership in this organization.'
       );
     }
-    this.state.tenantMemberships.push(row);
+    this.state.organizationMemberships.push(row);
     this.flushIfNeeded();
     return row;
   }
 
   public insertSchoolMembership(row: DbSchoolMembershipRow): DbSchoolMembershipRow {
-    // Composite FK: (school_id, tenant_id) -> schools(id, tenant_id)
+    // Composite FK: (school_id, organization_id) -> schools(id, organization_id)
     const schoolMatch = this.state.schools.find(
-      (s) => s.id === row.schoolId && s.tenantId === row.tenantId && s.deletedAt === null
+      (s) => s.id === row.schoolId && s.organizationId === row.organizationId && s.deletedAt === null
     );
     if (!schoolMatch) {
       throw new DbConstraintError(
-        'fk_school_memberships_school_tenant',
-        'Composite FK violation: (school_id, tenant_id) does not match any school.'
+        'fk_school_memberships_school_organization',
+        'Composite FK violation: (school_id, organization_id) does not match any school.'
       );
     }
     if (!this.state.users.some((u) => u.id === row.userId && u.deletedAt === null)) {
@@ -943,32 +958,32 @@ export class DarasaDatabase {
   }
 
   public insertCampusMembership(row: DbCampusMembershipRow): DbCampusMembershipRow {
-    // Composite FK 1: (school_membership_id, school_id, tenant_id) -> school_memberships
+    // Composite FK 1: (school_membership_id, school_id, organization_id) -> school_memberships
     const membershipMatch = this.state.schoolMemberships.find(
       (m) =>
         m.id === row.schoolMembershipId &&
         m.schoolId === row.schoolId &&
-        m.tenantId === row.tenantId &&
+        m.organizationId === row.organizationId &&
         m.deletedAt === null
     );
     if (!membershipMatch) {
       throw new DbConstraintError(
         'fk_campus_memberships_membership_scope',
-        'Composite FK violation: (school_membership_id, school_id, tenant_id) mismatch.'
+        'Composite FK violation: (school_membership_id, school_id, organization_id) mismatch.'
       );
     }
-    // Composite FK 2: (campus_id, school_id, tenant_id) -> campuses
+    // Composite FK 2: (campus_id, school_id, organization_id) -> campuses
     const campusMatch = this.state.campuses.find(
       (c) =>
         c.id === row.campusId &&
         c.schoolId === row.schoolId &&
-        c.tenantId === row.tenantId &&
+        c.organizationId === row.organizationId &&
         c.deletedAt === null
     );
     if (!campusMatch) {
       throw new DbConstraintError(
         'fk_campus_memberships_campus_scope',
-        'Composite FK violation: (campus_id, school_id, tenant_id) mismatch.'
+        'Composite FK violation: (campus_id, school_id, organization_id) mismatch.'
       );
     }
     if (
@@ -989,59 +1004,59 @@ export class DarasaDatabase {
     return row;
   }
 
-  public updateTenantMembership(
+  public updateOrganizationMembership(
     id: string,
-    patch: Partial<Pick<DbTenantMembershipRow, 'status'>>
-  ): DbTenantMembershipRow | null {
-    const idx = this.state.tenantMemberships.findIndex(
+    patch: Partial<Pick<DbOrganizationMembershipRow, 'status'>>
+  ): DbOrganizationMembershipRow | null {
+    const idx = this.state.organizationMemberships.findIndex(
       (m) => m.id === id && m.deletedAt === null
     );
     if (idx === -1) return null;
-    const updated: DbTenantMembershipRow = {
-      ...this.state.tenantMemberships[idx],
+    const updated: DbOrganizationMembershipRow = {
+      ...this.state.organizationMemberships[idx],
       ...patch,
       updatedAt: new Date().toISOString(),
     };
-    this.state.tenantMemberships[idx] = updated;
+    this.state.organizationMemberships[idx] = updated;
     this.flushIfNeeded();
     return updated;
   }
 
-  public softDeleteTenantMembership(id: string): DbTenantMembershipRow | null {
-    const idx = this.state.tenantMemberships.findIndex(
+  public softDeleteOrganizationMembership(id: string): DbOrganizationMembershipRow | null {
+    const idx = this.state.organizationMemberships.findIndex(
       (m) => m.id === id && m.deletedAt === null
     );
     if (idx === -1) return null;
     const now = new Date().toISOString();
-    const updated: DbTenantMembershipRow = {
-      ...this.state.tenantMemberships[idx],
+    const updated: DbOrganizationMembershipRow = {
+      ...this.state.organizationMemberships[idx],
       status: 'INACTIVE',
       updatedAt: now,
       deletedAt: now,
     };
-    this.state.tenantMemberships[idx] = updated;
+    this.state.organizationMemberships[idx] = updated;
     this.flushIfNeeded();
     return updated;
   }
 
   public updateSchoolMembership(
     id: string,
-    patch: Partial<Pick<DbSchoolMembershipRow, 'tenantId' | 'schoolId' | 'scope' | 'status'>>
+    patch: Partial<Pick<DbSchoolMembershipRow, 'organizationId' | 'schoolId' | 'scope' | 'status'>>
   ): DbSchoolMembershipRow | null {
     const idx = this.state.schoolMemberships.findIndex(
       (m) => m.id === id && m.deletedAt === null
     );
     if (idx === -1) return null;
     const current = this.state.schoolMemberships[idx];
-    const nextTenantId = patch.tenantId ?? current.tenantId;
+    const nextOrganizationId = patch.organizationId ?? current.organizationId;
     const nextSchoolId = patch.schoolId ?? current.schoolId;
     const schoolMatch = this.state.schools.find(
-      (s) => s.id === nextSchoolId && s.tenantId === nextTenantId && s.deletedAt === null
+      (s) => s.id === nextSchoolId && s.organizationId === nextOrganizationId && s.deletedAt === null
     );
     if (!schoolMatch) {
       throw new DbConstraintError(
-        'fk_school_memberships_school_tenant',
-        'Composite FK violation: (school_id, tenant_id) does not match any school.'
+        'fk_school_memberships_school_organization',
+        'Composite FK violation: (school_id, organization_id) does not match any school.'
       );
     }
     if (
@@ -1062,7 +1077,7 @@ export class DarasaDatabase {
     const updated: DbSchoolMembershipRow = {
       ...current,
       ...patch,
-      tenantId: nextTenantId,
+      organizationId: nextOrganizationId,
       schoolId: nextSchoolId,
       updatedAt: new Date().toISOString(),
     };
@@ -1104,7 +1119,7 @@ export class DarasaDatabase {
 
   public replaceCampusMemberships(
     schoolMembershipId: string,
-    tenantId: string,
+    organizationId: string,
     schoolId: string,
     campusIds: string[]
   ): void {
@@ -1115,7 +1130,7 @@ export class DarasaDatabase {
         (c) =>
           c.id === campusId &&
           c.schoolId === schoolId &&
-          c.tenantId === tenantId &&
+          c.organizationId === organizationId &&
           c.deletedAt === null
       );
       if (!campusMatch) {
@@ -1136,7 +1151,7 @@ export class DarasaDatabase {
         id: generateUuid(),
         schoolMembershipId,
         campusId,
-        tenantId,
+        organizationId,
         schoolId,
         createdAt: now,
         deletedAt: null,
@@ -1178,11 +1193,11 @@ export class DarasaDatabase {
     const keyDup = this.state.roles.some(
       (r) =>
         r.key === row.key &&
-        (r.tenantId == null || (row.tenantId != null && r.tenantId === row.tenantId))
+        (r.organizationId == null || (row.organizationId != null && r.organizationId === row.organizationId))
     );
     if (keyDup) {
       throw new DbConstraintError(
-        'uq_roles_key_tenant',
+        'uq_roles_key_organization',
         `A role with key "${row.key}" already exists.`
       );
     }
@@ -1194,9 +1209,9 @@ export class DarasaDatabase {
     return row;
   }
 
-  public updateRole(id: string, tenantId: string, patch: Partial<Pick<RoleRecord, 'name' | 'description' | 'scopeDefault'>>): RoleRecord | null {
+  public updateRole(id: string, organizationId: string, patch: Partial<Pick<RoleRecord, 'name' | 'description' | 'scopeDefault'>>): RoleRecord | null {
     const idx = this.state.roles.findIndex(
-      (r) => r.id === id && !r.isSystem && r.tenantId === tenantId
+      (r) => r.id === id && !r.isSystem && r.organizationId === organizationId
     );
     if (idx === -1) return null;
     this.state.roles[idx] = { ...this.state.roles[idx], ...patch };
@@ -1204,16 +1219,16 @@ export class DarasaDatabase {
     return this.state.roles[idx];
   }
 
-  public deleteRole(id: string, tenantId: string): boolean {
+  public deleteRole(id: string, organizationId: string): boolean {
     const idx = this.state.roles.findIndex(
-      (r) => r.id === id && !r.isSystem && r.tenantId === tenantId
+      (r) => r.id === id && !r.isSystem && r.organizationId === organizationId
     );
     if (idx === -1) return false;
     this.state.roles.splice(idx, 1);
     this.state.rolePermissions = this.state.rolePermissions.filter((rp) => rp.roleId !== id);
     this.state.membershipRoles = this.state.membershipRoles.filter((mr) => mr.roleId !== id);
-    this.state.tenantRolePermissionOverrides = this.state.tenantRolePermissionOverrides.filter(
-      (o) => !(o.tenantId === tenantId && o.roleId === id)
+    this.state.organizationRolePermissionOverrides = this.state.organizationRolePermissionOverrides.filter(
+      (o) => !(o.organizationId === organizationId && o.roleId === id)
     );
     this.flushIfNeeded();
     return true;
@@ -1227,37 +1242,37 @@ export class DarasaDatabase {
     this.flushIfNeeded();
   }
 
-  public upsertTenantRolePermissionOverride(
-    tenantId: string,
+  public upsertOrganizationRolePermissionOverride(
+    organizationId: string,
     roleId: string,
     permissionKeys: string[]
-  ): DbTenantRolePermissionOverrideRow {
+  ): DbOrganizationRolePermissionOverrideRow {
     const unique = Array.from(new Set(permissionKeys)).sort();
     const now = new Date().toISOString();
-    const idx = this.state.tenantRolePermissionOverrides.findIndex(
-      (o) => o.tenantId === tenantId && o.roleId === roleId
+    const idx = this.state.organizationRolePermissionOverrides.findIndex(
+      (o) => o.organizationId === organizationId && o.roleId === roleId
     );
-    const row: DbTenantRolePermissionOverrideRow = {
-      tenantId,
+    const row: DbOrganizationRolePermissionOverrideRow = {
+      organizationId,
       roleId,
       permissionKeys: unique,
       updatedAt: now,
     };
     if (idx === -1) {
-      this.state.tenantRolePermissionOverrides.push(row);
+      this.state.organizationRolePermissionOverrides.push(row);
     } else {
-      this.state.tenantRolePermissionOverrides[idx] = row;
+      this.state.organizationRolePermissionOverrides[idx] = row;
     }
     this.flushIfNeeded();
     return row;
   }
 
-  public deleteTenantRolePermissionOverride(tenantId: string, roleId: string): boolean {
-    const idx = this.state.tenantRolePermissionOverrides.findIndex(
-      (o) => o.tenantId === tenantId && o.roleId === roleId
+  public deleteOrganizationRolePermissionOverride(organizationId: string, roleId: string): boolean {
+    const idx = this.state.organizationRolePermissionOverrides.findIndex(
+      (o) => o.organizationId === organizationId && o.roleId === roleId
     );
     if (idx === -1) return false;
-    this.state.tenantRolePermissionOverrides.splice(idx, 1);
+    this.state.organizationRolePermissionOverrides.splice(idx, 1);
     this.flushIfNeeded();
     return true;
   }
@@ -1283,13 +1298,13 @@ export class DarasaDatabase {
       (c) =>
         c.id === row.campusId &&
         c.schoolId === row.schoolId &&
-        c.tenantId === row.tenantId &&
+        c.organizationId === row.organizationId &&
         c.deletedAt === null
     );
     if (!campusMatch) {
       throw new DbConstraintError(
         'fk_students_campus_scope',
-        'Composite FK violation: (campus_id, school_id, tenant_id) does not match any campus.'
+        'Composite FK violation: (campus_id, school_id, organization_id) does not match any campus.'
       );
     }
     const normalizedAdm = row.admissionNumber.trim().toUpperCase();
@@ -1314,11 +1329,11 @@ export class DarasaDatabase {
   public updateStudent(
     id: string,
     schoolId: string,
-    tenantId: string,
+    organizationId: string,
     patch: Partial<StudentRecord>
   ): StudentRecord | null {
     const idx = this.state.students.findIndex(
-      (s) => s.id === id && s.schoolId === schoolId && s.tenantId === tenantId && s.deletedAt === null
+      (s) => s.id === id && s.schoolId === schoolId && s.organizationId === organizationId && s.deletedAt === null
     );
     if (idx === -1) return null;
     if (patch.campusId) {
@@ -1326,13 +1341,13 @@ export class DarasaDatabase {
         (c) =>
           c.id === patch.campusId &&
           c.schoolId === schoolId &&
-          c.tenantId === tenantId &&
+          c.organizationId === organizationId &&
           c.deletedAt === null
       );
       if (!campusMatch) {
         throw new DbConstraintError(
           'fk_students_campus_scope',
-          'Composite FK violation: target campus does not belong to this school and tenant.'
+          'Composite FK violation: target campus does not belong to this school and organization.'
         );
       }
     }
@@ -1348,10 +1363,10 @@ export class DarasaDatabase {
   public restoreStudent(
     id: string,
     schoolId: string,
-    tenantId: string
+    organizationId: string
   ): StudentRecord | null {
     const idx = this.state.students.findIndex(
-      (s) => s.id === id && s.schoolId === schoolId && s.tenantId === tenantId && s.deletedAt !== null
+      (s) => s.id === id && s.schoolId === schoolId && s.organizationId === organizationId && s.deletedAt !== null
     );
     if (idx === -1) return null;
     const target = this.state.students[idx];
@@ -1359,7 +1374,7 @@ export class DarasaDatabase {
       (c) =>
         c.id === target.campusId &&
         c.schoolId === schoolId &&
-        c.tenantId === tenantId &&
+        c.organizationId === organizationId &&
         c.deletedAt === null
     );
     if (!campusMatch) {
@@ -1394,12 +1409,12 @@ export class DarasaDatabase {
 
   public insertGuardian(row: DbGuardianRow): DbGuardianRow {
     const schoolMatch = this.state.schools.find(
-      (s) => s.id === row.schoolId && s.tenantId === row.tenantId && s.deletedAt === null
+      (s) => s.id === row.schoolId && s.organizationId === row.organizationId && s.deletedAt === null
     );
     if (!schoolMatch) {
       throw new DbConstraintError(
-        'fk_guardians_school_tenant',
-        'Composite FK violation: (school_id, tenant_id) does not match any school.'
+        'fk_guardians_school_organization',
+        'Composite FK violation: (school_id, organization_id) does not match any school.'
       );
     }
     this.state.guardians.push(row);
@@ -1412,26 +1427,26 @@ export class DarasaDatabase {
       (s) =>
         s.id === row.studentId &&
         s.schoolId === row.schoolId &&
-        s.tenantId === row.tenantId &&
+        s.organizationId === row.organizationId &&
         s.deletedAt === null
     );
     if (!studentMatch) {
       throw new DbConstraintError(
         'fk_sg_student_scope',
-        'Composite FK violation: (student_id, school_id, tenant_id) mismatch.'
+        'Composite FK violation: (student_id, school_id, organization_id) mismatch.'
       );
     }
     const guardianMatch = this.state.guardians.find(
       (g) =>
         g.id === row.guardianId &&
         g.schoolId === row.schoolId &&
-        g.tenantId === row.tenantId &&
+        g.organizationId === row.organizationId &&
         g.deletedAt === null
     );
     if (!guardianMatch) {
       throw new DbConstraintError(
         'fk_sg_guardian_scope',
-        'Composite FK violation: (guardian_id, school_id, tenant_id) mismatch.'
+        'Composite FK violation: (guardian_id, school_id, organization_id) mismatch.'
       );
     }
     if (
@@ -1456,13 +1471,13 @@ export class DarasaDatabase {
     return row;
   }
 
-  public softDeleteStudentGuardian(studentId: string, guardianId: string, schoolId: string, tenantId: string): boolean {
+  public softDeleteStudentGuardian(studentId: string, guardianId: string, schoolId: string, organizationId: string): boolean {
     const row = this.state.studentGuardians.find(
       (sg) =>
         sg.studentId === studentId &&
         sg.guardianId === guardianId &&
         sg.schoolId === schoolId &&
-        sg.tenantId === tenantId &&
+        sg.organizationId === organizationId &&
         sg.deletedAt === null
     );
     if (!row) return false;
@@ -1472,58 +1487,58 @@ export class DarasaDatabase {
   }
 
   // ---- Phase 3: Academic Foundation & Staff RLS Reads ----
-  private tenantVisible(tenantId: string): boolean {
+  private organizationVisible(organizationId: string): boolean {
     const rls = this.getRlsContext();
     if (rls.systemBypass) return true;
-    return rls.currentTenantId !== null && tenantId === rls.currentTenantId;
+    return rls.currentOrganizationId !== null && organizationId === rls.currentOrganizationId;
   }
 
   public selectSchoolCurricula(): SchoolCurriculumRecord[] {
-    return this.state.schoolCurricula.filter((c) => this.tenantVisible(c.tenantId));
+    return this.state.schoolCurricula.filter((c) => this.organizationVisible(c.organizationId));
   }
 
   public selectCampusCurricula(): CampusCurriculumRecord[] {
-    return this.state.campusCurricula.filter((c) => this.tenantVisible(c.tenantId));
+    return this.state.campusCurricula.filter((c) => this.organizationVisible(c.organizationId));
   }
 
   public selectAcademicYears(): AcademicYearRecord[] {
-    return this.state.academicYears.filter((y) => y.deletedAt === null && this.tenantVisible(y.tenantId));
+    return this.state.academicYears.filter((y) => y.deletedAt === null && this.organizationVisible(y.organizationId));
   }
 
   public selectTerms(): TermRecord[] {
-    return this.state.terms.filter((t) => t.deletedAt === null && this.tenantVisible(t.tenantId));
+    return this.state.terms.filter((t) => t.deletedAt === null && this.organizationVisible(t.organizationId));
   }
 
   public selectGradeLevels(): GradeLevelRecord[] {
-    return this.state.gradeLevels.filter((g) => g.deletedAt === null && this.tenantVisible(g.tenantId));
+    return this.state.gradeLevels.filter((g) => g.deletedAt === null && this.organizationVisible(g.organizationId));
   }
 
   public selectClasses(): ClassRecord[] {
-    return this.state.classes.filter((c) => c.deletedAt === null && this.tenantVisible(c.tenantId));
+    return this.state.classes.filter((c) => c.deletedAt === null && this.organizationVisible(c.organizationId));
   }
 
   public selectSubjects(): SubjectRecord[] {
-    return this.state.subjects.filter((s) => s.deletedAt === null && this.tenantVisible(s.tenantId));
+    return this.state.subjects.filter((s) => s.deletedAt === null && this.organizationVisible(s.organizationId));
   }
 
   public selectStudentEnrollments(): StudentEnrollmentRecord[] {
-    return this.state.studentEnrollments.filter((e) => this.tenantVisible(e.tenantId));
+    return this.state.studentEnrollments.filter((e) => this.organizationVisible(e.organizationId));
   }
 
   public selectStaffProfiles(includeArchived = false): StaffProfileRecord[] {
     return this.state.staffProfiles.filter(
-      (s) => (includeArchived || s.deletedAt === null) && this.tenantVisible(s.tenantId)
+      (s) => (includeArchived || s.deletedAt === null) && this.organizationVisible(s.organizationId)
     );
   }
 
   public selectTeacherAssignments(): TeacherAssignmentRecord[] {
-    return this.state.teacherAssignments.filter((a) => a.deletedAt === null && this.tenantVisible(a.tenantId));
+    return this.state.teacherAssignments.filter((a) => a.deletedAt === null && this.organizationVisible(a.organizationId));
   }
 
   // ---- Phase 3: Constraint-Enforced Writes ----
   public upsertSchoolCurriculum(row: SchoolCurriculumRecord): SchoolCurriculumRecord {
     const schoolMatch = this.state.schools.find(
-      (s) => s.id === row.schoolId && s.tenantId === row.tenantId && s.deletedAt === null
+      (s) => s.id === row.schoolId && s.organizationId === row.organizationId && s.deletedAt === null
     );
     if (!schoolMatch) {
       throw new DbConstraintError('fk_school_curricula_school', 'Composite FK violation: school mismatch.');
@@ -1546,7 +1561,7 @@ export class DarasaDatabase {
 
   public upsertCampusCurriculum(row: CampusCurriculumRecord): CampusCurriculumRecord {
     const campusMatch = this.state.campuses.find(
-      (c) => c.id === row.campusId && c.schoolId === row.schoolId && c.tenantId === row.tenantId && c.deletedAt === null
+      (c) => c.id === row.campusId && c.schoolId === row.schoolId && c.organizationId === row.organizationId && c.deletedAt === null
     );
     if (!campusMatch) {
       throw new DbConstraintError('fk_campus_curricula_campus', 'Composite FK violation: campus mismatch.');
@@ -1568,7 +1583,7 @@ export class DarasaDatabase {
   }
 
   public insertAcademicYear(row: AcademicYearRecord): AcademicYearRecord {
-    if (!this.state.schools.some((s) => s.id === row.schoolId && s.tenantId === row.tenantId && s.deletedAt === null)) {
+    if (!this.state.schools.some((s) => s.id === row.schoolId && s.organizationId === row.organizationId && s.deletedAt === null)) {
       throw new DbConstraintError('fk_academic_years_school', 'Composite FK violation: school mismatch.');
     }
     if (row.endDate <= row.startDate) {
@@ -1595,9 +1610,9 @@ export class DarasaDatabase {
     return row;
   }
 
-  public setCurrentAcademicYear(schoolId: string, tenantId: string, yearId: string): AcademicYearRecord | null {
+  public setCurrentAcademicYear(schoolId: string, organizationId: string, yearId: string): AcademicYearRecord | null {
     const target = this.state.academicYears.find(
-      (y) => y.id === yearId && y.schoolId === schoolId && y.tenantId === tenantId && y.deletedAt === null
+      (y) => y.id === yearId && y.schoolId === schoolId && y.organizationId === organizationId && y.deletedAt === null
     );
     if (!target) return null;
     const now = new Date().toISOString();
@@ -1619,7 +1634,7 @@ export class DarasaDatabase {
 
   public insertTerm(row: TermRecord): TermRecord {
     const yearMatch = this.state.academicYears.find(
-      (y) => y.id === row.academicYearId && y.schoolId === row.schoolId && y.tenantId === row.tenantId && y.deletedAt === null
+      (y) => y.id === row.academicYearId && y.schoolId === row.schoolId && y.organizationId === row.organizationId && y.deletedAt === null
     );
     if (!yearMatch) {
       throw new DbConstraintError('fk_terms_academic_year', 'Composite FK violation: academic year mismatch.');
@@ -1644,11 +1659,11 @@ export class DarasaDatabase {
   public updateTerm(
     id: string,
     schoolId: string,
-    tenantId: string,
+    organizationId: string,
     patch: { status?: TermRecord['status']; setCurrent?: boolean }
   ): TermRecord | null {
     const target = this.state.terms.find(
-      (t) => t.id === id && t.schoolId === schoolId && t.tenantId === tenantId && t.deletedAt === null
+      (t) => t.id === id && t.schoolId === schoolId && t.organizationId === organizationId && t.deletedAt === null
     );
     if (!target) return null;
     const now = new Date().toISOString();
@@ -1671,7 +1686,7 @@ export class DarasaDatabase {
   }
 
   public insertGradeLevel(row: GradeLevelRecord): GradeLevelRecord {
-    if (!this.state.schools.some((s) => s.id === row.schoolId && s.tenantId === row.tenantId && s.deletedAt === null)) {
+    if (!this.state.schools.some((s) => s.id === row.schoolId && s.organizationId === row.organizationId && s.deletedAt === null)) {
       throw new DbConstraintError('fk_grade_levels_school', 'Composite FK violation: school mismatch.');
     }
     const normCode = row.code.trim().toUpperCase();
@@ -1686,13 +1701,13 @@ export class DarasaDatabase {
 
   public insertClass(row: ClassRecord): ClassRecord {
     const campusMatch = this.state.campuses.find(
-      (c) => c.id === row.campusId && c.schoolId === row.schoolId && c.tenantId === row.tenantId && c.deletedAt === null
+      (c) => c.id === row.campusId && c.schoolId === row.schoolId && c.organizationId === row.organizationId && c.deletedAt === null
     );
     if (!campusMatch) {
       throw new DbConstraintError('fk_classes_campus_scope', 'Composite FK violation: campus mismatch.');
     }
     const gradeMatch = this.state.gradeLevels.find(
-      (g) => g.id === row.gradeLevelId && g.schoolId === row.schoolId && g.tenantId === row.tenantId && g.deletedAt === null
+      (g) => g.id === row.gradeLevelId && g.schoolId === row.schoolId && g.organizationId === row.organizationId && g.deletedAt === null
     );
     if (!gradeMatch) {
       throw new DbConstraintError('fk_classes_grade_scope', 'Composite FK violation: grade level mismatch.');
@@ -1708,7 +1723,7 @@ export class DarasaDatabase {
   }
 
   public insertSubject(row: SubjectRecord): SubjectRecord {
-    if (!this.state.schools.some((s) => s.id === row.schoolId && s.tenantId === row.tenantId && s.deletedAt === null)) {
+    if (!this.state.schools.some((s) => s.id === row.schoolId && s.organizationId === row.organizationId && s.deletedAt === null)) {
       throw new DbConstraintError('fk_subjects_school', 'Composite FK violation: school mismatch.');
     }
     const normCode = row.code.trim().toUpperCase();
@@ -1722,17 +1737,17 @@ export class DarasaDatabase {
   }
 
   public insertStudentEnrollment(row: StudentEnrollmentRecord): StudentEnrollmentRecord {
-    if (!this.state.campuses.some((c) => c.id === row.campusId && c.schoolId === row.schoolId && c.tenantId === row.tenantId && c.deletedAt === null)) {
+    if (!this.state.campuses.some((c) => c.id === row.campusId && c.schoolId === row.schoolId && c.organizationId === row.organizationId && c.deletedAt === null)) {
       throw new DbConstraintError('fk_enroll_campus_scope', 'Composite FK violation: campus mismatch.');
     }
-    if (!this.state.students.some((s) => s.id === row.studentId && s.schoolId === row.schoolId && s.tenantId === row.tenantId && s.deletedAt === null)) {
+    if (!this.state.students.some((s) => s.id === row.studentId && s.schoolId === row.schoolId && s.organizationId === row.organizationId && s.deletedAt === null)) {
       throw new DbConstraintError('fk_enroll_student_scope', 'Composite FK violation: student mismatch.');
     }
-    if (!this.state.academicYears.some((y) => y.id === row.academicYearId && y.schoolId === row.schoolId && y.tenantId === row.tenantId && y.deletedAt === null)) {
+    if (!this.state.academicYears.some((y) => y.id === row.academicYearId && y.schoolId === row.schoolId && y.organizationId === row.organizationId && y.deletedAt === null)) {
       throw new DbConstraintError('fk_enroll_year_scope', 'Composite FK violation: academic year mismatch.');
     }
-    if (!this.state.classes.some((c) => c.id === row.classId && c.schoolId === row.schoolId && c.tenantId === row.tenantId && c.campusId === row.campusId && c.deletedAt === null)) {
-      throw new DbConstraintError('fk_enroll_class_scope', 'Composite FK violation: class does not match campus/school/tenant.');
+    if (!this.state.classes.some((c) => c.id === row.classId && c.schoolId === row.schoolId && c.organizationId === row.organizationId && c.campusId === row.campusId && c.deletedAt === null)) {
+      throw new DbConstraintError('fk_enroll_class_scope', 'Composite FK violation: class does not match campus/school/organization.');
     }
     if (
       row.status === 'ENROLLED' &&
@@ -1753,11 +1768,11 @@ export class DarasaDatabase {
   public updateStudentEnrollment(
     id: string,
     schoolId: string,
-    tenantId: string,
+    organizationId: string,
     patch: Partial<StudentEnrollmentRecord>
   ): StudentEnrollmentRecord | null {
     const idx = this.state.studentEnrollments.findIndex(
-      (e) => e.id === id && e.schoolId === schoolId && e.tenantId === tenantId
+      (e) => e.id === id && e.schoolId === schoolId && e.organizationId === organizationId
     );
     if (idx === -1) return null;
     this.state.studentEnrollments[idx] = {
@@ -1770,7 +1785,7 @@ export class DarasaDatabase {
   }
 
   public insertStaffProfile(row: StaffProfileRecord): StaffProfileRecord {
-    if (!this.state.campuses.some((c) => c.id === row.campusId && c.schoolId === row.schoolId && c.tenantId === row.tenantId && c.deletedAt === null)) {
+    if (!this.state.campuses.some((c) => c.id === row.campusId && c.schoolId === row.schoolId && c.organizationId === row.organizationId && c.deletedAt === null)) {
       throw new DbConstraintError('fk_staff_campus_scope', 'Composite FK violation: campus mismatch.');
     }
     const normNo = row.staffNumber.trim().toUpperCase();
@@ -1786,16 +1801,16 @@ export class DarasaDatabase {
   public updateStaffProfile(
     id: string,
     schoolId: string,
-    tenantId: string,
+    organizationId: string,
     patch: Partial<StaffProfileRecord>
   ): StaffProfileRecord | null {
     const idx = this.state.staffProfiles.findIndex(
-      (s) => s.id === id && s.schoolId === schoolId && s.tenantId === tenantId && s.deletedAt === null
+      (s) => s.id === id && s.schoolId === schoolId && s.organizationId === organizationId && s.deletedAt === null
     );
     if (idx === -1) return null;
     if (patch.campusId) {
-      if (!this.state.campuses.some((c) => c.id === patch.campusId && c.schoolId === schoolId && c.tenantId === tenantId && c.deletedAt === null)) {
-        throw new DbConstraintError('fk_staff_campus_scope', 'Target campus does not belong to this school and tenant.');
+      if (!this.state.campuses.some((c) => c.id === patch.campusId && c.schoolId === schoolId && c.organizationId === organizationId && c.deletedAt === null)) {
+        throw new DbConstraintError('fk_staff_campus_scope', 'Target campus does not belong to this school and organization.');
       }
     }
     this.state.staffProfiles[idx] = {
@@ -1810,10 +1825,10 @@ export class DarasaDatabase {
   public restoreStaffProfile(
     id: string,
     schoolId: string,
-    tenantId: string
+    organizationId: string
   ): StaffProfileRecord | null {
     const idx = this.state.staffProfiles.findIndex(
-      (s) => s.id === id && s.schoolId === schoolId && s.tenantId === tenantId && s.deletedAt !== null
+      (s) => s.id === id && s.schoolId === schoolId && s.organizationId === organizationId && s.deletedAt !== null
     );
     if (idx === -1) return null;
     const target = this.state.staffProfiles[idx];
@@ -1821,7 +1836,7 @@ export class DarasaDatabase {
       (c) =>
         c.id === target.campusId &&
         c.schoolId === schoolId &&
-        c.tenantId === tenantId &&
+        c.organizationId === organizationId &&
         c.deletedAt === null
     );
     if (!campusMatch) {
@@ -1855,20 +1870,20 @@ export class DarasaDatabase {
   }
 
   public insertTeacherAssignment(row: TeacherAssignmentRecord): TeacherAssignmentRecord {
-    if (!this.state.campuses.some((c) => c.id === row.campusId && c.schoolId === row.schoolId && c.tenantId === row.tenantId && c.deletedAt === null)) {
+    if (!this.state.campuses.some((c) => c.id === row.campusId && c.schoolId === row.schoolId && c.organizationId === row.organizationId && c.deletedAt === null)) {
       throw new DbConstraintError('fk_ta_campus_scope', 'Composite FK violation: campus mismatch.');
     }
-    if (!this.state.staffProfiles.some((s) => s.id === row.staffId && s.schoolId === row.schoolId && s.tenantId === row.tenantId && s.deletedAt === null)) {
+    if (!this.state.staffProfiles.some((s) => s.id === row.staffId && s.schoolId === row.schoolId && s.organizationId === row.organizationId && s.deletedAt === null)) {
       throw new DbConstraintError('fk_ta_staff_scope', 'Composite FK violation: staff mismatch.');
     }
-    if (!this.state.academicYears.some((y) => y.id === row.academicYearId && y.schoolId === row.schoolId && y.tenantId === row.tenantId && y.deletedAt === null)) {
+    if (!this.state.academicYears.some((y) => y.id === row.academicYearId && y.schoolId === row.schoolId && y.organizationId === row.organizationId && y.deletedAt === null)) {
       throw new DbConstraintError('fk_ta_year_scope', 'Composite FK violation: academic year mismatch.');
     }
-    if (!this.state.classes.some((c) => c.id === row.classId && c.schoolId === row.schoolId && c.tenantId === row.tenantId && c.campusId === row.campusId && c.deletedAt === null)) {
+    if (!this.state.classes.some((c) => c.id === row.classId && c.schoolId === row.schoolId && c.organizationId === row.organizationId && c.campusId === row.campusId && c.deletedAt === null)) {
       throw new DbConstraintError('fk_ta_class_scope', 'Composite FK violation: class mismatch.');
     }
     if (row.subjectId) {
-      if (!this.state.subjects.some((s) => s.id === row.subjectId && s.schoolId === row.schoolId && s.tenantId === row.tenantId && s.deletedAt === null)) {
+      if (!this.state.subjects.some((s) => s.id === row.subjectId && s.schoolId === row.schoolId && s.organizationId === row.organizationId && s.deletedAt === null)) {
         throw new DbConstraintError('fk_ta_subject_scope', 'Composite FK violation: subject mismatch.');
       }
     }
@@ -1889,9 +1904,9 @@ export class DarasaDatabase {
     return row;
   }
 
-  public softDeleteTeacherAssignment(id: string, schoolId: string, tenantId: string): boolean {
+  public softDeleteTeacherAssignment(id: string, schoolId: string, organizationId: string): boolean {
     const row = this.state.teacherAssignments.find(
-      (a) => a.id === id && a.schoolId === schoolId && a.tenantId === tenantId && a.deletedAt === null
+      (a) => a.id === id && a.schoolId === schoolId && a.organizationId === organizationId && a.deletedAt === null
     );
     if (!row) return false;
     row.deletedAt = new Date().toISOString();

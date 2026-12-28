@@ -56,7 +56,7 @@ function SpinnerMark({ size }: { size: LoadingStateSize }) {
 }
 
 /**
- * Reusable Darasa360 loading indicator supporting frosted table/section overlays,
+ * Reusable Darasa360° loading indicator supporting frosted table/section overlays,
  * structured shimmer table placeholders, polished page loaders, and compact inline states.
  */
 export function LoadingState({

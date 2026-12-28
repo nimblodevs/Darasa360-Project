@@ -461,7 +461,7 @@ export function TwoFactorPage() {
       </main>
 
       <footer className="relative z-10 px-6 sm:px-10 pb-6 pt-2 text-center text-xs text-white/70">
-        <span>Darasa360</span>
+        <span>Darasa360°</span>
         <span aria-hidden="true" className="mx-2">·</span>
         <span>School Management Platform</span>
       </footer>

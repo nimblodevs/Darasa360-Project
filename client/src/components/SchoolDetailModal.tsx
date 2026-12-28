@@ -16,8 +16,8 @@ import type {
   SchoolDocumentType,
   SchoolRecord,
   SchoolType,
-} from '../../../shared/types.ts';
-import { KENYA_COUNTIES, getSubCountiesForCounty } from '../../../shared/kenyaLocations.ts';
+} from '@shared/types.ts';
+import { KENYA_COUNTIES, getSubCountiesForCounty } from '@shared/kenyaLocations.ts';
 import { apiFetch } from '../lib/api.ts';
 import {
   DOCUMENT_FORMAT_LABELS,
@@ -41,7 +41,7 @@ import {
 
 export type SchoolDetailRecord = SchoolRecord & {
   campusCount: number;
-  tenantName?: string;
+  organizationName?: string;
 };
 
 function formatDate(iso: string | undefined): string {
@@ -166,7 +166,7 @@ export function SchoolDetailModal({
     availabilityField: 'schoolEmail',
     checkUnique: true,
     excludeSchoolId: school?.id,
-    parentTenantId: school?.tenantId,
+    parentOrganizationId: school?.organizationId,
     enabled: Boolean(school) && mode === 'edit',
     onNotify: notify,
   });
@@ -178,7 +178,7 @@ export function SchoolDetailModal({
     availabilityField: 'schoolPhone',
     checkUnique: true,
     excludeSchoolId: school?.id,
-    parentTenantId: school?.tenantId,
+    parentOrganizationId: school?.organizationId,
     enabled: Boolean(school) && mode === 'edit',
     onNotify: notify,
   });
@@ -426,7 +426,7 @@ export function SchoolDetailModal({
             field: c.field,
             value: c.value,
             excludeSchoolId: school.id,
-            parentTenantId: school.tenantId,
+            parentOrganizationId: school.organizationId,
           });
           return { key: c.key, res };
         })
@@ -527,10 +527,10 @@ export function SchoolDetailModal({
                 <span className="font-mono tabular-nums text-white font-medium">
                   {school.code}
                 </span>
-                {school.tenantName && (
+                {school.organizationName && (
                   <>
                     <span aria-hidden="true" className="text-emerald-200/70">·</span>
-                    <span className="truncate">{school.tenantName}</span>
+                    <span className="truncate">{school.organizationName}</span>
                   </>
                 )}
                 <span aria-hidden="true" className="text-emerald-200/70">·</span>

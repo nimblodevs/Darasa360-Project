@@ -15,7 +15,7 @@ import type {
   StudentStatus,
   StudentSummaryStats,
   StudentWithGuardians,
-} from '../../../shared/types.ts';
+} from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
@@ -195,9 +195,9 @@ export function StudentsPage() {
     onNotify: notify,
   });
 
-  const activeTenantId = activeContext?.tenantId ?? null;
+  const activeOrganizationId = activeContext?.organizationId ?? null;
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
-  const isPlatformAllMode = isPlatformAdmin && !activeTenantId;
+  const isPlatformAllMode = isPlatformAdmin && !activeOrganizationId;
   const isAllSchools = isPlatformAllMode && (!selectedSchoolId || selectedSchoolId === 'ALL');
   const isDevRoleOverride = Boolean(serverContext?.isDevRoleOverride);
 
@@ -205,20 +205,20 @@ export function StudentsPage() {
     if (isPlatformAdmin) return true;
     if (isDevRoleOverride) {
       return (
-        activeContext?.scope === 'TENANT' &&
-        (activeRoleKey === 'tenant_admin' ||
-          activeContext.roleKeys.includes('tenant_admin') ||
-          Boolean(serverContext?.roleKeys.includes('tenant_admin')))
+        activeContext?.scope === 'ORGANIZATION' &&
+        (activeRoleKey === 'organization_admin' ||
+          activeContext.roleKeys.includes('organization_admin') ||
+          Boolean(serverContext?.roleKeys.includes('organization_admin')))
       );
     }
-    if (!activeTenantId) return false;
+    if (!activeOrganizationId) return false;
     return contexts.some(
       (c) =>
-        c.tenantId === activeTenantId &&
-        c.scope === 'TENANT' &&
-        c.roleKeys.includes('tenant_admin')
+        c.organizationId === activeOrganizationId &&
+        c.scope === 'ORGANIZATION' &&
+        c.roleKeys.includes('organization_admin')
     );
-  }, [isPlatformAdmin, isDevRoleOverride, activeContext, activeRoleKey, serverContext, activeTenantId, contexts]);
+  }, [isPlatformAdmin, isDevRoleOverride, activeContext, activeRoleKey, serverContext, activeOrganizationId, contexts]);
 
   useEffect(() => {
     if (!canViewArchived && archiveScope !== 'active') {
@@ -228,18 +228,18 @@ export function StudentsPage() {
 
   // Derive effective permissions for the currently selected school
   const schoolPermissions = useMemo(() => {
-    if (!selectedSchoolId || selectedSchoolId === 'ALL' || !activeTenantId) return new Set<string>();
+    if (!selectedSchoolId || selectedSchoolId === 'ALL' || !activeOrganizationId) return new Set<string>();
     const perms = new Set<string>();
     for (const ctx of contexts) {
       if (
-        ctx.tenantId === activeTenantId &&
-        (ctx.scope === 'TENANT' || ctx.schoolId === selectedSchoolId)
+        ctx.organizationId === activeOrganizationId &&
+        (ctx.scope === 'ORGANIZATION' || ctx.schoolId === selectedSchoolId)
       ) {
         for (const p of ctx.permissions) perms.add(p);
       }
     }
     return perms;
-  }, [contexts, activeTenantId, selectedSchoolId]);
+  }, [contexts, activeOrganizationId, selectedSchoolId]);
 
   const canCreate = isPlatformAdmin || schoolPermissions.has('student.create') || hasPermission('student.create');
   const canUpdate = isPlatformAdmin || schoolPermissions.has('student.update') || hasPermission('student.update');
@@ -266,14 +266,14 @@ export function StudentsPage() {
       }
       return;
     }
-    if (!activeTenantId) {
+    if (!activeOrganizationId) {
       setSchools([]);
       setSelectedSchoolId('');
       return;
     }
     try {
       const data = await apiFetch<{ schools: SchoolWithCount[] }>(
-        `/tenants/${activeTenantId}/schools`
+        `/organizations/${activeOrganizationId}/schools`
       );
       setSchools(data.schools);
       if (data.schools.length > 0) {
@@ -290,7 +290,7 @@ export function StudentsPage() {
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Failed to load schools.');
     }
-  }, [activeTenantId, activeContext?.schoolId, notify, isPlatformAllMode]);
+  }, [activeOrganizationId, activeContext?.schoolId, notify, isPlatformAllMode]);
 
   const loadCampuses = useCallback(async () => {
     if (!selectedSchoolId || selectedSchoolId === 'ALL') {
@@ -510,7 +510,7 @@ export function StudentsPage() {
       );
       setSelectedStudent((prev) => ({
         ...res.student,
-        tenantName: prev?.tenantName,
+        organizationName: prev?.organizationName,
         schoolName: prev?.schoolName,
       }));
       notify('success', 'Student record updated.');
@@ -558,7 +558,7 @@ export function StudentsPage() {
         } else {
           setSelectedStudent((prev) => ({
             ...res.student,
-            tenantName: prev?.tenantName,
+            organizationName: prev?.organizationName,
             schoolName: prev?.schoolName,
           }));
         }
@@ -583,7 +583,7 @@ export function StudentsPage() {
       setStatusTarget(null);
       if (selectedStudent?.id === student.id) {
         setSelectedStudent((prev) =>
-          prev ? { ...res.student, tenantName: prev.tenantName, schoolName: prev.schoolName } : prev
+          prev ? { ...res.student, organizationName: prev.organizationName, schoolName: prev.schoolName } : prev
         );
       }
       await loadStudents();
@@ -729,9 +729,9 @@ export function StudentsPage() {
             <p className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
               {row.schoolName ?? '—'}
             </p>
-            {row.tenantName && (
+            {row.organizationName && (
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {row.tenantName}
+                {row.organizationName}
               </p>
             )}
           </div>
@@ -863,7 +863,7 @@ export function StudentsPage() {
             Select or create a school first
           </h2>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-            Student enrollment records are strictly scoped to a school and campus inside an active tenant organization.
+            Student enrollment records are strictly scoped to a school and campus inside an active organization.
           </p>
           <button
             type="button"

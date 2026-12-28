@@ -12,7 +12,7 @@ import {
 import type {
   MembershipSummary,
   RoleWithPermissions,
-} from '../../../shared/types.ts';
+} from '@shared/types.ts';
 import { UserAvatar } from './UserAvatar.tsx';
 import { useToast } from './ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
@@ -23,7 +23,7 @@ interface AssignMemberRolesModalProps {
   totalPermissions: number;
   canManageRoles: boolean;
   isPlatformAdmin: boolean;
-  isTenantAdmin: boolean;
+  isOrganizationAdmin: boolean;
   onClose: () => void;
   onSaved: () => Promise<void> | void;
   onViewPermissions: (roleId: string) => void;
@@ -35,7 +35,7 @@ export function AssignMemberRolesModal({
   totalPermissions,
   canManageRoles,
   isPlatformAdmin,
-  isTenantAdmin,
+  isOrganizationAdmin,
   onClose,
   onSaved,
   onViewPermissions,
@@ -75,7 +75,7 @@ export function AssignMemberRolesModal({
 
   const isRoleLocked = (roleKey: string): boolean => {
     if (roleKey === 'platform_admin' && !isPlatformAdmin) return true;
-    if (roleKey === 'tenant_admin' && !isTenantAdmin) return true;
+    if (roleKey === 'organization_admin' && !isOrganizationAdmin) return true;
     return false;
   };
 
@@ -97,7 +97,7 @@ export function AssignMemberRolesModal({
 
     for (const r of roles) {
       if (r.key === 'platform_admin' && !assignedSet.has(r.id)) continue;
-      if (r.key === 'tenant_admin' && !isTenantAdmin && !assignedSet.has(r.id)) continue;
+      if (r.key === 'organization_admin' && !isOrganizationAdmin && !assignedSet.has(r.id)) continue;
       seen.add(r.id);
       list.push({
         id: r.id,
@@ -127,7 +127,7 @@ export function AssignMemberRolesModal({
     }
 
     return list;
-  }, [membership, roles, isTenantAdmin, isPlatformAdmin, roleById]);
+  }, [membership, roles, isOrganizationAdmin, isPlatformAdmin, roleById]);
 
   const filteredRoles = useMemo(() => {
     const q = roleSearch.trim().toLowerCase();

@@ -33,11 +33,11 @@ export class JwtAuthGuard implements CanActivate {
     const requestedRoleKey = parseActiveRoleHeader(req);
     const resolved = this.resolver.resolveFromBearerToken({
       token,
-      requestedTenantId: requested.tenantId,
+      requestedOrganizationId: requested.organizationId,
       requestedSchoolId: requested.schoolId,
       requestedCampusId: requested.campusId,
       requestedRoleKey,
-      correlationId: req.correlationId ?? 'unknown',
+      requestId: req.requestId ?? 'unknown',
       ip: getClientIp(req),
       userAgent: getHeader(req, 'user-agent') ?? null,
     });
@@ -45,11 +45,11 @@ export class JwtAuthGuard implements CanActivate {
     if (resolved.mustChangePassword) {
       const rawUrl = (req.raw?.url ?? req.url ?? '').split('?')[0].replace(/\/+$/, '');
       const allowed =
-        rawUrl === '/api/v1/auth/change-password' ||
-        rawUrl === '/api/v1/auth/logout' ||
-        rawUrl === '/api/v1/auth/refresh' ||
-        rawUrl === '/api/v1/users/me' ||
-        rawUrl === '/api/v1/me/contexts';
+        rawUrl === '/api/auth/change-password' ||
+        rawUrl === '/api/auth/logout' ||
+        rawUrl === '/api/auth/refresh' ||
+        rawUrl === '/api/users/me' ||
+        rawUrl === '/api/me/contexts';
       if (!allowed) {
         throw new ApiError(
           403,

@@ -1,18 +1,15 @@
 import type {
   AcademicYearRecord,
-  AuditLogRecord,
-  CampusRecord,
   ClassRecord,
   GradeLevelRecord,
-  GuardianRelationship,
-  SchoolRecord,
-  StaffProfileRecord,
-  StudentRecord,
   SubjectCurriculumScope,
   SubjectRecord,
-  TenantRecord,
   TermRecord,
-} from '../../../shared/types.ts';
+} from '../modules/academics/index.ts';
+import type { AuditLogRecord } from '../modules/audit/index.ts';
+import type { CampusRecord, SchoolRecord, OrganizationRecord } from '../modules/organizations/index.ts';
+import type { GuardianRelationship, StudentRecord } from '../modules/students/index.ts';
+import type { StaffProfileRecord } from '../modules/staff/index.ts';
 import { generateUuid, hashPassword } from './crypto.ts';
 import type { DarasaDatabase } from './db.ts';
 
@@ -23,12 +20,15 @@ function daysAgoIso(days: number): string {
 }
 
 export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
+  if (process.env.NODE_ENV === 'production') {
+    return false;
+  }
   // Idempotent: skip if demo organizations are already seeded, preserving any user-created data.
-  const hasDemoTenants = db.tables.tenants.some(
+  const hasDemoOrganizations = db.tables.organizations.some(
     (t) =>
       (t.slug === 'savanna-scholars' || t.slug === 'rift-valley-trust') && t.deletedAt === null
   );
-  if (hasDemoTenants) {
+  if (hasDemoOrganizations) {
     return false;
   }
 
@@ -72,7 +72,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
   };
 
   const assignSchoolMembership = (input: {
-    tenantId: string;
+    organizationId: string;
     schoolId: string;
     userId: string;
     scope: 'SCHOOL' | 'CAMPUS';
@@ -83,7 +83,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
     const ts = daysAgoIso(input.daysAgo ?? 60);
     const membership = db.insertSchoolMembership({
       id: generateUuid(),
-      tenantId: input.tenantId,
+      organizationId: input.organizationId,
       schoolId: input.schoolId,
       userId: input.userId,
       scope: input.scope,
@@ -97,7 +97,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
         id: generateUuid(),
         schoolMembershipId: membership.id,
         campusId,
-        tenantId: input.tenantId,
+        organizationId: input.organizationId,
         schoolId: input.schoolId,
         createdAt: ts,
         deletedAt: null,
@@ -118,7 +118,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
   };
 
   const logAudit = (input: {
-    tenantId: string | null;
+    organizationId: string | null;
     schoolId?: string | null;
     campusId?: string | null;
     actorUserId?: string | null;
@@ -131,7 +131,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
   }) => {
     const entry: AuditLogRecord = {
       id: generateUuid(),
-      tenantId: input.tenantId,
+      organizationId: input.organizationId,
       schoolId: input.schoolId ?? null,
       campusId: input.campusId ?? null,
       actorUserId: input.actorUserId ?? platformAdmin?.id ?? null,
@@ -141,8 +141,8 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       entityId: input.entityId ?? null,
       metadata: input.metadata ?? {},
       ip: '127.0.0.1',
-      userAgent: 'Darasa360-Seed/1.0',
-      correlationId: generateUuid(),
+      userAgent: 'Darasa360°-Seed/1.0',
+      requestId: generateUuid(),
       createdAt: daysAgoIso(input.daysAgo),
     };
     db.insertAuditLog(entry);
@@ -159,8 +159,8 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
     const peter = ensureUser({ email: 'orgadmin@riftvalley.ac.ke', fullName: 'Peter Njoroge', daysAgo: 105 });
     const amina = ensureUser({ email: 'principal@flamingopeak.ac.ke', fullName: 'Amina Hassan', daysAgo: 98 });
 
-    // 2. Tenants (Organizations)
-    const savanna: TenantRecord = db.insertTenant({
+    // 2. Organizations (Organizations)
+    const savanna: OrganizationRecord = db.insertOrganization({
       id: generateUuid(),
       name: 'Savanna Scholars Group',
       slug: 'savanna-scholars',
@@ -179,7 +179,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       deletedAt: null,
     });
 
-    const riftValley: TenantRecord = db.insertTenant({
+    const riftValley: OrganizationRecord = db.insertOrganization({
       id: generateUuid(),
       name: 'Rift Valley Learning Trust',
       slug: 'rift-valley-trust',
@@ -199,31 +199,31 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
     });
 
     logAudit({
-      tenantId: savanna.id,
-      action: 'tenant.created',
-      entityType: 'tenant',
+      organizationId: savanna.id,
+      action: 'organization.created',
+      entityType: 'organization',
       entityId: savanna.id,
       metadata: { name: savanna.name, slug: savanna.slug },
       daysAgo: 120,
     });
     logAudit({
-      tenantId: riftValley.id,
-      action: 'tenant.created',
-      entityType: 'tenant',
+      organizationId: riftValley.id,
+      action: 'organization.created',
+      entityType: 'organization',
       entityId: riftValley.id,
       metadata: { name: riftValley.name, slug: riftValley.slug },
       daysAgo: 105,
     });
 
-    // Tenant Memberships — strictly for Organization Admins only.
-    // School/campus roles receive scoped schoolMemberships below so they never inherit tenant_admin privileges.
-    for (const [tenantId, userId, daysAgo] of [
+    // Organization Memberships — strictly for Organization Admins only.
+    // School/campus roles receive scoped schoolMemberships below so they never inherit organization_admin privileges.
+    for (const [organizationId, userId, daysAgo] of [
       [savanna.id, wanjiku.id, 120],
       [riftValley.id, peter.id, 105],
     ] as const) {
-      db.insertTenantMembership({
+      db.insertOrganizationMembership({
         id: generateUuid(),
-        tenantId,
+        organizationId,
         userId,
         status: 'ACTIVE',
         createdAt: daysAgoIso(daysAgo),
@@ -235,7 +235,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
     // 3. Schools
     const acacia: SchoolRecord = db.insertSchool({
       id: generateUuid(),
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       name: 'Acacia Ridge Academy',
       code: 'ARA',
       operatingModel: 'MULTI_CAMPUS',
@@ -262,7 +262,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
 
     const greenwood: SchoolRecord = db.insertSchool({
       id: generateUuid(),
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       name: 'Greenwood Preparatory',
       code: 'GWP',
       operatingModel: 'STANDALONE',
@@ -289,7 +289,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
 
     const flamingo: SchoolRecord = db.insertSchool({
       id: generateUuid(),
-      tenantId: riftValley.id,
+      organizationId: riftValley.id,
       name: 'Flamingo Peak High',
       code: 'FPH',
       operatingModel: 'MULTI_CAMPUS',
@@ -317,7 +317,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
     // 4. Campuses (Branches)
     const araMain: CampusRecord = db.insertCampus({
       id: generateUuid(),
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: acacia.id,
       name: 'Westlands Main Campus',
       code: 'ARA-WST',
@@ -339,7 +339,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
 
     const araKaren: CampusRecord = db.insertCampus({
       id: generateUuid(),
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: acacia.id,
       name: 'Karen Annex',
       code: 'ARA-KRN',
@@ -361,7 +361,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
 
     const araRuiru: CampusRecord = db.insertCampus({
       id: generateUuid(),
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: acacia.id,
       name: 'Ruiru Learning Centre',
       code: 'ARA-RIR',
@@ -383,7 +383,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
 
     const gwpMain: CampusRecord = db.insertCampus({
       id: generateUuid(),
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: greenwood.id,
       name: 'Kikuyu Main Campus',
       code: 'GWP-KKY',
@@ -405,7 +405,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
 
     const fphMain: CampusRecord = db.insertCampus({
       id: generateUuid(),
-      tenantId: riftValley.id,
+      organizationId: riftValley.id,
       schoolId: flamingo.id,
       name: 'Milimani Main Campus',
       code: 'FPH-MLM',
@@ -427,7 +427,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
 
     const fphNaivasha: CampusRecord = db.insertCampus({
       id: generateUuid(),
-      tenantId: riftValley.id,
+      organizationId: riftValley.id,
       schoolId: flamingo.id,
       name: 'Naivasha Annex',
       code: 'FPH-NVS',
@@ -449,7 +449,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
 
     const fphGilgil: CampusRecord = db.insertCampus({
       id: generateUuid(),
-      tenantId: riftValley.id,
+      organizationId: riftValley.id,
       schoolId: flamingo.id,
       name: 'Gilgil Study Annex',
       code: 'FPH-GLG',
@@ -470,7 +470,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
     });
 
     logAudit({
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: acacia.id,
       action: 'school.created',
       entityType: 'school',
@@ -479,7 +479,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       daysAgo: 118,
     });
     logAudit({
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: greenwood.id,
       action: 'school.created',
       entityType: 'school',
@@ -488,7 +488,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       daysAgo: 100,
     });
     logAudit({
-      tenantId: riftValley.id,
+      organizationId: riftValley.id,
       schoolId: flamingo.id,
       action: 'school.created',
       entityType: 'school',
@@ -497,7 +497,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       daysAgo: 102,
     });
     logAudit({
-      tenantId: riftValley.id,
+      organizationId: riftValley.id,
       schoolId: flamingo.id,
       campusId: fphGilgil.id,
       action: 'campus.status_changed',
@@ -509,23 +509,23 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
 
     // 5. School Memberships & Roles
     assignSchoolMembership({
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: acacia.id,
       userId: wanjiku.id,
       scope: 'SCHOOL',
-      roleKeys: ['tenant_admin'],
+      roleKeys: ['organization_admin'],
       daysAgo: 118,
     });
     assignSchoolMembership({
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: greenwood.id,
       userId: wanjiku.id,
       scope: 'SCHOOL',
-      roleKeys: ['tenant_admin'],
+      roleKeys: ['organization_admin'],
       daysAgo: 100,
     });
     assignSchoolMembership({
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: acacia.id,
       userId: david.id,
       scope: 'SCHOOL',
@@ -533,7 +533,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       daysAgo: 110,
     });
     assignSchoolMembership({
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: acacia.id,
       userId: faith.id,
       scope: 'CAMPUS',
@@ -542,7 +542,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       daysAgo: 100,
     });
     assignSchoolMembership({
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: acacia.id,
       userId: brian.id,
       scope: 'CAMPUS',
@@ -551,7 +551,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       daysAgo: 95,
     });
     assignSchoolMembership({
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: acacia.id,
       userId: grace.id,
       scope: 'SCHOOL',
@@ -559,7 +559,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       daysAgo: 90,
     });
     assignSchoolMembership({
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: acacia.id,
       userId: samuel.id,
       scope: 'SCHOOL',
@@ -567,15 +567,15 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       daysAgo: 85,
     });
     assignSchoolMembership({
-      tenantId: riftValley.id,
+      organizationId: riftValley.id,
       schoolId: flamingo.id,
       userId: peter.id,
       scope: 'SCHOOL',
-      roleKeys: ['tenant_admin'],
+      roleKeys: ['organization_admin'],
       daysAgo: 102,
     });
     assignSchoolMembership({
-      tenantId: riftValley.id,
+      organizationId: riftValley.id,
       schoolId: flamingo.id,
       userId: amina.id,
       scope: 'SCHOOL',
@@ -585,7 +585,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
 
     // Helper to seed academic foundation per school
     const seedSchoolAcademics = (opts: {
-      tenantId: string;
+      organizationId: string;
       school: SchoolRecord;
       campuses: CampusRecord[];
       curricula: Array<'CBE' | 'IGCSE'>;
@@ -594,7 +594,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       for (const code of opts.curricula) {
         db.upsertSchoolCurriculum({
           id: generateUuid(),
-          tenantId: opts.tenantId,
+          organizationId: opts.organizationId,
           schoolId: opts.school.id,
           curriculumCode: code,
           isEnabled: true,
@@ -604,7 +604,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
         for (const campus of opts.campuses) {
           db.upsertCampusCurriculum({
             id: generateUuid(),
-            tenantId: opts.tenantId,
+            organizationId: opts.organizationId,
             schoolId: opts.school.id,
             campusId: campus.id,
             curriculumCode: code,
@@ -617,7 +617,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
 
       const year2026: AcademicYearRecord = db.insertAcademicYear({
         id: generateUuid(),
-        tenantId: opts.tenantId,
+        organizationId: opts.organizationId,
         schoolId: opts.school.id,
         name: '2026',
         startDate: '2026-01-05',
@@ -637,7 +637,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       for (const t of terms) {
         db.insertTerm({
           id: generateUuid(),
-          tenantId: opts.tenantId,
+          organizationId: opts.organizationId,
           schoolId: opts.school.id,
           academicYearId: year2026.id,
           name: t.name,
@@ -670,7 +670,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       const grades: GradeLevelRecord[] = gradeDefs.map((g) =>
         db.insertGradeLevel({
           id: generateUuid(),
-          tenantId: opts.tenantId,
+          organizationId: opts.organizationId,
           schoolId: opts.school.id,
           name: g.name,
           code: g.code,
@@ -693,7 +693,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       const subjects: SubjectRecord[] = subjectDefs.map((s) =>
         db.insertSubject({
           id: generateUuid(),
-          tenantId: opts.tenantId,
+          organizationId: opts.organizationId,
           schoolId: opts.school.id,
           name: s.name,
           code: s.code,
@@ -714,7 +714,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
         classes.push(
           db.insertClass({
             id: generateUuid(),
-            tenantId: opts.tenantId,
+            organizationId: opts.organizationId,
             schoolId: opts.school.id,
             campusId: campus.id,
             gradeLevelId: grades[0].id,
@@ -729,7 +729,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
           }),
           db.insertClass({
             id: generateUuid(),
-            tenantId: opts.tenantId,
+            organizationId: opts.organizationId,
             schoolId: opts.school.id,
             campusId: campus.id,
             gradeLevelId: grades[1].id,
@@ -744,7 +744,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
           }),
           db.insertClass({
             id: generateUuid(),
-            tenantId: opts.tenantId,
+            organizationId: opts.organizationId,
             schoolId: opts.school.id,
             campusId: campus.id,
             gradeLevelId: grades[2].id,
@@ -761,7 +761,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       }
 
       logAudit({
-        tenantId: opts.tenantId,
+        organizationId: opts.organizationId,
         schoolId: opts.school.id,
         action: 'academic.year.activated',
         entityType: 'academic_year',
@@ -774,19 +774,19 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
     };
 
     const araAcad = seedSchoolAcademics({
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       school: acacia,
       campuses: [araMain, araKaren, araRuiru],
       curricula: ['CBE', 'IGCSE'],
     });
     const gwpAcad = seedSchoolAcademics({
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       school: greenwood,
       campuses: [gwpMain],
       curricula: ['CBE'],
     });
     const fphAcad = seedSchoolAcademics({
-      tenantId: riftValley.id,
+      organizationId: riftValley.id,
       school: flamingo,
       campuses: [fphMain, fphNaivasha, fphGilgil],
       curricula: ['CBE'],
@@ -794,7 +794,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
 
     // 6. Staff Profiles & Teacher Assignments
     const insertStaff = (input: {
-      tenantId: string;
+      organizationId: string;
       schoolId: string;
       campusId: string;
       userId?: string | null;
@@ -810,7 +810,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       const ts = daysAgoIso(80);
       return db.insertStaffProfile({
         id: generateUuid(),
-        tenantId: input.tenantId,
+        organizationId: input.organizationId,
         schoolId: input.schoolId,
         campusId: input.campusId,
         userId: input.userId ?? null,
@@ -829,7 +829,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
     };
 
     const araStaffBrian = insertStaff({
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: acacia.id,
       campusId: araMain.id,
       userId: brian.id,
@@ -842,7 +842,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       employmentType: 'PERMANENT',
     });
     const araStaffMercy = insertStaff({
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: acacia.id,
       campusId: araMain.id,
       staffNumber: 'ARA-STF-002',
@@ -854,7 +854,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       employmentType: 'PERMANENT',
     });
     const araStaffJoseph = insertStaff({
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: acacia.id,
       campusId: araKaren.id,
       staffNumber: 'ARA-STF-003',
@@ -866,7 +866,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       employmentType: 'CONTRACT',
     });
     const araStaffGrace = insertStaff({
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: acacia.id,
       campusId: araMain.id,
       userId: grace.id,
@@ -879,7 +879,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       employmentType: 'PERMANENT',
     });
     const gwpStaffEsther = insertStaff({
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: greenwood.id,
       campusId: gwpMain.id,
       staffNumber: 'GWP-STF-001',
@@ -891,7 +891,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       employmentType: 'PERMANENT',
     });
     const fphStaffDaniel = insertStaff({
-      tenantId: riftValley.id,
+      organizationId: riftValley.id,
       schoolId: flamingo.id,
       campusId: fphMain.id,
       staffNumber: 'FPH-STF-001',
@@ -903,7 +903,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       employmentType: 'PERMANENT',
     });
     const fphStaffBeatrice = insertStaff({
-      tenantId: riftValley.id,
+      organizationId: riftValley.id,
       schoolId: flamingo.id,
       campusId: fphNaivasha.id,
       staffNumber: 'FPH-STF-002',
@@ -918,7 +918,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
 
     // Teacher Assignments
     const assignTeacher = (input: {
-      tenantId: string;
+      organizationId: string;
       schoolId: string;
       campusId: string;
       staffId: string;
@@ -929,7 +929,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
     }) => {
       db.insertTeacherAssignment({
         id: generateUuid(),
-        tenantId: input.tenantId,
+        organizationId: input.organizationId,
         schoolId: input.schoolId,
         campusId: input.campusId,
         staffId: input.staffId,
@@ -944,7 +944,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
 
     if (araAcad.classes[0]) {
       assignTeacher({
-        tenantId: savanna.id,
+        organizationId: savanna.id,
         schoolId: acacia.id,
         campusId: araMain.id,
         staffId: araStaffBrian.id,
@@ -954,7 +954,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
         roleType: 'CLASS_TEACHER',
       });
       assignTeacher({
-        tenantId: savanna.id,
+        organizationId: savanna.id,
         schoolId: acacia.id,
         campusId: araMain.id,
         staffId: araStaffMercy.id,
@@ -966,7 +966,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
     }
     if (araAcad.classes[3]) {
       assignTeacher({
-        tenantId: savanna.id,
+        organizationId: savanna.id,
         schoolId: acacia.id,
         campusId: araKaren.id,
         staffId: araStaffJoseph.id,
@@ -978,7 +978,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
     }
     if (gwpAcad.classes[0]) {
       assignTeacher({
-        tenantId: savanna.id,
+        organizationId: savanna.id,
         schoolId: greenwood.id,
         campusId: gwpMain.id,
         staffId: gwpStaffEsther.id,
@@ -990,7 +990,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
     }
     if (fphAcad.classes[0]) {
       assignTeacher({
-        tenantId: riftValley.id,
+        organizationId: riftValley.id,
         schoolId: flamingo.id,
         campusId: fphMain.id,
         staffId: fphStaffDaniel.id,
@@ -1002,7 +1002,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
     }
     if (fphAcad.classes[3]) {
       assignTeacher({
-        tenantId: riftValley.id,
+        organizationId: riftValley.id,
         schoolId: flamingo.id,
         campusId: fphNaivasha.id,
         staffId: fphStaffBeatrice.id,
@@ -1018,7 +1018,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
 
     // 7. Students, Guardians & Enrollments
     const seedStudent = (input: {
-      tenantId: string;
+      organizationId: string;
       schoolId: string;
       campusId: string;
       admissionNumber: string;
@@ -1048,7 +1048,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       const ts = daysAgoIso(input.daysAgo);
       const student = db.insertStudent({
         id: generateUuid(),
-        tenantId: input.tenantId,
+        organizationId: input.organizationId,
         schoolId: input.schoolId,
         campusId: input.campusId,
         admissionNumber: input.admissionNumber,
@@ -1070,7 +1070,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
 
       const guardian = db.insertGuardian({
         id: generateUuid(),
-        tenantId: input.tenantId,
+        organizationId: input.organizationId,
         schoolId: input.schoolId,
         fullName: input.guardian.fullName,
         phone: input.guardian.phone,
@@ -1083,7 +1083,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
 
       db.insertStudentGuardian({
         id: generateUuid(),
-        tenantId: input.tenantId,
+        organizationId: input.organizationId,
         schoolId: input.schoolId,
         studentId: student.id,
         guardianId: guardian.id,
@@ -1097,7 +1097,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       if (input.enroll && (input.status ?? 'ACTIVE') === 'ACTIVE') {
         db.insertStudentEnrollment({
           id: generateUuid(),
-          tenantId: input.tenantId,
+          organizationId: input.organizationId,
           schoolId: input.schoolId,
           campusId: input.campusId,
           studentId: student.id,
@@ -1241,7 +1241,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
     for (const s of araStudents) {
       const targetClass = s.classIdx !== undefined ? araAcad.classes[s.classIdx] : undefined;
       seedStudent({
-        tenantId: savanna.id,
+        organizationId: savanna.id,
         schoolId: acacia.id,
         campusId: s.campusId,
         admissionNumber: s.adm,
@@ -1319,7 +1319,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
     for (const s of gwpStudents) {
       const targetClass = gwpAcad.classes[s.classIdx];
       seedStudent({
-        tenantId: savanna.id,
+        organizationId: savanna.id,
         schoolId: greenwood.id,
         campusId: gwpMain.id,
         admissionNumber: s.adm,
@@ -1413,7 +1413,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
     for (const s of fphStudents) {
       const targetClass = s.classIdx !== undefined ? fphAcad.classes[s.classIdx] : undefined;
       seedStudent({
-        tenantId: riftValley.id,
+        organizationId: riftValley.id,
         schoolId: flamingo.id,
         campusId: s.campusId,
         admissionNumber: s.adm,
@@ -1432,7 +1432,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
     }
 
     logAudit({
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: acacia.id,
       campusId: araMain.id,
       actorUserId: david.id,
@@ -1443,7 +1443,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       daysAgo: 40,
     });
     logAudit({
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: greenwood.id,
       campusId: gwpMain.id,
       actorUserId: wanjiku.id,
@@ -1454,7 +1454,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       daysAgo: 36,
     });
     logAudit({
-      tenantId: riftValley.id,
+      organizationId: riftValley.id,
       schoolId: flamingo.id,
       campusId: fphMain.id,
       actorUserId: amina.id,
@@ -1465,7 +1465,7 @@ export function seedDemoDataIfEmpty(db: DarasaDatabase): boolean {
       daysAgo: 28,
     });
     logAudit({
-      tenantId: savanna.id,
+      organizationId: savanna.id,
       schoolId: acacia.id,
       campusId: araMain.id,
       actorUserId: wanjiku.id,

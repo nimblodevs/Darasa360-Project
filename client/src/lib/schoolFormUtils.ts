@@ -1,4 +1,4 @@
-import type { SchoolDocumentType } from '../../../shared/types.ts';
+import type { SchoolDocumentType } from '@shared/types.ts';
 
 export interface DraftSchoolDocument {
   type: SchoolDocumentType;

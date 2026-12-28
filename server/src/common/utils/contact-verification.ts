@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { DEFAULT_PLATFORM_SETTINGS } from '../../../../shared/types.ts';
+import { DEFAULT_CONTACT_VERIFICATION_POLICY } from '../constants/contact-verification.ts';
 import type { DarasaDatabase } from '../../core/db.ts';
 import { normalizePhoneCanonical } from './uniqueness.ts';
 
@@ -26,10 +26,10 @@ export function getContactVerificationPolicy(db: DarasaDatabase): {
   return {
     requireEmail:
       platform?.requireSchoolEmailVerification ??
-      DEFAULT_PLATFORM_SETTINGS.requireSchoolEmailVerification,
+      DEFAULT_CONTACT_VERIFICATION_POLICY.requireSchoolEmailVerification,
     requirePhone:
       platform?.requireSchoolPhoneVerification ??
-      DEFAULT_PLATFORM_SETTINGS.requireSchoolPhoneVerification,
+      DEFAULT_CONTACT_VERIFICATION_POLICY.requireSchoolPhoneVerification,
   };
 }
 

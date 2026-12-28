@@ -25,8 +25,8 @@ export function BrandLogo({
       >
         {!imgFailed ? (
           <img
-            src="/assets/aistudio/Darasa360_67846fbb.png"
-            alt="Darasa360 emblem"
+            src="/assets/aistudio/Darasa360°_67846fbb.png"
+            alt="Darasa360° emblem"
             referrerPolicy="no-referrer"
             width={size}
             height={size}

@@ -1,4 +1,4 @@
-import type { ErrorEnvelope } from '../../../shared/types.ts';
+import type { ErrorEnvelope } from '../common/types/api-response.ts';
 
 export class ApiError extends Error {
   public readonly statusCode: number;
@@ -16,13 +16,13 @@ export class ApiError extends Error {
 
 export function formatErrorEnvelope(
   err: ApiError,
-  correlationId: string
+  requestId: string
 ): ErrorEnvelope {
   return {
     error: {
       code: err.code,
       message: err.message,
-      correlationId,
+      requestId,
       ...(err.details !== undefined ? { details: err.details } : {}),
     },
   };

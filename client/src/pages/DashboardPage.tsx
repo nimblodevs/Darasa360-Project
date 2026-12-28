@@ -17,8 +17,8 @@ import type {
   AuditLogRecord,
   CampusRecord,
   PlatformOverviewStats,
-  TenantRecord,
-} from '../../../shared/types.ts';
+  OrganizationRecord,
+} from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { InfoCard } from '../components/InfoCard.tsx';
 import { getSchoolsBranchAccess, useAuth } from '../lib/authContext.tsx';
@@ -57,7 +57,7 @@ interface AcademicsResponse {
 }
 
 interface DashboardData {
-  tenant: TenantRecord | null;
+  organization: OrganizationRecord | null;
   schoolCount: number;
   campuses: CampusRecord[];
   academics: AcademicsResponse | null;
@@ -67,7 +67,7 @@ interface DashboardData {
 }
 
 const EMPTY_DATA: DashboardData = {
-  tenant: null,
+  organization: null,
   schoolCount: 0,
   campuses: [],
   academics: null,
@@ -115,7 +115,7 @@ function formatShortTime(iso: string): string {
 }
 
 function formatRoleLabel(roleKey: string): string {
-  if (roleKey === 'tenant_admin') return 'Organization Admin';
+  if (roleKey === 'organization_admin') return 'Organization Admin';
   return roleKey
     .replace(/[_-]+/g, ' ')
     .replace(/\b\w/g, (ch) => ch.toUpperCase());
@@ -162,10 +162,10 @@ export function DashboardPage() {
     let cancelled = false;
 
     async function loadDashboard() {
-      const tenantId = activeContext?.tenantId ?? null;
+      const organizationId = activeContext?.organizationId ?? null;
       const schoolId = activeContext?.schoolId ?? null;
 
-      if (!tenantId && !schoolId) {
+      if (!organizationId && !schoolId) {
         if (isPlatformAdmin) {
           setLoading(true);
           try {
@@ -189,9 +189,9 @@ export function DashboardPage() {
 
       setLoading(true);
       try {
-        const [tenantRes, campusesRes, acadRes, stuRes, staffRes, auditRes] = await Promise.all([
-          tenantId
-            ? apiFetch<{ tenant: TenantRecord; schoolCount: number }>(`/tenants/${tenantId}`).catch(() => null)
+        const [organizationRes, campusesRes, acadRes, stuRes, staffRes, auditRes] = await Promise.all([
+          organizationId
+            ? apiFetch<{ organization: OrganizationRecord; schoolCount: number }>(`/organizations/${organizationId}`).catch(() => null)
             : Promise.resolve(null),
           schoolId
             ? apiFetch<{ campuses: CampusRecord[] }>(`/schools/${schoolId}/campuses`).catch(() => null)
@@ -212,8 +212,8 @@ export function DashboardPage() {
 
         if (cancelled) return;
         setData({
-          tenant: tenantRes?.tenant ?? null,
-          schoolCount: tenantRes?.schoolCount ?? 0,
+          organization: organizationRes?.organization ?? null,
+          schoolCount: organizationRes?.schoolCount ?? 0,
           campuses: campusesRes?.campuses ?? [],
           academics: acadRes ?? null,
           studentTotal: stuRes ? stuRes.total : null,
@@ -230,7 +230,7 @@ export function DashboardPage() {
       cancelled = true;
     };
   }, [
-    activeContext?.tenantId,
+    activeContext?.organizationId,
     activeContext?.schoolId,
     canReadAcademics,
     canReadStudents,
@@ -283,8 +283,8 @@ export function DashboardPage() {
     return topClasses.reduce((max, row) => Math.max(max, row.studentCount ?? 0), 1);
   }, [topClasses]);
 
-  const uniqueTenantCount = useMemo(
-    () => new Set(contexts.map((c) => c.tenantId)).size,
+  const uniqueOrganizationCount = useMemo(
+    () => new Set(contexts.map((c) => c.organizationId)).size,
     [contexts]
   );
   const uniqueSchoolCount = useMemo(
@@ -302,8 +302,8 @@ export function DashboardPage() {
   const checklistSteps = [
     {
       label: 'Organization created',
-      detail: 'Tenant record linked to your account.',
-      done: Boolean(activeContext?.tenantId),
+      detail: 'Organization record linked to your account.',
+      done: Boolean(activeContext?.organizationId),
       path: '/app/organization',
     },
     {
@@ -351,7 +351,7 @@ export function DashboardPage() {
     serverContext && serverContext.roleKeys.length > 0
       ? serverContext.roleKeys
       : activeContext?.roleKeys ?? [];
-  const entityName = activeContext?.schoolName ?? activeContext?.tenantName ?? 'Darasa360';
+  const entityName = activeContext?.schoolName ?? activeContext?.organizationName ?? 'Darasa360°';
   const roleLabel =
     effectiveRoleKeys.length > 0
       ? effectiveRoleKeys.map(formatRoleLabel).join(', ')
@@ -444,8 +444,8 @@ export function DashboardPage() {
     {
       title: canReadAudit ? 'Audit logs' : 'Isolation tests',
       description: canReadAudit
-        ? 'Review tenant actions, sign-ins, and record changes.'
-        : 'Verify cross-tenant and campus access boundaries.',
+        ? 'Review organization actions, sign-ins, and record changes.'
+        : 'Verify organization and campus access boundaries.',
       path: canReadAudit ? '/app/audit' : '/app/isolation',
       icon: canReadAudit ? ScrollText : ShieldCheck,
     },
@@ -526,8 +526,8 @@ export function DashboardPage() {
       : [
           {
             label: 'Organizations',
-            value: String(uniqueTenantCount),
-            hint: uniqueTenantCount === 0 ? 'None created yet' : 'Active school groups',
+            value: String(uniqueOrganizationCount),
+            hint: uniqueOrganizationCount === 0 ? 'None created yet' : 'Active school groups',
             path: '/app/organization',
           },
           {
@@ -539,7 +539,7 @@ export function DashboardPage() {
           {
             label: 'Access contexts',
             value: String(contexts.length),
-            hint: 'Tenant, school, or campus roles',
+            hint: 'Organization, school, or campus roles',
             path: '/app/users?tab=memberships',
           },
           {
@@ -559,10 +559,10 @@ export function DashboardPage() {
             <div className="flex items-start gap-4 min-w-0">
               {activeContext && (
                 <div className="w-12 h-12 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 flex items-center justify-center shrink-0">
-                  {data.tenant?.logoUrl ? (
+                  {data.organization?.logoUrl ? (
                     <img
-                      src={data.tenant.logoUrl}
-                      alt={data.tenant.name}
+                      src={data.organization.logoUrl}
+                      alt={data.organization.name}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
@@ -582,7 +582,7 @@ export function DashboardPage() {
                       <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-700">
                         ·
                       </span>
-                      <span>{activeContext.tenantName}</span>
+                      <span>{activeContext.organizationName}</span>
                     </>
                   )}
                 </p>
@@ -630,9 +630,9 @@ export function DashboardPage() {
                   </p>
                 )}
 
-                {activeContext && data.tenant?.motto && (
+                {activeContext && data.organization?.motto && (
                   <p className="mt-2 text-xs italic text-slate-500 dark:text-slate-400">
-                    “{data.tenant.motto}”
+                    “{data.organization.motto}”
                   </p>
                 )}
               </div>

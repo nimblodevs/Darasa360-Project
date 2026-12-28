@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Play, XCircle } from 'lucide-react';
-import type { IsolationSuiteReport } from '../../../shared/types.ts';
+import type { IsolationSuiteReport } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { DataTable } from '../components/DataTable.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
@@ -51,7 +51,7 @@ export function IsolationSuitePage() {
           Phase 1 Isolation & Architecture Verification
         </h2>
         <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
-          Spins up an isolated ephemeral test database with two tenants, three schools (standalone and multi-campus), and overlapping user memberships. Executes positive and negative tests across authentication, scope guards, composite foreign keys, row-level security, transactional audit rollback, and module import boundaries.
+          Spins up an isolated ephemeral test database with two organizations, three schools (standalone and multi-campus), and overlapping user memberships. Executes positive and negative tests across authentication, scope guards, composite foreign keys, row-level security, transactional audit rollback, and module import boundaries.
         </p>
 
         {report && (
@@ -82,7 +82,7 @@ export function IsolationSuitePage() {
           rows={report?.results ?? []}
           rowKey={(r) => r.id}
           emptyTitle="Suite has not run yet"
-          emptyDescription="Click Run suite to verify cross-tenant isolation, composite FKs, RLS policies, refresh token reuse revocation, rate limiting, and public.ts boundaries."
+          emptyDescription="Click Run suite to verify cross-organization isolation, composite FKs, RLS policies, refresh token reuse revocation, rate limiting, and public.ts boundaries."
           emptyAction={
             <button
               type="button"

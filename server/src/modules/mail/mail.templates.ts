@@ -113,7 +113,7 @@ function renderEmailShell(input: {
     <meta name="x-apple-disable-message-reformatting" />
     <meta name="color-scheme" content="light dark" />
     <meta name="supported-color-schemes" content="light dark" />
-    <title>${safeHeading} — Darasa360</title>
+    <title>${safeHeading} — Darasa360°</title>
     <style>
       @media only screen and (max-width: 620px) {
         .email-outer { padding: 16px 10px !important; }
@@ -194,10 +194,10 @@ function renderEmailShell(input: {
                   <tr>
                     <td class="email-footer dm-box" style="background-color:${BRAND.surface};border-top:1px solid ${BRAND.border};padding:22px 40px;">
                       <p class="dm-muted" style="margin:0;font-size:12px;line-height:1.6;color:${BRAND.muted};">
-                        This email was sent to <strong style="color:${BRAND.slate};">${safeEmail}</strong> for your Darasa360 account.
+                        This email was sent to <strong style="color:${BRAND.slate};">${safeEmail}</strong> for your Darasa360° account.
                       </p>
                       <p class="dm-muted" style="margin:8px 0 0 0;font-size:12px;line-height:1.6;color:${BRAND.muted};">
-                        &copy; ${year} Darasa360 &nbsp;&middot;&nbsp; School Management Platform
+                        &copy; ${year} Darasa360° &nbsp;&middot;&nbsp; School Management Platform
                       </p>
                     </td>
                   </tr>
@@ -225,8 +225,8 @@ export function buildVerifyEmailTemplate(input: {
   const spacedDigits = safeOtp.split('').map((d) => `<td align="center" style="width:44px;height:52px;background-color:#ffffff;border:1.5px solid #cbd5e1;border-radius:10px;font-family:'JetBrains Mono','SFMono-Regular',Menlo,Monaco,Consolas,monospace;font-size:24px;font-weight:700;color:${BRAND.pine};line-height:52px;">${d}</td>`).join('<td style="width:8px;font-size:0;line-height:0;">&nbsp;</td>');
 
   const subject = input.isResend
-    ? `${input.otp} is your new Darasa360 verification code`
-    : `${input.otp} is your Darasa360 verification code`;
+    ? `${input.otp} is your new Darasa360° verification code`
+    : `${input.otp} is your Darasa360° verification code`;
 
   const bodyHtml = `
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="dm-box" style="width:100%;border-collapse:collapse;background-color:${BRAND.surface};border:1px solid ${BRAND.border};border-radius:14px;margin:8px 0 24px 0;">
@@ -254,15 +254,15 @@ export function buildVerifyEmailTemplate(input: {
 
   const secondaryNoteHtml = `
     <p class="dm-muted" style="margin:0;font-size:12px;line-height:1.6;color:${BRAND.muted};">
-      For your security, Darasa360 will never ask for this code over the phone or email. If you didn&rsquo;t create an account, you can safely ignore this message.
+      For your security, Darasa360° will never ask for this code over the phone or email. If you didn&rsquo;t create an account, you can safely ignore this message.
     </p>
   `;
 
   const html = renderEmailShell({
-    preheader: `Use code ${input.otp} to verify your Darasa360 account. It expires in ${input.expiresInMinutes} minutes.`,
+    preheader: `Use code ${input.otp} to verify your Darasa360° account. It expires in ${input.expiresInMinutes} minutes.`,
     eyebrow: input.isResend ? 'New verification code' : 'Email verification',
     heading: 'Verify your email address',
-    lead: `Hello ${firstName}, thanks for signing up for Darasa360. Enter the 6-digit code below to confirm your email address.`,
+    lead: `Hello ${firstName}, thanks for signing up for Darasa360°. Enter the 6-digit code below to confirm your email address.`,
     ctaLabel: 'Open verification screen',
     ctaUrl: input.verifyPageUrl,
     bodyHtml,
@@ -273,7 +273,7 @@ export function buildVerifyEmailTemplate(input: {
   const text = [
     `Hello ${firstName},`,
     '',
-    'Your Darasa360 email verification code is:',
+    'Your Darasa360° email verification code is:',
     '',
     `    ${input.otp}`,
     '',
@@ -281,7 +281,7 @@ export function buildVerifyEmailTemplate(input: {
     '',
     `Enter it here: ${input.verifyPageUrl}`,
     '',
-    'Do not share this code with anyone. If you did not create a Darasa360 account, you can safely ignore this email.',
+    'Do not share this code with anyone. If you did not create a Darasa360° account, you can safely ignore this email.',
   ].join('\n');
 
   return { subject, html, text };
@@ -344,16 +344,16 @@ export function buildWelcomeOnboardingTemplate(input: {
 
   const secondaryNoteHtml = `
     <p class="dm-muted" style="margin:0;font-size:12px;line-height:1.6;color:${BRAND.muted};">
-      One Darasa360 identity gives you seamless, strictly isolated access to every school and campus you manage.
+      One Darasa360° identity gives you seamless, strictly isolated access to every school and campus you manage.
     </p>
   `;
 
   const html = renderEmailShell({
-    preheader: 'Your email is confirmed. Sign in to create your first Darasa360 organization.',
+    preheader: 'Your email is confirmed. Sign in to create your first Darasa360° organization.',
     eyebrow: 'Welcome aboard',
     heading: `You’re all set, ${firstName}`,
-    lead: 'Your email address has been confirmed and your Darasa360 identity is active. Sign in now to create your organization or access your authorized school workspaces.',
-    ctaLabel: 'Sign in to Darasa360',
+    lead: 'Your email address has been confirmed and your Darasa360° identity is active. Sign in now to create your organization or access your authorized school workspaces.',
+    ctaLabel: 'Sign in to Darasa360°',
     ctaUrl: input.signInUrl,
     bodyHtml,
     secondaryNoteHtml,
@@ -363,7 +363,7 @@ export function buildWelcomeOnboardingTemplate(input: {
   const text = [
     `Hello ${firstName},`,
     '',
-    'Your email address has been confirmed and your Darasa360 account is active.',
+    'Your email address has been confirmed and your Darasa360° account is active.',
     '',
     'Sign in to get started:',
     input.signInUrl,
@@ -375,7 +375,7 @@ export function buildWelcomeOnboardingTemplate(input: {
   ].join('\n');
 
   return {
-    subject: 'Welcome to Darasa360 — your email is confirmed',
+    subject: 'Welcome to Darasa360° — your email is confirmed',
     html,
     text,
   };
@@ -422,10 +422,10 @@ export function buildOrganizationReadyTemplate(input: {
   `;
 
   const html = renderEmailShell({
-    preheader: `${input.organizationName} is live on Darasa360.`,
+    preheader: `${input.organizationName} is live on Darasa360°.`,
     eyebrow: 'Workspace ready',
     heading: `${input.organizationName} is ready`,
-    lead: `Great work, ${firstName}. Your new organization workspace has been provisioned with tenant isolation, scoped roles, and audit logging enabled from day one.`,
+    lead: `Great work, ${firstName}. Your new organization workspace has been provisioned with organization isolation, scoped roles, and audit logging enabled from day one.`,
     ctaLabel: 'Open dashboard',
     ctaUrl: input.dashboardUrl,
     bodyHtml,
@@ -435,7 +435,7 @@ export function buildOrganizationReadyTemplate(input: {
   const text = [
     `Hello ${firstName},`,
     '',
-    `Your Darasa360 organization "${input.organizationName}" (${input.organizationSlug}) is ready.`,
+    `Your Darasa360° organization "${input.organizationName}" (${input.organizationSlug}) is ready.`,
     `Structure: ${structureLabel}`,
     `Initial schools: ${input.schoolCount}`,
     '',
@@ -443,7 +443,7 @@ export function buildOrganizationReadyTemplate(input: {
   ].join('\n');
 
   return {
-    subject: `${input.organizationName} is ready on Darasa360`,
+    subject: `${input.organizationName} is ready on Darasa360°`,
     html,
     text,
   };
@@ -496,10 +496,10 @@ export function buildSignInAlertTemplate(input: {
   `;
 
   const html = renderEmailShell({
-    preheader: `New sign-in to your Darasa360 account at ${formattedTime}.`,
+    preheader: `New sign-in to your Darasa360° account at ${formattedTime}.`,
     eyebrow: 'Security notice',
     heading: 'New sign-in to your account',
-    lead: `Hello ${firstName}, we detected a new sign-in to your Darasa360 account. If this was you, no action is needed.`,
+    lead: `Hello ${firstName}, we detected a new sign-in to your Darasa360° account. If this was you, no action is needed.`,
     ctaLabel: 'Review active sessions',
     ctaUrl: input.accountUrl,
     bodyHtml,
@@ -510,7 +510,7 @@ export function buildSignInAlertTemplate(input: {
   const text = [
     `Hello ${firstName},`,
     '',
-    'We detected a new sign-in to your Darasa360 account.',
+    'We detected a new sign-in to your Darasa360° account.',
     `Time: ${formattedTime}`,
     `IP address: ${input.ip || 'Unavailable'}`,
     `Two-factor auth: ${input.twoFactorVerified ? 'Verified' : 'Not enabled'}`,
@@ -520,7 +520,7 @@ export function buildSignInAlertTemplate(input: {
   ].join('\n');
 
   return {
-    subject: 'New sign-in to your Darasa360 account',
+    subject: 'New sign-in to your Darasa360° account',
     html,
     text,
   };
@@ -545,8 +545,8 @@ export function buildTwoFactorEmailOtpTemplate(input: {
 
   const isSetup = input.purpose === 'setup';
   const subject = isSetup
-    ? `${input.otp} is your Darasa360 2FA setup code`
-    : `${input.otp} is your Darasa360 sign-in code`;
+    ? `${input.otp} is your Darasa360° 2FA setup code`
+    : `${input.otp} is your Darasa360° sign-in code`;
 
   const bodyHtml = `
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="dm-box" style="width:100%;border-collapse:collapse;background-color:${BRAND.surface};border:1px solid ${BRAND.border};border-radius:14px;margin:8px 0 24px 0;">
@@ -570,13 +570,13 @@ export function buildTwoFactorEmailOtpTemplate(input: {
 
   const html = renderEmailShell({
     preheader: isSetup
-      ? `Your Darasa360 two-factor setup code is ${input.otp}.`
-      : `Your Darasa360 sign-in code is ${input.otp}.`,
+      ? `Your Darasa360° two-factor setup code is ${input.otp}.`
+      : `Your Darasa360° sign-in code is ${input.otp}.`,
     eyebrow: 'Two-factor authentication',
     heading: isSetup ? 'Verify your email for 2FA' : 'Confirm your sign-in',
     lead: isSetup
-      ? `Hello ${firstName}, enter the 6-digit code below on your Darasa360 Account page to enable email-based two-factor authentication.`
-      : `Hello ${firstName}, enter the 6-digit code below to finish signing in to your Darasa360 account.`,
+      ? `Hello ${firstName}, enter the 6-digit code below on your Darasa360° Account page to enable email-based two-factor authentication.`
+      : `Hello ${firstName}, enter the 6-digit code below to finish signing in to your Darasa360° account.`,
     bodyHtml,
     secondaryNoteHtml: `<p class="dm-muted" style="margin:0;font-size:12px;line-height:1.6;color:${BRAND.muted};">If you didn&rsquo;t request this code, you can safely ignore this email and consider updating your password.</p>`,
     recipientEmail: input.email,
@@ -587,7 +587,7 @@ export function buildTwoFactorEmailOtpTemplate(input: {
     '',
     isSetup
       ? `Enter this 6-digit code to enable two-factor authentication via email:`
-      : `Enter this 6-digit code to finish signing in to Darasa360:`,
+      : `Enter this 6-digit code to finish signing in to Darasa360°:`,
     '',
     input.otp,
     '',
@@ -633,13 +633,13 @@ export function buildTwoFactorChangedTemplate(input: {
 
   const html = renderEmailShell({
     preheader: input.enabled
-      ? 'Two-factor authentication is now enabled on your Darasa360 account.'
-      : 'Two-factor authentication was disabled on your Darasa360 account.',
+      ? 'Two-factor authentication is now enabled on your Darasa360° account.'
+      : 'Two-factor authentication was disabled on your Darasa360° account.',
     eyebrow: 'Account security',
     heading: input.enabled
       ? 'Two-factor authentication enabled'
       : 'Two-factor authentication disabled',
-    lead: `Hello ${firstName}, the two-factor authentication setting on your Darasa360 account was updated.`,
+    lead: `Hello ${firstName}, the two-factor authentication setting on your Darasa360° account was updated.`,
     ctaLabel: 'Open security settings',
     ctaUrl: input.accountUrl,
     bodyHtml,
@@ -649,15 +649,15 @@ export function buildTwoFactorChangedTemplate(input: {
   const text = [
     `Hello ${firstName},`,
     '',
-    `Two-factor authentication was ${input.enabled ? 'enabled' : 'disabled'} on your Darasa360 account at ${formattedTime}.`,
+    `Two-factor authentication was ${input.enabled ? 'enabled' : 'disabled'} on your Darasa360° account at ${formattedTime}.`,
     '',
     `Review account security settings: ${input.accountUrl}`,
   ].join('\n');
 
   return {
     subject: input.enabled
-      ? 'Two-factor authentication enabled — Darasa360'
-      : 'Two-factor authentication disabled — Darasa360',
+      ? 'Two-factor authentication enabled — Darasa360°'
+      : 'Two-factor authentication disabled — Darasa360°',
     html,
     text,
   };
@@ -708,7 +708,7 @@ export function buildSchoolEmailOtpTemplate(input: {
     preheader: `Use code ${input.otp} to verify ${input.email} for ${schoolLabel}.`,
     eyebrow: 'School email verification',
     heading: 'Verify your school email',
-    lead: `Hello ${firstName}, use the 6-digit code below to verify this email address for ${schoolLabel} on Darasa360.`,
+    lead: `Hello ${firstName}, use the 6-digit code below to verify this email address for ${schoolLabel} on Darasa360°.`,
     bodyHtml,
     secondaryNoteHtml: `<p class="dm-muted" style="margin:0;font-size:12px;line-height:1.6;color:${BRAND.muted};">If you didn&rsquo;t request this verification code, you can safely ignore this message.</p>`,
     recipientEmail: input.email,
@@ -717,7 +717,7 @@ export function buildSchoolEmailOtpTemplate(input: {
   const text = [
     `Hello ${firstName},`,
     '',
-    `Your Darasa360 verification code for ${schoolLabel} (${input.email}) is:`,
+    `Your Darasa360° verification code for ${schoolLabel} (${input.email}) is:`,
     '',
     `    ${input.otp}`,
     '',
@@ -725,7 +725,7 @@ export function buildSchoolEmailOtpTemplate(input: {
   ].join('\n');
 
   return {
-    subject: `${input.otp} is your Darasa360 school email verification code`,
+    subject: `${input.otp} is your Darasa360° school email verification code`,
     html,
     text,
   };
@@ -806,11 +806,11 @@ export function buildAccountCreatedTemplate(input: {
   `;
 
   const html = renderEmailShell({
-    preheader: `Your Darasa360 account is ready. User ID: ${input.userCode}. Sign in with your temporary password.`,
+    preheader: `Your Darasa360° account is ready. User ID: ${input.userCode}. Sign in with your temporary password.`,
     eyebrow: 'Account created',
-    heading: `Welcome to Darasa360, ${firstName}`,
-    lead: 'An administrator has created a Darasa360 account for you. Use your email address and temporary password below to sign in and complete setup.',
-    ctaLabel: 'Sign in to Darasa360',
+    heading: `Welcome to Darasa360°, ${firstName}`,
+    lead: 'An administrator has created a Darasa360° account for you. Use your email address and temporary password below to sign in and complete setup.',
+    ctaLabel: 'Sign in to Darasa360°',
     ctaUrl: input.signInUrl,
     bodyHtml,
     secondaryNoteHtml,
@@ -820,7 +820,7 @@ export function buildAccountCreatedTemplate(input: {
   const textLines = [
     `Hello ${firstName},`,
     '',
-    'An administrator has created a Darasa360 account for you.',
+    'An administrator has created a Darasa360° account for you.',
     '',
     `User ID: ${input.userCode.trim()}`,
     `Sign-in email: ${input.email.trim()}`,
@@ -841,7 +841,7 @@ export function buildAccountCreatedTemplate(input: {
   );
 
   return {
-    subject: `Your Darasa360 account (${input.userCode.trim()}) is ready`,
+    subject: `Your Darasa360° account (${input.userCode.trim()}) is ready`,
     html,
     text: textLines.join('\n'),
   };

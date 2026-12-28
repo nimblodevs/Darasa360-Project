@@ -30,9 +30,9 @@ import type {
   SettingsExportFormat,
   SettingsGradingScale,
   SettingsTableDensity,
-  TenantSettings,
+  OrganizationSettings,
   UserPreferences,
-} from '../../../shared/types.ts';
+} from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { RequiredAsterisk } from '../components/FormFieldLabel.tsx';
 import { LoadingState } from '../components/LoadingState.tsx';
@@ -45,7 +45,7 @@ import { useRouter } from '../lib/router.tsx';
 type SettingsTabId =
   | 'preferences'
   | 'platform'
-  | 'tenant'
+  | 'organization'
   | 'school'
   | 'campus'
   | 'finance'
@@ -96,7 +96,7 @@ const TEXTAREA_CLASS =
 function formatRoleTitle(roleKey: string | null | undefined): string {
   if (!roleKey) return 'Member';
   if (roleKey === 'platform_admin') return 'Platform Admin';
-  if (roleKey === 'tenant_admin') return 'Organization Admin';
+  if (roleKey === 'organization_admin') return 'Organization Admin';
   if (roleKey === 'school_admin') return 'School Admin';
   if (roleKey === 'campus_admin') return 'Campus Admin';
   return roleKey
@@ -375,7 +375,7 @@ export function SettingsPage() {
 
   const [prefDraft, setPrefDraft] = useState<UserPreferences | null>(null);
   const [platformDraft, setPlatformDraft] = useState<PlatformSettings | null>(null);
-  const [tenantDraft, setTenantDraft] = useState<TenantSettings | null>(null);
+  const [organizationDraft, setOrganizationDraft] = useState<OrganizationSettings | null>(null);
   const [schoolDraft, setSchoolDraft] = useState<SchoolSettings | null>(null);
   const [campusDraft, setCampusDraft] = useState<CampusSettings | null>(null);
   const [financeDraft, setFinanceDraft] = useState<FinanceSettings | null>(null);
@@ -388,7 +388,7 @@ export function SettingsPage() {
       setData(res);
       setPrefDraft(res.preferences);
       setPlatformDraft(res.platform);
-      setTenantDraft(res.tenant);
+      setOrganizationDraft(res.organization);
       setSchoolDraft(res.school);
       setCampusDraft(res.campus);
       setFinanceDraft(res.finance);
@@ -404,7 +404,7 @@ export function SettingsPage() {
     void loadSettings();
   }, [
     loadSettings,
-    activeContext?.tenantId,
+    activeContext?.organizationId,
     activeContext?.schoolId,
     activeContext?.campusId,
     activeRoleKey,
@@ -429,18 +429,18 @@ export function SettingsPage() {
     if (caps?.canViewPlatform || isPlatformAdmin) {
       list.push({ id: 'platform', label: 'Platform', icon: Globe, readOnly: !caps?.canEditPlatform });
     }
-    if (caps?.canViewTenant || isPlatformAdmin || roleKey === 'tenant_admin') {
+    if (caps?.canViewOrganization || isPlatformAdmin || roleKey === 'organization_admin') {
       list.push({
-        id: 'tenant',
+        id: 'organization',
         label: 'Organization',
         icon: Landmark,
-        readOnly: !caps?.canEditTenant,
+        readOnly: !caps?.canEditOrganization,
       });
     }
     if (
       caps?.canViewSchool ||
       isPlatformAdmin ||
-      roleKey === 'tenant_admin' ||
+      roleKey === 'organization_admin' ||
       roleKey === 'school_admin' ||
       isAuditor
     ) {
@@ -454,7 +454,7 @@ export function SettingsPage() {
     if (
       caps?.canViewCampus ||
       isPlatformAdmin ||
-      roleKey === 'tenant_admin' ||
+      roleKey === 'organization_admin' ||
       roleKey === 'school_admin' ||
       roleKey === 'campus_admin' ||
       isAuditor
@@ -469,7 +469,7 @@ export function SettingsPage() {
     if (
       caps?.canViewFinance ||
       isPlatformAdmin ||
-      roleKey === 'tenant_admin' ||
+      roleKey === 'organization_admin' ||
       roleKey === 'school_admin' ||
       roleKey === 'bursar' ||
       isAuditor
@@ -484,7 +484,7 @@ export function SettingsPage() {
     if (
       caps?.canViewCompliance ||
       isPlatformAdmin ||
-      roleKey === 'tenant_admin' ||
+      roleKey === 'organization_admin' ||
       roleKey === 'school_admin' ||
       isAuditor
     ) {
@@ -558,8 +558,8 @@ export function SettingsPage() {
                 {data.context.campusName
                   ? `${data.context.schoolName ?? ''} · ${data.context.campusName}`
                   : data.context.schoolName
-                    ? `${data.context.tenantName ?? ''} · ${data.context.schoolName}`
-                    : data.context.tenantName ?? 'Platform-wide scope'}
+                    ? `${data.context.organizationName ?? ''} · ${data.context.schoolName}`
+                    : data.context.organizationName ?? 'Platform-wide scope'}
               </p>
             </div>
             <button
@@ -765,7 +765,7 @@ export function SettingsPage() {
                       <div>
                         <dt className="text-slate-500 dark:text-slate-400">Organization</dt>
                         <dd className="mt-0.5 font-medium text-slate-900 dark:text-slate-100">
-                          {data.context.tenantName ?? 'All Organizations'}
+                          {data.context.organizationName ?? 'All Organizations'}
                         </dd>
                       </div>
                       <div>
@@ -805,7 +805,7 @@ export function SettingsPage() {
                 <>
                   <SectionCard
                     title="Platform identity & onboarding"
-                    description="Global configuration governing all organizations on Darasa360."
+                    description="Global configuration governing all organizations on Darasa360°."
                   >
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <Field label="Platform name" required={data.capabilities.canEditPlatform}>
@@ -886,11 +886,11 @@ export function SettingsPage() {
                           required={data.capabilities.canEditPlatform}
                           aria-required={data.capabilities.canEditPlatform || undefined}
                           className={INPUT_CLASS}
-                          value={platformDraft.defaultMaxSchoolsPerTenant}
+                          value={platformDraft.defaultMaxSchoolsPerOrganization}
                           onChange={(e) =>
                             setPlatformDraft({
                               ...platformDraft,
-                              defaultMaxSchoolsPerTenant: Number(e.target.value) || 1,
+                              defaultMaxSchoolsPerOrganization: Number(e.target.value) || 1,
                             })
                           }
                         />
@@ -1007,8 +1007,8 @@ export function SettingsPage() {
               )}
 
               {/* ORGANIZATION (PLATFORM ADMIN, ORG ADMIN, AUDITOR READ-ONLY) */}
-              {activeTab === 'tenant' &&
-                (!tenantDraft ? (
+              {activeTab === 'organization' &&
+                (!organizationDraft ? (
                   <ScopeHintCard
                     title="Select an organization first"
                     description="Choose a specific organization from the header switcher to view or update its organization-level defaults."
@@ -1017,18 +1017,18 @@ export function SettingsPage() {
                   <>
                     <SectionCard
                       title="Organization defaults"
-                      description={`Applies to ${data.context.tenantName ?? 'this organization'} across all schools and branches.`}
+                      description={`Applies to ${data.context.organizationName ?? 'this organization'} across all schools and branches.`}
                     >
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <Field label="Organization timezone" required={data.capabilities.canEditTenant}>
+                        <Field label="Organization timezone" required={data.capabilities.canEditOrganization}>
                           <select
-                            required={data.capabilities.canEditTenant}
-                            aria-required={data.capabilities.canEditTenant || undefined}
+                            required={data.capabilities.canEditOrganization}
+                            aria-required={data.capabilities.canEditOrganization || undefined}
                             className={INPUT_CLASS}
-                            disabled={!data.capabilities.canEditTenant}
-                            value={tenantDraft.timezone}
+                            disabled={!data.capabilities.canEditOrganization}
+                            value={organizationDraft.timezone}
                             onChange={(e) =>
-                              setTenantDraft({ ...tenantDraft, timezone: e.target.value })
+                              setOrganizationDraft({ ...organizationDraft, timezone: e.target.value })
                             }
                           >
                             {TIMEZONE_OPTIONS.map((opt) => (
@@ -1038,16 +1038,16 @@ export function SettingsPage() {
                             ))}
                           </select>
                         </Field>
-                        <Field label="Default currency" required={data.capabilities.canEditTenant}>
+                        <Field label="Default currency" required={data.capabilities.canEditOrganization}>
                           <select
-                            required={data.capabilities.canEditTenant}
-                            aria-required={data.capabilities.canEditTenant || undefined}
+                            required={data.capabilities.canEditOrganization}
+                            aria-required={data.capabilities.canEditOrganization || undefined}
                             className={INPUT_CLASS}
-                            disabled={!data.capabilities.canEditTenant}
-                            value={tenantDraft.currency}
+                            disabled={!data.capabilities.canEditOrganization}
+                            value={organizationDraft.currency}
                             onChange={(e) =>
-                              setTenantDraft({
-                                ...tenantDraft,
+                              setOrganizationDraft({
+                                ...organizationDraft,
                                 currency: e.target.value as SettingsCurrency,
                               })
                             }
@@ -1059,16 +1059,16 @@ export function SettingsPage() {
                             ))}
                           </select>
                         </Field>
-                        <Field label="Academic calendar system" required={data.capabilities.canEditTenant}>
+                        <Field label="Academic calendar system" required={data.capabilities.canEditOrganization}>
                           <select
-                            required={data.capabilities.canEditTenant}
-                            aria-required={data.capabilities.canEditTenant || undefined}
+                            required={data.capabilities.canEditOrganization}
+                            aria-required={data.capabilities.canEditOrganization || undefined}
                             className={INPUT_CLASS}
-                            disabled={!data.capabilities.canEditTenant}
-                            value={tenantDraft.calendarSystem}
+                            disabled={!data.capabilities.canEditOrganization}
+                            value={organizationDraft.calendarSystem}
                             onChange={(e) =>
-                              setTenantDraft({
-                                ...tenantDraft,
+                              setOrganizationDraft({
+                                ...organizationDraft,
                                 calendarSystem: e.target.value as SettingsCalendarSystem,
                               })
                             }
@@ -1080,19 +1080,19 @@ export function SettingsPage() {
                             ))}
                           </select>
                         </Field>
-                        <Field label="Session timeout (minutes)" required={data.capabilities.canEditTenant} hint="Between 15 and 1440 minutes.">
+                        <Field label="Session timeout (minutes)" required={data.capabilities.canEditOrganization} hint="Between 15 and 1440 minutes.">
                           <input
                             type="number"
                             min={15}
                             max={1440}
-                            required={data.capabilities.canEditTenant}
-                            aria-required={data.capabilities.canEditTenant || undefined}
+                            required={data.capabilities.canEditOrganization}
+                            aria-required={data.capabilities.canEditOrganization || undefined}
                             className={INPUT_CLASS}
-                            disabled={!data.capabilities.canEditTenant}
-                            value={tenantDraft.sessionTimeoutMinutes}
+                            disabled={!data.capabilities.canEditOrganization}
+                            value={organizationDraft.sessionTimeoutMinutes}
                             onChange={(e) =>
-                              setTenantDraft({
-                                ...tenantDraft,
+                              setOrganizationDraft({
+                                ...organizationDraft,
                                 sessionTimeoutMinutes: Number(e.target.value) || 480,
                               })
                             }
@@ -1105,18 +1105,18 @@ export function SettingsPage() {
                       <div className="mb-4 max-w-xs">
                         <Field
                           label="Default export format"
-                          required={data.capabilities.canEditTenant}
+                          required={data.capabilities.canEditOrganization}
                           hint="Controls which format option(s) appear in table export menus."
                         >
                           <select
-                            required={data.capabilities.canEditTenant}
-                            aria-required={data.capabilities.canEditTenant || undefined}
+                            required={data.capabilities.canEditOrganization}
+                            aria-required={data.capabilities.canEditOrganization || undefined}
                             className={INPUT_CLASS}
-                            disabled={!data.capabilities.canEditTenant}
-                            value={tenantDraft.defaultExportFormat}
+                            disabled={!data.capabilities.canEditOrganization}
+                            value={organizationDraft.defaultExportFormat}
                             onChange={(e) =>
-                              setTenantDraft({
-                                ...tenantDraft,
+                              setOrganizationDraft({
+                                ...organizationDraft,
                                 defaultExportFormat: e.target.value as SettingsExportFormat,
                               })
                             }
@@ -1131,38 +1131,38 @@ export function SettingsPage() {
                         <ToggleRow
                           label="Require 2FA for administrators"
                           description="Encourage or enforce two-factor authentication for org, school, and campus admins."
-                          checked={tenantDraft.requireAdminTwoFactor}
-                          disabled={!data.capabilities.canEditTenant}
+                          checked={organizationDraft.requireAdminTwoFactor}
+                          disabled={!data.capabilities.canEditOrganization}
                           onChange={(v) =>
-                            setTenantDraft({ ...tenantDraft, requireAdminTwoFactor: v })
+                            setOrganizationDraft({ ...organizationDraft, requireAdminTwoFactor: v })
                           }
                         />
                         <ToggleRow
                           label="Include metadata header in Excel exports"
                           description="Add organization name, export date, active filters, and exporter email to workbooks."
-                          checked={tenantDraft.includeExportMetadata}
-                          disabled={!data.capabilities.canEditTenant}
+                          checked={organizationDraft.includeExportMetadata}
+                          disabled={!data.capabilities.canEditOrganization}
                           onChange={(v) =>
-                            setTenantDraft({ ...tenantDraft, includeExportMetadata: v })
+                            setOrganizationDraft({ ...organizationDraft, includeExportMetadata: v })
                           }
                         />
                       </div>
                     </SectionCard>
 
                     <SaveBar
-                      readOnly={!data.capabilities.canEditTenant}
-                      dirty={!equalJson(tenantDraft, data.tenant)}
-                      saving={savingScope === 'tenant'}
-                      onReset={() => setTenantDraft(data.tenant)}
+                      readOnly={!data.capabilities.canEditOrganization}
+                      dirty={!equalJson(organizationDraft, data.organization)}
+                      saving={savingScope === 'organization'}
+                      onReset={() => setOrganizationDraft(data.organization)}
                       onSave={() =>
                         void handleSave(
-                          'tenant',
-                          '/settings/tenant',
-                          tenantDraft,
-                          'tenant',
+                          'organization',
+                          '/settings/organization',
+                          organizationDraft,
+                          'organization',
                           (updated) => {
-                            setData((prev) => (prev ? { ...prev, tenant: updated } : prev));
-                            setTenantDraft(updated);
+                            setData((prev) => (prev ? { ...prev, organization: updated } : prev));
+                            setOrganizationDraft(updated);
                             setDefaultExportFormat(updated.defaultExportFormat);
                           },
                           'Organization settings saved.'
@@ -1349,7 +1349,7 @@ export function SettingsPage() {
                             disabled={!data.capabilities.canEditSchool}
                             value={schoolDraft.attendanceCutoffTime}
                             showTimezoneBadge="EAT"
-                            timezone={tenantDraft?.timezone ?? 'Africa/Nairobi'}
+                            timezone={organizationDraft?.timezone ?? 'Africa/Nairobi'}
                             presets={[
                               { label: '07:45', value: '07:45' },
                               { label: '08:00', value: '08:00' },
@@ -1436,7 +1436,7 @@ export function SettingsPage() {
                             disabled={!data.capabilities.canEditCampus}
                             value={campusDraft.openingTime}
                             showTimezoneBadge="EAT"
-                            timezone={tenantDraft?.timezone ?? 'Africa/Nairobi'}
+                            timezone={organizationDraft?.timezone ?? 'Africa/Nairobi'}
                             presets={[
                               { label: '06:30', value: '06:30' },
                               { label: '07:00', value: '07:00' },
@@ -1455,7 +1455,7 @@ export function SettingsPage() {
                             disabled={!data.capabilities.canEditCampus}
                             value={campusDraft.closingTime}
                             showTimezoneBadge="EAT"
-                            timezone={tenantDraft?.timezone ?? 'Africa/Nairobi'}
+                            timezone={organizationDraft?.timezone ?? 'Africa/Nairobi'}
                             presets={[
                               { label: '15:30', value: '15:30' },
                               { label: '16:00', value: '16:00' },

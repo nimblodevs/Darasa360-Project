@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { verifyModuleBoundaries } from '../../src/core/boundaryCheck.ts';
+import {
+  verifyModuleBoundaries,
+  verifyModuleStructure,
+} from '../../src/core/boundaryCheck.ts';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const serverDir = path.resolve(currentDir, '..', '..');
@@ -41,10 +44,21 @@ export function verifyCommonIsolation(): string[] {
 
 const boundaryViolations = verifyModuleBoundaries();
 const commonViolations = verifyCommonIsolation();
+const structureViolations = verifyModuleStructure();
 
-if (boundaryViolations.length > 0 || commonViolations.length > 0) {
-  console.error('ARCHITECTURE_VIOLATIONS:', { boundaryViolations, commonViolations });
+if (
+  boundaryViolations.length > 0 ||
+  commonViolations.length > 0 ||
+  structureViolations.length > 0
+) {
+  console.error('ARCHITECTURE_VIOLATIONS:', {
+    boundaryViolations,
+    commonViolations,
+    structureViolations,
+  });
   process.exit(1);
 }
 
-console.log('ARCHITECTURE_OK: 0 cross-module violations, 0 common->modules violations.');
+console.log(
+  'ARCHITECTURE_OK: boundaries hold and all modules include module, repository, schema, and README files.'
+);

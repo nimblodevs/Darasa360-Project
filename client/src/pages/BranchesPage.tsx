@@ -10,7 +10,7 @@ import {
   PowerOff,
   RotateCcw,
 } from 'lucide-react';
-import type { TenantRecord } from '../../../shared/types.ts';
+import type { OrganizationRecord } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { DataTable, type ExportFormat } from '../components/DataTable.tsx';
 import { ICON_ACTION_CLASSES, IconActionButton } from '../components/IconActionButton.tsx';
@@ -27,8 +27,8 @@ import { useRouter } from '../lib/router.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
 
-interface TenantBranchesResponse {
-  tenant: TenantRecord | null;
+interface OrganizationBranchesResponse {
+  organization: OrganizationRecord | null;
   schools: SchoolOption[];
   branches: BranchDetailRecord[];
 }
@@ -107,16 +107,16 @@ export function BranchesPage() {
   const [updatingStatus, setUpdatingStatus] = useState(false);
 
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
-  const tenantId = isPlatformAdmin
-    ? activeContext?.tenantId ?? null
-    : activeContext?.tenantId ?? contexts[0]?.tenantId ?? null;
-  const isPlatformAllMode = isPlatformAdmin && !tenantId;
+  const organizationId = isPlatformAdmin
+    ? activeContext?.organizationId ?? null
+    : activeContext?.organizationId ?? contexts[0]?.organizationId ?? null;
+  const isPlatformAllMode = isPlatformAdmin && !organizationId;
 
-  const tenantContexts = useMemo(() => {
+  const organizationContexts = useMemo(() => {
     const map = new Map<string, (typeof contexts)[number]>();
     for (const c of contexts) {
-      if (!map.has(c.tenantId) || c.scope === 'TENANT') {
-        map.set(c.tenantId, c);
+      if (!map.has(c.organizationId) || c.scope === 'ORGANIZATION') {
+        map.set(c.organizationId, c);
       }
     }
     return Array.from(map.values());
@@ -124,7 +124,7 @@ export function BranchesPage() {
 
   const branchesQueryKey = [
     'branches-view',
-    isPlatformAllMode ? 'PLATFORM_ALL' : tenantId,
+    isPlatformAllMode ? 'PLATFORM_ALL' : organizationId,
     activeContext?.schoolId ?? null,
     activeContext?.campusId ?? null,
     activeRoleKey ?? null,
@@ -132,13 +132,13 @@ export function BranchesPage() {
 
   const branchesQuery = useQuery({
     queryKey: branchesQueryKey,
-    enabled: Boolean((tenantId || isPlatformAllMode) && canViewBranches),
+    enabled: Boolean((organizationId || isPlatformAllMode) && canViewBranches),
     queryFn: () =>
       isPlatformAllMode
         ? apiFetch<{ schools: SchoolOption[]; branches: BranchDetailRecord[] }>('/platform/branches').then(
-            (res) => ({ tenant: null, schools: res.schools, branches: res.branches })
+            (res) => ({ organization: null, schools: res.schools, branches: res.branches })
           )
-        : apiFetch<TenantBranchesResponse>(`/tenants/${tenantId}/branches`),
+        : apiFetch<OrganizationBranchesResponse>(`/organizations/${organizationId}/branches`),
   });
 
   useEffect(() => {
@@ -152,7 +152,7 @@ export function BranchesPage() {
     }
   }, [branchesQuery.isError, branchesQuery.error, notify]);
 
-  const tenantDetails = branchesQuery.data?.tenant ?? null;
+  const organizationDetails = branchesQuery.data?.organization ?? null;
   const schools = branchesQuery.data?.schools ?? [];
   const branches = branchesQuery.data?.branches ?? [];
   const isInitialLoading = branchesQuery.isLoading;
@@ -170,7 +170,7 @@ export function BranchesPage() {
 
   const exportMutation = useMutation({
     mutationFn: async (format: ExportFormat) => {
-      if (!tenantId) throw new Error('Select an organization first.');
+      if (!organizationId) throw new Error('Select an organization first.');
       const params = new URLSearchParams({
         format,
         status: branchStatusFilter,
@@ -181,7 +181,7 @@ export function BranchesPage() {
       if (branchSearch.trim()) {
         params.set('search', branchSearch.trim());
       }
-      return apiFetchBlob(`/tenants/${tenantId}/branches/export?${params.toString()}`);
+      return apiFetchBlob(`/organizations/${organizationId}/branches/export?${params.toString()}`);
     },
     onSuccess: ({ blob, filename }, format) => {
       downloadBlob(blob, filename ?? `branches.${format}`);
@@ -263,13 +263,13 @@ export function BranchesPage() {
 
   const orgDisplayName = isPlatformAllMode
     ? 'All organizations'
-    : tenantDetails?.name ?? activeContext?.tenantName ?? 'Active organization';
+    : organizationDetails?.name ?? activeContext?.organizationName ?? 'Active organization';
 
   const effectiveRoleKey = activeRoleKey ?? activeContext?.roleKeys[0] ?? null;
   const isSchoolScopedView =
     !isPlatformAllMode &&
     effectiveRoleKey !== 'platform_admin' &&
-    effectiveRoleKey !== 'tenant_admin' &&
+    effectiveRoleKey !== 'organization_admin' &&
     (effectiveRoleKey === 'school_admin' ||
       effectiveRoleKey === 'auditor' ||
       effectiveRoleKey === 'campus_admin' ||
@@ -291,8 +291,8 @@ export function BranchesPage() {
     ? activeSchool?.name ?? activeContext?.schoolName ?? orgDisplayName
     : orgDisplayName;
   const headerLogoUrl = isSchoolScopedView
-    ? activeSchool?.logoUrl ?? tenantDetails?.logoUrl ?? null
-    : tenantDetails?.logoUrl ?? null;
+    ? activeSchool?.logoUrl ?? organizationDetails?.logoUrl ?? null
+    : organizationDetails?.logoUrl ?? null;
   const headerSubtitle = isSchoolScopedView
     ? activeSchool?.code
       ? `${activeSchool.code} · Manage branches, locations, coordinates, and contacts`
@@ -341,7 +341,7 @@ export function BranchesPage() {
             Back to overview
           </button>
         </section>
-      ) : !tenantId && !isPlatformAllMode ? (
+      ) : !organizationId && !isPlatformAllMode ? (
         <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 sm:p-12 text-center">
           <div className="w-12 h-12 rounded-xl bg-[#228B22]/10 text-[#228B22] dark:text-[#4ade80] flex items-center justify-center mx-auto">
             <GitBranch className="w-6 h-6" />
@@ -392,19 +392,19 @@ export function BranchesPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                {Boolean(user?.isPlatformAdmin) && tenantContexts.length > 1 && (
+                {Boolean(user?.isPlatformAdmin) && organizationContexts.length > 1 && (
                   <select
                     aria-label="Switch organization"
-                    value={tenantId ?? ''}
+                    value={organizationId ?? ''}
                     onChange={(e) => {
-                      const target = tenantContexts.find((c) => c.tenantId === e.target.value);
+                      const target = organizationContexts.find((c) => c.organizationId === e.target.value);
                       if (target) void switchContext(target);
                     }}
                     className="h-9 px-3 rounded-lg border border-white/25 bg-white/15 hover:bg-white/20 text-xs font-medium text-white transition-colors focus:outline-none focus:ring-2 focus:ring-white/40"
                   >
-                    {tenantContexts.map((c) => (
-                      <option key={c.tenantId} value={c.tenantId} className="text-slate-900 bg-white">
-                        {c.tenantName}
+                    {organizationContexts.map((c) => (
+                      <option key={c.organizationId} value={c.organizationId} className="text-slate-900 bg-white">
+                        {c.organizationName}
                       </option>
                     ))}
                   </select>
@@ -563,7 +563,7 @@ export function BranchesPage() {
                       render: (b: BranchWithSchool) => (
                         <div className="flex items-center gap-2.5 min-w-0">
                           <SchoolLogoThumb
-                            logoUrl={b.logoUrl ?? tenantDetails?.logoUrl}
+                            logoUrl={b.logoUrl ?? organizationDetails?.logoUrl}
                             name={b.schoolName}
                           />
                           <span className="text-xs font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap">

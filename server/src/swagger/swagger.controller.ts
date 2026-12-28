@@ -1,5 +1,5 @@
 import { Controller, Get } from '@nestjs/common';
-import { buildOpenApiSpec } from '../modules/openapi/public.ts';
+import { buildOpenApiSpec } from '../modules/openapi/index.ts';
 
 @Controller()
 export class SwaggerController {

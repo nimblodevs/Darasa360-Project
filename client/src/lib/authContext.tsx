@@ -5,7 +5,7 @@ import type {
   SafeUser,
   SettingsExportFormat,
   TwoFactorMethod,
-} from '../../../shared/types.ts';
+} from '@shared/types.ts';
 import {
   apiFetch,
   clearAuthTokens,
@@ -106,7 +106,7 @@ export function getSchoolsBranchAccess(
   }
   const effectiveRole = activeRoleKey ?? activeContext.roleKeys[0] ?? null;
 
-  if (effectiveRole === 'platform_admin' || effectiveRole === 'tenant_admin') {
+  if (effectiveRole === 'platform_admin' || effectiveRole === 'organization_admin') {
     return { canViewSchools: true, canViewBranches: true };
   }
   if (effectiveRole === 'school_admin') {
@@ -123,7 +123,7 @@ export function getSchoolsBranchAccess(
   if (effectiveRole === 'auditor' || activeContext.scope === 'SCHOOL') {
     return { canViewSchools: false, canViewBranches: true };
   }
-  if (activeContext.scope === 'TENANT' || isPlatformAdmin) {
+  if (activeContext.scope === 'ORGANIZATION' || isPlatformAdmin) {
     return { canViewSchools: true, canViewBranches: true };
   }
   return { canViewSchools: false, canViewBranches: false };
@@ -211,7 +211,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [user, activeContext?.tenantId]);
+  }, [user, activeContext?.organizationId]);
 
   const applyContext = useCallback((ctx: AuthorizedContext | null, preserveRole = false) => {
     setActiveContext(ctx);
@@ -228,7 +228,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
     }
     setActiveContextHeader(
-      ctx?.tenantId ?? null,
+      ctx?.organizationId ?? null,
       ctx?.schoolId ?? null,
       ctx?.campusId ?? null
     );
@@ -539,11 +539,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       serverCtx: RequestAuthContext,
       preferredCtx?: AuthorizedContext | null
     ): Promise<AuthorizedContext | null> => {
-      if (!serverCtx.tenantId) return null;
+      if (!serverCtx.organizationId) return null;
 
       if (
         preferredCtx &&
-        preferredCtx.tenantId === serverCtx.tenantId &&
+        preferredCtx.organizationId === serverCtx.organizationId &&
         preferredCtx.schoolId === serverCtx.schoolId &&
         preferredCtx.campusId === serverCtx.campusId
       ) {
@@ -557,7 +557,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       const existing = contexts.find(
         (c) =>
-          c.tenantId === serverCtx.tenantId &&
+          c.organizationId === serverCtx.organizationId &&
           c.schoolId === serverCtx.schoolId &&
           c.campusId === serverCtx.campusId &&
           (!serverCtx.scope || c.scope === serverCtx.scope)
@@ -571,8 +571,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         };
       }
 
-      let tenantName =
-        activeContext?.tenantId === serverCtx.tenantId ? activeContext.tenantName : 'Organization';
+      let organizationName =
+        activeContext?.organizationId === serverCtx.organizationId ? activeContext.organizationName : 'Organization';
       let schoolName: string | null =
         activeContext?.schoolId === serverCtx.schoolId ? activeContext.schoolName : null;
       let schoolCode: string | null =
@@ -587,10 +587,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         activeContext?.campusId === serverCtx.campusId ? activeContext.isDefaultCampus : false;
 
       try {
-        const tenantRes = await apiFetch<{ tenant: { name: string } }>(
-          `/tenants/${serverCtx.tenantId}`
+        const organizationRes = await apiFetch<{ organization: { name: string } }>(
+          `/organizations/${serverCtx.organizationId}`
         );
-        tenantName = tenantRes.tenant.name;
+        organizationName = organizationRes.organization.name;
       } catch {
         // Keep fallback name
       }
@@ -604,7 +604,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               code: string;
               operatingModel: AuthorizedContext['operatingModel'];
             }>;
-          }>(`/tenants/${serverCtx.tenantId}/schools`);
+          }>(`/organizations/${serverCtx.organizationId}/schools`);
           const found = schoolsRes.schools.find((s) => s.id === serverCtx.schoolId);
           if (found) {
             schoolName = found.name;
@@ -637,19 +637,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      const scope = serverCtx.scope ?? 'TENANT';
+      const scope = serverCtx.scope ?? 'ORGANIZATION';
       const key =
-        scope === 'TENANT'
-          ? `TENANT:${serverCtx.tenantId}`
+        scope === 'ORGANIZATION'
+          ? `ORGANIZATION:${serverCtx.organizationId}`
           : scope === 'SCHOOL'
-            ? `SCHOOL:${serverCtx.tenantId}:${serverCtx.schoolId ?? ''}`
-            : `CAMPUS:${serverCtx.tenantId}:${serverCtx.schoolId ?? ''}:${serverCtx.campusId ?? ''}`;
+            ? `SCHOOL:${serverCtx.organizationId}:${serverCtx.schoolId ?? ''}`
+            : `CAMPUS:${serverCtx.organizationId}:${serverCtx.schoolId ?? ''}:${serverCtx.campusId ?? ''}`;
 
       return {
         key,
         scope,
-        tenantId: serverCtx.tenantId,
-        tenantName,
+        organizationId: serverCtx.organizationId,
+        organizationName,
         schoolId: serverCtx.schoolId,
         schoolName,
         schoolCode,
@@ -690,7 +690,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await apiFetch<{ activeContext: RequestAuthContext }>('/me/contexts/switch', {
         method: 'POST',
         body: JSON.stringify({
-          tenantId: ctx.tenantId,
+          organizationId: ctx.organizationId,
           schoolId: ctx.schoolId,
           campusId: ctx.campusId,
         }),
@@ -722,7 +722,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           await apiFetch<{ activeContext: RequestAuthContext }>('/me/contexts/switch', {
             method: 'POST',
             body: JSON.stringify({
-              tenantId: ctx.tenantId,
+              organizationId: ctx.organizationId,
               schoolId: ctx.schoolId,
               campusId: ctx.campusId,
             }),
@@ -741,7 +741,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               );
 
         setActiveContextHeader(
-          resolvedCtx?.tenantId ?? null,
+          resolvedCtx?.organizationId ?? null,
           resolvedCtx?.schoolId ?? null,
           resolvedCtx?.campusId ?? null
         );

@@ -75,7 +75,7 @@ export function ChangePasswordPage() {
 
     try {
       const outcome = await changePassword(currentPassword, newPassword);
-      notify('success', 'Password updated. Welcome to Darasa360.');
+      notify('success', 'Password updated. Welcome to Darasa360°.');
       navigate(
         outcome.hasOrganization || outcome.isPlatformAdmin
           ? '/app/dashboard'
@@ -311,7 +311,7 @@ export function ChangePasswordPage() {
       </main>
 
       <footer className="relative z-10 px-6 sm:px-10 pb-6 pt-2 text-center text-xs text-white/70">
-        <span>Darasa360</span>
+        <span>Darasa360°</span>
         <span aria-hidden="true" className="mx-2">·</span>
         <span>School Management Platform</span>
       </footer>

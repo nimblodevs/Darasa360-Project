@@ -15,7 +15,7 @@ import {
   ShieldAlert,
   X,
 } from 'lucide-react';
-import type { AuditLogRecord } from '../../../shared/types.ts';
+import type { AuditLogRecord } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import {
   DataTable,
@@ -135,9 +135,9 @@ function humanizeAction(action: string): string {
     'context.switched': 'Context switched',
     'settings.updated': 'Settings updated',
     'membership.role.assigned': 'Role assigned',
-    'membership.tenant.created': 'Organization member added',
+    'membership.organization.created': 'Organization member added',
     'membership.created': 'Member added',
-    'tenant.created': 'Organization created',
+    'organization.created': 'Organization created',
     'school.created': 'School created',
     'campus.created': 'Branch created',
     'student.enrolled': 'Student enrolled',
@@ -381,9 +381,9 @@ function buildAuditSummaryText(row: AuditLogRecord): string {
     `Client: ${parseUserAgentSummary(row.userAgent)}`,
     `Target: ${humanizeEntityType(row.entityType)}${row.entityId ? ` (${row.entityId})` : ''}`,
     `Event ID: ${row.id}`,
-    `Correlation ID: ${row.correlationId}`,
+    `Request ID: ${row.requestId}`,
   ];
-  if (row.tenantId) lines.push(`Organization ID: ${row.tenantId}`);
+  if (row.organizationId) lines.push(`Organization ID: ${row.organizationId}`);
   if (row.schoolId) lines.push(`School ID: ${row.schoolId}`);
   if (row.campusId) lines.push(`Branch ID: ${row.campusId}`);
   const metaSummary = formatMetadataSummary(row.metadata);
@@ -514,7 +514,7 @@ export function AuditLogsPage() {
   useEffect(() => {
     setSelectedId(null);
     void loadLogs('initial');
-  }, [loadLogs, activeContext?.tenantId, activeContext?.schoolId, activeContext?.campusId]);
+  }, [loadLogs, activeContext?.organizationId, activeContext?.schoolId, activeContext?.campusId]);
 
   const entityOptions = useMemo(() => {
     const counts = new Map<string, number>();
@@ -543,7 +543,7 @@ export function AuditLogsPage() {
           row.entityId ?? '',
           row.actorEmail ?? 'system',
           row.ip ?? '',
-          row.correlationId,
+          row.requestId,
           JSON.stringify(row.metadata ?? {}),
         ]
           .join(' ')
@@ -605,7 +605,7 @@ export function AuditLogsPage() {
     [selected?.metadata]
   );
   const selectedHasScopeIds = Boolean(
-    selected && (selected.tenantId || selected.schoolId || selected.campusId)
+    selected && (selected.organizationId || selected.schoolId || selected.campusId)
   );
 
   const handleExportAuditLogs = useCallback(
@@ -634,7 +634,7 @@ export function AuditLogsPage() {
         'IP Address',
         'Client',
         'User Agent',
-        'Correlation ID',
+        'Request ID',
         'Metadata Summary',
         'Metadata (JSON)',
       ];
@@ -662,13 +662,13 @@ export function AuditLogsPage() {
           row.actorUserId ?? '',
           humanizeEntityType(row.entityType),
           row.entityId ?? '',
-          row.tenantId ?? '',
+          row.organizationId ?? '',
           row.schoolId ?? '',
           row.campusId ?? '',
           row.ip ?? 'Internal',
           parseUserAgentSummary(row.userAgent),
           (row.userAgent ?? '').slice(0, 4000),
-          row.correlationId,
+          row.requestId,
           formatMetadataSummary(row.metadata),
           metadataJson,
         ];
@@ -692,7 +692,7 @@ export function AuditLogsPage() {
           body: JSON.stringify({
             format,
             filename: 'darasa360-audit-logs',
-            title: 'Darasa360 Audit Logs',
+            title: 'Darasa360° Audit Logs',
             subtitle,
             headers,
             rows,
@@ -935,7 +935,7 @@ export function AuditLogsPage() {
           {/* Main Audit Log Table */}
           <DataTable
             title="Event history"
-            description="Select any row to inspect metadata, correlation ID, and client details."
+            description="Select any row to inspect metadata, request ID, and client details."
             countLabel="events"
             totalUnfilteredCount={items.length}
             loading={initialLoading}
@@ -1274,25 +1274,25 @@ export function AuditLogsPage() {
                   </div>
 
                   <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
-                    <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">Correlation ID</dt>
+                    <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">Request ID</dt>
                     <dd className="flex items-center gap-1.5 min-w-0">
                       <span className="font-mono text-[11px] text-slate-700 dark:text-slate-300 truncate max-w-[260px] tabular-nums">
-                        {selected.correlationId}
+                        {selected.requestId}
                       </span>
-                      <CopyIconButton value={selected.correlationId} ariaLabel="Copy correlation ID" />
+                      <CopyIconButton value={selected.requestId} ariaLabel="Copy request ID" />
                     </dd>
                   </div>
 
                   {selectedHasScopeIds && (
                     <>
-                      {selected.tenantId && (
+                      {selected.organizationId && (
                         <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
                           <dt className="text-xs text-slate-500 dark:text-slate-400 shrink-0">Organization ID</dt>
                           <dd className="flex items-center gap-1.5 min-w-0">
                             <span className="font-mono text-[11px] text-slate-700 dark:text-slate-300 truncate max-w-[260px] tabular-nums">
-                              {selected.tenantId}
+                              {selected.organizationId}
                             </span>
-                            <CopyIconButton value={selected.tenantId} ariaLabel="Copy organization ID" />
+                            <CopyIconButton value={selected.organizationId} ariaLabel="Copy organization ID" />
                           </dd>
                         </div>
                       )}

@@ -10,7 +10,7 @@ import type {
   StaffWithAssignments,
   SubjectRecord,
   TeacherAssignmentRole,
-} from '../../../shared/types.ts';
+} from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
@@ -119,9 +119,9 @@ export function StaffPage() {
     roleType: 'CLASS_TEACHER' as TeacherAssignmentRole,
   });
 
-  const activeTenantId = activeContext?.tenantId ?? null;
+  const activeOrganizationId = activeContext?.organizationId ?? null;
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
-  const isPlatformAllMode = isPlatformAdmin && !activeTenantId;
+  const isPlatformAllMode = isPlatformAdmin && !activeOrganizationId;
   const isAllSchools = isPlatformAllMode && (!selectedSchoolId || selectedSchoolId === 'ALL');
   const isDevRoleOverride = Boolean(serverContext?.isDevRoleOverride);
 
@@ -129,20 +129,20 @@ export function StaffPage() {
     if (isPlatformAdmin) return true;
     if (isDevRoleOverride) {
       return (
-        activeContext?.scope === 'TENANT' &&
-        (activeRoleKey === 'tenant_admin' ||
-          activeContext.roleKeys.includes('tenant_admin') ||
-          Boolean(serverContext?.roleKeys.includes('tenant_admin')))
+        activeContext?.scope === 'ORGANIZATION' &&
+        (activeRoleKey === 'organization_admin' ||
+          activeContext.roleKeys.includes('organization_admin') ||
+          Boolean(serverContext?.roleKeys.includes('organization_admin')))
       );
     }
-    if (!activeTenantId) return false;
+    if (!activeOrganizationId) return false;
     return contexts.some(
       (c) =>
-        c.tenantId === activeTenantId &&
-        c.scope === 'TENANT' &&
-        c.roleKeys.includes('tenant_admin')
+        c.organizationId === activeOrganizationId &&
+        c.scope === 'ORGANIZATION' &&
+        c.roleKeys.includes('organization_admin')
     );
-  }, [isPlatformAdmin, isDevRoleOverride, activeContext, activeRoleKey, serverContext, activeTenantId, contexts]);
+  }, [isPlatformAdmin, isDevRoleOverride, activeContext, activeRoleKey, serverContext, activeOrganizationId, contexts]);
 
   useEffect(() => {
     if (!canViewArchived && archiveScope !== 'active') {
@@ -184,14 +184,14 @@ export function StaffPage() {
         }
         return;
       }
-      const tenantId = activeContext?.tenantId;
-      if (!tenantId) {
+      const organizationId = activeContext?.organizationId;
+      if (!organizationId) {
         setSchools([]);
         setSelectedSchoolId('');
         return;
       }
       try {
-        const res = await apiFetch<{ schools: SchoolRecord[] }>(`/tenants/${tenantId}/schools`);
+        const res = await apiFetch<{ schools: SchoolRecord[] }>(`/organizations/${organizationId}/schools`);
         if (cancelled) return;
         setSchools(res.schools);
         setSelectedSchoolId((prev) => {
@@ -203,10 +203,10 @@ export function StaffPage() {
         });
       } catch {
         const fallback = contexts
-          .filter((c) => c.tenantId === tenantId && c.schoolId)
+          .filter((c) => c.organizationId === organizationId && c.schoolId)
           .map((c) => ({
             id: c.schoolId!,
-            tenantId,
+            organizationId,
             name: c.schoolName ?? 'School',
             code: '',
             operatingModel: c.operatingModel ?? 'STANDALONE',
@@ -226,7 +226,7 @@ export function StaffPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeContext?.tenantId, activeContext?.schoolId, contexts, isPlatformAllMode, notify]);
+  }, [activeContext?.organizationId, activeContext?.schoolId, contexts, isPlatformAllMode, notify]);
 
   const selectedSchool = useMemo(
     () => (selectedSchoolId === 'ALL' ? null : schools.find((s) => s.id === selectedSchoolId) ?? null),
@@ -445,7 +445,7 @@ export function StaffPage() {
       });
       setSelectedStaff((prev) => ({
         ...res.staff,
-        tenantName: prev?.tenantName,
+        organizationName: prev?.organizationName,
         schoolName: prev?.schoolName,
       }));
       editPhoneOtp.reset();
@@ -532,7 +532,7 @@ export function StaffPage() {
         } else {
           setSelectedStaff((prev) => ({
             ...res.staff,
-            tenantName: prev?.tenantName,
+            organizationName: prev?.organizationName,
             schoolName: prev?.schoolName,
           }));
         }
@@ -558,7 +558,7 @@ export function StaffPage() {
       setStatusTarget(null);
       if (selectedStaff?.id === staff.id) {
         setSelectedStaff((prev) =>
-          prev ? { ...res.staff, tenantName: prev.tenantName, schoolName: prev.schoolName } : prev
+          prev ? { ...res.staff, organizationName: prev.organizationName, schoolName: prev.schoolName } : prev
         );
       }
       await loadData();
@@ -607,8 +607,8 @@ export function StaffPage() {
         render: (row) => (
           <div>
             <p className="text-xs font-medium text-slate-800 dark:text-slate-200">{row.schoolName ?? '—'}</p>
-            {row.tenantName && (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">{row.tenantName}</p>
+            {row.organizationName && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">{row.organizationName}</p>
             )}
           </div>
         ),

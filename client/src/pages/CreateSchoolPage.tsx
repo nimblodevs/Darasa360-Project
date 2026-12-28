@@ -23,9 +23,9 @@ import type {
   SchoolDocumentType,
   SchoolRecord,
   SchoolType,
-  TenantRecord,
-} from '../../../shared/types.ts';
-import { KENYA_COUNTIES, getSubCountiesForCounty } from '../../../shared/kenyaLocations.ts';
+  OrganizationRecord,
+} from '@shared/types.ts';
+import { KENYA_COUNTIES, getSubCountiesForCounty } from '@shared/kenyaLocations.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import {
   DocumentPreviewModal,
@@ -142,16 +142,16 @@ export function CreateSchoolPage() {
 
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
 
-  const [platformTenants, setPlatformTenants] = useState<Array<{ tenantId: string; tenantName: string }>>([]);
+  const [platformOrganizations, setPlatformOrganizations] = useState<Array<{ organizationId: string; organizationName: string }>>([]);
 
   useEffect(() => {
     if (!isPlatformAdmin) return;
     let cancelled = false;
-    apiFetch<{ tenants: TenantRecord[] }>('/platform/tenants')
+    apiFetch<{ organizations: OrganizationRecord[] }>('/platform/organizations')
       .then((res) => {
         if (cancelled) return;
-        setPlatformTenants(
-          res.tenants.map((t) => ({ tenantId: t.id, tenantName: t.name }))
+        setPlatformOrganizations(
+          res.organizations.map((t) => ({ organizationId: t.id, organizationName: t.name }))
         );
       })
       .catch(() => {
@@ -162,39 +162,39 @@ export function CreateSchoolPage() {
     };
   }, [isPlatformAdmin]);
 
-  const tenantContexts = useMemo(() => {
-    const map = new Map<string, { tenantId: string; tenantName: string }>();
+  const organizationContexts = useMemo(() => {
+    const map = new Map<string, { organizationId: string; organizationName: string }>();
     for (const c of contexts) {
-      if (!map.has(c.tenantId) || c.scope === 'TENANT') {
-        map.set(c.tenantId, { tenantId: c.tenantId, tenantName: c.tenantName });
+      if (!map.has(c.organizationId) || c.scope === 'ORGANIZATION') {
+        map.set(c.organizationId, { organizationId: c.organizationId, organizationName: c.organizationName });
       }
     }
     if (isPlatformAdmin) {
-      for (const t of platformTenants) {
-        if (!map.has(t.tenantId)) {
-          map.set(t.tenantId, t);
+      for (const t of platformOrganizations) {
+        if (!map.has(t.organizationId)) {
+          map.set(t.organizationId, t);
         }
       }
     }
     return Array.from(map.values());
-  }, [contexts, isPlatformAdmin, platformTenants]);
+  }, [contexts, isPlatformAdmin, platformOrganizations]);
 
-  const [selectedTenantId, setSelectedTenantId] = useState<string>(
-    activeContext?.tenantId ?? contexts[0]?.tenantId ?? ''
+  const [selectedOrganizationId, setSelectedOrganizationId] = useState<string>(
+    activeContext?.organizationId ?? contexts[0]?.organizationId ?? ''
   );
 
   useEffect(() => {
-    if (activeContext?.tenantId) {
-      setSelectedTenantId(activeContext.tenantId);
+    if (activeContext?.organizationId) {
+      setSelectedOrganizationId(activeContext.organizationId);
       return;
     }
-    if (!selectedTenantId) {
-      const fallback = tenantContexts[0]?.tenantId ?? '';
-      if (fallback) setSelectedTenantId(fallback);
+    if (!selectedOrganizationId) {
+      const fallback = organizationContexts[0]?.organizationId ?? '';
+      if (fallback) setSelectedOrganizationId(fallback);
     }
-  }, [activeContext?.tenantId, tenantContexts, selectedTenantId]);
+  }, [activeContext?.organizationId, organizationContexts, selectedOrganizationId]);
 
-  const [tenantDetails, setTenantDetails] = useState<TenantRecord | null>(null);
+  const [organizationDetails, setOrganizationDetails] = useState<OrganizationRecord | null>(null);
   const [existingSchools, setExistingSchools] = useState<SchoolWithCount[]>([]);
   const [loadingOrg, setLoadingOrg] = useState(false);
   const [updatingStructure, setUpdatingStructure] = useState(false);
@@ -344,34 +344,34 @@ export function CreateSchoolPage() {
   }, [hasActiveCooldown]);
 
   const loadOrganization = useCallback(async () => {
-    if (!selectedTenantId) {
-      setTenantDetails(null);
+    if (!selectedOrganizationId) {
+      setOrganizationDetails(null);
       setExistingSchools([]);
       return;
     }
     setLoadingOrg(true);
     try {
-      const [tenantRes, schoolRes] = await Promise.all([
-        apiFetch<{ tenant: TenantRecord; schoolCount: number }>(`/tenants/${selectedTenantId}`).catch(
+      const [organizationRes, schoolRes] = await Promise.all([
+        apiFetch<{ organization: OrganizationRecord; schoolCount: number }>(`/organizations/${selectedOrganizationId}`).catch(
           () => null
         ),
-        apiFetch<{ schools: SchoolWithCount[] }>(`/tenants/${selectedTenantId}/schools`).catch(
+        apiFetch<{ schools: SchoolWithCount[] }>(`/organizations/${selectedOrganizationId}/schools`).catch(
           () => null
         ),
       ]);
-      setTenantDetails(tenantRes?.tenant ?? null);
+      setOrganizationDetails(organizationRes?.organization ?? null);
       setExistingSchools(schoolRes?.schools ?? []);
     } finally {
       setLoadingOrg(false);
     }
-  }, [selectedTenantId]);
+  }, [selectedOrganizationId]);
 
   useEffect(() => {
     void loadOrganization();
   }, [loadOrganization]);
 
   const activeStructure: OrganizationSchoolStructure =
-    tenantDetails?.schoolStructure ?? 'MULTIPLE';
+    organizationDetails?.schoolStructure ?? 'MULTIPLE';
   const singleSchoolLimitReached =
     activeStructure === 'SINGLE' && existingSchools.length >= 1;
 
@@ -634,7 +634,7 @@ export function CreateSchoolPage() {
         const checkRes = await checkFieldAvailability({
           field: 'schoolPhone',
           value: trimmedPhone,
-          ...(selectedTenantId ? { parentTenantId: selectedTenantId } : {}),
+          ...(selectedOrganizationId ? { parentOrganizationId: selectedOrganizationId } : {}),
         });
         if (phoneCheckSeqRef.current !== seq) return;
         setPhoneChecking(false);
@@ -754,7 +754,7 @@ export function CreateSchoolPage() {
         const checkRes = await checkFieldAvailability({
           field: 'schoolEmail',
           value: normalizedEmail,
-          ...(selectedTenantId ? { parentTenantId: selectedTenantId } : {}),
+          ...(selectedOrganizationId ? { parentOrganizationId: selectedOrganizationId } : {}),
         });
         if (emailCheckSeqRef.current !== seq) return;
         setEmailChecking(false);
@@ -981,14 +981,14 @@ export function CreateSchoolPage() {
   };
 
   const handleEnableMultipleSchools = async () => {
-    if (!selectedTenantId || !isPlatformAdmin) return;
+    if (!selectedOrganizationId || !isPlatformAdmin) return;
     setUpdatingStructure(true);
     try {
-      const res = await apiFetch<{ tenant: TenantRecord }>(`/tenants/${selectedTenantId}`, {
+      const res = await apiFetch<{ organization: OrganizationRecord }>(`/organizations/${selectedOrganizationId}`, {
         method: 'PATCH',
         body: JSON.stringify({ schoolStructure: 'MULTIPLE' }),
       });
-      setTenantDetails(res.tenant);
+      setOrganizationDetails(res.organization);
       notify('success', 'Organization updated to allow multiple schools.');
     } catch (err) {
       notify(
@@ -1008,7 +1008,7 @@ export function CreateSchoolPage() {
 
   const getStepValidationError = (step: WizardStep): string | null => {
     if (step === 1) {
-      if (!selectedTenantId) return 'Select a parent organization first.';
+      if (!selectedOrganizationId) return 'Select a parent organization first.';
       if (schoolErrors.name || schoolErrors.code) {
         return 'Complete the school name and a unique school code to continue.';
       }
@@ -1059,17 +1059,17 @@ export function CreateSchoolPage() {
   };
 
   const checkStep1Availability = async (): Promise<string | null> => {
-    if (!selectedTenantId) return 'Select a parent organization first.';
+    if (!selectedOrganizationId) return 'Select a parent organization first.';
     const [nameRes, codeRes] = await Promise.all([
       checkFieldAvailability({
         field: 'schoolName',
         value: trimmedName,
-        parentTenantId: selectedTenantId,
+        parentOrganizationId: selectedOrganizationId,
       }),
       checkFieldAvailability({
         field: 'schoolCode',
         value: normalizedCode,
-        parentTenantId: selectedTenantId,
+        parentOrganizationId: selectedOrganizationId,
       }),
     ]);
     setSchoolNameAvail({
@@ -1094,7 +1094,7 @@ export function CreateSchoolPage() {
   };
 
   const checkStep3Availability = async (): Promise<string | null> => {
-    if (!selectedTenantId) return 'Select a parent organization first.';
+    if (!selectedOrganizationId) return 'Select a parent organization first.';
     const trimmedPhone = phoneNumber.trim();
     const trimmedEmail = email.trim().toLowerCase();
     const trimmedReg = registrationNumber.trim();
@@ -1105,33 +1105,33 @@ export function CreateSchoolPage() {
         ? checkFieldAvailability({
             field: 'schoolPhone',
             value: trimmedPhone,
-            parentTenantId: selectedTenantId,
+            parentOrganizationId: selectedOrganizationId,
           })
         : Promise.resolve(null),
       trimmedEmail
         ? checkFieldAvailability({
             field: 'schoolEmail',
             value: trimmedEmail,
-            parentTenantId: selectedTenantId,
+            parentOrganizationId: selectedOrganizationId,
           })
         : Promise.resolve(null),
       checkFieldAvailability({
         field: 'registrationNumber',
         value: trimmedReg,
-        parentTenantId: selectedTenantId,
+        parentOrganizationId: selectedOrganizationId,
       }),
       trimmedNemis
         ? checkFieldAvailability({
             field: 'nemisNumber',
             value: trimmedNemis,
-            parentTenantId: selectedTenantId,
+            parentOrganizationId: selectedOrganizationId,
           })
         : Promise.resolve(null),
       trimmedKnec
         ? checkFieldAvailability({
             field: 'knecCentreNumber',
             value: trimmedKnec,
-            parentTenantId: selectedTenantId,
+            parentOrganizationId: selectedOrganizationId,
           })
         : Promise.resolve(null),
     ]);
@@ -1354,7 +1354,7 @@ export function CreateSchoolPage() {
         (doc): doc is DraftSchoolDocument => Boolean(doc)
       );
       const created = await apiFetch<{ school: SchoolRecord }>(
-        `/tenants/${selectedTenantId}/schools`,
+        `/organizations/${selectedOrganizationId}/schools`,
         {
           method: 'POST',
           body: JSON.stringify({
@@ -1409,11 +1409,11 @@ export function CreateSchoolPage() {
       }
 
       const nextContexts = await refreshContexts();
-      const matchingTenantCtx = nextContexts.find(
-        (c) => c.tenantId === selectedTenantId && c.schoolId === createdSchoolId
+      const matchingOrganizationCtx = nextContexts.find(
+        (c) => c.organizationId === selectedOrganizationId && c.schoolId === createdSchoolId
       );
-      if (matchingTenantCtx && activeContext?.tenantId !== selectedTenantId) {
-        await switchContext(matchingTenantCtx).catch(() => undefined);
+      if (matchingOrganizationCtx && activeContext?.organizationId !== selectedOrganizationId) {
+        await switchContext(matchingOrganizationCtx).catch(() => undefined);
       }
 
       if (failedBranches.length > 0) {
@@ -1443,8 +1443,8 @@ export function CreateSchoolPage() {
   };
 
   const orgName =
-    tenantDetails?.name ??
-    tenantContexts.find((c) => c.tenantId === selectedTenantId)?.tenantName ??
+    organizationDetails?.name ??
+    organizationContexts.find((c) => c.organizationId === selectedOrganizationId)?.organizationName ??
     'Organization';
 
   const resolvedDefaultCampusLabel =
@@ -1484,11 +1484,11 @@ export function CreateSchoolPage() {
       branches.every((b) => Object.keys(getBranchErrors(b)).length === 0));
 
   const stepComplete: Record<WizardStep, boolean> = {
-    1: Boolean(selectedTenantId) && identityReady,
+    1: Boolean(selectedOrganizationId) && identityReady,
     2: locationReady,
     3: contactReady && regulatoryReady,
     4: docsReady,
-    5: Boolean(selectedTenantId) && identityReady && locationReady && contactReady && regulatoryReady && docsReady && branchesReady,
+    5: Boolean(selectedOrganizationId) && identityReady && locationReady && contactReady && regulatoryReady && docsReady && branchesReady,
   };
   const completedStepsCount = ([1, 2, 3, 4, 5] as WizardStep[]).filter((s) => stepComplete[s]).length;
   const activeStepMeta = WIZARD_STEPS[currentStep - 1];
@@ -1508,7 +1508,7 @@ export function CreateSchoolPage() {
         </button>
       }
     >
-      {!selectedTenantId ? (
+      {!selectedOrganizationId ? (
         <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 sm:p-12 text-center">
           <div className="w-12 h-12 rounded-xl bg-[#228B22]/10 text-[#228B22] dark:text-[#4ade80] flex items-center justify-center mx-auto">
             <Building2 className="w-6 h-6" />
@@ -1678,9 +1678,9 @@ export function CreateSchoolPage() {
             <div className="px-6 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3.5 min-w-0">
                 <div className="w-10 h-10 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 flex items-center justify-center shrink-0 overflow-hidden">
-                  {tenantDetails?.logoUrl ? (
+                  {organizationDetails?.logoUrl ? (
                     <img
-                      src={tenantDetails.logoUrl}
+                      src={organizationDetails.logoUrl}
                       alt={orgName}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
@@ -1701,12 +1701,12 @@ export function CreateSchoolPage() {
                 </div>
               </div>
 
-              {tenantContexts.length > 1 && (
+              {organizationContexts.length > 1 && (
                 <select
                   aria-label="Select organization"
-                  value={selectedTenantId}
+                  value={selectedOrganizationId}
                   onChange={(e) => {
-                    setSelectedTenantId(e.target.value);
+                    setSelectedOrganizationId(e.target.value);
                     phoneCheckSeqRef.current += 1;
                     emailCheckSeqRef.current += 1;
                     setPhoneAvailable(true);
@@ -1735,9 +1735,9 @@ export function CreateSchoolPage() {
                   }}
                   className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
                 >
-                  {tenantContexts.map((c) => (
-                    <option key={c.tenantId} value={c.tenantId}>
-                      {c.tenantName}
+                  {organizationContexts.map((c) => (
+                    <option key={c.organizationId} value={c.organizationId}>
+                      {c.organizationName}
                     </option>
                   ))}
                 </select>

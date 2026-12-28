@@ -1,5 +1,5 @@
 {
-  "name": "Darasa360",
+  "name": "Darasa360°",
   "description": "Multi-tenant school management architecture foundation with global identity, authentication, scoped RBAC, tenancy management, transactional audit logging, and automated isolation verification.",
   "requestFramePermissions": ["geolocation"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

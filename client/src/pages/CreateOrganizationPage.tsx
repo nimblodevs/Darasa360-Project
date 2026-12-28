@@ -33,9 +33,9 @@ import type {
   SchoolDocumentType,
   SchoolRecord,
   SchoolType,
-  TenantRecord,
-} from '../../../shared/types.ts';
-import { KENYA_COUNTIES, getSubCountiesForCounty } from '../../../shared/kenyaLocations.ts';
+  OrganizationRecord,
+} from '@shared/types.ts';
+import { KENYA_COUNTIES, getSubCountiesForCounty } from '@shared/kenyaLocations.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import {
@@ -308,7 +308,7 @@ interface SchoolFieldErrors {
 }
 
 interface CreateOrganizationResult {
-  tenant: TenantRecord;
+  organization: OrganizationRecord;
   schools: SchoolRecord[];
 }
 
@@ -2100,7 +2100,7 @@ export function CreateOrganizationPage() {
     setStepError(null);
     setSubmitting(true);
     try {
-      const res = await apiFetch<CreateOrganizationResult>('/tenants', {
+      const res = await apiFetch<CreateOrganizationResult>('/organizations', {
         method: 'POST',
         body: JSON.stringify({
           name: orgNameTrimmed,
@@ -2126,12 +2126,12 @@ export function CreateOrganizationPage() {
           initialSchools: schoolsPayload,
         }),
       });
-      await refreshContexts(`TENANT:${res.tenant.id}`);
+      await refreshContexts(`ORGANIZATION:${res.organization.id}`);
       const countMsg =
         res.schools.length > 0
           ? ` with ${res.schools.length} school${res.schools.length === 1 ? '' : 's'}`
           : '';
-      notify('success', `Organization "${res.tenant.name}" created${countMsg}.`);
+      notify('success', `Organization "${res.organization.name}" created${countMsg}.`);
       navigate(isFirstOrgOnboarding ? '/app/dashboard' : '/app/schools', true);
     } catch (err) {
       setStepError(err instanceof Error ? err.message : 'Unable to create organization.');
@@ -4892,7 +4892,7 @@ export function CreateOrganizationPage() {
               </li>
               <li className="flex items-start gap-2.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-[#228B22] dark:text-[#4ade80] shrink-0 mt-0.5" />
-                <span>Tenant isolation &amp; scoped roles</span>
+                <span>Organization isolation &amp; scoped roles</span>
               </li>
               <li className="flex items-start gap-2.5">
                 <GitBranch className="w-3.5 h-3.5 text-[#228B22] dark:text-[#4ade80] shrink-0 mt-0.5" />
@@ -5025,7 +5025,7 @@ export function CreateOrganizationPage() {
           <footer className="mt-auto border-t border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/60">
             <div className="w-full px-4 sm:px-5 lg:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
               <p className="whitespace-nowrap">
-                &copy; {new Date().getFullYear()} Darasa360
+                &copy; {new Date().getFullYear()} Darasa360°
                 <span aria-hidden="true" className="mx-2 text-slate-300 dark:text-slate-700">·</span>
                 School Management Platform
               </p>

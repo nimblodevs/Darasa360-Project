@@ -4,24 +4,24 @@
   "version": "1.0.0",
   "type": "module",
   "workspaces": [
-    "shared",
     "server",
     "client"
   ],
   "scripts": {
-    "dev": "npm --prefix server run dev",
+    "dev": "concurrently -k -n server,client \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
     "build": "npm --prefix client run build",
     "start": "npm --prefix server run start",
     "preview": "npm --prefix client run preview",
-    "lint": "npm --prefix shared run lint && npm --prefix server run lint && npm --prefix client run lint",
+    "lint": "npm --prefix server run lint && npm --prefix server run test:architecture && npm --prefix client run lint",
     "clean": "npm --prefix client run clean && npm --prefix server run clean",
-    "install:all": "npm --prefix shared install && npm --prefix server install && npm --prefix client install"
+    "install:all": "npm --prefix server install && npm --prefix client install"
   },
-  "dependencies": {
-    "@tanstack/react-query": "^5.108.11",
-    "@types/qrcode": "^1.5.6",
-    "exceljs": "^4.4.0",
-    "pdfjs-dist": "^6.5.438",
-    "qrcode": "^1.5.4"
+  "overrides": {
+    "unzipper": "^0.12.5",
+    "uuid": "^11.1.1"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0",
+    "nodemon": "^3.1.14"
   }
 }

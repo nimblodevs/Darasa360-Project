@@ -9,9 +9,9 @@ import {
 } from 'lucide-react';
 import type {
   OrganizationSchoolStructure,
-  TenantRecord,
-} from '../../../shared/types.ts';
-import { KENYA_COUNTIES, getSubCountiesForCounty } from '../../../shared/kenyaLocations.ts';
+  OrganizationRecord,
+} from '@shared/types.ts';
+import { KENYA_COUNTIES, getSubCountiesForCounty } from '@shared/kenyaLocations.ts';
 import { apiFetch } from '../lib/api.ts';
 import { normalizePhoneForComparison } from '../lib/schoolFormUtils.ts';
 import {
@@ -24,7 +24,7 @@ import { useToast } from './ToastProvider.tsx';
 import { VerifiedBadgeIcon } from './VerifiedBadgeIcon.tsx';
 import { VerifiedContactField } from './VerifiedContactField.tsx';
 
-export type OrganizationDetailRecord = TenantRecord & {
+export type OrganizationDetailRecord = OrganizationRecord & {
   schoolStructure: OrganizationSchoolStructure;
   schoolCount: number;
   campusCount: number;
@@ -48,7 +48,7 @@ interface OrganizationDetailModalProps {
   canEdit?: boolean;
   isPlatformAdmin?: boolean;
   onClose: () => void;
-  onUpdated: (updated: TenantRecord) => Promise<void> | void;
+  onUpdated: (updated: OrganizationRecord) => Promise<void> | void;
   suppressEscape?: boolean;
 }
 
@@ -86,7 +86,7 @@ export function OrganizationDetailModal({
     contextLabel: name || organization?.name,
     availabilityField: 'orgEmail',
     checkUnique: true,
-    excludeTenantId: organization?.id,
+    excludeOrganizationId: organization?.id,
     enabled: Boolean(organization) && mode === 'edit',
     onNotify: notify,
   });
@@ -97,7 +97,7 @@ export function OrganizationDetailModal({
     contextLabel: name || organization?.name,
     availabilityField: 'orgPhone',
     checkUnique: true,
-    excludeTenantId: organization?.id,
+    excludeOrganizationId: organization?.id,
     enabled: Boolean(organization) && mode === 'edit',
     onNotify: notify,
   });
@@ -231,12 +231,12 @@ export function OrganizationDetailModal({
       if (isPlatformAdmin && schoolStructure !== organization.schoolStructure) {
         payload.schoolStructure = schoolStructure;
       }
-      const res = await apiFetch<{ tenant: TenantRecord }>(`/tenants/${organization.id}`, {
+      const res = await apiFetch<{ organization: OrganizationRecord }>(`/organizations/${organization.id}`, {
         method: 'PATCH',
         body: JSON.stringify(payload),
       });
-      await onUpdated(res.tenant);
-      notify('success', `Organization "${res.tenant.name}" updated.`);
+      await onUpdated(res.organization);
+      notify('success', `Organization "${res.organization.name}" updated.`);
       setMode('view');
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to update organization.');

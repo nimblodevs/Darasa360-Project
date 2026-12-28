@@ -50,7 +50,7 @@ export class MailService {
 
   private resolveFromAddress(): string {
     const smtp = this.config.get().smtp;
-    const safeName = smtp.fromName.replace(/["\r\n]/g, '').trim() || 'Darasa360';
+    const safeName = smtp.fromName.replace(/["\r\n]/g, '').trim() || 'Darasa360°';
     const email = smtp.fromEmail || smtp.user;
     return `"${safeName}" <${email}>`;
   }
@@ -64,7 +64,7 @@ export class MailService {
           return parsed.origin;
         }
       } catch {
-        // fallback to configured APP_URL
+        // fallback to configured API_URL
       }
     }
     return configured;

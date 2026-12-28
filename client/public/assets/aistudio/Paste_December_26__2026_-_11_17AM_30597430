@@ -1,4 +1,4 @@
-Darasa360 — Phase 1: Architecture & Foundation
+Darasa360° — Phase 1: Architecture & Foundation
 Document type: Phase implementation plan + deliverables specification
 Phase: 1 of 10
 Status: Ready for execution
@@ -75,7 +75,7 @@ AC-17	CI pipeline runs lint, typecheck, unit, integration, and isolation tests.	
 AC-18	Module boundaries are enforced: no module imports another module's files except public.ts (and event payload types).	dependency-cruiser CI rule + code review
 2. Architecture and Design Decisions
 2.1 Architecture Style — Modular Monolith
-Darasa360 is built as a modular monolith: a single deployable NestJS API with strict internal module boundaries, plus a single React SPA. This gives transactional simplicity and operational efficiency while preserving the option to extract modules into services later if scale demands.
+Darasa360° is built as a modular monolith: a single deployable NestJS API with strict internal module boundaries, plus a single React SPA. This gives transactional simplicity and operational efficiency while preserving the option to extract modules into services later if scale demands.
 
 Rules of the modular monolith:
 
@@ -255,7 +255,7 @@ membership_roles — id, school_membership_id, role_id, granted_by, granted_at.
 
 Audit
 
-audit_logs — id, tenant_id, school_id, campus_id, actor_user_id, action, entity_type, entity_id, metadata (jsonb), ip, user_agent, correlation_id, created_at. Append-only (no update/delete permissions for app role).
+audit_logs — id, tenant_id, school_id, campus_id, actor_user_id, action, entity_type, entity_id, metadata (jsonb), ip, user_agent, request_id, created_at. Append-only (no update/delete permissions for app role).
 
 Constraints & Indexes
 
@@ -390,7 +390,7 @@ json
   "error": {
     "code": "FORBIDDEN_SCOPE",
     "message": "Access denied for the requested scope.",
-    "correlationId": "…"
+    "requestId": "…"
   }
 }
 4.6 API Endpoints (Phase 1)
@@ -540,7 +540,7 @@ Encryption: TLS in transit; Neon encryption at rest; MFA secrets encrypted with 
 
 Secrets management: environment/vault; Zod env validation at boot; no secrets in source control.
 
-Logging: structured logs with correlation IDs; tokens, passwords, MFA secrets, and unnecessary student data redacted.
+Logging: structured logs with request IDs; tokens, passwords, MFA secrets, and unnecessary student data redacted.
 
 Headers/CORS: secure headers (HSTS, CSP, X-Content-Type-Options, etc.); strict CORS allowlist.
 

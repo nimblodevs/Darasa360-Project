@@ -7,7 +7,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import type { PermissionRecord, RoleWithPermissions } from '../../../shared/types.ts';
+import type { PermissionRecord, RoleWithPermissions } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
@@ -35,9 +35,9 @@ export function RolesPage() {
   const [deleting, setDeleting] = useState(false);
 
   const isPlatformAdmin = Boolean(serverContext?.isPlatformAdmin ?? user?.isPlatformAdmin);
-  const tenantId = isPlatformAdmin
-    ? activeContext?.tenantId ?? null
-    : activeContext?.tenantId ?? contexts[0]?.tenantId ?? null;
+  const organizationId = isPlatformAdmin
+    ? activeContext?.organizationId ?? null
+    : activeContext?.organizationId ?? contexts[0]?.organizationId ?? null;
   const canManageRoles = isPlatformAdmin || hasPermission('membership.role.assign');
   const totalPermissions = permissionsCatalog.length;
 
@@ -190,7 +190,7 @@ export function RolesPage() {
             <KeyRound className="w-3 h-3" />
             <span>Permissions</span>
           </button>
-          {canManageRoles && Boolean(tenantId) && (
+          {canManageRoles && Boolean(organizationId) && (
             <>
               <button
                 type="button"
@@ -265,7 +265,7 @@ export function RolesPage() {
             <span>Permissions</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
-          {canManageRoles && Boolean(tenantId) && (
+          {canManageRoles && Boolean(organizationId) && (
             <button
               type="button"
               onClick={() => openCreateModal()}
@@ -324,7 +324,7 @@ export function RolesPage() {
             Users &amp; Memberships
           </button>
           , and adjust fine-grained capabilities on the Permissions page.
-          {isPlatformAdmin && !tenantId && ' Switch into a specific organization from the sidebar to create or edit custom tenant roles.'}
+          {isPlatformAdmin && !organizationId && ' Switch into a specific organization from the sidebar to create or edit custom organization roles.'}
         </p>
       </div>
 

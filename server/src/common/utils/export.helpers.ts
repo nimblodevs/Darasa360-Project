@@ -136,7 +136,7 @@ export async function buildXlsxBuffer<T>(
   header?: ExportSheetHeader
 ): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'Darasa360';
+  workbook.creator = 'Darasa360°';
   workbook.created = new Date();
 
   const safeSheetName = sheetName.replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 31) || 'Export';

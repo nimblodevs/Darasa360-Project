@@ -55,7 +55,7 @@ export function ApiDocsPage() {
       for (const [m, info] of Object.entries(methods)) {
         rows.push({
           method: m.toUpperCase(),
-          path: `/api/v1${p}`,
+          path: `/api${p}`,
           tag: info.tags?.[0] ?? 'General',
           summary: info.summary ?? '',
         });
@@ -139,7 +139,7 @@ export function ApiDocsPage() {
         <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
           <span>/api/docs</span>
           <span aria-hidden="true" className="mx-1.5">·</span>
-          <span>/api/v1/openapi.json</span>
+          <span>/api/openapi.json</span>
         </p>
       </div>
 
@@ -147,7 +147,7 @@ export function ApiDocsPage() {
         <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white overflow-hidden">
           <iframe
             src="/api/docs/"
-            title="Darasa360 Swagger UI API Documentation"
+            title="Darasa360° Swagger UI API Documentation"
             className="w-full h-[calc(100vh-210px)] min-h-[640px] border-0 bg-white"
           />
         </div>

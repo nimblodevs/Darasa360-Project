@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { SettingsController } from './controllers/settings.controller.ts';
+import { SettingsController } from './settings.controller.ts';
 
 @Module({
   controllers: [SettingsController],

@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { SystemController } from './controllers/system.controller.ts';
+import { SystemController } from './system.controller.ts';
 
 @Module({
   controllers: [SystemController],

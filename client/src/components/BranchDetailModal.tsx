@@ -7,8 +7,8 @@ import {
   Pencil,
   X,
 } from 'lucide-react';
-import type { CampusRecord } from '../../../shared/types.ts';
-import { KENYA_COUNTIES, getSubCountiesForCounty } from '../../../shared/kenyaLocations.ts';
+import type { CampusRecord } from '@shared/types.ts';
+import { KENYA_COUNTIES, getSubCountiesForCounty } from '@shared/kenyaLocations.ts';
 import { apiFetch } from '../lib/api.ts';
 import { normalizePhoneForComparison } from '../lib/schoolFormUtils.ts';
 import {

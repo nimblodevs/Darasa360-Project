@@ -19,12 +19,12 @@ import type {
   PlatformRoleItem,
   PlatformUserSummary,
   RecordStatus,
-} from '../../../shared/types.ts';
+} from '@shared/types.ts';
 import type {
   AdminRoleScope,
   UserCampusRef,
   UserSchoolRef,
-  UserTenantRef,
+  UserOrganizationRef,
 } from './AddUserModal.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { FormFieldLabel } from './FormFieldLabel.tsx';
@@ -34,7 +34,7 @@ import { VerifiedBadgeIcon } from './VerifiedBadgeIcon.tsx';
 import { apiFetch } from '../lib/api.ts';
 
 type RemoveTarget =
-  | { kind: 'tenant'; userId: string; id: string; label: string }
+  | { kind: 'organization'; userId: string; id: string; label: string }
   | { kind: 'school'; id: string; label: string };
 
 interface UserDetailModalProps {
@@ -44,7 +44,7 @@ interface UserDetailModalProps {
   currentUserId?: string;
   canEditProfile: boolean;
   canManageRoles: boolean;
-  tenants: UserTenantRef[];
+  organizations: UserOrganizationRef[];
   schools: UserSchoolRef[];
   campuses: UserCampusRef[];
   roles: PlatformRoleItem[];
@@ -88,7 +88,7 @@ function getTwoFactorLabel(u: PlatformUserSummary): string {
 
 function getAccountTypeLabel(u: PlatformUserSummary): string {
   if (u.isPlatformAdmin) return 'Platform Administrator';
-  if (u.tenantMemberships.length > 0) return 'Organization Administrator';
+  if (u.organizationMemberships.length > 0) return 'Organization Administrator';
   if (u.schoolMemberships.length > 0) return 'School Member';
   return 'Standard User';
 }
@@ -100,7 +100,7 @@ export function UserDetailModal({
   currentUserId,
   canEditProfile,
   canManageRoles,
-  tenants: fallbackTenants,
+  organizations: fallbackOrganizations,
   schools: fallbackSchools,
   campuses: fallbackCampuses,
   roles: fallbackRoles,
@@ -113,7 +113,7 @@ export function UserDetailModal({
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [targetUser, setTargetUser] = useState<PlatformUserSummary | null>(null);
-  const [tenants, setTenants] = useState<UserTenantRef[]>(fallbackTenants);
+  const [organizations, setOrganizations] = useState<UserOrganizationRef[]>(fallbackOrganizations);
   const [schools, setSchools] = useState<UserSchoolRef[]>(fallbackSchools);
   const [campuses, setCampuses] = useState<UserCampusRef[]>(fallbackCampuses);
   const [roles, setRoles] = useState<PlatformRoleItem[]>(fallbackRoles);
@@ -129,8 +129,8 @@ export function UserDetailModal({
   const [copiedId, setCopiedId] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<RemoveTarget | null>(null);
 
-  // Add tenant membership form
-  const [newTenantId, setNewTenantId] = useState('');
+  // Add organization membership form
+  const [newOrganizationId, setNewOrganizationId] = useState('');
 
   // Add school membership form
   const [showAddSchool, setShowAddSchool] = useState(false);
@@ -156,15 +156,15 @@ export function UserDetailModal({
     if (targetUser.isPlatformAdmin) return false;
     if (
       (callerScope === 'SCHOOL' || callerScope === 'CAMPUS') &&
-      targetUser.tenantMemberships.length > 0
+      targetUser.organizationMemberships.length > 0
     ) {
       return false;
     }
     return true;
   }, [targetUser, canEditProfile, callerScope]);
 
-  const canManageTenantMemberships =
-    canManageRoles && (callerScope === 'PLATFORM' || callerScope === 'TENANT');
+  const canManageOrganizationMemberships =
+    canManageRoles && (callerScope === 'PLATFORM' || callerScope === 'ORGANIZATION');
 
   const fetchUser = async (id: string) => {
     setLoading(true);
@@ -172,13 +172,13 @@ export function UserDetailModal({
     try {
       const res = await apiFetch<{
         user: PlatformUserSummary;
-        tenants: UserTenantRef[];
+        organizations: UserOrganizationRef[];
         schools: UserSchoolRef[];
         campuses: UserCampusRef[];
         roles: PlatformRoleItem[];
       }>(`/users/${id}`);
       setTargetUser(res.user);
-      setTenants(res.tenants);
+      setOrganizations(res.organizations);
       setSchools(res.schools);
       setCampuses(res.campuses);
       setRoles(res.roles);
@@ -228,17 +228,17 @@ export function UserDetailModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [userId, removeTarget, savingProfile, busyKey, editingMembership, mode, initialMode, targetUser, onClose]);
 
-  const unassignedTenants = useMemo(() => {
-    if (!targetUser) return tenants;
-    const assigned = new Set(targetUser.tenantMemberships.map((tm) => tm.tenantId));
-    return tenants.filter((t) => !assigned.has(t.id));
-  }, [tenants, targetUser]);
+  const unassignedOrganizations = useMemo(() => {
+    if (!targetUser) return organizations;
+    const assigned = new Set(targetUser.organizationMemberships.map((tm) => tm.organizationId));
+    return organizations.filter((t) => !assigned.has(t.id));
+  }, [organizations, targetUser]);
 
   useEffect(() => {
-    setNewTenantId((prev) =>
-      prev && unassignedTenants.some((t) => t.id === prev) ? prev : (unassignedTenants[0]?.id ?? '')
+    setNewOrganizationId((prev) =>
+      prev && unassignedOrganizations.some((t) => t.id === prev) ? prev : (unassignedOrganizations[0]?.id ?? '')
     );
-  }, [unassignedTenants]);
+  }, [unassignedOrganizations]);
 
   useEffect(() => {
     if (!schools.length) return;
@@ -268,8 +268,8 @@ export function UserDetailModal({
       roles.filter(
         (r) =>
           r.key !== 'platform_admin' &&
-          (callerScope === 'PLATFORM' || callerScope === 'TENANT' || r.key !== 'tenant_admin') &&
-          (!r.tenantId || (newSchoolObj && r.tenantId === newSchoolObj.tenantId)) &&
+          (callerScope === 'PLATFORM' || callerScope === 'ORGANIZATION' || r.key !== 'organization_admin') &&
+          (!r.organizationId || (newSchoolObj && r.organizationId === newSchoolObj.organizationId)) &&
           r.scopeDefault === newSchoolScope
       ),
     [roles, newSchoolObj, newSchoolScope, callerScope]
@@ -302,8 +302,8 @@ export function UserDetailModal({
       roles.filter(
         (r) =>
           r.key !== 'platform_admin' &&
-          (callerScope === 'PLATFORM' || callerScope === 'TENANT' || r.key !== 'tenant_admin') &&
-          (!r.tenantId || (editSchoolObj && r.tenantId === editSchoolObj.tenantId)) &&
+          (callerScope === 'PLATFORM' || callerScope === 'ORGANIZATION' || r.key !== 'organization_admin') &&
+          (!r.organizationId || (editSchoolObj && r.organizationId === editSchoolObj.organizationId)) &&
           r.scopeDefault === editScope
       ),
     [roles, editSchoolObj, editScope, callerScope]
@@ -368,14 +368,14 @@ export function UserDetailModal({
     setEditRoleIds(m.roles.map((r) => r.id));
   };
 
-  const handleAddTenantMembership = async (e: React.FormEvent) => {
+  const handleAddOrganizationMembership = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!targetUser || !newTenantId) return;
-    setBusyKey('add-tenant');
+    if (!targetUser || !newOrganizationId) return;
+    setBusyKey('add-organization');
     try {
-      await apiFetch(`/users/${targetUser.id}/tenant-memberships`, {
+      await apiFetch(`/users/${targetUser.id}/organization-memberships`, {
         method: 'POST',
-        body: JSON.stringify({ tenantId: newTenantId }),
+        body: JSON.stringify({ organizationId: newOrganizationId }),
       });
       await refreshAll();
       notify('success', 'Organization access granted.');
@@ -386,11 +386,11 @@ export function UserDetailModal({
     }
   };
 
-  const handleTenantMembershipStatus = async (membershipId: string, status: RecordStatus) => {
+  const handleOrganizationMembershipStatus = async (membershipId: string, status: RecordStatus) => {
     if (!targetUser) return;
     setBusyKey(`tm:${membershipId}`);
     try {
-      await apiFetch(`/users/${targetUser.id}/tenant-memberships/${membershipId}`, {
+      await apiFetch(`/users/${targetUser.id}/organization-memberships/${membershipId}`, {
         method: 'PATCH',
         body: JSON.stringify({ status }),
       });
@@ -465,9 +465,9 @@ export function UserDetailModal({
     if (!removeTarget) return;
     setBusyKey('remove-confirm');
     try {
-      if (removeTarget.kind === 'tenant') {
+      if (removeTarget.kind === 'organization') {
         await apiFetch(
-          `/users/${removeTarget.userId}/tenant-memberships/${removeTarget.id}`,
+          `/users/${removeTarget.userId}/organization-memberships/${removeTarget.id}`,
           { method: 'DELETE' }
         );
       } else {
@@ -817,25 +817,25 @@ export function UserDetailModal({
                 {/* Right Column: Memberships & Roles */}
                 <div className="lg:col-span-7 lg:pl-7 pt-5 border-t border-slate-200/80 dark:border-slate-800 lg:pt-0 lg:border-t-0 space-y-5">
                   {/* Organization Memberships */}
-                  {(targetUser.tenantMemberships.length > 0 ||
-                    (mode === 'edit' && canManageTenantMemberships && unassignedTenants.length > 0)) && (
+                  {(targetUser.organizationMemberships.length > 0 ||
+                    (mode === 'edit' && canManageOrganizationMemberships && unassignedOrganizations.length > 0)) && (
                     <div className="space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
                           Organization access
                           <span className="ml-2 font-mono text-xs font-normal tabular-nums text-slate-400">
-                            {targetUser.tenantMemberships.length}
+                            {targetUser.organizationMemberships.length}
                           </span>
                         </h3>
                       </div>
 
                       <div className="rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
-                        {targetUser.tenantMemberships.length === 0 ? (
+                        {targetUser.organizationMemberships.length === 0 ? (
                           <div className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
                             No organization memberships assigned.
                           </div>
                         ) : (
-                          targetUser.tenantMemberships.map((tm) => (
+                          targetUser.organizationMemberships.map((tm) => (
                             <div
                               key={tm.id}
                               className="px-4 py-3 flex items-center justify-between gap-3"
@@ -847,21 +847,21 @@ export function UserDetailModal({
                                 />
                                 <div className="min-w-0">
                                   <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                                    {tm.tenantName}
+                                    {tm.organizationName}
                                   </p>
                                   <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
                                     Organization Admin · Added {formatDateLong(tm.createdAt)}
                                   </p>
                                 </div>
                               </div>
-                              {mode === 'edit' && canManageTenantMemberships ? (
+                              {mode === 'edit' && canManageOrganizationMemberships ? (
                                 <div className="flex items-center gap-1.5 shrink-0">
                                   <select
-                                    aria-label={`Status for ${tm.tenantName}`}
+                                    aria-label={`Status for ${tm.organizationName}`}
                                     value={tm.status}
                                     disabled={busyKey === `tm:${tm.id}`}
                                     onChange={(e) =>
-                                      void handleTenantMembershipStatus(
+                                      void handleOrganizationMembershipStatus(
                                         tm.id,
                                         e.target.value as RecordStatus
                                       )
@@ -874,13 +874,13 @@ export function UserDetailModal({
                                   </select>
                                   <button
                                     type="button"
-                                    aria-label={`Remove ${tm.tenantName}`}
+                                    aria-label={`Remove ${tm.organizationName}`}
                                     onClick={() =>
                                       setRemoveTarget({
-                                        kind: 'tenant',
+                                        kind: 'organization',
                                         userId: targetUser.id,
                                         id: tm.id,
-                                        label: tm.tenantName,
+                                        label: tm.organizationName,
                                       })
                                     }
                                     className="p-1.5 rounded-md text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
@@ -898,15 +898,15 @@ export function UserDetailModal({
                         )}
                       </div>
 
-                      {mode === 'edit' && canManageTenantMemberships && unassignedTenants.length > 0 && (
-                        <form onSubmit={handleAddTenantMembership} className="flex items-center gap-2">
+                      {mode === 'edit' && canManageOrganizationMemberships && unassignedOrganizations.length > 0 && (
+                        <form onSubmit={handleAddOrganizationMembership} className="flex items-center gap-2">
                           <select
                             aria-label="Grant organization access"
-                            value={newTenantId}
-                            onChange={(e) => setNewTenantId(e.target.value)}
+                            value={newOrganizationId}
+                            onChange={(e) => setNewOrganizationId(e.target.value)}
                             className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
                           >
-                            {unassignedTenants.map((t) => (
+                            {unassignedOrganizations.map((t) => (
                               <option key={t.id} value={t.id}>
                                 {t.name}
                               </option>
@@ -914,7 +914,7 @@ export function UserDetailModal({
                           </select>
                           <button
                             type="submit"
-                            disabled={!newTenantId || busyKey === 'add-tenant'}
+                            disabled={!newOrganizationId || busyKey === 'add-organization'}
                             className="h-8 px-3 rounded-lg border border-[#228B22]/40 text-[#1B6E1B] dark:text-[#4ade80] hover:bg-[#228B22]/10 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-50"
                           >
                             <Plus className="w-3.5 h-3.5" />
@@ -1323,7 +1323,7 @@ export function UserDetailModal({
         open={Boolean(removeTarget)}
         title="Remove membership?"
         description={
-          removeTarget?.kind === 'tenant'
+          removeTarget?.kind === 'organization'
             ? `This will revoke organization administrator access to "${removeTarget.label}".`
             : `This will remove school access to "${removeTarget?.label ?? ''}".`
         }

@@ -4,7 +4,7 @@ import type {
   PlatformRoleItem,
   PlatformUserSummary,
   RecordStatus,
-} from '../../../shared/types.ts';
+} from '@shared/types.ts';
 import { FormFieldLabel } from './FormFieldLabel.tsx';
 import { VerifiedContactField } from './VerifiedContactField.tsx';
 import { useToast } from './ToastProvider.tsx';
@@ -14,9 +14,9 @@ import {
   useContactVerificationPolicy,
 } from '../lib/useContactVerification.ts';
 
-export type AdminRoleScope = 'PLATFORM' | 'TENANT' | 'SCHOOL' | 'CAMPUS';
+export type AdminRoleScope = 'PLATFORM' | 'ORGANIZATION' | 'SCHOOL' | 'CAMPUS';
 
-export interface UserTenantRef {
+export interface UserOrganizationRef {
   id: string;
   name: string;
   slug: string;
@@ -24,14 +24,14 @@ export interface UserTenantRef {
 
 export interface UserSchoolRef {
   id: string;
-  tenantId: string;
+  organizationId: string;
   name: string;
   code: string;
 }
 
 export interface UserCampusRef {
   id: string;
-  tenantId: string;
+  organizationId: string;
   schoolId: string;
   name: string;
   code: string;
@@ -41,10 +41,10 @@ export interface UserCampusRef {
 interface AddUserModalProps {
   open: boolean;
   callerScope: AdminRoleScope;
-  activeTenantId?: string | null;
+  activeOrganizationId?: string | null;
   activeSchoolId?: string | null;
   activeCampusId?: string | null;
-  tenants: UserTenantRef[];
+  organizations: UserOrganizationRef[];
   schools: UserSchoolRef[];
   campuses: UserCampusRef[];
   roles: PlatformRoleItem[];
@@ -82,10 +82,10 @@ function generateSecurePassword(length = 14): string {
 export function AddUserModal({
   open,
   callerScope,
-  activeTenantId,
+  activeOrganizationId,
   activeSchoolId,
   activeCampusId,
-  tenants,
+  organizations,
   schools,
   campuses,
   roles,
@@ -96,7 +96,7 @@ export function AddUserModal({
   const verificationPolicy = useContactVerificationPolicy();
 
   const isPlatform = callerScope === 'PLATFORM';
-  const isTenant = callerScope === 'TENANT';
+  const isOrganization = callerScope === 'ORGANIZATION';
   const isSchool = callerScope === 'SCHOOL';
   const isCampus = callerScope === 'CAMPUS';
 
@@ -108,7 +108,7 @@ export function AddUserModal({
   const [status, setStatus] = useState<RecordStatus>('ACTIVE');
 
   const [accessMode, setAccessMode] = useState<AccessMode>('SCHOOL_MEMBER');
-  const [tenantId, setTenantId] = useState('');
+  const [organizationId, setOrganizationId] = useState('');
   const [schoolId, setSchoolId] = useState('');
   const [scope, setScope] = useState<'SCHOOL' | 'CAMPUS'>('SCHOOL');
   const [campusId, setCampusId] = useState('');
@@ -134,9 +134,9 @@ export function AddUserModal({
     setCopiedPassword(false);
     setStatus('ACTIVE');
 
-    const defaultTenantId =
-      (activeTenantId && tenants.some((t) => t.id === activeTenantId) ? activeTenantId : null) ??
-      tenants[0]?.id ??
+    const defaultOrganizationId =
+      (activeOrganizationId && organizations.some((t) => t.id === activeOrganizationId) ? activeOrganizationId : null) ??
+      organizations[0]?.id ??
       '';
     const defaultSchoolId =
       (activeSchoolId && schools.some((s) => s.id === activeSchoolId) ? activeSchoolId : null) ??
@@ -150,7 +150,7 @@ export function AddUserModal({
       schoolCampusList[0]?.id ??
       '';
 
-    setTenantId(defaultTenantId);
+    setOrganizationId(defaultOrganizationId);
     setSchoolId(defaultSchoolId);
     setCampusId(defaultCampusId);
 
@@ -160,7 +160,7 @@ export function AddUserModal({
     } else if (isSchool) {
       setAccessMode('SCHOOL_MEMBER');
       setScope('SCHOOL');
-    } else if (isTenant) {
+    } else if (isOrganization) {
       setAccessMode(defaultSchoolId ? 'SCHOOL_MEMBER' : 'ORG_ADMIN');
       setScope('SCHOOL');
     } else {
@@ -171,7 +171,7 @@ export function AddUserModal({
     setFormError(null);
     emailOtp.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, callerScope, activeTenantId, activeSchoolId, activeCampusId]);
+  }, [open, callerScope, activeOrganizationId, activeSchoolId, activeCampusId]);
 
   useEffect(() => {
     if (!open) return;
@@ -203,12 +203,12 @@ export function AddUserModal({
     () =>
       roles.filter((r) => {
         if (r.key === 'platform_admin') return false;
-        if (!isPlatform && !isTenant && r.key === 'tenant_admin') return false;
+        if (!isPlatform && !isOrganization && r.key === 'organization_admin') return false;
         if (isCampus && r.scopeDefault !== 'CAMPUS') return false;
-        if (r.tenantId && selectedSchool && r.tenantId !== selectedSchool.tenantId) return false;
+        if (r.organizationId && selectedSchool && r.organizationId !== selectedSchool.organizationId) return false;
         return r.scopeDefault === scope;
       }),
-    [roles, selectedSchool, scope, isPlatform, isTenant, isCampus]
+    [roles, selectedSchool, scope, isPlatform, isOrganization, isCampus]
   );
 
   const selectedRole = useMemo(
@@ -244,9 +244,9 @@ export function AddUserModal({
     [passwordRules]
   );
 
-  const canAssignOrgAdmin = isPlatform || isTenant;
+  const canAssignOrgAdmin = isPlatform || isOrganization;
   const canLeaveUnassigned = isPlatform;
-  const canPickSchool = (isPlatform || isTenant) && schools.length > 1;
+  const canPickSchool = (isPlatform || isOrganization) && schools.length > 1;
   const canPickScope = !isCampus;
   const canPickBranch = !isCampus || schoolCampuses.length > 1;
 
@@ -307,7 +307,7 @@ export function AddUserModal({
       return;
     }
 
-    if (accessMode === 'ORG_ADMIN' && !tenantId) {
+    if (accessMode === 'ORG_ADMIN' && !organizationId) {
       setFormError('Select an organization to assign.');
       return;
     }
@@ -341,7 +341,7 @@ export function AddUserModal({
           ...(emailOtp.verificationToken
             ? { emailVerificationToken: emailOtp.verificationToken }
             : {}),
-          ...(accessMode === 'ORG_ADMIN' && tenantId ? { tenantId } : {}),
+          ...(accessMode === 'ORG_ADMIN' && organizationId ? { organizationId } : {}),
           ...(accessMode === 'SCHOOL_MEMBER' && schoolId && roleKey
             ? {
                 schoolId,
@@ -383,7 +383,7 @@ export function AddUserModal({
     ? `Add a branch-scoped user to ${selectedCampus?.name ?? 'your branch'}.`
     : isSchool
       ? `Add a user and assign roles within ${selectedSchool?.name ?? 'your school'}.`
-      : isTenant
+      : isOrganization
         ? 'Create an account and assign access inside your organization.'
         : 'Create an account and optionally assign initial access.';
 
@@ -628,7 +628,7 @@ export function AddUserModal({
                     {canAssignOrgAdmin && (
                       <button
                         type="button"
-                        disabled={tenants.length === 0}
+                        disabled={organizations.length === 0}
                         onClick={() => setAccessMode('ORG_ADMIN')}
                         className={`h-8 px-2.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-[#228B22] ${
                           accessMode === 'ORG_ADMIN'
@@ -660,19 +660,19 @@ export function AddUserModal({
                   </div>
                 )}
 
-                {accessMode === 'ORG_ADMIN' && tenants.length > 0 && (
+                {accessMode === 'ORG_ADMIN' && organizations.length > 0 && (
                   <div className="space-y-2 pt-1">
                     <FormFieldLabel htmlFor="add-user-org" label="Organization" required />
                     <select
                       id="add-user-org"
                       required
                       aria-required="true"
-                      disabled={!isPlatform && tenants.length <= 1}
-                      value={tenantId}
-                      onChange={(e) => setTenantId(e.target.value)}
+                      disabled={!isPlatform && organizations.length <= 1}
+                      value={organizationId}
+                      onChange={(e) => setOrganizationId(e.target.value)}
                       className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 disabled:bg-slate-50 dark:disabled:bg-slate-950/60 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25"
                     >
-                      {tenants.map((t) => (
+                      {organizations.map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.name}
                         </option>
@@ -702,7 +702,7 @@ export function AddUserModal({
                             className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25"
                           >
                             {schools.map((s) => {
-                              const t = tenants.find((item) => item.id === s.tenantId);
+                              const t = organizations.find((item) => item.id === s.organizationId);
                               return (
                                 <option key={s.id} value={s.id}>
                                   {isPlatform && t ? `${s.name} (${t.name})` : s.name}

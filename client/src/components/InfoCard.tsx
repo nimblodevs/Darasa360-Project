@@ -36,7 +36,7 @@ const ACTIVE_BAR_CLASS: Record<InfoCardTone, string> = {
 };
 
 /**
- * Single-elevation KPI / info card following Darasa360 SaaS design rules:
+ * Single-elevation KPI / info card following Darasa360° SaaS design rules:
  * hairline border, tabular numerals, zero pill clutter, optional click affordance.
  */
 export function InfoCard({

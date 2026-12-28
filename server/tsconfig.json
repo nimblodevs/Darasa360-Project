@@ -11,8 +11,11 @@
     "isolatedModules": true,
     "moduleDetection": "force",
     "allowImportingTsExtensions": true,
-    "noEmit": true
+    "noEmit": true,
+    "paths": {
+      "@shared/*": ["./src/shared/*"]
+    }
   },
-  "include": ["src", "../shared"],
+  "include": ["src"],
   "exclude": ["dist", "node_modules", "data"]
 }

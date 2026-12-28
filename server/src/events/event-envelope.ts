@@ -1,1 +1,1 @@
-export type { DomainEvent, DomainEventName } from '../../../shared/events.ts';
+export type { DomainEvent, DomainEventName } from '@shared/events';

@@ -20,7 +20,7 @@ import {
   Trash2,
   UserCheck,
 } from 'lucide-react';
-import type { SafeUser, TwoFactorMethod, UserSessionInfo } from '../../../shared/types.ts';
+import type { SafeUser, TwoFactorMethod, UserSessionInfo } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable } from '../components/DataTable.tsx';
@@ -589,7 +589,7 @@ export function AccountPage() {
   const handleDownloadRecoveryCodes = () => {
     if (!recoveryCodes) return;
     const lines = [
-      'Darasa360 Two-Factor Recovery Codes',
+      'Darasa360° Two-Factor Recovery Codes',
       `Account: ${user?.email ?? ''}`,
       `Generated: ${formatEatTimestamp(new Date().toISOString())}`,
       '',
@@ -634,7 +634,7 @@ export function AccountPage() {
     activeRoleKey ?? activeContext?.roleKeys?.[0] ?? (user?.isPlatformAdmin ? 'platform_admin' : null)
   );
   const workspaceScopeLabel = activeContext
-    ? [activeContext.tenantName, activeContext.schoolName, activeContext.campusName]
+    ? [activeContext.organizationName, activeContext.schoolName, activeContext.campusName]
         .filter(Boolean)
         .join(' / ')
     : user?.isPlatformAdmin

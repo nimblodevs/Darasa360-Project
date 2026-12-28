@@ -9,7 +9,7 @@ import {
   ShieldPlus,
   X,
 } from 'lucide-react';
-import type { PermissionRecord, RoleWithPermissions } from '../../../shared/types.ts';
+import type { PermissionRecord, RoleWithPermissions } from '@shared/types.ts';
 import { FormFieldLabel } from './FormFieldLabel.tsx';
 import { useToast } from './ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';

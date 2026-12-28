@@ -30,9 +30,9 @@ export interface AvailabilityCheckResponse {
 export async function checkFieldAvailability(input: {
   field: AvailabilityCheckField;
   value: string;
-  excludeTenantId?: string;
+  excludeOrganizationId?: string;
   excludeSchoolId?: string;
-  parentTenantId?: string;
+  parentOrganizationId?: string;
   checkUnique?: boolean;
 }): Promise<AvailabilityCheckResponse> {
   return apiFetch<AvailabilityCheckResponse>('/availability/check', {
@@ -46,9 +46,9 @@ export interface UseFieldAvailabilityOptions {
   value: string;
   enabled?: boolean;
   minLength?: number;
-  excludeTenantId?: string;
+  excludeOrganizationId?: string;
   excludeSchoolId?: string;
-  parentTenantId?: string;
+  parentOrganizationId?: string;
   checkUnique?: boolean;
   debounceMs?: number;
 }
@@ -67,9 +67,9 @@ export function useFieldAvailability({
   value,
   enabled = true,
   minLength = 2,
-  excludeTenantId,
+  excludeOrganizationId,
   excludeSchoolId,
-  parentTenantId,
+  parentOrganizationId,
   checkUnique = true,
   debounceMs = 350,
 }: UseFieldAvailabilityOptions): FieldAvailabilityState {
@@ -108,9 +108,9 @@ export function useFieldAvailability({
       checkFieldAvailability({
         field,
         value: trimmed,
-        ...(excludeTenantId ? { excludeTenantId } : {}),
+        ...(excludeOrganizationId ? { excludeOrganizationId } : {}),
         ...(excludeSchoolId ? { excludeSchoolId } : {}),
-        ...(parentTenantId ? { parentTenantId } : {}),
+        ...(parentOrganizationId ? { parentOrganizationId } : {}),
         checkUnique,
       })
         .then((res) => {
@@ -135,7 +135,7 @@ export function useFieldAvailability({
     }, debounceMs);
 
     return () => window.clearTimeout(timer);
-  }, [field, trimmed, enabled, minLength, excludeTenantId, excludeSchoolId, parentTenantId, checkUnique, debounceMs]);
+  }, [field, trimmed, enabled, minLength, excludeOrganizationId, excludeSchoolId, parentOrganizationId, checkUnique, debounceMs]);
 
   return state;
 }
@@ -191,9 +191,9 @@ interface UseContactOtpOptions {
   contextLabel?: string;
   availabilityField?: AvailabilityCheckField;
   checkUnique?: boolean;
-  excludeTenantId?: string;
+  excludeOrganizationId?: string;
   excludeSchoolId?: string;
-  parentTenantId?: string;
+  parentOrganizationId?: string;
   enabled?: boolean;
   onNotify?: (type: 'success' | 'error', message: string) => void;
 }
@@ -204,9 +204,9 @@ export function useContactOtpVerification({
   contextLabel,
   availabilityField,
   checkUnique = false,
-  excludeTenantId,
+  excludeOrganizationId,
   excludeSchoolId,
-  parentTenantId,
+  parentOrganizationId,
   enabled = true,
   onNotify,
 }: UseContactOtpOptions) {
@@ -309,9 +309,9 @@ export function useContactOtpVerification({
         const checkRes = await checkFieldAvailability({
           field: resolvedField,
           value: trimmed,
-          ...(excludeTenantId ? { excludeTenantId } : {}),
+          ...(excludeOrganizationId ? { excludeOrganizationId } : {}),
           ...(excludeSchoolId ? { excludeSchoolId } : {}),
-          ...(parentTenantId ? { parentTenantId } : {}),
+          ...(parentOrganizationId ? { parentOrganizationId } : {}),
           checkUnique,
         });
         if (checkSeqRef.current !== seq) return;
@@ -421,13 +421,13 @@ export function useContactOtpVerification({
     checking,
     contextLabel,
     excludeSchoolId,
-    excludeTenantId,
+    excludeOrganizationId,
     kind,
     normalize,
     onNotify,
     otpSent,
     otpSending,
-    parentTenantId,
+    parentOrganizationId,
     resolvedField,
     value,
   ]);

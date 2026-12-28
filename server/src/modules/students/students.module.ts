@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { StudentsController } from './controllers/students.controller.ts';
+import { StudentsController } from './students.controller.ts';
 
 @Module({
   controllers: [StudentsController],

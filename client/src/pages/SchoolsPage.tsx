@@ -16,8 +16,8 @@ import type {
   OrganizationSchoolStructure,
   SchoolRecord,
   SchoolType,
-  TenantRecord,
-} from '../../../shared/types.ts';
+  OrganizationRecord,
+} from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ExportFormat } from '../components/DataTable.tsx';
@@ -83,7 +83,7 @@ export function SchoolsPage() {
     Boolean(user?.isPlatformAdmin)
   );
 
-  const [tenantDetails, setTenantDetails] = useState<TenantRecord | null>(null);
+  const [organizationDetails, setOrganizationDetails] = useState<OrganizationRecord | null>(null);
   const [schools, setSchools] = useState<SchoolDetailRecord[]>([]);
   const [loadingSchools, setLoadingSchools] = useState(false);
   const [refreshingSchools, setRefreshingSchools] = useState(false);
@@ -103,17 +103,17 @@ export function SchoolsPage() {
   } | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
 
-  const [platformTenants, setPlatformTenants] = useState<
+  const [platformOrganizations, setPlatformOrganizations] = useState<
     Array<{ id: string; name: string; slug: string }>
   >([]);
   const [orgFilter, setOrgFilter] = useState<string>('ALL');
 
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
   const canExportSchools = isPlatformAdmin || (canViewSchools && hasPermission('school.read'));
-  const tenantId = isPlatformAdmin
-    ? activeContext?.tenantId ?? null
-    : activeContext?.tenantId ?? contexts[0]?.tenantId ?? null;
-  const isPlatformAllMode = isPlatformAdmin && !tenantId;
+  const organizationId = isPlatformAdmin
+    ? activeContext?.organizationId ?? null
+    : activeContext?.organizationId ?? contexts[0]?.organizationId ?? null;
+  const isPlatformAllMode = isPlatformAdmin && !organizationId;
 
   const exportMutation = useMutation({
     mutationFn: async (format: ExportFormat) => {
@@ -127,14 +127,14 @@ export function SchoolsPage() {
       }
       if (isPlatformAllMode) {
         if (orgFilter !== 'ALL') {
-          params.set('tenantId', orgFilter);
+          params.set('organizationId', orgFilter);
         }
         return apiFetchBlob(`/platform/schools/export?${params.toString()}`);
       }
-      if (!tenantId) {
+      if (!organizationId) {
         throw new Error('Select an organization first.');
       }
-      return apiFetchBlob(`/tenants/${tenantId}/schools/export?${params.toString()}`);
+      return apiFetchBlob(`/organizations/${organizationId}/schools/export?${params.toString()}`);
     },
     onSuccess: ({ blob, filename }, format) => {
       downloadBlob(blob, filename ?? `schools.${format}`);
@@ -148,11 +148,11 @@ export function SchoolsPage() {
     },
   });
 
-  const tenantContexts = useMemo(() => {
+  const organizationContexts = useMemo(() => {
     const map = new Map<string, (typeof contexts)[number]>();
     for (const c of contexts) {
-      if (!map.has(c.tenantId) || c.scope === 'TENANT') {
-        map.set(c.tenantId, c);
+      if (!map.has(c.organizationId) || c.scope === 'ORGANIZATION') {
+        map.set(c.organizationId, c);
       }
     }
     return Array.from(map.values());
@@ -162,23 +162,23 @@ export function SchoolsPage() {
     (school: SchoolDetailRecord) => {
       if (isPlatformAdmin) return true;
       if (
-        activeContext?.tenantId === school.tenantId &&
+        activeContext?.organizationId === school.organizationId &&
         activeContext.permissions.includes('school.update') &&
-        (activeContext.scope === 'TENANT' || activeContext.schoolId === school.id)
+        (activeContext.scope === 'ORGANIZATION' || activeContext.schoolId === school.id)
       ) {
         return true;
       }
       return contexts.some(
         (c) =>
-          c.tenantId === school.tenantId &&
-          (c.scope === 'TENANT' || c.schoolId === school.id) &&
+          c.organizationId === school.organizationId &&
+          (c.scope === 'ORGANIZATION' || c.schoolId === school.id) &&
           c.permissions.includes('school.update')
       );
     },
     [isPlatformAdmin, activeContext, contexts]
   );
 
-  const loadTenantAndSchools = useCallback(
+  const loadOrganizationAndSchools = useCallback(
     async (isRefresh = false) => {
       if (isRefresh) {
         setRefreshingSchools(true);
@@ -188,31 +188,31 @@ export function SchoolsPage() {
       try {
         if (isPlatformAllMode) {
           const res = await apiFetch<{
-            schools: Array<SchoolOption & { tenantName?: string }>;
-            tenants: Array<{ id: string; name: string; slug: string }>;
+            schools: Array<SchoolOption & { organizationName?: string }>;
+            organizations: Array<{ id: string; name: string; slug: string }>;
           }>('/platform/schools');
-          setTenantDetails(null);
+          setOrganizationDetails(null);
           setSchools(res.schools);
-          setPlatformTenants(res.tenants);
+          setPlatformOrganizations(res.organizations);
           return;
         }
-        if (!tenantId) {
-          setTenantDetails(null);
+        if (!organizationId) {
+          setOrganizationDetails(null);
           setSchools([]);
           return;
         }
-        const [tenantRes, schoolRes] = await Promise.all([
-          apiFetch<{ tenant: TenantRecord; schoolCount: number }>(`/tenants/${tenantId}`).catch(
+        const [organizationRes, schoolRes] = await Promise.all([
+          apiFetch<{ organization: OrganizationRecord; schoolCount: number }>(`/organizations/${organizationId}`).catch(
             () => null
           ),
-          apiFetch<{ schools: SchoolOption[] }>(`/tenants/${tenantId}/schools`),
+          apiFetch<{ schools: SchoolOption[] }>(`/organizations/${organizationId}/schools`),
         ]);
-        const t = tenantRes?.tenant ?? null;
-        setTenantDetails(t);
+        const t = organizationRes?.organization ?? null;
+        setOrganizationDetails(t);
         setSchools(
           schoolRes.schools.map((s) => ({
             ...s,
-            tenantName: t?.name ?? activeContext?.tenantName,
+            organizationName: t?.name ?? activeContext?.organizationName,
           }))
         );
       } catch (err) {
@@ -222,17 +222,17 @@ export function SchoolsPage() {
         setRefreshingSchools(false);
       }
     },
-    [tenantId, isPlatformAllMode, activeContext?.tenantName, notify]
+    [organizationId, isPlatformAllMode, activeContext?.organizationName, notify]
   );
 
   useEffect(() => {
-    void loadTenantAndSchools(false);
-  }, [loadTenantAndSchools]);
+    void loadOrganizationAndSchools(false);
+  }, [loadOrganizationAndSchools]);
 
   const filteredSchools = useMemo(() => {
     const q = schoolSearch.trim().toLowerCase();
     return schools.filter((s) => {
-      if (isPlatformAllMode && orgFilter !== 'ALL' && s.tenantId !== orgFilter) return false;
+      if (isPlatformAllMode && orgFilter !== 'ALL' && s.organizationId !== orgFilter) return false;
       if (modelFilter !== 'ALL' && s.operatingModel !== modelFilter) return false;
       const effectiveType: SchoolType = s.schoolType ?? 'PRIVATE';
       if (typeFilter !== 'ALL' && effectiveType !== typeFilter) return false;
@@ -240,7 +240,7 @@ export function SchoolsPage() {
       return (
         s.name.toLowerCase().includes(q) ||
         s.code.toLowerCase().includes(q) ||
-        (s.tenantName ?? '').toLowerCase().includes(q) ||
+        (s.organizationName ?? '').toLowerCase().includes(q) ||
         (s.county ?? '').toLowerCase().includes(q) ||
         (s.subCounty ?? '').toLowerCase().includes(q) ||
         (s.location ?? '').toLowerCase().includes(q) ||
@@ -265,7 +265,7 @@ export function SchoolsPage() {
     return { total: schools.length, active, multiCampus, totalCampuses };
   }, [schools]);
 
-  const activeStructure: OrganizationSchoolStructure = tenantDetails?.schoolStructure ?? 'MULTIPLE';
+  const activeStructure: OrganizationSchoolStructure = organizationDetails?.schoolStructure ?? 'MULTIPLE';
   const singleSchoolLimitReached = activeStructure === 'SINGLE' && schools.length >= 1;
 
   const openAddBranchModal = (schoolId?: string) => {
@@ -279,14 +279,14 @@ export function SchoolsPage() {
   };
 
   const handleToggleOrgStructure = async (target: OrganizationSchoolStructure) => {
-    if (!tenantId || !isPlatformAdmin) return;
+    if (!organizationId || !isPlatformAdmin) return;
     setUpdatingStructure(true);
     try {
-      const res = await apiFetch<{ tenant: TenantRecord }>(`/tenants/${tenantId}`, {
+      const res = await apiFetch<{ organization: OrganizationRecord }>(`/organizations/${organizationId}`, {
         method: 'PATCH',
         body: JSON.stringify({ schoolStructure: target }),
       });
-      setTenantDetails(res.tenant);
+      setOrganizationDetails(res.organization);
       notify(
         'success',
         target === 'MULTIPLE'
@@ -305,7 +305,7 @@ export function SchoolsPage() {
       prev.map((row) => (row.id === updated.id ? { ...row, ...updated } : row))
     );
     setSelectedSchool((prev) => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev));
-    await Promise.all([loadTenantAndSchools(true), refreshContexts()]);
+    await Promise.all([loadOrganizationAndSchools(true), refreshContexts()]);
   };
 
   const handleConfirmSchoolStatus = async () => {
@@ -336,11 +336,11 @@ export function SchoolsPage() {
 
   const orgDisplayName = isPlatformAllMode
     ? 'All organizations'
-    : tenantDetails?.name ?? activeContext?.tenantName ?? 'Active organization';
+    : organizationDetails?.name ?? activeContext?.organizationName ?? 'Active organization';
 
   const tableActions = (
     <>
-      {tenantId && canViewBranches && schools.length > 0 && (
+      {organizationId && canViewBranches && schools.length > 0 && (
         <button
           type="button"
           onClick={() => openAddBranchModal()}
@@ -350,7 +350,7 @@ export function SchoolsPage() {
           <span>Add branch</span>
         </button>
       )}
-      {tenantId || isPlatformAllMode ? (
+      {organizationId || isPlatformAllMode ? (
         <button
           type="button"
           onClick={() => navigate('/app/schools/new')}
@@ -393,7 +393,7 @@ export function SchoolsPage() {
             {canViewBranches ? 'Go to branches' : 'Back to overview'}
           </button>
         </section>
-      ) : !tenantId && !isPlatformAllMode ? (
+      ) : !organizationId && !isPlatformAllMode ? (
         <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 sm:p-12 text-center">
           <div className="w-12 h-12 rounded-xl bg-[#228B22]/10 text-[#228B22] dark:text-[#4ade80] flex items-center justify-center mx-auto">
             <GraduationCap className="w-6 h-6" />
@@ -422,9 +422,9 @@ export function SchoolsPage() {
             <div className="px-5 sm:px-6 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3.5 min-w-0">
                 <div className="w-11 h-11 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden">
-                  {tenantDetails?.logoUrl ? (
+                  {organizationDetails?.logoUrl ? (
                     <img
-                      src={tenantDetails.logoUrl}
+                      src={organizationDetails.logoUrl}
                       alt={`${orgDisplayName} logo`}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
@@ -443,26 +443,26 @@ export function SchoolsPage() {
                     {isPlatformAllMode
                       ? 'Manage schools across all organizations, registrations, and contacts'
                       : activeStructure === 'MULTIPLE'
-                        ? `Multiple schools allowed${tenantDetails?.slug ? ` · /${tenantDetails.slug}` : ''}`
-                        : `Single-school organization${tenantDetails?.slug ? ` · /${tenantDetails.slug}` : ''}`}
+                        ? `Multiple schools allowed${organizationDetails?.slug ? ` · /${organizationDetails.slug}` : ''}`
+                        : `Single-school organization${organizationDetails?.slug ? ` · /${organizationDetails.slug}` : ''}`}
                   </p>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                {Boolean(user?.isPlatformAdmin) && tenantContexts.length > 1 && (
+                {Boolean(user?.isPlatformAdmin) && organizationContexts.length > 1 && (
                   <select
                     aria-label="Switch organization"
-                    value={tenantId ?? ''}
+                    value={organizationId ?? ''}
                     onChange={(e) => {
-                      const target = tenantContexts.find((c) => c.tenantId === e.target.value);
+                      const target = organizationContexts.find((c) => c.organizationId === e.target.value);
                       if (target) void switchContext(target);
                     }}
                     className="h-9 px-3 rounded-lg border border-white/25 bg-white/15 hover:bg-white/20 text-xs font-medium text-white transition-colors focus:outline-none focus:ring-2 focus:ring-white/40"
                   >
-                    {tenantContexts.map((c) => (
-                      <option key={c.tenantId} value={c.tenantId} className="text-slate-900 bg-white">
-                        {c.tenantName}
+                    {organizationContexts.map((c) => (
+                      <option key={c.organizationId} value={c.organizationId} className="text-slate-900 bg-white">
+                        {c.organizationName}
                       </option>
                     ))}
                   </select>
@@ -543,14 +543,14 @@ export function SchoolsPage() {
             loading={loadingSchools && schools.length === 0}
             refreshing={refreshingSchools}
             refreshingLabel="Refreshing schools…"
-            onRefresh={() => loadTenantAndSchools(true)}
+            onRefresh={() => loadOrganizationAndSchools(true)}
             searchable
             searchPlaceholder="Search school, code, county, email, phone…"
             searchValue={schoolSearch}
             onSearchChange={setSchoolSearch}
             toolbar={
               <>
-                {isPlatformAllMode && platformTenants.length > 0 && (
+                {isPlatformAllMode && platformOrganizations.length > 0 && (
                   <select
                     aria-label="Filter by organization"
                     value={orgFilter}
@@ -558,7 +558,7 @@ export function SchoolsPage() {
                     className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
                   >
                     <option value="ALL">All organizations</option>
-                    {platformTenants.map((t) => (
+                    {platformOrganizations.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.name}
                       </option>
@@ -609,7 +609,7 @@ export function SchoolsPage() {
               </>
             }
             exportConfig={
-              canExportSchools && (isPlatformAllMode || Boolean(tenantId))
+              canExportSchools && (isPlatformAllMode || Boolean(organizationId))
                 ? {
                     onExport: (format) => exportMutation.mutateAsync(format).then(() => undefined),
                     exporting: exportMutation.isPending,
@@ -647,17 +647,17 @@ export function SchoolsPage() {
                 sortValue: (s) => s.name,
                 render: (s) => (
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <SchoolLogoThumb logoUrl={s.logoUrl ?? tenantDetails?.logoUrl} name={s.name} />
+                    <SchoolLogoThumb logoUrl={s.logoUrl ?? organizationDetails?.logoUrl} name={s.name} />
                     <div className="min-w-0">
                       <p className="font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
                         {s.name}
                       </p>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">
                         <span className="font-mono tabular-nums">{s.code}</span>
-                        {isPlatformAllMode && s.tenantName && (
+                        {isPlatformAllMode && s.organizationName && (
                           <>
                             <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
-                            <span>{s.tenantName}</span>
+                            <span>{s.organizationName}</span>
                           </>
                         )}
                       </p>
@@ -894,7 +894,7 @@ export function SchoolsPage() {
         initialSchoolId={addBranchSchoolId}
         onClose={() => setAddBranchOpen(false)}
         onCreated={async () => {
-          await Promise.all([loadTenantAndSchools(true), refreshContexts()]);
+          await Promise.all([loadOrganizationAndSchools(true), refreshContexts()]);
         }}
       />
 

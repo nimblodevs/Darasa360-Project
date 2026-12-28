@@ -24,8 +24,8 @@ export const REDACT_PATHS = [
   '*.apiKey',
 ];
 
-export function resolveCorrelationId(req: IncomingMessage): string {
-  const raw = req.headers['x-correlation-id'];
+export function resolveRequestId(req: IncomingMessage): string {
+  const raw = req.headers['x-request-id'];
   const incoming = Array.isArray(raw) ? raw[0] : raw;
   return typeof incoming === 'string' && incoming.length > 0 && incoming.length <= 64
     ? incoming
@@ -37,7 +37,7 @@ export function buildPinoHttpOptions(cfg: Readonly<AppConfig>): PinoHttpOptions 
 
   return {
     level: cfg.logLevel,
-    genReqId: resolveCorrelationId,
+    genReqId: resolveRequestId,
     redact: {
       paths: REDACT_PATHS,
       censor: '[REDACTED]',

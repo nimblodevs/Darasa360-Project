@@ -8,31 +8,33 @@ import {
 } from '../common/types/authz-context.ts';
 import { ConfigService } from '../config/config.service.ts';
 import { DomainEventBus } from '../events/domain-event-bus.ts';
-import { AcademicsService, ACADEMICS_CONTRACT } from '../modules/academics/public.ts';
-import { AuditService, AUDIT_CONTRACT } from '../modules/audit/public.ts';
-import { AuthService, AUTH_CONTRACT } from '../modules/auth/public.ts';
-import { AuthzService, AUTHZ_CONTRACT } from '../modules/authz/public.ts';
-import { IdentityService, IDENTITY_CONTRACT } from '../modules/identity/public.ts';
-import { MembershipService, MEMBERSHIPS_CONTRACT } from '../modules/memberships/public.ts';
-import { RbacService, RBAC_CONTRACT } from '../modules/rbac/public.ts';
-import { StaffService, STAFF_CONTRACT } from '../modules/staff/public.ts';
-import { StudentsService, STUDENTS_CONTRACT } from '../modules/students/public.ts';
-import { TenancyService, TENANCY_CONTRACT } from '../modules/tenancy/public.ts';
-import { MailService, MAIL_CONTRACT } from '../modules/mail/public.ts';
+import { AcademicsService, ACADEMICS_CONTRACT } from '../modules/academics/index.ts';
+import { AuditService, AUDIT_CONTRACT } from '../modules/audit/index.ts';
+import { AuthService, AUTH_CONTRACT } from '../modules/auth/index.ts';
+import { AuthzService, AUTHZ_CONTRACT } from '../modules/authz/index.ts';
+import { IdentityService, IDENTITY_CONTRACT } from '../modules/identity/index.ts';
+import { MembershipService, MEMBERSHIPS_CONTRACT } from '../modules/memberships/index.ts';
+import { RbacService, RBAC_CONTRACT } from '../modules/rbac/index.ts';
+import { StaffService, STAFF_CONTRACT } from '../modules/staff/index.ts';
+import { StudentsService, STUDENTS_CONTRACT } from '../modules/students/index.ts';
+import { OrganizationsService, ORGANIZATIONS_CONTRACT } from '../modules/organizations/index.ts';
+import { MailService, MAIL_CONTRACT } from '../modules/mail/index.ts';
 import { DarasaDatabase } from './db.ts';
 import { SlidingWindowRateLimiter } from './rateLimiter.ts';
 import { seedDemoDataIfEmpty } from './seed.ts';
+import { PostgresClient } from '../database/postgres.client.ts';
 
 const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export interface DarasaRuntime {
   config: ConfigService;
   db: DarasaDatabase;
+  postgres: PostgresClient | null;
   events: DomainEventBus;
   audit: AuditService;
   rbac: RbacService;
   identity: IdentityService;
-  tenancy: TenancyService;
+  organizations: OrganizationsService;
   memberships: MembershipService;
   authz: AuthzService;
   auth: AuthService;
@@ -51,19 +53,22 @@ export function createDarasaRuntime(): DarasaRuntime {
   const persistPath = path.resolve(serverRoot, cfg.dataDir, 'darasa360-store.json');
 
   const db = new DarasaDatabase({ persistPath });
-  seedDemoDataIfEmpty(db);
+  if (cfg.nodeEnv !== 'production') {
+    seedDemoDataIfEmpty(db);
+  }
+  const postgres = cfg.databaseUrl ? new PostgresClient(cfg.databaseUrl) : null;
   const events = new DomainEventBus();
   const audit = new AuditService(db);
   const rbac = new RbacService(db, audit);
   const identity = new IdentityService(db);
-  const tenancy = new TenancyService(db, audit, events);
-  const memberships = new MembershipService(db, tenancy, rbac, identity, audit, events);
-  const authz = new AuthzService(identity, memberships, rbac, tenancy, config);
+  const organizations = new OrganizationsService(db, audit, events);
+  const memberships = new MembershipService(db, organizations, rbac, identity, audit, events);
+  const authz = new AuthzService(identity, memberships, rbac, organizations, config);
   const mail = new MailService(config);
-  const auth = new AuthService(db, config, identity, tenancy, memberships, audit, events, mail);
-  const students = new StudentsService(db, tenancy, audit, events);
-  const academics = new AcademicsService(db, tenancy, audit, events);
-  const staff = new StaffService(db, tenancy, audit, events);
+  const auth = new AuthService(db, config, identity, organizations, memberships, audit, events, mail);
+  const students = new StudentsService(db, organizations, audit, events);
+  const academics = new AcademicsService(db, organizations, audit, events);
+  const staff = new StaffService(db, organizations, audit, events);
 
   const authIpLimiter = new SlidingWindowRateLimiter(60_000, 30);
   const loginAccountLimiter = new SlidingWindowRateLimiter(60_000, 12);
@@ -74,11 +79,11 @@ export function createDarasaRuntime(): DarasaRuntime {
       return authz.resolveContext({
         userId: verified.userId,
         sessionId: verified.sessionId,
-        requestedTenantId: input.requestedTenantId,
+        requestedOrganizationId: input.requestedOrganizationId,
         requestedSchoolId: input.requestedSchoolId,
         requestedCampusId: input.requestedCampusId,
         requestedRoleKey: input.requestedRoleKey ?? null,
-        correlationId: input.correlationId,
+        requestId: input.requestId,
         ip: input.ip,
         userAgent: input.userAgent,
       });
@@ -88,11 +93,12 @@ export function createDarasaRuntime(): DarasaRuntime {
   return {
     config,
     db,
+    postgres,
     events,
     audit,
     rbac,
     identity,
-    tenancy,
+    organizations,
     memberships,
     authz,
     auth,
@@ -117,7 +123,7 @@ export class CoreModule {
       { provide: TOKENS.AUDIT, useValue: runtime.audit },
       { provide: TOKENS.RBAC, useValue: runtime.rbac },
       { provide: TOKENS.IDENTITY, useValue: runtime.identity },
-      { provide: TOKENS.TENANCY, useValue: runtime.tenancy },
+      { provide: TOKENS.ORGANIZATIONS, useValue: runtime.organizations },
       { provide: TOKENS.MEMBERSHIPS, useValue: runtime.memberships },
       { provide: TOKENS.AUTHZ, useValue: runtime.authz },
       { provide: TOKENS.AUTH, useValue: runtime.auth },
@@ -131,7 +137,7 @@ export class CoreModule {
       { provide: AUDIT_CONTRACT, useValue: runtime.audit },
       { provide: RBAC_CONTRACT, useValue: runtime.rbac },
       { provide: IDENTITY_CONTRACT, useValue: runtime.identity },
-      { provide: TENANCY_CONTRACT, useValue: runtime.tenancy },
+      { provide: ORGANIZATIONS_CONTRACT, useValue: runtime.organizations },
       { provide: MEMBERSHIPS_CONTRACT, useValue: runtime.memberships },
       { provide: AUTHZ_CONTRACT, useValue: runtime.authz },
       { provide: AUTH_CONTRACT, useValue: runtime.auth },
@@ -151,7 +157,7 @@ export class CoreModule {
         TOKENS.AUDIT,
         TOKENS.RBAC,
         TOKENS.IDENTITY,
-        TOKENS.TENANCY,
+        TOKENS.ORGANIZATIONS,
         TOKENS.MEMBERSHIPS,
         TOKENS.AUTHZ,
         TOKENS.AUTH,
@@ -165,7 +171,7 @@ export class CoreModule {
         AUDIT_CONTRACT,
         RBAC_CONTRACT,
         IDENTITY_CONTRACT,
-        TENANCY_CONTRACT,
+        ORGANIZATIONS_CONTRACT,
         MEMBERSHIPS_CONTRACT,
         AUTHZ_CONTRACT,
         AUTH_CONTRACT,

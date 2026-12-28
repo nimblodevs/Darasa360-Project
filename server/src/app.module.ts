@@ -1,4 +1,4 @@
-import { DynamicModule, Module } from '@nestjs/common';
+import { DynamicModule, Module, RequestMethod } from '@nestjs/common';
 import { LoggerModule } from 'nestjs-pino';
 import { CommonModule } from './common/common.module.ts';
 import { buildPinoHttpOptions } from './common/logging/pino.config.ts';
@@ -7,16 +7,22 @@ import { CoreModule, type DarasaRuntime } from './core/core.module.ts';
 import { DatabaseModule } from './database/database.module.ts';
 import { EventsModule } from './events/events.module.ts';
 import { HealthModule } from './health/health.module.ts';
+import { AuditModule } from './modules/audit/audit.module.ts';
 import { AcademicsModule } from './modules/academics/academics.module.ts';
 import { AuthModule } from './modules/auth/auth.module.ts';
+import { AuthzModule } from './modules/authz/authz.module.ts';
 import { IdentityModule } from './modules/identity/identity.module.ts';
+import { IsolationModule } from './modules/isolation/isolation.module.ts';
+import { MailModule } from './modules/mail/mail.module.ts';
+import { MembershipsModule } from './modules/memberships/memberships.module.ts';
+import { OpenapiModule } from './modules/openapi/openapi.module.ts';
 import { PlatformModule } from './modules/platform/platform.module.ts';
 import { RbacModule } from './modules/rbac/rbac.module.ts';
 import { SettingsModule } from './modules/settings/settings.module.ts';
 import { StaffModule } from './modules/staff/staff.module.ts';
 import { StudentsModule } from './modules/students/students.module.ts';
 import { SystemModule } from './modules/system/system.module.ts';
-import { TenancyModule } from './modules/tenancy/tenancy.module.ts';
+import { OrganizationsModule } from './modules/organizations/organizations.module.ts';
 import { SwaggerModuleConfig } from './swagger/swagger.module.ts';
 
 @Module({})
@@ -28,19 +34,26 @@ export class AppModule {
       imports: [
         LoggerModule.forRoot({
           pinoHttp,
-          forRoutes: ['*'],
+          renameContext: 'component',
+          forRoutes: [{ path: '{*path}', method: RequestMethod.ALL }],
         }),
         ConfigModule.forRoot(runtime.config),
-        DatabaseModule.forRoot(runtime.db),
+        DatabaseModule.forRoot(runtime.db, runtime.postgres),
         EventsModule.forRoot(runtime.events),
         CoreModule.register(runtime),
         CommonModule,
         HealthModule,
+        AuditModule,
+        AuthzModule,
+        IsolationModule,
+        MailModule,
+        MembershipsModule,
+        OpenapiModule,
         SwaggerModuleConfig,
         SystemModule,
         AuthModule,
         IdentityModule,
-        TenancyModule,
+        OrganizationsModule,
         PlatformModule,
         RbacModule,
         SettingsModule,

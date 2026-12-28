@@ -1,2 +1,3 @@
 export const DATABASE_CLIENT = Symbol('DATABASE_CLIENT');
 export const TRANSACTION_SERVICE = Symbol('TRANSACTION_SERVICE');
+export const POSTGRES_CLIENT = Symbol('POSTGRES_CLIENT');

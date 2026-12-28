@@ -1,15 +1,15 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import type { AuthorizedContext, RequestAuthContext } from '../../../../shared/types.ts';
+import type { AuthorizedContext, RequestAuthContext } from '../types/authz-context.ts';
 import { ApiError } from '../../core/errors.ts';
 import type { SlidingWindowRateLimiter } from '../../core/rateLimiter.ts';
 
 export type AuthFastifyRequest = FastifyRequest & {
-  correlationId: string;
+  requestId: string;
   authContext?: RequestAuthContext;
 };
 
 export interface SchoolAccessAsserter {
-  assertSchoolAccess(ctx: RequestAuthContext, schoolId: string): { tenantId: string };
+  assertSchoolAccess(ctx: RequestAuthContext, schoolId: string): { organizationId: string };
 }
 
 export interface AuthorizedContextsReader {
@@ -80,14 +80,14 @@ export function applyRateLimit(
 }
 
 export function parseContextHeader(req: FastifyRequest): {
-  tenantId: string | null;
+  organizationId: string | null;
   schoolId: string | null;
   campusId: string | null;
 } {
   const raw = getHeader(req, 'x-darasa-context');
-  if (!raw) return { tenantId: null, schoolId: null, campusId: null };
-  const [tenantId, schoolId, campusId] = raw.split('|').map((v) => v.trim() || null);
-  return { tenantId: tenantId || null, schoolId: schoolId || null, campusId: campusId || null };
+  if (!raw) return { organizationId: null, schoolId: null, campusId: null };
+  const [organizationId, schoolId, campusId] = raw.split('|').map((v) => v.trim() || null);
+  return { organizationId: organizationId || null, schoolId: schoolId || null, campusId: campusId || null };
 }
 
 export function parseActiveRoleHeader(req: FastifyRequest): string | null {
@@ -104,40 +104,40 @@ export function resolveSchoolScopeAndPermission(
   permission: string,
   authz: SchoolAccessAsserter,
   memberships: AuthorizedContextsReader
-): { tenantId: string; allowedCampusIds: string[] | null } {
-  const { tenantId } = authz.assertSchoolAccess(ctx, schoolId);
+): { organizationId: string; allowedCampusIds: string[] | null } {
+  const { organizationId } = authz.assertSchoolAccess(ctx, schoolId);
   if (ctx.isPlatformAdmin || ctx.isDevRoleOverride) {
     if (!ctx.permissions.includes(permission)) {
       throw new ApiError(403, 'FORBIDDEN_PERMISSION', `Missing required permission: ${permission}`);
     }
-    const hasSchoolWide = ctx.isPlatformAdmin || ctx.scope === 'TENANT' || ctx.scope === 'SCHOOL';
+    const hasSchoolWide = ctx.isPlatformAdmin || ctx.scope === 'ORGANIZATION' || ctx.scope === 'SCHOOL';
     const allowedCampusIds = hasSchoolWide
       ? null
       : ctx.campusId
         ? [ctx.campusId]
         : [];
-    return { tenantId, allowedCampusIds };
+    return { organizationId, allowedCampusIds };
   }
   const matchingContexts = memberships
     .getAuthorizedContextsForUser(ctx.userId)
     .filter(
       (c) =>
-        c.tenantId === tenantId &&
-        (c.scope === 'TENANT' || c.schoolId === schoolId)
+        c.organizationId === organizationId &&
+        (c.scope === 'ORGANIZATION' || c.schoolId === schoolId)
     );
   const permitted = matchingContexts.filter((c) => c.permissions.includes(permission));
   if (permitted.length === 0) {
     throw new ApiError(403, 'FORBIDDEN_PERMISSION', `Missing required permission: ${permission}`);
   }
   const hasSchoolWide = permitted.some(
-    (c) => c.scope === 'TENANT' || (c.scope === 'SCHOOL' && c.schoolId === schoolId)
+    (c) => c.scope === 'ORGANIZATION' || (c.scope === 'SCHOOL' && c.schoolId === schoolId)
   );
   const allowedCampusIds = hasSchoolWide
     ? null
     : permitted
         .filter((c) => c.schoolId === schoolId && c.campusId)
         .map((c) => c.campusId!);
-  return { tenantId, allowedCampusIds };
+  return { organizationId, allowedCampusIds };
 }
 
 export type ArchiveScope = 'active' | 'archived' | 'all';
@@ -149,23 +149,23 @@ export function parseArchiveScope(raw: unknown): ArchiveScope {
 
 export function canViewArchivedRecords(
   ctx: RequestAuthContext,
-  tenantId: string,
+  organizationId: string,
   memberships: AuthorizedContextsReader
 ): boolean {
   if (ctx.isPlatformAdmin) return true;
   if (ctx.isDevRoleOverride) {
     return (
-      ctx.tenantId === tenantId &&
-      ctx.scope === 'TENANT' &&
-      ctx.roleKeys.includes('tenant_admin')
+      ctx.organizationId === organizationId &&
+      ctx.scope === 'ORGANIZATION' &&
+      ctx.roleKeys.includes('organization_admin')
     );
   }
   return memberships
     .getAuthorizedContextsForUser(ctx.userId)
     .some(
       (c) =>
-        c.tenantId === tenantId &&
-        c.scope === 'TENANT' &&
-        c.roleKeys.includes('tenant_admin')
+        c.organizationId === organizationId &&
+        c.scope === 'ORGANIZATION' &&
+        c.roleKeys.includes('organization_admin')
     );
 }

@@ -50,10 +50,10 @@ function AppRoutes() {
       case '/app/api-docs':
         return false;
       case '/app/organization':
-        return Boolean(activeContext && hasPermission('tenant.read'));
+        return Boolean(activeContext && hasPermission('organization.read'));
       case '/app/schools':
       case '/app/schools/new':
-      case '/app/tenancy':
+      case '/app/organizations':
         return canViewSchools;
       case '/app/branches':
         return canViewBranches;
@@ -103,7 +103,7 @@ function AppRoutes() {
       } else if (path === '/app/memberships') {
         navigate(canAccessRoute('/app/users') ? '/app/users?tab=memberships' : '/app/dashboard', true);
       } else if (
-        (path === '/app/schools' || path === '/app/schools/new' || path === '/app/tenancy') &&
+        (path === '/app/schools' || path === '/app/schools/new' || path === '/app/organizations') &&
         !canViewSchools
       ) {
         navigate(canViewBranches ? '/app/branches' : '/app/dashboard', true);
@@ -140,7 +140,7 @@ function AppRoutes() {
   }
 
   if (!canAccessRoute(path)) {
-    if ((path === '/app/schools' || path === '/app/schools/new' || path === '/app/tenancy') && canViewBranches) {
+    if ((path === '/app/schools' || path === '/app/schools/new' || path === '/app/organizations') && canViewBranches) {
       return <BranchesPage />;
     }
     return <DashboardPage />;
@@ -154,7 +154,7 @@ function AppRoutes() {
     case '/app/organization':
       return <OrganizationPage />;
     case '/app/schools':
-    case '/app/tenancy':
+    case '/app/organizations':
       return <SchoolsPage />;
     case '/app/branches':
       return <BranchesPage />;

@@ -3,11 +3,30 @@ import react from '@vitejs/plugin-react';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export default defineConfig(() => {
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, __dirname, '');
+  const apiUrl = env.API_URL?.trim();
+  if (!apiUrl) {
+    throw new Error('API_URL is required. Set it in client/.env (see client/.env.example).');
+  }
+
+  let parsedApiUrl: URL;
+  try {
+    parsedApiUrl = new URL(apiUrl);
+  } catch {
+    throw new Error('API_URL must be a valid absolute HTTP or HTTPS URL.');
+  }
+  if (!['http:', 'https:'].includes(parsedApiUrl.protocol)) {
+    throw new Error('API_URL must use HTTP or HTTPS.');
+  }
+  if (parsedApiUrl.username || parsedApiUrl.password) {
+    throw new Error('API_URL must not contain embedded credentials.');
+  }
+
   return {
     root: __dirname,
     publicDir: path.resolve(__dirname, 'public'),
@@ -45,15 +64,25 @@ export default defineConfig(() => {
       dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(__dirname, 'src'),
+        '@shared': path.resolve(__dirname, 'src/shared'),
       },
     },
+    define: {
+      'import.meta.env.API_URL': JSON.stringify(apiUrl),
+    },
     server: {
+      proxy: {
+        '/api': {
+          target: apiUrl,
+          changeOrigin: true,
+        },
+      },
       allowedHosts: true as const,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
-      hmr: process.env.DISABLE_HMR !== 'true',
+      hmr: env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      watch: env.DISABLE_HMR === 'true' ? null : {},
     },
   };
 });

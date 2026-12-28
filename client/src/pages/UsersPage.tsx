@@ -24,13 +24,13 @@ import type {
   RecordStatus,
   RoleWithPermissions,
   SchoolRecord,
-} from '../../../shared/types.ts';
+} from '@shared/types.ts';
 import {
   AddUserModal,
   type AdminRoleScope,
   type UserCampusRef,
   type UserSchoolRef,
-  type UserTenantRef,
+  type UserOrganizationRef,
 } from '../components/AddUserModal.tsx';
 import { AppShell } from '../components/AppShell.tsx';
 import { AssignMemberRolesModal } from '../components/AssignMemberRolesModal.tsx';
@@ -49,7 +49,7 @@ type ActiveTab = 'users' | 'memberships' | 'matrix';
 
 interface DirectoryUsersResponse {
   users: PlatformUserSummary[];
-  tenants: UserTenantRef[];
+  organizations: UserOrganizationRef[];
   schools: UserSchoolRef[];
   campuses: UserCampusRef[];
   roles: PlatformRoleItem[];
@@ -84,14 +84,14 @@ function formatDateShort(iso: string): string {
 
 function getAccountType(u: PlatformUserSummary): string {
   if (u.isPlatformAdmin) return 'Platform admin';
-  if (u.tenantMemberships.length > 0) return 'Organization admin';
+  if (u.organizationMemberships.length > 0) return 'Organization admin';
   if (u.schoolMemberships.length > 0) return 'School member';
   return 'Unassigned';
 }
 
 function getAccountTypeRank(u: PlatformUserSummary): number {
   if (u.isPlatformAdmin) return 1;
-  if (u.tenantMemberships.length > 0) return 2;
+  if (u.organizationMemberships.length > 0) return 2;
   if (u.schoolMemberships.length > 0) return 3;
   return 4;
 }
@@ -133,16 +133,16 @@ export function UsersPage({
   const canAddUsers = isPlatformAdmin || Boolean(activeContext && hasPermission('membership.create'));
   const canManageRoles =
     isPlatformAdmin || Boolean(activeContext && hasPermission('membership.role.assign'));
-  const tenantId = isPlatformAdmin
-    ? activeContext?.tenantId ?? null
-    : activeContext?.tenantId ?? contexts[0]?.tenantId ?? null;
-  const isPlatformAllMode = isPlatformAdmin && !tenantId;
-  const isTenantAdmin = isPlatformAdmin || activeContext?.scope === 'TENANT';
+  const organizationId = isPlatformAdmin
+    ? activeContext?.organizationId ?? null
+    : activeContext?.organizationId ?? contexts[0]?.organizationId ?? null;
+  const isPlatformAllMode = isPlatformAdmin && !organizationId;
+  const isOrganizationAdmin = isPlatformAdmin || activeContext?.scope === 'ORGANIZATION';
 
   const fallbackScope: AdminRoleScope = isPlatformAdmin
     ? 'PLATFORM'
-    : activeContext?.scope === 'TENANT'
-      ? 'TENANT'
+    : activeContext?.scope === 'ORGANIZATION'
+      ? 'ORGANIZATION'
       : activeContext?.scope === 'SCHOOL'
         ? 'SCHOOL'
         : 'CAMPUS';
@@ -199,7 +199,7 @@ export function UsersPage({
   const usersQuery = useQuery({
     queryKey: [
       'users-directory',
-      activeContext?.tenantId ?? null,
+      activeContext?.organizationId ?? null,
       activeContext?.schoolId ?? null,
       activeContext?.campusId ?? null,
       activeRoleKey ?? null,
@@ -209,7 +209,7 @@ export function UsersPage({
   });
 
   const users = usersQuery.data?.users ?? [];
-  const tenants = usersQuery.data?.tenants ?? [];
+  const organizations = usersQuery.data?.organizations ?? [];
   const directorySchools = usersQuery.data?.schools ?? [];
   const directoryCampuses = usersQuery.data?.campuses ?? [];
   const directoryRoles = usersQuery.data?.roles ?? [];
@@ -273,9 +273,9 @@ export function UsersPage({
       }
       return;
     }
-    if (!tenantId) return;
+    if (!organizationId) return;
     try {
-      const schRes = await apiFetch<{ schools: SchoolRecord[] }>(`/tenants/${tenantId}/schools`);
+      const schRes = await apiFetch<{ schools: SchoolRecord[] }>(`/organizations/${organizationId}/schools`);
       setSchools(schRes.schools);
       setSelectedSchoolId((prev) => {
         if (activeContext?.schoolId && schRes.schools.some((s) => s.id === activeContext.schoolId)) {
@@ -287,7 +287,7 @@ export function UsersPage({
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to load schools.');
     }
-  }, [tenantId, activeContext?.schoolId, notify, isPlatformAdmin, isPlatformAllMode]);
+  }, [organizationId, activeContext?.schoolId, notify, isPlatformAdmin, isPlatformAllMode]);
 
   const loadSchoolData = useCallback(async () => {
     if (isPlatformAllMode && (!selectedSchoolId || selectedSchoolId === 'ALL')) {
@@ -389,18 +389,18 @@ export function UsersPage({
     return users.filter((u) => {
       if (statusFilter !== 'ALL' && u.status !== statusFilter) return false;
       if (accessFilter === 'ADMIN' && !u.isPlatformAdmin) return false;
-      if (accessFilter === 'ORG_ADMIN' && (u.isPlatformAdmin || u.tenantMemberships.length === 0)) {
+      if (accessFilter === 'ORG_ADMIN' && (u.isPlatformAdmin || u.organizationMemberships.length === 0)) {
         return false;
       }
       if (
         accessFilter === 'SCHOOL_MEMBER' &&
-        (u.isPlatformAdmin || u.tenantMemberships.length > 0 || u.schoolMemberships.length === 0)
+        (u.isPlatformAdmin || u.organizationMemberships.length > 0 || u.schoolMemberships.length === 0)
       ) {
         return false;
       }
       if (
         accessFilter === 'UNASSIGNED' &&
-        (u.isPlatformAdmin || u.tenantMemberships.length > 0 || u.schoolMemberships.length > 0)
+        (u.isPlatformAdmin || u.organizationMemberships.length > 0 || u.schoolMemberships.length > 0)
       ) {
         return false;
       }
@@ -408,7 +408,7 @@ export function UsersPage({
       if (securityFilter === '2FA_OFF' && u.twoFactorEnabled) return false;
       if (securityFilter === 'UNVERIFIED' && u.emailVerified) return false;
       if (!q) return true;
-      const orgs = u.tenantMemberships.map((m) => m.tenantName).join(' ').toLowerCase();
+      const orgs = u.organizationMemberships.map((m) => m.organizationName).join(' ').toLowerCase();
       const schs = u.schoolMemberships
         .map((m) => `${m.schoolName} ${m.schoolCode}`)
         .join(' ')
@@ -429,7 +429,7 @@ export function UsersPage({
   const userStats = useMemo(() => {
     const active = users.filter((u) => u.status === 'ACTIVE').length;
     const admins = users.filter((u) => u.isPlatformAdmin).length;
-    const orgAdmins = users.filter((u) => u.tenantMemberships.length > 0).length;
+    const orgAdmins = users.filter((u) => u.organizationMemberships.length > 0).length;
     const emailVerified = users.filter((u) => u.emailVerified).length;
     const twoFactorCount = users.filter((u) => u.twoFactorEnabled).length;
     return { total: users.length, active, admins, orgAdmins, emailVerified, twoFactorCount };
@@ -500,7 +500,7 @@ export function UsersPage({
         return {
           title: 'Organization administrators',
           description:
-            'Users managing organizations, schools, branches, and members within their assigned tenant.',
+            'Users managing organizations, schools, branches, and members within their assigned organization.',
           searchPlaceholder: 'Search User ID, name, email, or organization...',
           countLabel: 'org admins',
         };
@@ -760,20 +760,20 @@ export function UsersPage({
           key: 'organizations',
           header: 'Organization',
           sortable: true,
-          sortValue: (u) => u.tenantMemberships[0]?.tenantName ?? '',
+          sortValue: (u) => u.organizationMemberships[0]?.organizationName ?? '',
           exportValue: (u) =>
-            u.tenantMemberships.map((tm) => tm.tenantName).join(', ') || '—',
+            u.organizationMemberships.map((tm) => tm.organizationName).join(', ') || '—',
           className: 'min-w-[200px] max-w-[260px]',
           render: (u) => {
-            if (u.tenantMemberships.length === 0) {
+            if (u.organizationMemberships.length === 0) {
               return <span className="text-xs text-slate-400 dark:text-slate-500">—</span>;
             }
-            const first = u.tenantMemberships[0];
-            const remaining = u.tenantMemberships.length - 1;
+            const first = u.organizationMemberships[0];
+            const remaining = u.organizationMemberships.length - 1;
             return (
               <div className="min-w-0">
                 <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate leading-tight">
-                  {first.tenantName}
+                  {first.organizationName}
                   {remaining > 0 && (
                     <span className="ml-1.5 font-normal text-slate-500 dark:text-slate-400 tabular-nums">
                       +{remaining}
@@ -951,7 +951,7 @@ export function UsersPage({
               className={`text-xs ${
                 u.isPlatformAdmin
                   ? 'font-medium text-[#1B6E1B] dark:text-[#4ade80]'
-                  : u.tenantMemberships.length > 0 || u.schoolMemberships.length > 0
+                  : u.organizationMemberships.length > 0 || u.schoolMemberships.length > 0
                     ? 'font-medium text-slate-700 dark:text-slate-300'
                     : 'text-slate-400 dark:text-slate-500'
               }`}
@@ -968,12 +968,12 @@ export function UsersPage({
         sortValue: (u) =>
           u.isPlatformAdmin
             ? 'All organizations'
-            : u.tenantMemberships[0]?.tenantName ?? u.schoolMemberships[0]?.schoolName ?? '',
+            : u.organizationMemberships[0]?.organizationName ?? u.schoolMemberships[0]?.schoolName ?? '',
         exportValue: (u) => {
           if (u.isPlatformAdmin) return 'Full platform access';
           const parts: string[] = [];
-          if (u.tenantMemberships.length > 0) {
-            parts.push(u.tenantMemberships.map((tm) => tm.tenantName).join(', '));
+          if (u.organizationMemberships.length > 0) {
+            parts.push(u.organizationMemberships.map((tm) => tm.organizationName).join(', '));
           }
           if (u.schoolMemberships.length > 0) {
             parts.push(
@@ -1005,14 +1005,14 @@ export function UsersPage({
               </div>
             );
           }
-          if (u.tenantMemberships.length > 0) {
-            const first = u.tenantMemberships[0];
-            const extraOrgs = u.tenantMemberships.length - 1;
+          if (u.organizationMemberships.length > 0) {
+            const first = u.organizationMemberships[0];
+            const extraOrgs = u.organizationMemberships.length - 1;
             const roleNames = getDistinctRoleNames(u);
             return (
               <div className="min-w-0">
                 <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate leading-tight">
-                  {first.tenantName}
+                  {first.organizationName}
                   {extraOrgs > 0 && (
                     <span className="ml-1.5 font-normal text-slate-500 dark:text-slate-400 tabular-nums">
                       +{extraOrgs}
@@ -1140,9 +1140,9 @@ export function UsersPage({
                       </span>
                     )}
                   </p>
-                  {pm.tenantName && (
+                  {pm.organizationName && (
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5">
-                      {pm.tenantName}
+                      {pm.organizationName}
                     </p>
                   )}
                 </div>
@@ -1276,7 +1276,7 @@ export function UsersPage({
   const heroDescription =
     callerScope === 'PLATFORM'
       ? 'Manage user accounts, organization access, school and branch memberships, and RBAC roles.'
-      : callerScope === 'TENANT'
+      : callerScope === 'ORGANIZATION'
         ? 'Add and manage users, school and branch assignments, and roles across your organization.'
         : callerScope === 'SCHOOL'
           ? 'Add and manage staff and members across your school and its branches.'
@@ -1385,7 +1385,7 @@ export function UsersPage({
                       icon: Shield,
                       tone: 'positive',
                     }
-                  : callerScope === 'TENANT'
+                  : callerScope === 'ORGANIZATION'
                     ? {
                         label: 'Org admins',
                         value: userStats.orgAdmins,
@@ -1464,7 +1464,7 @@ export function UsersPage({
               }
               toolbar={
                 <div className="flex flex-wrap items-center gap-2">
-                  {(callerScope === 'PLATFORM' || callerScope === 'TENANT') && (
+                  {(callerScope === 'PLATFORM' || callerScope === 'ORGANIZATION') && (
                     <div className="relative inline-flex items-center">
                       <select
                         aria-label="Filter users by account type"
@@ -1644,7 +1644,7 @@ export function UsersPage({
                   m.userId.toLowerCase().includes(q) ||
                   (pm.schoolName ?? '').toLowerCase().includes(q) ||
                   (pm.schoolCode ?? '').toLowerCase().includes(q) ||
-                  (pm.tenantName ?? '').toLowerCase().includes(q) ||
+                  (pm.organizationName ?? '').toLowerCase().includes(q) ||
                   branches.includes(q) ||
                   roleNames.includes(q)
                 );
@@ -1700,14 +1700,14 @@ export function UsersPage({
         <AddUserModal
           open={addUserOpen}
           callerScope={callerScope}
-          activeTenantId={tenantId}
+          activeOrganizationId={organizationId}
           activeSchoolId={
             selectedSchoolId && selectedSchoolId !== 'ALL'
               ? selectedSchoolId
               : activeContext?.schoolId ?? null
           }
           activeCampusId={activeContext?.campusId ?? null}
-          tenants={tenants}
+          organizations={organizations}
           schools={directorySchools}
           campuses={directoryCampuses}
           roles={directoryRoles}
@@ -1725,7 +1725,7 @@ export function UsersPage({
         currentUserId={currentUser?.id}
         canEditProfile={canAddUsers}
         canManageRoles={canManageRoles}
-        tenants={tenants}
+        organizations={organizations}
         schools={directorySchools}
         campuses={directoryCampuses}
         roles={directoryRoles}
@@ -1741,7 +1741,7 @@ export function UsersPage({
         totalPermissions={totalPermissions}
         canManageRoles={canManageRoles}
         isPlatformAdmin={isPlatformAdmin}
-        isTenantAdmin={isTenantAdmin}
+        isOrganizationAdmin={isOrganizationAdmin}
         onClose={() => setAssignRoleMembership(null)}
         onSaved={async () => {
           await Promise.all([refreshAll(), refreshContexts()]);

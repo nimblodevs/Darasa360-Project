@@ -29,7 +29,7 @@ import { BrandLogo } from './BrandLogo.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 import { useToast } from './ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
-import { SYSTEM_ROLES, type AuthorizedContext, type ScopeLevel } from '../../../shared/types.ts';
+import { SYSTEM_ROLES, type AuthorizedContext, type ScopeLevel } from '@shared/types.ts';
 
 interface NavItem {
   label: string;
@@ -44,7 +44,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Academics', path: '/app/academics', icon: BookOpen, permission: 'academic.read' },
   { label: 'Students', path: '/app/students', icon: GraduationCap, permission: 'student.read' },
   { label: 'Staff', path: '/app/staff', icon: Briefcase, permission: 'staff.read' },
-  { label: 'Organization', path: '/app/organization', icon: Landmark, permission: 'tenant.read' },
+  { label: 'Organization', path: '/app/organization', icon: Landmark, permission: 'organization.read' },
   { label: 'Schools', path: '/app/schools', icon: Building2 },
   { label: 'Branches', path: '/app/branches', icon: GitBranch },
   { label: 'Users & Memberships', path: '/app/users', icon: Users, permission: 'membership.read' },
@@ -59,21 +59,21 @@ const NAV_ITEMS: NavItem[] = [
 
 export function formatContextLabel(ctx: AuthorizedContext | null): string {
   if (!ctx) return 'No context selected';
-  if (ctx.scope === 'TENANT') return ctx.tenantName;
-  if (ctx.scope === 'SCHOOL') return `${ctx.schoolName ?? ctx.tenantName} · All Campuses`;
-  return `${ctx.schoolName ?? ctx.tenantName} · ${ctx.campusName ?? 'Campus'}`;
+  if (ctx.scope === 'ORGANIZATION') return ctx.organizationName;
+  if (ctx.scope === 'SCHOOL') return `${ctx.schoolName ?? ctx.organizationName} · All Campuses`;
+  return `${ctx.schoolName ?? ctx.organizationName} · ${ctx.campusName ?? 'Campus'}`;
 }
 
 export function formatRoleBreadcrumb(
   ctx: AuthorizedContext | null,
   roleKey: string | null | undefined
 ): string {
-  if (!ctx) return 'Darasa360';
-  if (roleKey === 'platform_admin' || roleKey === 'tenant_admin') {
-    return ctx.tenantName;
+  if (!ctx) return 'Darasa360°';
+  if (roleKey === 'platform_admin' || roleKey === 'organization_admin') {
+    return ctx.organizationName;
   }
   if (roleKey === 'school_admin' || roleKey === 'auditor' || ctx.scope === 'SCHOOL') {
-    return ctx.schoolName ?? ctx.tenantName;
+    return ctx.schoolName ?? ctx.organizationName;
   }
   if (
     roleKey === 'campus_admin' ||
@@ -81,16 +81,16 @@ export function formatRoleBreadcrumb(
     roleKey === 'bursar' ||
     ctx.scope === 'CAMPUS'
   ) {
-    const schoolLabel = ctx.schoolName ?? ctx.tenantName;
+    const schoolLabel = ctx.schoolName ?? ctx.organizationName;
     return ctx.campusName ? `${schoolLabel} · ${ctx.campusName}` : schoolLabel;
   }
-  return ctx.scope === 'TENANT' ? ctx.tenantName : (ctx.schoolName ?? ctx.tenantName);
+  return ctx.scope === 'ORGANIZATION' ? ctx.organizationName : (ctx.schoolName ?? ctx.organizationName);
 }
 
 function formatRoleLabel(roleKey: string | null | undefined): string {
   if (!roleKey) return 'Member';
   if (roleKey === 'platform_admin') return 'Platform Admin';
-  if (roleKey === 'tenant_admin') return 'Organization Admin';
+  if (roleKey === 'organization_admin') return 'Organization Admin';
   if (roleKey === 'school_admin') return 'School Admin';
   if (roleKey === 'campus_admin') return 'Campus Admin';
   return roleKey
@@ -102,7 +102,7 @@ function formatRoleLabel(roleKey: string | null | undefined): string {
 
 function formatScopeLabel(scope: ScopeLevel | 'PLATFORM'): string {
   if (scope === 'PLATFORM') return 'Platform';
-  if (scope === 'TENANT') return 'Organization';
+  if (scope === 'ORGANIZATION') return 'Organization';
   if (scope === 'SCHOOL') return 'School';
   return 'Campus';
 }
@@ -177,27 +177,27 @@ export function AppShell({
     }))
   );
 
-  const [platformTenants, setPlatformTenants] = useState<
+  const [platformOrganizations, setPlatformOrganizations] = useState<
     Array<{ id: string; name: string; slug: string }>
   >([]);
   const [platformSchools, setPlatformSchools] = useState<
     Array<{
       id: string;
-      tenantId: string;
+      organizationId: string;
       name: string;
       code: string;
       operatingModel: AuthorizedContext['operatingModel'];
-      tenantName: string;
+      organizationName: string;
     }>
   >([]);
-  const [tenantSchools, setTenantSchools] = useState<
+  const [organizationSchools, setOrganizationSchools] = useState<
     Array<{
       id: string;
-      tenantId: string;
+      organizationId: string;
       name: string;
       code: string;
       operatingModel: AuthorizedContext['operatingModel'];
-      tenantName: string;
+      organizationName: string;
     }>
   >([]);
   const [schoolBranches, setSchoolBranches] = useState<
@@ -214,25 +214,25 @@ export function AppShell({
 
   useEffect(() => {
     if (!user?.isPlatformAdmin) {
-      setPlatformTenants([]);
+      setPlatformOrganizations([]);
       setPlatformSchools([]);
       return;
     }
     let cancelled = false;
     apiFetch<{
-      tenants: Array<{ id: string; name: string; slug: string }>;
+      organizations: Array<{ id: string; name: string; slug: string }>;
       schools: Array<{
         id: string;
-        tenantId: string;
+        organizationId: string;
         name: string;
         code: string;
         operatingModel: AuthorizedContext['operatingModel'];
-        tenantName: string;
+        organizationName: string;
       }>;
     }>('/platform/schools')
       .then((res) => {
         if (!cancelled) {
-          setPlatformTenants(Array.isArray(res.tenants) ? res.tenants : []);
+          setPlatformOrganizations(Array.isArray(res.organizations) ? res.organizations : []);
           setPlatformSchools(Array.isArray(res.schools) ? res.schools : []);
         }
       })
@@ -242,7 +242,7 @@ export function AppShell({
     return () => {
       cancelled = true;
     };
-  }, [user?.isPlatformAdmin, activeContext?.tenantId, activeContext?.schoolId]);
+  }, [user?.isPlatformAdmin, activeContext?.organizationId, activeContext?.schoolId]);
 
   const isPlatformAdminAccount = Boolean(user?.isPlatformAdminAccount ?? user?.isPlatformAdmin);
 
@@ -263,20 +263,20 @@ export function AppShell({
     return () => {
       cancelled = true;
     };
-  }, [user?.id, user?.isPlatformAdmin, isPlatformAdminAccount, activeContext?.tenantId]);
+  }, [user?.id, user?.isPlatformAdmin, isPlatformAdminAccount, activeContext?.organizationId]);
 
   const currentRoleKey =
     activeRoleKey ?? activeContext?.roleKeys[0] ?? (user?.isPlatformAdmin ? 'platform_admin' : null);
 
   const isSchoolWideRole =
     Boolean(user?.isPlatformAdmin) ||
-    currentRoleKey === 'tenant_admin' ||
+    currentRoleKey === 'organization_admin' ||
     currentRoleKey === 'school_admin' ||
     currentRoleKey === 'auditor';
 
   useEffect(() => {
-    if (user?.isPlatformAdmin || currentRoleKey !== 'tenant_admin' || !activeContext?.tenantId) {
-      setTenantSchools([]);
+    if (user?.isPlatformAdmin || currentRoleKey !== 'organization_admin' || !activeContext?.organizationId) {
+      setOrganizationSchools([]);
       return;
     }
     let cancelled = false;
@@ -287,29 +287,29 @@ export function AppShell({
         code: string;
         operatingModel: AuthorizedContext['operatingModel'];
       }>;
-    }>(`/tenants/${activeContext.tenantId}/schools`)
+    }>(`/organizations/${activeContext.organizationId}/schools`)
       .then((res) => {
         if (!cancelled) {
           const list = Array.isArray(res.schools) ? res.schools : [];
-          setTenantSchools(
+          setOrganizationSchools(
             list.map((s) => ({
               id: s.id,
-              tenantId: activeContext.tenantId,
+              organizationId: activeContext.organizationId,
               name: s.name,
               code: s.code,
               operatingModel: s.operatingModel,
-              tenantName: activeContext.tenantName,
+              organizationName: activeContext.organizationName,
             }))
           );
         }
       })
       .catch(() => {
-        if (!cancelled) setTenantSchools([]);
+        if (!cancelled) setOrganizationSchools([]);
       });
     return () => {
       cancelled = true;
     };
-  }, [user?.isPlatformAdmin, currentRoleKey, activeContext?.tenantId, activeContext?.tenantName]);
+  }, [user?.isPlatformAdmin, currentRoleKey, activeContext?.organizationId, activeContext?.organizationName]);
 
   useEffect(() => {
     if (!isSchoolWideRole || !activeContext?.schoolId) {
@@ -336,7 +336,7 @@ export function AppShell({
     return () => {
       cancelled = true;
     };
-  }, [isSchoolWideRole, activeContext?.schoolId, activeContext?.tenantId]);
+  }, [isSchoolWideRole, activeContext?.schoolId, activeContext?.organizationId]);
 
   const assignedRoleOptions = useMemo(() => {
     const entries: Array<{
@@ -359,27 +359,27 @@ export function AppShell({
       });
       entries.push({
         id: 'assigned:platform_org_admin',
-        roleKey: 'tenant_admin',
+        roleKey: 'organization_admin',
         label: 'Organization Admin',
-        subtitle: activeContext?.tenantName
-          ? `${activeContext.tenantName} · Organization`
+        subtitle: activeContext?.organizationName
+          ? `${activeContext.organizationName} · Organization`
           : 'All organizations · Organization',
         ctx: null,
-        isActive: currentRoleKey === 'tenant_admin',
+        isActive: currentRoleKey === 'organization_admin',
       });
     }
 
     for (const ctx of contexts) {
       const roles = ctx.roleKeys.length > 0 ? ctx.roleKeys : ['member'];
       for (const roleKey of roles) {
-        if (isPlatformAdminAccount && roleKey === 'tenant_admin' && ctx.key === activeContext?.key) {
+        if (isPlatformAdminAccount && roleKey === 'organization_admin' && ctx.key === activeContext?.key) {
           continue;
         }
         entries.push({
           id: `${ctx.key}:${roleKey}`,
           roleKey,
           label: formatRoleLabel(roleKey),
-          subtitle: `${ctx.schoolName ?? ctx.tenantName}${ctx.campusName ? ` · ${ctx.campusName}` : ''}`,
+          subtitle: `${ctx.schoolName ?? ctx.organizationName}${ctx.campusName ? ` · ${ctx.campusName}` : ''}`,
           ctx,
           isActive: activeContext?.key === ctx.key && currentRoleKey === roleKey,
         });
@@ -408,7 +408,7 @@ export function AppShell({
       if (seen.has(roleKey)) return;
       seen.add(roleKey);
       const isPlatform = roleKey === 'platform_admin';
-      const isOrgAdmin = roleKey === 'tenant_admin';
+      const isOrgAdmin = roleKey === 'organization_admin';
       const matchingCtx = isPlatform
         ? null
         : isOrgAdmin && isPlatformAdminAccount
@@ -422,7 +422,7 @@ export function AppShell({
       const isActive = isPlatform
         ? currentRoleKey === 'platform_admin'
         : isOrgAdmin && isPlatformAdminAccount
-          ? currentRoleKey === 'tenant_admin'
+          ? currentRoleKey === 'organization_admin'
           : matchingCtx
             ? activeContext?.key === matchingCtx.key && currentRoleKey === roleKey
             : currentRoleKey === roleKey;
@@ -470,29 +470,29 @@ export function AppShell({
   const platformGroups = useMemo(() => {
     if (!user?.isPlatformAdmin) return [];
     const q = contextSearch.trim().toLowerCase();
-    const schoolsByTenant = new Map<string, typeof platformSchools>();
+    const schoolsByOrganization = new Map<string, typeof platformSchools>();
     for (const s of platformSchools) {
-      const list = schoolsByTenant.get(s.tenantId) ?? [];
+      const list = schoolsByOrganization.get(s.organizationId) ?? [];
       list.push(s);
-      schoolsByTenant.set(s.tenantId, list);
+      schoolsByOrganization.set(s.organizationId, list);
     }
 
-    return platformTenants
+    return platformOrganizations
       .map((t) => {
-        const tenantSchools = schoolsByTenant.get(t.id) ?? [];
-        const tenantMatches = !q || t.name.toLowerCase().includes(q) || t.slug.toLowerCase().includes(q);
-        const matchingSchools = tenantMatches
-          ? tenantSchools
-          : tenantSchools.filter(
+        const organizationSchools = schoolsByOrganization.get(t.id) ?? [];
+        const organizationMatches = !q || t.name.toLowerCase().includes(q) || t.slug.toLowerCase().includes(q);
+        const matchingSchools = organizationMatches
+          ? organizationSchools
+          : organizationSchools.filter(
               (s) => s.name.toLowerCase().includes(q) || s.code.toLowerCase().includes(q)
             );
-        if (!tenantMatches && matchingSchools.length === 0) return null;
+        if (!organizationMatches && matchingSchools.length === 0) return null;
 
-        const tenantCtx: AuthorizedContext = {
-          key: `TENANT:${t.id}`,
-          scope: 'TENANT',
-          tenantId: t.id,
-          tenantName: t.name,
+        const organizationCtx: AuthorizedContext = {
+          key: `ORGANIZATION:${t.id}`,
+          scope: 'ORGANIZATION',
+          organizationId: t.id,
+          organizationName: t.name,
           schoolId: null,
           schoolName: null,
           schoolCode: null,
@@ -501,15 +501,15 @@ export function AppShell({
           campusName: null,
           campusCode: null,
           isDefaultCampus: false,
-          roleKeys: ['platform_admin', 'tenant_admin'],
+          roleKeys: ['platform_admin', 'organization_admin'],
           permissions: [],
         };
 
         const schoolContexts: AuthorizedContext[] = matchingSchools.map((s) => ({
           key: `SCHOOL:${t.id}:${s.id}`,
           scope: 'SCHOOL',
-          tenantId: t.id,
-          tenantName: t.name,
+          organizationId: t.id,
+          organizationName: t.name,
           schoolId: s.id,
           schoolName: s.name,
           schoolCode: s.code,
@@ -518,29 +518,29 @@ export function AppShell({
           campusName: null,
           campusCode: null,
           isDefaultCampus: false,
-          roleKeys: ['platform_admin', 'tenant_admin'],
+          roleKeys: ['platform_admin', 'organization_admin'],
           permissions: [],
         }));
 
-        return { tenant: t, tenantCtx, schools: schoolContexts };
+        return { organization: t, organizationCtx, schools: schoolContexts };
       })
       .filter((g): g is NonNullable<typeof g> => g !== null);
-  }, [user?.isPlatformAdmin, platformTenants, platformSchools, contextSearch]);
+  }, [user?.isPlatformAdmin, platformOrganizations, platformSchools, contextSearch]);
 
-  const showContextSearch = Boolean(user?.isPlatformAdmin) && platformTenants.length >= 5;
+  const showContextSearch = Boolean(user?.isPlatformAdmin) && platformOrganizations.length >= 5;
 
-  const platformSchoolCountByTenant = useMemo(() => {
+  const platformSchoolCountByOrganization = useMemo(() => {
     const counts = new Map<string, number>();
     for (const s of platformSchools) {
-      counts.set(s.tenantId, (counts.get(s.tenantId) ?? 0) + 1);
+      counts.set(s.organizationId, (counts.get(s.organizationId) ?? 0) + 1);
     }
     return counts;
   }, [platformSchools]);
 
   const scopedPlatformSchools = useMemo(() => {
     if (!user?.isPlatformAdmin) return [];
-    const base = activeContext?.tenantId
-      ? platformSchools.filter((s) => s.tenantId === activeContext.tenantId)
+    const base = activeContext?.organizationId
+      ? platformSchools.filter((s) => s.organizationId === activeContext.organizationId)
       : platformSchools;
     const q = schoolSearch.trim().toLowerCase();
     const filtered = q
@@ -548,14 +548,14 @@ export function AppShell({
           (s) =>
             s.name.toLowerCase().includes(q) ||
             s.code.toLowerCase().includes(q) ||
-            s.tenantName.toLowerCase().includes(q)
+            s.organizationName.toLowerCase().includes(q)
         )
       : base;
     return filtered.map((s): AuthorizedContext => ({
-      key: `SCHOOL:${s.tenantId}:${s.id}`,
+      key: `SCHOOL:${s.organizationId}:${s.id}`,
       scope: 'SCHOOL',
-      tenantId: s.tenantId,
-      tenantName: s.tenantName,
+      organizationId: s.organizationId,
+      organizationName: s.organizationName,
       schoolId: s.id,
       schoolName: s.name,
       schoolCode: s.code,
@@ -564,20 +564,20 @@ export function AppShell({
       campusName: null,
       campusCode: null,
       isDefaultCampus: false,
-      roleKeys: ['platform_admin', 'tenant_admin'],
+      roleKeys: ['platform_admin', 'organization_admin'],
       permissions: [],
     }));
-  }, [user?.isPlatformAdmin, platformSchools, activeContext?.tenantId, schoolSearch]);
+  }, [user?.isPlatformAdmin, platformSchools, activeContext?.organizationId, schoolSearch]);
 
   const totalScopedSchoolCount = useMemo(() => {
     if (!user?.isPlatformAdmin) return 0;
-    return activeContext?.tenantId
-      ? platformSchools.filter((s) => s.tenantId === activeContext.tenantId).length
+    return activeContext?.organizationId
+      ? platformSchools.filter((s) => s.organizationId === activeContext.organizationId).length
       : platformSchools.length;
-  }, [user?.isPlatformAdmin, platformSchools, activeContext?.tenantId]);
+  }, [user?.isPlatformAdmin, platformSchools, activeContext?.organizationId]);
 
   const assignedSchoolContexts = useMemo<AuthorizedContext[]>(() => {
-    if (user?.isPlatformAdmin || currentRoleKey === 'tenant_admin') return [];
+    if (user?.isPlatformAdmin || currentRoleKey === 'organization_admin') return [];
     const seen = new Map<string, AuthorizedContext>();
     for (const ctx of contexts) {
       if (!ctx.schoolId) continue;
@@ -601,10 +601,10 @@ export function AppShell({
     return Array.from(seen.values());
   }, [isSchoolWideRole, contexts]);
 
-  const schoolSwitcherMode: 'platform' | 'tenant' | 'assigned' | null = user?.isPlatformAdmin
+  const schoolSwitcherMode: 'platform' | 'organization' | 'assigned' | null = user?.isPlatformAdmin
     ? 'platform'
-    : currentRoleKey === 'tenant_admin' && activeContext?.tenantId && tenantSchools.length > 0
-      ? 'tenant'
+    : currentRoleKey === 'organization_admin' && activeContext?.organizationId && organizationSchools.length > 0
+      ? 'organization'
       : assignedSchoolContexts.length > 1
         ? 'assigned'
         : null;
@@ -612,17 +612,17 @@ export function AppShell({
   const schoolSwitcherOptions = useMemo<AuthorizedContext[]>(() => {
     if (schoolSwitcherMode === 'platform') return scopedPlatformSchools;
     const q = schoolSearch.trim().toLowerCase();
-    if (schoolSwitcherMode === 'tenant') {
+    if (schoolSwitcherMode === 'organization') {
       const filtered = q
-        ? tenantSchools.filter(
+        ? organizationSchools.filter(
             (s) => s.name.toLowerCase().includes(q) || s.code.toLowerCase().includes(q)
           )
-        : tenantSchools;
+        : organizationSchools;
       return filtered.map((s) => ({
-        key: `SCHOOL:${s.tenantId}:${s.id}`,
-        scope: 'TENANT',
-        tenantId: s.tenantId,
-        tenantName: s.tenantName,
+        key: `SCHOOL:${s.organizationId}:${s.id}`,
+        scope: 'ORGANIZATION',
+        organizationId: s.organizationId,
+        organizationName: s.organizationName,
         schoolId: s.id,
         schoolName: s.name,
         schoolCode: s.code,
@@ -631,7 +631,7 @@ export function AppShell({
         campusName: null,
         campusCode: null,
         isDefaultCampus: false,
-        roleKeys: ['tenant_admin'],
+        roleKeys: ['organization_admin'],
         permissions: activeContext?.permissions ?? [],
       }));
     }
@@ -641,7 +641,7 @@ export function AppShell({
             (s) =>
               (s.schoolName ?? '').toLowerCase().includes(q) ||
               (s.schoolCode ?? '').toLowerCase().includes(q) ||
-              s.tenantName.toLowerCase().includes(q)
+              s.organizationName.toLowerCase().includes(q)
           )
         : assignedSchoolContexts;
     }
@@ -649,7 +649,7 @@ export function AppShell({
   }, [
     schoolSwitcherMode,
     scopedPlatformSchools,
-    tenantSchools,
+    organizationSchools,
     assignedSchoolContexts,
     schoolSearch,
     activeContext?.permissions,
@@ -658,15 +658,15 @@ export function AppShell({
   const totalSchoolOptionCount =
     schoolSwitcherMode === 'platform'
       ? totalScopedSchoolCount
-      : schoolSwitcherMode === 'tenant'
-        ? tenantSchools.length
+      : schoolSwitcherMode === 'organization'
+        ? organizationSchools.length
         : schoolSwitcherMode === 'assigned'
           ? assignedSchoolContexts.length
           : 0;
 
   const showSchoolSearch = Boolean(schoolSwitcherMode) && totalSchoolOptionCount >= 5;
   const allowAllSchoolsOption =
-    schoolSwitcherMode === 'platform' || schoolSwitcherMode === 'tenant';
+    schoolSwitcherMode === 'platform' || schoolSwitcherMode === 'organization';
 
   const branchSwitcherMode: 'school' | 'assigned' | null =
     isSchoolWideRole && activeContext?.schoolId && schoolBranches.length > 1
@@ -685,7 +685,7 @@ export function AppShell({
         : schoolBranches;
       return filtered.map((b) => ({
         ...activeContext,
-        key: `CAMPUS:${activeContext.tenantId}:${activeContext.schoolId}:${b.id}`,
+        key: `CAMPUS:${activeContext.organizationId}:${activeContext.schoolId}:${b.id}`,
         campusId: b.id,
         campusName: b.name,
         campusCode: b.code,
@@ -709,7 +709,7 @@ export function AppShell({
     if (branchSwitcherMode !== 'school' || !activeContext) return null;
     return {
       ...activeContext,
-      key: `${activeContext.scope}:${activeContext.tenantId}:${activeContext.schoolId ?? ''}`,
+      key: `${activeContext.scope}:${activeContext.organizationId}:${activeContext.schoolId ?? ''}`,
       campusId: null,
       campusName: null,
       campusCode: null,
@@ -726,14 +726,14 @@ export function AppShell({
 
   const showBranchSearch = Boolean(branchSwitcherMode) && totalBranchOptionCount >= 5;
 
-  const activeTenantContext = useMemo<AuthorizedContext | null>(() => {
-    if (!activeContext?.tenantId) return null;
-    if (!user?.isPlatformAdmin && currentRoleKey !== 'tenant_admin') return null;
+  const activeOrganizationContext = useMemo<AuthorizedContext | null>(() => {
+    if (!activeContext?.organizationId) return null;
+    if (!user?.isPlatformAdmin && currentRoleKey !== 'organization_admin') return null;
     return {
-      key: `TENANT:${activeContext.tenantId}`,
-      scope: 'TENANT',
-      tenantId: activeContext.tenantId,
-      tenantName: activeContext.tenantName,
+      key: `ORGANIZATION:${activeContext.organizationId}`,
+      scope: 'ORGANIZATION',
+      organizationId: activeContext.organizationId,
+      organizationName: activeContext.organizationName,
       schoolId: null,
       schoolName: null,
       schoolCode: null,
@@ -742,10 +742,10 @@ export function AppShell({
       campusName: null,
       campusCode: null,
       isDefaultCampus: false,
-      roleKeys: user?.isPlatformAdmin ? ['platform_admin', 'tenant_admin'] : ['tenant_admin'],
+      roleKeys: user?.isPlatformAdmin ? ['platform_admin', 'organization_admin'] : ['organization_admin'],
       permissions: user?.isPlatformAdmin ? [] : activeContext.permissions,
     };
-  }, [user?.isPlatformAdmin, currentRoleKey, activeContext?.tenantId, activeContext?.tenantName, activeContext?.permissions]);
+  }, [user?.isPlatformAdmin, currentRoleKey, activeContext?.organizationId, activeContext?.organizationName, activeContext?.permissions]);
 
   const handleSwitch = async (ctx: AuthorizedContext | null, nextRoleKey?: string) => {
     setContextMenuOpen(false);
@@ -761,7 +761,7 @@ export function AppShell({
         notify('success', `Switched to ${formatRoleLabel(nextRoleKey)} · ${formatContextLabel(ctx)}.`);
       } else {
         const clearingSchool =
-          Boolean(ctx && !ctx.schoolId && ctx.scope === 'TENANT' && activeContext?.schoolId);
+          Boolean(ctx && !ctx.schoolId && ctx.scope === 'ORGANIZATION' && activeContext?.schoolId);
         const clearingBranch =
           Boolean(ctx && ctx.schoolId && !ctx.campusId && activeContext?.campusId);
         await switchContext(ctx);
@@ -770,9 +770,9 @@ export function AppShell({
           !ctx
             ? 'Switched to All Organizations (Platform view).'
             : clearingSchool
-              ? `Switched to All Schools in ${ctx.tenantName}.`
+              ? `Switched to All Schools in ${ctx.organizationName}.`
               : clearingBranch
-                ? `Switched to All Branches in ${ctx.schoolName ?? ctx.tenantName}.`
+                ? `Switched to All Branches in ${ctx.schoolName ?? ctx.organizationName}.`
                 : `Switched context to ${formatContextLabel(ctx)}.`
         );
       }
@@ -834,7 +834,7 @@ export function AppShell({
             path === item.path ||
             (item.path === '/app/organization' && path === '/app/organizations/new') ||
             (item.path === '/app/schools' &&
-              (path.startsWith('/app/schools/') || path === '/app/tenancy')) ||
+              (path.startsWith('/app/schools/') || path === '/app/organizations')) ||
             (item.path === '/app/users' && path === '/app/memberships');
           return (
             <button
@@ -953,9 +953,9 @@ export function AppShell({
                   )}
                   <span className="hidden sm:inline truncate">
                     {user?.isPlatformAdmin
-                      ? activeContext?.tenantName ?? 'All Organizations'
+                      ? activeContext?.organizationName ?? 'All Organizations'
                       : activeContext
-                        ? activeContext.schoolName ?? activeContext.tenantName
+                        ? activeContext.schoolName ?? activeContext.organizationName
                         : 'No workspace'}
                   </span>
                   <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -1019,16 +1019,16 @@ export function AppShell({
                                 : 'No organizations created yet.'}
                             </div>
                           ) : (
-                            platformGroups.map(({ tenant, tenantCtx }) => {
-                              const isTenantSelected = activeContext?.tenantId === tenant.id;
-                              const totalSchools = platformSchoolCountByTenant.get(tenant.id) ?? 0;
+                            platformGroups.map(({ organization, organizationCtx }) => {
+                              const isOrganizationSelected = activeContext?.organizationId === organization.id;
+                              const totalSchools = platformSchoolCountByOrganization.get(organization.id) ?? 0;
                               return (
                                 <button
-                                  key={tenant.id}
+                                  key={organization.id}
                                   type="button"
-                                  onClick={() => void handleSwitch(tenantCtx)}
+                                  onClick={() => void handleSwitch(organizationCtx)}
                                   className={`w-full px-3 py-2.5 text-left transition-colors border-b last:border-b-0 border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 ${
-                                    isTenantSelected
+                                    isOrganizationSelected
                                       ? 'bg-[#228B22]/8 text-slate-900 dark:text-slate-100'
                                       : 'hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
                                   }`}
@@ -1036,13 +1036,13 @@ export function AppShell({
                                   <div className="flex items-center gap-2 min-w-0">
                                     <Landmark className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                                     <div className="min-w-0">
-                                      <p className="text-xs font-semibold truncate">{tenant.name}</p>
+                                      <p className="text-xs font-semibold truncate">{organization.name}</p>
                                       <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                                         {totalSchools} {totalSchools === 1 ? 'school' : 'schools'}
                                       </p>
                                     </div>
                                   </div>
-                                  {isTenantSelected && (
+                                  {isOrganizationSelected && (
                                     <Check className="w-3.5 h-3.5 text-[#228B22] dark:text-[#4ade80] shrink-0" />
                                   )}
                                 </button>
@@ -1070,11 +1070,11 @@ export function AppShell({
                             >
                               <div className="min-w-0">
                                 <p className="text-xs font-medium truncate">
-                                  {ctx.schoolName ?? ctx.tenantName}
+                                  {ctx.schoolName ?? ctx.organizationName}
                                   {ctx.campusName ? ` — ${ctx.campusName}` : ''}
                                 </p>
                                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                                  {ctx.tenantName} · {ctx.scope}
+                                  {ctx.organizationName} · {ctx.scope}
                                 </p>
                               </div>
                               {isSelected && (
@@ -1147,8 +1147,8 @@ export function AppShell({
                   {schoolMenuOpen && (
                     <div className="absolute right-0 top-full mt-1.5 w-72 sm:w-80 z-50 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg overflow-hidden">
                       <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
-                        {activeContext?.tenantName && schoolSwitcherMode !== 'assigned'
-                          ? `Schools in ${activeContext.tenantName}`
+                        {activeContext?.organizationName && schoolSwitcherMode !== 'assigned'
+                          ? `Schools in ${activeContext.organizationName}`
                           : schoolSwitcherMode === 'assigned'
                             ? 'Switch assigned school'
                             : 'Switch school (all organizations)'}
@@ -1175,7 +1175,7 @@ export function AppShell({
                         {allowAllSchoolsOption && !schoolSearch.trim() && (
                           <button
                             type="button"
-                            onClick={() => void handleSwitch(activeTenantContext)}
+                            onClick={() => void handleSwitch(activeOrganizationContext)}
                             className={`w-full px-3 py-2.5 text-left transition-colors border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 ${
                               !activeContext?.schoolId
                                 ? 'bg-[#228B22]/8 text-slate-900 dark:text-slate-100'
@@ -1187,8 +1187,8 @@ export function AppShell({
                               <div className="min-w-0">
                                 <p className="text-xs font-medium truncate">All Schools</p>
                                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                  {activeContext?.tenantName
-                                    ? `Every school in ${activeContext.tenantName}`
+                                  {activeContext?.organizationName
+                                    ? `Every school in ${activeContext.organizationName}`
                                     : 'Across all organizations'}
                                 </p>
                               </div>
@@ -1203,7 +1203,7 @@ export function AppShell({
                           <div className="p-3 text-xs text-slate-500 dark:text-slate-400">
                             {schoolSearch.trim()
                               ? 'No matching schools.'
-                              : activeContext?.tenantName
+                              : activeContext?.organizationName
                                 ? 'No schools in this organization yet.'
                                 : 'No schools created yet.'}
                           </div>
@@ -1232,9 +1232,9 @@ export function AppShell({
                                         </span>
                                       )}
                                     </p>
-                                    {(schoolSwitcherMode === 'assigned' || !activeContext?.tenantId) && (
+                                    {(schoolSwitcherMode === 'assigned' || !activeContext?.organizationId) && (
                                       <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                        {sCtx.tenantName}
+                                        {sCtx.organizationName}
                                       </p>
                                     )}
                                   </div>
@@ -1615,7 +1615,7 @@ export function AppShell({
         <footer className="mt-auto border-t border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/50">
           <div className="w-full px-4 sm:px-5 lg:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
             <p className="whitespace-nowrap">
-              &copy; {new Date().getFullYear()} Darasa360
+              &copy; {new Date().getFullYear()} Darasa360°
               <span aria-hidden="true" className="mx-2 text-slate-300 dark:text-slate-700">·</span>
               School Management Platform
             </p>
