@@ -11,7 +11,6 @@ import { AppShell } from '../components/AppShell.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
 import { AcademicClassesSection } from '../components/academics/AcademicClassesSection.tsx';
 import { AcademicCurriculaSection } from '../components/academics/AcademicCurriculaSection.tsx';
-import { AcademicEnrollmentsSection } from '../components/academics/AcademicEnrollmentsSection.tsx';
 import { AcademicGradesSection } from '../components/academics/AcademicGradesSection.tsx';
 import { AcademicStreamsSection } from '../components/academics/AcademicStreamsSection.tsx';
 import { AcademicSubjectsSection } from '../components/academics/AcademicSubjectsSection.tsx';
@@ -231,7 +230,6 @@ export function AcademicsPage({ section = 'overview' }: { section?: AcademicsSec
           {section === 'classes' && <AcademicClassesSection data={data} />}
           {section === 'streams' && <AcademicStreamsSection data={data} />}
           {section === 'subjects' && <AcademicSubjectsSection data={data} />}
-          {section === 'enrollments' && <AcademicEnrollmentsSection data={data} />}
         </div>
       )}
     </AppShell>

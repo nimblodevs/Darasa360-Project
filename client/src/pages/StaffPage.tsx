@@ -97,9 +97,27 @@ export function StaffPage() {
   const [seeding, setSeeding] = useState(false);
   const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(null);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | StaffStatus>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | StaffStatus>(() => {
+    try {
+      const s = new URLSearchParams(window.location.search).get('status')?.toUpperCase();
+      if (s === 'ACTIVE' || s === 'ON_LEAVE' || s === 'SUSPENDED' || s === 'INACTIVE') {
+        return s;
+      }
+    } catch {
+      // ignore invalid URL
+    }
+    return 'ALL';
+  });
   const [campusFilter, setCampusFilter] = useState('ALL');
-  const [archiveScope, setArchiveScope] = useState<'active' | 'archived' | 'all'>('active');
+  const [archiveScope, setArchiveScope] = useState<'active' | 'archived' | 'all'>(() => {
+    try {
+      const a = new URLSearchParams(window.location.search).get('archive')?.toLowerCase();
+      if (a === 'archived' || a === 'all') return a;
+    } catch {
+      // ignore invalid URL
+    }
+    return 'active';
+  });
 
   const [addOpen, setAddOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -745,36 +763,22 @@ export function StaffPage() {
         ),
       },
     ];
-    if (isAllSchools) {
+    if (isAllSchools || !isStandalone) {
       cols.push({
         key: 'school',
-        header: 'School',
+        header: 'School / Campus',
         sortable: true,
-        sortValue: (row) => (row.schoolName ?? '').toLowerCase(),
+        sortValue: (row) =>
+          `${row.schoolName ?? selectedSchool?.name ?? ''} ${row.campusName ?? ''}`.toLowerCase(),
         render: (row) => (
-          <div className="min-w-0">
+          <div className="min-w-0 whitespace-nowrap">
             <p className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
-              {row.schoolName ?? '—'}
+              {row.schoolName ?? selectedSchool?.name ?? '—'}
             </p>
-            {row.organizationName && (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                {row.organizationName}
-              </p>
-            )}
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+              {row.campusName ?? 'Default'}
+            </p>
           </div>
-        ),
-      });
-    }
-    if (!isStandalone || isAllSchools) {
-      cols.push({
-        key: 'campus',
-        header: 'Campus',
-        sortable: true,
-        sortValue: (row) => (row.campusName ?? '').toLowerCase(),
-        render: (row) => (
-          <span className="text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
-            {row.campusName ?? '—'}
-          </span>
         ),
       });
     }
@@ -884,7 +888,7 @@ export function StaffPage() {
       });
     }
     return cols;
-  }, [isStandalone, isAllSchools, canManage, canViewArchived, navigate]);
+  }, [isStandalone, isAllSchools, selectedSchool?.name, canManage, canViewArchived, navigate]);
 
   const isInitialLoading = loading && !hasLoaded;
   const isRefreshing = loading && hasLoaded;
@@ -1121,10 +1125,7 @@ export function StaffPage() {
               canManage && selectedSchoolId && !isAllSchools ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    setCreateForm((f) => ({ ...f, campusId: campuses[0]?.id ?? '' }));
-                    setAddOpen(true);
-                  }}
+                  onClick={() => navigate('/app/staff/new')}
                   className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />

@@ -721,9 +721,9 @@ export function DataTable<T>({
           )}
 
           {showToolbarRow && (
-            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
               {searchable ? (
-                <div className="relative flex-1 xl:max-w-sm">
+                <div className="relative w-full lg:flex-1 lg:min-w-[220px] lg:max-w-md">
                   <Search
                     className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                     aria-hidden="true"
@@ -752,7 +752,7 @@ export function DataTable<T>({
                 <div />
               )}
               {(toolbar || (!hasTitleBlock && hasActionControls)) && (
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center lg:justify-end gap-2 min-w-0">
                   {toolbar}
                   {!hasTitleBlock && renderActionControls()}
                 </div>

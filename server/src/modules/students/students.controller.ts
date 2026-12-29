@@ -16,10 +16,15 @@ import {
 import type { FastifyReply } from 'fastify';
 import {
   archiveStudentSchema,
+  createGuardianSchema,
   createStudentSchema,
+  guardianQuerySchema,
   linkGuardianSchema,
+  linkStudentSearchQuerySchema,
+  linkStudentToGuardianSchema,
   studentDocumentSchema,
   studentQuerySchema,
+  updateGuardianSchema,
   updateStudentSchema,
 } from './students.schema.ts';
 import type { ConfigService } from '../../config/config.service.ts';
@@ -71,6 +76,211 @@ export class StudentsController {
     @Inject(TOKENS.AUTHZ) private readonly authz: AuthzService,
     @Inject(TOKENS.MEMBERSHIPS) private readonly memberships: MembershipService
   ) {}
+
+  private getAuthorizedSchoolScopes(
+    ctx: ReturnType<typeof getAuthContext>,
+    permission: 'student.read' | 'student.update'
+  ): Array<{ schoolId: string; organizationId: string; allowedCampusIds: string[] | null }> {
+    const activeSchools = this.db.withRls(
+      { currentOrganizationId: null, currentUserId: ctx.userId, systemBypass: true },
+      () =>
+        this.db.tables.schools.filter(
+          (s) =>
+            s.deletedAt === null &&
+            (ctx.isPlatformAdmin || !ctx.organizationId || s.organizationId === ctx.organizationId)
+        )
+    );
+    const scopes: Array<{ schoolId: string; organizationId: string; allowedCampusIds: string[] | null }> = [];
+    for (const s of activeSchools) {
+      if (ctx.isPlatformAdmin) {
+        scopes.push({ schoolId: s.id, organizationId: s.organizationId, allowedCampusIds: null });
+        continue;
+      }
+      try {
+        const resolved = resolveSchoolScopeAndPermission(
+          ctx,
+          s.id,
+          permission,
+          this.authz,
+          this.memberships
+        );
+        scopes.push({
+          schoolId: s.id,
+          organizationId: resolved.organizationId,
+          allowedCampusIds: resolved.allowedCampusIds,
+        });
+      } catch {
+        // School outside caller scope or missing permission — skip cleanly.
+      }
+    }
+    return scopes;
+  }
+
+  @Get('students/link-search')
+  searchLinkableStudents(@Query() rawQuery: unknown, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const query = linkStudentSearchQuerySchema.parse(rawQuery ?? {});
+    const authorizedScopes = this.getAuthorizedSchoolScopes(ctx, 'student.read');
+    if (authorizedScopes.length === 0) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'No authorized schools found for student lookup.');
+    }
+    const items = this.students.searchLinkableStudents({
+      actorUserId: ctx.userId,
+      authorizedScopes,
+      search: query.search,
+      schoolId: query.schoolId,
+      excludeGuardianId: query.excludeGuardianId,
+      limit: query.limit,
+    });
+    return { items };
+  }
+
+  @Get('guardians')
+  listGuardians(@Query() rawQuery: unknown, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const query = guardianQuerySchema.parse(rawQuery ?? {});
+    const authorizedScopes = this.getAuthorizedSchoolScopes(ctx, 'student.read');
+    if (authorizedScopes.length === 0) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'No authorized schools found for guardian records.');
+    }
+    const result = this.students.listGuardians({
+      actorUserId: ctx.userId,
+      authorizedScopes,
+      search: query.search,
+      schoolId: query.schoolId,
+      filter: query.filter,
+      limit: query.limit,
+      offset: query.offset,
+    });
+    const schools = this.db.withRls(
+      { currentOrganizationId: null, currentUserId: ctx.userId, systemBypass: true },
+      () => {
+        const ids = new Set(authorizedScopes.map((s) => s.schoolId));
+        return this.db.tables.schools
+          .filter((s) => s.deletedAt === null && ids.has(s.id))
+          .map((s) => ({ id: s.id, name: s.name, organizationId: s.organizationId, code: s.code }))
+          .sort((a, b) => a.name.localeCompare(b.name));
+      }
+    );
+    return { ...result, schools };
+  }
+
+  @Post('guardians')
+  @HttpCode(201)
+  createGuardian(@Body() rawBody: unknown, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const body = createGuardianSchema.parse(rawBody);
+    const authorizedUpdateScopes = this.getAuthorizedSchoolScopes(ctx, 'student.update');
+    if (authorizedUpdateScopes.length === 0) {
+      throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'You do not have permission to add parent/guardian records.');
+    }
+    const targetSchoolScope = body.schoolId
+      ? authorizedUpdateScopes.find((s) => s.schoolId === body.schoolId)
+      : (ctx.schoolId
+          ? authorizedUpdateScopes.find((s) => s.schoolId === ctx.schoolId)
+          : undefined) ?? authorizedUpdateScopes[0];
+    if (!targetSchoolScope) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Selected school is outside your authorized scope.');
+    }
+    const guardian = this.students.createGuardianStandalone({
+      actorUserId: ctx.userId,
+      organizationId: targetSchoolScope.organizationId,
+      schoolId: targetSchoolScope.schoolId,
+      authorizedUpdateScopes,
+      data: body,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { guardian };
+  }
+
+  @Get('guardians/:guardianId')
+  getGuardianDetail(@Param('guardianId') guardianId: string, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const authorizedScopes = this.getAuthorizedSchoolScopes(ctx, 'student.read');
+    if (authorizedScopes.length === 0) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'No authorized schools found for guardian records.');
+    }
+    const guardian = this.students.getGuardianDetail({
+      actorUserId: ctx.userId,
+      guardianId,
+      authorizedScopes,
+    });
+    return { guardian };
+  }
+
+  @Patch('guardians/:guardianId')
+  updateGuardian(
+    @Param('guardianId') guardianId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const body = updateGuardianSchema.parse(rawBody);
+    const authorizedUpdateScopes = this.getAuthorizedSchoolScopes(ctx, 'student.update');
+    if (authorizedUpdateScopes.length === 0) {
+      throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'You do not have permission to update parent/guardian records.');
+    }
+    const guardian = this.students.updateGuardianProfile({
+      actorUserId: ctx.userId,
+      guardianId,
+      authorizedUpdateScopes,
+      patch: body,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { guardian };
+  }
+
+  @Post('guardians/:guardianId/students')
+  @HttpCode(201)
+  linkStudentToGuardian(
+    @Param('guardianId') guardianId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const body = linkStudentToGuardianSchema.parse(rawBody);
+    const authorizedUpdateScopes = this.getAuthorizedSchoolScopes(ctx, 'student.update');
+    if (authorizedUpdateScopes.length === 0) {
+      throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'You do not have permission to link students.');
+    }
+    const guardian = this.students.linkStudentToGuardianProfile({
+      actorUserId: ctx.userId,
+      guardianId,
+      authorizedUpdateScopes,
+      data: body,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { guardian };
+  }
+
+  @Delete('guardians/:guardianId/students/:studentId')
+  unlinkStudentFromGuardian(
+    @Param('guardianId') guardianId: string,
+    @Param('studentId') studentId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const authorizedUpdateScopes = this.getAuthorizedSchoolScopes(ctx, 'student.update');
+    if (authorizedUpdateScopes.length === 0) {
+      throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'You do not have permission to unlink students.');
+    }
+    const guardian = this.students.unlinkStudentFromGuardianProfile({
+      actorUserId: ctx.userId,
+      guardianId,
+      studentId,
+      authorizedUpdateScopes,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { guardian };
+  }
 
   @Get('students/me')
   getMyStudentProfile(@Req() req: AuthFastifyRequest) {

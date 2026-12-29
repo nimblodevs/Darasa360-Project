@@ -1229,7 +1229,7 @@ export function StudentsPage() {
           refreshingLabel="Refreshing students…"
           onRefresh={loadStudents}
           searchable
-          searchPlaceholder="Search admission no., name, grade, NEMIS, guardian…"
+          searchPlaceholder="Search name, admission no., NEMIS UPI, or guardian phone no.…"
           searchValue={search}
           onSearchChange={setSearch}
           onRowClick={(student) => navigate(`/app/students/${encodeURIComponent(student.id)}`)}
@@ -1318,7 +1318,7 @@ export function StudentsPage() {
             selectedSchoolId && !isAllSchools && canCreate ? (
               <button
                 type="button"
-                onClick={() => setEnrollOpen(true)}
+                onClick={() => navigate('/app/students/new')}
                 className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -1351,7 +1351,7 @@ export function StudentsPage() {
               <div className="flex flex-wrap items-center justify-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setEnrollOpen(true)}
+                  onClick={() => navigate('/app/students/new')}
                   className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors"
                 >
                   Enroll student

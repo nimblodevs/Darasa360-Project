@@ -189,7 +189,6 @@ export const enrollApplicantSchema = z.object({
   campusId: z.string().uuid().optional(),
   gradeLevel: z.string().trim().min(1, 'Grade level is required').max(40),
   stream: z.string().trim().min(1, 'Stream is required').max(40),
-  admissionDate: z.string().regex(isoDateRegex, 'Use YYYY-MM-DD format').optional(),
 });
 
 export const bulkScheduleInterviewSchema = z

@@ -28,8 +28,7 @@ export type AcademicsSection =
   | 'grades'
   | 'classes'
   | 'streams'
-  | 'subjects'
-  | 'enrollments';
+  | 'subjects';
 
 export interface AcademicsOverviewResponse {
   schoolCurricula: SchoolCurriculumRecord[];
@@ -86,11 +85,6 @@ export const ACADEMICS_PAGE_META: Record<
     title: 'Subjects',
     subtitle: 'Manage Kenyan CBE learning areas and Cambridge IGCSE syllabus codes',
     path: '/app/academics/subjects',
-  },
-  enrollments: {
-    title: 'Enrollments',
-    subtitle: 'Place learners into classes and record promotions, transfers, or graduations',
-    path: '/app/academics/enrollments',
   },
 };
 

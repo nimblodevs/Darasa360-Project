@@ -8,6 +8,7 @@ import {
   CalendarRange,
   Check,
   ChevronDown,
+  ChevronRight,
   ClipboardCheck,
   ClipboardList,
   FileCode2,
@@ -17,7 +18,6 @@ import {
   GitBranch,
   Globe,
   GraduationCap,
-  IdCard,
   KeyRound,
   Landmark,
   Layers,
@@ -25,13 +25,15 @@ import {
   ListOrdered,
   LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   ScrollText,
   Search,
   Settings,
   Shield,
   ShieldCheck,
+  ShieldPlus,
   Split,
-  UserCheck,
   UserCircle2,
   UserCog,
   UserPlus,
@@ -49,153 +51,400 @@ import { SYSTEM_ROLES, type AuthorizedContext, type ScopeLevel } from '@shared/t
 
 type DetailNavKind = 'applicant' | 'student' | 'staff' | 'user';
 
+type NavSection = 'primary' | 'operations' | 'institution' | 'access' | 'system';
+
 interface NavItem {
   label: string;
   path: string;
   icon: React.ComponentType<{ className?: string }>;
+  section: NavSection;
   permission?: string;
   platformAdminOnly?: boolean;
   detailKind?: DetailNavKind;
   indent?: boolean;
+  parentPath?: string;
 }
+
+const NAV_SECTION_ORDER: Array<{ id: NavSection; label?: string }> = [
+  { id: 'primary' },
+  { id: 'operations', label: 'Operations' },
+  { id: 'institution', label: 'Institution' },
+  { id: 'access', label: 'Access' },
+  { id: 'system', label: 'System' },
+];
+
+const SIDEBAR_COLLAPSED_KEY = 'darasa360:sidebarCollapsed';
 
 const LAST_APPLICANT_ID_KEY = 'darasa360:lastApplicantId';
 const LAST_STUDENT_ID_KEY = 'darasa360:lastStudentId';
 const LAST_STAFF_ID_KEY = 'darasa360:lastStaffId';
 const LAST_USER_ID_KEY = 'darasa360:lastUserId';
 
+function isNavItemActive(item: NavItem, path: string): boolean {
+  if (item.detailKind === 'applicant') {
+    return (
+      (/^\/app\/applicants\/[^/]+$/.test(path) && path !== '/app/applicants/details') ||
+      /^\/app\/students\/applicants\/[^/]+$/.test(path)
+    );
+  }
+  if (item.detailKind === 'student') {
+    return (
+      /^\/app\/students\/[^/]+$/.test(path) &&
+      path !== '/app/students/list' &&
+      path !== '/app/students/new' &&
+      path !== '/app/students/applicants' &&
+      path !== '/app/students/details' &&
+      path !== '/app/students/assignments'
+    );
+  }
+  if (item.detailKind === 'staff') {
+    return (
+      /^\/app\/staff\/[^/]+$/.test(path) &&
+      path !== '/app/staff/list' &&
+      path !== '/app/staff/new' &&
+      path !== '/app/staff/details' &&
+      path !== '/app/staff/assignments'
+    );
+  }
+  if (item.detailKind === 'user') {
+    return (
+      /^\/app\/users\/[^/]+$/.test(path) &&
+      path !== '/app/users/details' &&
+      path !== '/app/users/list' &&
+      path !== '/app/users/new'
+    );
+  }
+  if (item.path === '/app/applicants') {
+    return path === '/app/applicants' || path === '/app/students/applicants';
+  }
+  return (
+    path === item.path ||
+    (item.path === '/app/schools' && path === '/app/organizations')
+  );
+}
+
 const NAV_ITEMS: NavItem[] = [
-  { label: 'Overview', path: '/app/dashboard', icon: LayoutDashboard },
-  { label: 'My Student Profile', path: '/app/my-profile', icon: GraduationCap },
-  { label: 'Application Form', path: '/app/apply', icon: FileText },
-  { label: 'My Applications', path: '/app/my-applications', icon: ClipboardCheck },
-  { label: 'Academics', path: '/app/academics', icon: BookOpen, permission: 'academic.read' },
+  { label: 'Overview', path: '/app/dashboard', icon: LayoutDashboard, section: 'primary' },
+  { label: 'My Student Profile', path: '/app/my-profile', icon: GraduationCap, section: 'primary' },
+  { label: 'My Applications', path: '/app/my-applications', icon: ClipboardCheck, section: 'primary' },
+  {
+    label: 'Academics',
+    path: '/app/academics',
+    icon: BookOpen,
+    section: 'operations',
+    permission: 'academic.read',
+  },
   {
     label: 'Academic Years',
     path: '/app/academics/years',
     icon: Calendar,
+    section: 'operations',
     permission: 'academic.read',
     indent: true,
+    parentPath: '/app/academics',
   },
   {
     label: 'Terms',
     path: '/app/academics/terms',
     icon: CalendarRange,
+    section: 'operations',
     permission: 'academic.read',
     indent: true,
+    parentPath: '/app/academics',
   },
   {
     label: 'Curricula',
     path: '/app/academics/curricula',
     icon: Layers,
+    section: 'operations',
     permission: 'academic.read',
     indent: true,
+    parentPath: '/app/academics',
   },
   {
     label: 'Grade Levels',
     path: '/app/academics/grades',
     icon: ListOrdered,
+    section: 'operations',
     permission: 'academic.read',
     indent: true,
+    parentPath: '/app/academics',
   },
   {
     label: 'Classes',
     path: '/app/academics/classes',
     icon: GraduationCap,
+    section: 'operations',
     permission: 'academic.read',
     indent: true,
+    parentPath: '/app/academics',
   },
   {
     label: 'Streams',
     path: '/app/academics/streams',
     icon: Split,
+    section: 'operations',
     permission: 'academic.read',
     indent: true,
+    parentPath: '/app/academics',
   },
   {
     label: 'Subjects',
     path: '/app/academics/subjects',
     icon: BookMarked,
+    section: 'operations',
     permission: 'academic.read',
     indent: true,
+    parentPath: '/app/academics',
   },
   {
-    label: 'Enrollments',
-    path: '/app/academics/enrollments',
-    icon: UserPlus,
-    permission: 'academic.read',
-    indent: true,
+    label: 'Students',
+    path: '/app/students',
+    icon: GraduationCap,
+    section: 'operations',
+    permission: 'student.read',
   },
-  {
-    label: 'Applicants',
-    path: '/app/applicants',
-    icon: ClipboardList,
-    permission: 'application.read',
-  },
-  {
-    label: 'Applicant Details',
-    path: '/app/applicants/details',
-    icon: UserCheck,
-    permission: 'application.read',
-    detailKind: 'applicant',
-  },
-  { label: 'Students', path: '/app/students', icon: GraduationCap, permission: 'student.read' },
   {
     label: 'Student List',
     path: '/app/students/list',
     icon: Users,
+    section: 'operations',
     permission: 'student.read',
     indent: true,
+    parentPath: '/app/students',
   },
   {
-    label: 'Student Details',
-    path: '/app/students/details',
-    icon: UserRound,
-    permission: 'student.read',
-    detailKind: 'student',
+    label: 'Add Student',
+    path: '/app/students/new',
+    icon: UserPlus,
+    section: 'operations',
+    permission: 'student.create',
+    indent: true,
+    parentPath: '/app/students',
   },
   {
     label: 'Student Assignments',
     path: '/app/students/assignments',
     icon: ClipboardList,
+    section: 'operations',
     permission: 'student.read',
     indent: true,
+    parentPath: '/app/students',
   },
-  { label: 'Staff', path: '/app/staff', icon: Briefcase, permission: 'staff.read' },
   {
-    label: 'Staff Details',
-    path: '/app/staff/details',
-    icon: IdCard,
+    label: 'Parents & Guardians',
+    path: '/app/guardians',
+    icon: Users,
+    section: 'operations',
+    permission: 'student.read',
+    indent: true,
+    parentPath: '/app/students',
+  },
+  {
+    label: 'Add Guardian',
+    path: '/app/guardians/new',
+    icon: UserPlus,
+    section: 'operations',
+    permission: 'student.update',
+    indent: true,
+    parentPath: '/app/students',
+  },
+  {
+    label: 'Staff',
+    path: '/app/staff',
+    icon: Briefcase,
+    section: 'operations',
     permission: 'staff.read',
-    detailKind: 'staff',
+  },
+  {
+    label: 'Staff List',
+    path: '/app/staff/list',
+    icon: Users,
+    section: 'operations',
+    permission: 'staff.read',
+    indent: true,
+    parentPath: '/app/staff',
+  },
+  {
+    label: 'Add Staff',
+    path: '/app/staff/new',
+    icon: UserPlus,
+    section: 'operations',
+    permission: 'staff.manage',
+    indent: true,
+    parentPath: '/app/staff',
   },
   {
     label: 'Staff Assignments',
     path: '/app/staff/assignments',
     icon: ClipboardCheck,
+    section: 'operations',
     permission: 'staff.read',
     indent: true,
+    parentPath: '/app/staff',
   },
-  { label: 'Organization', path: '/app/organization', icon: Landmark, permission: 'organization.read' },
-  { label: 'Create Organization', path: '/app/organizations/new', icon: FolderPlus },
-  { label: 'Schools', path: '/app/schools', icon: Building2 },
-  { label: 'Create School', path: '/app/schools/new', icon: FilePlus2 },
-  { label: 'Branches', path: '/app/branches', icon: GitBranch },
-  { label: 'Users & Memberships', path: '/app/users', icon: Users, permission: 'membership.read' },
+  {
+    label: 'Organization',
+    path: '/app/organization',
+    icon: Landmark,
+    section: 'institution',
+    permission: 'organization.read',
+  },
+  {
+    label: 'Organization List',
+    path: '/app/organization/list',
+    icon: Layers,
+    section: 'institution',
+    permission: 'organization.read',
+    indent: true,
+    parentPath: '/app/organization',
+  },
+  {
+    label: 'Create Organization',
+    path: '/app/organizations/new',
+    icon: FolderPlus,
+    section: 'institution',
+    indent: true,
+    parentPath: '/app/organization',
+  },
+  { label: 'Schools', path: '/app/schools', icon: Building2, section: 'institution' },
+  {
+    label: 'School List',
+    path: '/app/schools/list',
+    icon: Layers,
+    section: 'institution',
+    indent: true,
+    parentPath: '/app/schools',
+  },
+  {
+    label: 'Create School',
+    path: '/app/schools/new',
+    icon: FilePlus2,
+    section: 'institution',
+    indent: true,
+    parentPath: '/app/schools',
+  },
+  {
+    label: 'Branches',
+    path: '/app/branches',
+    icon: GitBranch,
+    section: 'institution',
+    indent: true,
+    parentPath: '/app/schools',
+  },
+  {
+    label: 'Applicants',
+    path: '/app/applicants',
+    icon: ClipboardList,
+    section: 'institution',
+    permission: 'application.read',
+    indent: true,
+    parentPath: '/app/schools',
+  },
+  {
+    label: 'Application Form',
+    path: '/app/apply',
+    icon: FileText,
+    section: 'institution',
+    indent: true,
+    parentPath: '/app/schools',
+  },
+  {
+    label: 'Users',
+    path: '/app/users',
+    icon: Users,
+    section: 'access',
+    permission: 'membership.read',
+  },
+  {
+    label: 'Users List',
+    path: '/app/users/list',
+    icon: Users,
+    section: 'access',
+    permission: 'membership.read',
+    indent: true,
+    parentPath: '/app/users',
+  },
+  {
+    label: 'Add User',
+    path: '/app/users/new',
+    icon: UserPlus,
+    section: 'access',
+    permission: 'membership.create',
+    indent: true,
+    parentPath: '/app/users',
+  },
+  {
+    label: 'School Memberships',
+    path: '/app/memberships',
+    icon: ClipboardList,
+    section: 'access',
+    permission: 'membership.read',
+    indent: true,
+    parentPath: '/app/users',
+  },
+  {
+    label: 'User Profile',
+    path: '/app/profile',
+    icon: UserRound,
+    section: 'access',
+    indent: true,
+    parentPath: '/app/users',
+  },
   {
     label: 'User Details',
     path: '/app/users/details',
     icon: UserCog,
+    section: 'access',
     permission: 'membership.read',
     detailKind: 'user',
+    parentPath: '/app/users',
   },
-  { label: 'Roles', path: '/app/roles', icon: Shield, permission: 'membership.role.assign' },
-  { label: 'Permissions', path: '/app/permissions', icon: KeyRound, permission: 'membership.role.assign' },
-  { label: 'Audit Logs', path: '/app/audit', icon: ScrollText, permission: 'audit.read' },
-  { label: 'Isolation Tests', path: '/app/isolation', icon: ShieldCheck, platformAdminOnly: true },
-  { label: 'API Docs', path: '/app/api-docs', icon: FileCode2, platformAdminOnly: true },
-  { label: 'Settings', path: '/app/settings', icon: Settings },
-  { label: 'Account', path: '/app/account', icon: UserCircle2 },
+  {
+    label: 'Roles',
+    path: '/app/roles',
+    icon: Shield,
+    section: 'access',
+    permission: 'membership.role.assign',
+  },
+  {
+    label: 'Add Role',
+    path: '/app/roles/new',
+    icon: ShieldPlus,
+    section: 'access',
+    permission: 'membership.role.assign',
+    indent: true,
+    parentPath: '/app/roles',
+  },
+  {
+    label: 'Permissions',
+    path: '/app/permissions',
+    icon: KeyRound,
+    section: 'access',
+    permission: 'membership.role.assign',
+  },
+  {
+    label: 'Audit Logs',
+    path: '/app/audit',
+    icon: ScrollText,
+    section: 'access',
+    permission: 'audit.read',
+  },
+  {
+    label: 'Isolation Tests',
+    path: '/app/isolation',
+    icon: ShieldCheck,
+    section: 'system',
+    platformAdminOnly: true,
+  },
+  {
+    label: 'API Docs',
+    path: '/app/api-docs',
+    icon: FileCode2,
+    section: 'system',
+    platformAdminOnly: true,
+  },
+  { label: 'Settings', path: '/app/settings', icon: Settings, section: 'system' },
 ];
 
 export function formatContextLabel(ctx: AuthorizedContext | null): string {
@@ -281,7 +530,46 @@ export function AppShell({
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [navFilter, setNavFilter] = useState('');
+  const [expandedNavGroups, setExpandedNavGroups] = useState<Record<string, boolean>>({});
+  const [railTooltip, setRailTooltip] = useState<{
+    label: string;
+    detail?: string;
+    top: number;
+    left: number;
+  } | null>(null);
   const switchersRef = useRef<HTMLDivElement | null>(null);
+
+  const showRailTooltip = (el: HTMLElement, label: string, detail?: string) => {
+    const rect = el.getBoundingClientRect();
+    setRailTooltip({
+      label,
+      detail,
+      top: rect.top + rect.height / 2,
+      left: rect.right + 10,
+    });
+  };
+  const hideRailTooltip = () => setRailTooltip(null);
+
+  const toggleSidebarCollapsed = () => {
+    setRailTooltip(null);
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
@@ -626,13 +914,99 @@ export function AppShell({
     if (item.path === '/app/organizations/new') {
       return !isSelfStudent;
     }
-    if (item.path === '/app/schools' || item.path === '/app/schools/new') return canViewSchools;
+    if (item.path === '/app/schools' || item.path === '/app/schools/list' || item.path === '/app/schools/new') {
+      return canViewSchools;
+    }
     if (item.path === '/app/branches') return canViewBranches;
     if (!item.permission) return true;
     if (user?.isPlatformAdmin) return true;
     if (!activeContext || isSelfUser || isSelfStudent) return false;
     return hasPermission(item.permission);
   });
+
+  const navGroups = useMemo(() => {
+    const visiblePathSet = new Set(visibleNav.map((navItem) => navItem.path));
+    const groups: Array<{ item: NavItem; section: NavSection; children: NavItem[] }> = [];
+    const groupByParent = new Map<
+      string,
+      { item: NavItem; section: NavSection; children: NavItem[] }
+    >();
+
+    for (const item of visibleNav) {
+      if (item.parentPath && visiblePathSet.has(item.parentPath)) {
+        const parentGroup = groupByParent.get(item.parentPath);
+        if (parentGroup) {
+          parentGroup.children.push(item);
+          continue;
+        }
+      }
+      const effectiveSection: NavSection =
+        item.parentPath && !visiblePathSet.has(item.parentPath)
+          ? item.path === '/app/apply'
+            ? 'primary'
+            : item.path === '/app/profile'
+              ? 'system'
+              : item.section
+          : item.section;
+      const group = { item, section: effectiveSection, children: [] as NavItem[] };
+      groups.push(group);
+      groupByParent.set(item.path, group);
+    }
+    return groups;
+  }, [visibleNav]);
+
+  const normalizedNavFilter = navFilter.trim().toLowerCase();
+
+  const navSections = useMemo(() => {
+    const filteredGroups = !normalizedNavFilter
+      ? navGroups
+      : navGroups
+          .map((group) => {
+            const parentMatch = group.item.label.toLowerCase().includes(normalizedNavFilter);
+            const matchingChildren = group.children.filter((child) =>
+              child.label.toLowerCase().includes(normalizedNavFilter)
+            );
+            if (parentMatch) return group;
+            if (matchingChildren.length > 0) {
+              return { ...group, children: matchingChildren };
+            }
+            return null;
+          })
+          .filter(
+            (g): g is { item: NavItem; section: NavSection; children: NavItem[] } => g !== null
+          );
+
+    return NAV_SECTION_ORDER.map((sec) => ({
+      ...sec,
+      groups: filteredGroups.filter((group) => group.section === sec.id),
+    })).filter((sec) => sec.groups.length > 0);
+  }, [navGroups, normalizedNavFilter]);
+
+  const activeParentPathKey = useMemo(() => {
+    const keys: string[] = [];
+    for (const group of navGroups) {
+      if (group.children.length > 0 && group.children.some((child) => isNavItemActive(child, path))) {
+        keys.push(group.item.path);
+      }
+    }
+    return keys.join('|');
+  }, [navGroups, path]);
+
+  useEffect(() => {
+    if (!activeParentPathKey) return;
+    const keys = activeParentPathKey.split('|').filter(Boolean);
+    setExpandedNavGroups((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const key of keys) {
+        if (!next[key]) {
+          next[key] = true;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [activeParentPathKey]);
 
   const platformGroups = useMemo(() => {
     if (!user?.isPlatformAdmin) return [];
@@ -984,6 +1358,7 @@ export function AppShell({
       if (
         studentMatch &&
         studentMatch[1] !== 'list' &&
+        studentMatch[1] !== 'new' &&
         studentMatch[1] !== 'details' &&
         studentMatch[1] !== 'applicants' &&
         studentMatch[1] !== 'assignments'
@@ -991,11 +1366,17 @@ export function AppShell({
         localStorage.setItem(LAST_STUDENT_ID_KEY, decodeURIComponent(studentMatch[1]));
       }
       const staffMatch = path.match(/^\/app\/staff\/([^/]+)$/);
-      if (staffMatch && staffMatch[1] !== 'details' && staffMatch[1] !== 'assignments') {
+      if (
+        staffMatch &&
+        staffMatch[1] !== 'list' &&
+        staffMatch[1] !== 'new' &&
+        staffMatch[1] !== 'details' &&
+        staffMatch[1] !== 'assignments'
+      ) {
         localStorage.setItem(LAST_STAFF_ID_KEY, decodeURIComponent(staffMatch[1]));
       }
       const userMatch = path.match(/^\/app\/users\/([^/]+)$/);
-      if (userMatch && userMatch[1] !== 'details') {
+      if (userMatch && userMatch[1] !== 'details' && userMatch[1] !== 'new' && userMatch[1] !== 'list') {
         localStorage.setItem(LAST_USER_ID_KEY, decodeURIComponent(userMatch[1]));
       }
     } catch {
@@ -1018,19 +1399,19 @@ export function AppShell({
       student: {
         storageKey: LAST_STUDENT_ID_KEY,
         baseRoute: '/app/students',
-        detailRegex: /^\/app\/students\/(?!list$|details$|applicants$|assignments$)[^/]+$/,
+        detailRegex: /^\/app\/students\/(?!list$|new$|details$|applicants$|assignments$)[^/]+$/,
         emptyMessage: 'No student records available yet. Select a student from the list.',
       },
       staff: {
         storageKey: LAST_STAFF_ID_KEY,
         baseRoute: '/app/staff',
-        detailRegex: /^\/app\/staff\/(?!details$)[^/]+$/,
+        detailRegex: /^\/app\/staff\/(?!list$|new$|details$|assignments$)[^/]+$/,
         emptyMessage: 'No staff records available yet. Select a staff member from the list.',
       },
       user: {
         storageKey: LAST_USER_ID_KEY,
         baseRoute: '/app/users',
-        detailRegex: /^\/app\/users\/(?!details$)[^/]+$/,
+        detailRegex: /^\/app\/users\/(?!details$|new$|list$)[^/]+$/,
         emptyMessage: 'No user records available yet. Select a user from the list.',
       },
     };
@@ -1137,122 +1518,481 @@ export function AppShell({
     navigate(baseRoute);
   };
 
-  const SidebarContent = (
-    <div className="flex flex-col h-full">
-      <div className="h-16 px-5 flex items-center justify-between shrink-0">
-        <button
-          type="button"
-          onClick={() =>
-            navigate(isSelfStudent ? '/app/my-profile' : isSelfUser ? '/app/apply' : '/app/dashboard')
-          }
-          className="focus-visible:outline-2 focus-visible:outline-[#228B22] rounded"
-        >
-          <BrandLogo size={28} />
-        </button>
-        <button
-          type="button"
-          onClick={() => setSidebarOpen(false)}
-          aria-label="Close navigation menu"
-          className="lg:hidden p-1.5 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
-        >
-          <X className="w-5 h-5" />
-        </button>
-      </div>
+  const renderSidebar = (isRail: boolean) => {
+    const footerCaption = isSelfUser ? user?.email : currentRoleLabel || user?.email;
 
-      <nav className="flex-1 px-3 py-3 space-y-0.5 overflow-y-auto" aria-label="Primary navigation">
-        {visibleNav.map((item) => {
-          const Icon = item.icon;
-          const active =
-            item.detailKind === 'applicant'
-              ? (/^\/app\/applicants\/[^/]+$/.test(path) && path !== '/app/applicants/details') ||
-                /^\/app\/students\/applicants\/[^/]+$/.test(path)
-              : item.detailKind === 'student'
-                ? /^\/app\/students\/[^/]+$/.test(path) &&
-                  path !== '/app/students/list' &&
-                  path !== '/app/students/applicants' &&
-                  path !== '/app/students/details' &&
-                  path !== '/app/students/assignments'
-                : item.detailKind === 'staff'
-                  ? /^\/app\/staff\/[^/]+$/.test(path) &&
-                    path !== '/app/staff/details' &&
-                    path !== '/app/staff/assignments'
-                  : item.detailKind === 'user'
-                    ? /^\/app\/users\/[^/]+$/.test(path) && path !== '/app/users/details'
-                    : item.path === '/app/applicants'
-                      ? path === '/app/applicants' || path === '/app/students/applicants'
-                      : path === item.path ||
-                        (item.path === '/app/schools' && path === '/app/organizations') ||
-                        (item.path === '/app/users' && path === '/app/memberships');
-          const isDetailItem = Boolean(item.detailKind || item.indent);
-          return (
-            <button
-              key={item.path}
-              type="button"
-              onClick={() => {
-                if (item.detailKind) {
-                  void handleOpenDetailNav(item.detailKind);
-                } else {
-                  navigate(item.path);
-                  setSidebarOpen(false);
-                }
-              }}
-              className={`w-full flex items-center gap-2.5 ${
-                isDetailItem ? 'pl-8 pr-3 py-1.5 text-[13px]' : 'px-3 py-2 text-sm'
-              } rounded-lg font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22] ${
-                active
-                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/50'
-              }`}
-            >
-              <Icon
-                className={`${isDetailItem ? 'w-3.5 h-3.5' : 'w-4 h-4'} shrink-0 ${
-                  active ? 'text-[#228B22] dark:text-[#4ade80]' : 'text-slate-400 dark:text-slate-500'
-                }`}
-              />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+    return (
+      <div className="flex flex-col h-full text-slate-700 dark:text-slate-300">
+        {/* Brand Header */}
+        <div
+          className={`h-16 border-b border-slate-200/80 dark:border-slate-800 flex items-center shrink-0 ${
+            isRail ? 'justify-center px-2' : 'justify-between pl-4 pr-3'
+          }`}
+        >
+          <button
+            type="button"
+            aria-label={isRail ? 'Darasa360 Home' : undefined}
+            onMouseEnter={
+              isRail ? (e) => showRailTooltip(e.currentTarget, 'Darasa360', 'Go to home') : undefined
+            }
+            onMouseLeave={isRail ? hideRailTooltip : undefined}
+            onFocus={
+              isRail ? (e) => showRailTooltip(e.currentTarget, 'Darasa360', 'Go to home') : undefined
+            }
+            onBlur={isRail ? hideRailTooltip : undefined}
+            onClick={() => {
+              hideRailTooltip();
+              navigate(isSelfStudent ? '/app/my-profile' : isSelfUser ? '/app/apply' : '/app/dashboard');
+            }}
+            className="focus-visible:outline-2 focus-visible:outline-slate-400 dark:focus-visible:outline-slate-500 rounded-lg p-1 transition-opacity hover:opacity-85"
+          >
+            <BrandLogo size={26} tone="auto" showWordmark={!isRail} />
+          </button>
 
-      <div className="p-3.5 border-t border-slate-200 dark:border-slate-800 shrink-0">
-        <div className="px-2 mb-2.5">
-          <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
-            {user?.fullName ?? 'Account'}
-          </p>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-            {user?.email}
-          </p>
+          {!isRail && (
+            <>
+              <button
+                type="button"
+                onClick={toggleSidebarCollapsed}
+                aria-label="Collapse sidebar"
+                title="Collapse sidebar"
+                className="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors focus-visible:outline-2 focus-visible:outline-slate-400 dark:focus-visible:outline-slate-500"
+              >
+                <PanelLeftClose className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(false)}
+                aria-label="Close navigation menu"
+                className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </>
+          )}
         </div>
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+
+        {/* Rail Expand Button or Quick Filter */}
+        {isRail ? (
+          <div className="px-3 pt-3 pb-1 flex justify-center shrink-0">
+            <button
+              type="button"
+              onClick={toggleSidebarCollapsed}
+              aria-label="Expand sidebar"
+              onMouseEnter={(e) =>
+                showRailTooltip(e.currentTarget, 'Expand sidebar', 'Show navigation labels')
+              }
+              onMouseLeave={hideRailTooltip}
+              onFocus={(e) =>
+                showRailTooltip(e.currentTarget, 'Expand sidebar', 'Show navigation labels')
+              }
+              onBlur={hideRailTooltip}
+              className="w-10 h-9 inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors focus-visible:outline-2 focus-visible:outline-slate-400 dark:focus-visible:outline-slate-500"
+            >
+              <PanelLeftOpen className="w-4 h-4" />
+            </button>
+          </div>
+        ) : (
+          <div className="px-3.5 pt-3.5 pb-2 shrink-0">
+            <div className="relative flex items-center">
+              <Search
+                aria-hidden="true"
+                className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 pointer-events-none absolute left-3"
+              />
+              <input
+                type="text"
+                value={navFilter}
+                onChange={(e) => setNavFilter(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setNavFilter('');
+                  }
+                }}
+                placeholder="Jump to page…"
+                aria-label="Filter navigation menu"
+                className="w-full h-9 pl-8.5 pr-8 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100/70 dark:hover:bg-slate-800 text-[13px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:border-slate-400 dark:focus:border-slate-500 focus:ring-2 focus:ring-slate-200/80 dark:focus:ring-slate-700/50 transition-colors"
+              />
+              {navFilter && (
+                <button
+                  type="button"
+                  onClick={() => setNavFilter('')}
+                  aria-label="Clear menu filter"
+                  className="absolute right-2 p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Primary Navigation */}
+        <nav
+          onScroll={isRail ? hideRailTooltip : undefined}
+          className={`flex-1 overflow-y-auto overscroll-contain ${
+            isRail ? 'px-3 py-2 space-y-2' : 'px-3 py-1.5'
+          }`}
+          aria-label="Primary navigation"
         >
-          <LogOut className="w-3.5 h-3.5" />
-          <span>Sign out</span>
-        </button>
+          {navSections.length === 0 ? (
+            !isRail && (
+              <div className="px-3 py-8 text-center">
+                <p className="text-[13px] font-medium text-slate-600 dark:text-slate-300">
+                  No matching pages
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setNavFilter('')}
+                  className="mt-1.5 text-xs font-medium text-slate-900 dark:text-slate-100 underline underline-offset-2 hover:opacity-75"
+                >
+                  Clear filter
+                </button>
+              </div>
+            )
+          ) : (
+            navSections.map((sec, secIdx) => (
+              <div
+                key={sec.id}
+                className={
+                  secIdx === 0
+                    ? undefined
+                    : isRail
+                      ? 'pt-2 border-t border-slate-200/80 dark:border-slate-800'
+                      : 'mt-3.5 pt-3 border-t border-slate-200/70 dark:border-slate-800'
+                }
+              >
+                {!isRail && sec.label && (
+                  <p className="px-2.5 pb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500 tracking-wide select-none">
+                    {sec.label}
+                  </p>
+                )}
+
+                <div className={isRail ? 'space-y-1 flex flex-col items-center' : 'space-y-0.5'}>
+                  {sec.groups.map((group) => {
+                    const { item, children } = group;
+                    const Icon = item.icon;
+                    const active = isNavItemActive(item, path);
+                    const hasActiveChild = children.some((child) => isNavItemActive(child, path));
+
+                    if (isRail) {
+                      const railHighlighted = active || hasActiveChild;
+                      const tooltipDetail =
+                        children.length > 0
+                          ? children.map((c) => c.label).join(' · ')
+                          : undefined;
+                      return (
+                        <button
+                          key={item.path}
+                          type="button"
+                          aria-label={item.label}
+                          aria-current={active ? 'page' : undefined}
+                          onMouseEnter={(e) =>
+                            showRailTooltip(e.currentTarget, item.label, tooltipDetail)
+                          }
+                          onMouseLeave={hideRailTooltip}
+                          onFocus={(e) =>
+                            showRailTooltip(e.currentTarget, item.label, tooltipDetail)
+                          }
+                          onBlur={hideRailTooltip}
+                          onClick={() => {
+                            hideRailTooltip();
+                            if (item.detailKind) {
+                              void handleOpenDetailNav(item.detailKind);
+                            } else {
+                              navigate(item.path);
+                            }
+                          }}
+                          className={`w-10 h-10 inline-flex items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-slate-400 dark:focus-visible:outline-slate-500 ${
+                            railHighlighted
+                              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                              : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          <Icon className="w-[18px] h-[18px] shrink-0" />
+                        </button>
+                      );
+                    }
+
+                    const hasChildren = children.length > 0;
+                    const isFiltering = Boolean(normalizedNavFilter);
+                    const isExpanded =
+                      hasChildren && (isFiltering || Boolean(expandedNavGroups[item.path]));
+                    const panelId = `nav-group-${item.path.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+
+                    const rowClasses = active
+                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-950 dark:text-white font-semibold'
+                      : hasActiveChild
+                        ? 'bg-slate-50 dark:bg-slate-800/50 text-slate-900 dark:text-slate-100 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800'
+                        : 'text-slate-700 dark:text-slate-300 font-medium hover:bg-slate-100/80 dark:hover:bg-slate-800/60 hover:text-slate-950 dark:hover:text-white';
+
+                    return (
+                      <div key={item.path}>
+                        <div
+                          className={`group flex items-center rounded-lg transition-colors ${rowClasses}`}
+                        >
+                          <button
+                            type="button"
+                            aria-current={active ? 'page' : undefined}
+                            onClick={() => {
+                              if (item.detailKind) {
+                                void handleOpenDetailNav(item.detailKind);
+                              } else {
+                                navigate(item.path);
+                                setSidebarOpen(false);
+                              }
+                              if (hasChildren) {
+                                setExpandedNavGroups((prev) => ({
+                                  ...prev,
+                                  [item.path]: true,
+                                }));
+                              }
+                            }}
+                            className={`flex-1 min-w-0 flex items-center gap-2.5 pl-2.5 py-2 text-[13.5px] text-left rounded-lg whitespace-nowrap focus-visible:outline-2 focus-visible:outline-slate-400 dark:focus-visible:outline-slate-500 ${
+                              hasChildren ? 'pr-1' : 'pr-2.5'
+                            }`}
+                          >
+                            <Icon
+                              className={`w-[17px] h-[17px] shrink-0 transition-colors ${
+                                active || hasActiveChild
+                                  ? 'text-slate-900 dark:text-slate-100'
+                                  : 'text-slate-400 dark:text-slate-500 group-hover:text-slate-700 dark:group-hover:text-slate-300'
+                              }`}
+                            />
+                            <span className="truncate">{item.label}</span>
+                          </button>
+
+                          {hasChildren && !isFiltering && (
+                            <button
+                              type="button"
+                              aria-expanded={isExpanded}
+                              aria-controls={panelId}
+                              aria-label={
+                                isExpanded ? `Collapse ${item.label}` : `Expand ${item.label}`
+                              }
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExpandedNavGroups((prev) => ({
+                                  ...prev,
+                                  [item.path]: !prev[item.path],
+                                }));
+                              }}
+                              className="mr-1 inline-flex items-center gap-1 px-1.5 h-7 rounded-md text-slate-400 hover:text-slate-900 dark:text-slate-500 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-slate-400 dark:focus-visible:outline-slate-500"
+                            >
+                              {!isExpanded && (
+                                <span className="font-mono text-[10.5px] tabular-nums text-slate-400 dark:text-slate-500">
+                                  {children.length}
+                                </span>
+                              )}
+                              <ChevronRight
+                                className={`w-3.5 h-3.5 transition-transform duration-200 motion-reduce:transition-none ${
+                                  isExpanded ? 'rotate-90 text-slate-600 dark:text-slate-300' : ''
+                                }`}
+                              />
+                            </button>
+                          )}
+                        </div>
+
+                        {hasChildren && (
+                          <div
+                            id={panelId}
+                            aria-hidden={!isExpanded}
+                            className={`grid transition-[grid-template-rows,opacity,margin] duration-200 ease-out motion-reduce:transition-none ${
+                              isExpanded
+                                ? 'mt-1 mb-1.5 grid-rows-[1fr] opacity-100'
+                                : 'mt-0 mb-0 grid-rows-[0fr] opacity-0'
+                            }`}
+                          >
+                            <div className="overflow-hidden">
+                              <div className="ml-[19px] pl-3 border-l border-slate-200 dark:border-slate-800 space-y-0.5 py-0.5">
+                                {children.map((child) => {
+                                  const ChildIcon = child.icon;
+                                  const childActive = isNavItemActive(child, path);
+                                  return (
+                                    <button
+                                      key={child.path}
+                                      type="button"
+                                      tabIndex={isExpanded ? 0 : -1}
+                                      aria-current={childActive ? 'page' : undefined}
+                                      onClick={() => {
+                                        if (child.detailKind) {
+                                          void handleOpenDetailNav(child.detailKind);
+                                        } else {
+                                          navigate(child.path);
+                                          setSidebarOpen(false);
+                                        }
+                                      }}
+                                      className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-[12.5px] rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-slate-400 dark:focus-visible:outline-slate-500 ${
+                                        childActive
+                                          ? 'bg-slate-100 dark:bg-slate-800 text-slate-950 dark:text-white font-semibold'
+                                          : 'text-slate-600 dark:text-slate-400 font-medium hover:text-slate-950 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                                      }`}
+                                    >
+                                      <ChildIcon
+                                        className={`w-3.5 h-3.5 shrink-0 ${
+                                          childActive
+                                            ? 'text-slate-900 dark:text-slate-100'
+                                            : 'text-slate-400 dark:text-slate-500'
+                                        }`}
+                                      />
+                                      <span className="truncate">{child.label}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))
+          )}
+        </nav>
+
+        {/* User Footer */}
+        <div className="border-t border-slate-200/80 dark:border-slate-800 p-3 shrink-0">
+          {isRail ? (
+            <div className="flex flex-col items-center gap-2">
+              <button
+                type="button"
+                aria-label="Open account"
+                onMouseEnter={(e) =>
+                  showRailTooltip(
+                    e.currentTarget,
+                    user?.fullName ?? 'User Profile',
+                    footerCaption ? `${footerCaption} · Open profile` : 'Open profile'
+                  )
+                }
+                onMouseLeave={hideRailTooltip}
+                onFocus={(e) =>
+                  showRailTooltip(
+                    e.currentTarget,
+                    user?.fullName ?? 'User Profile',
+                    footerCaption ? `${footerCaption} · Open profile` : 'Open profile'
+                  )
+                }
+                onBlur={hideRailTooltip}
+                onClick={() => {
+                  hideRailTooltip();
+                  navigate('/app/profile');
+                }}
+                className="rounded-full ring-1 ring-slate-200 dark:ring-slate-700 focus-visible:outline-2 focus-visible:outline-slate-400 dark:focus-visible:outline-slate-500 transition-opacity hover:opacity-85"
+              >
+                <UserAvatar
+                  avatarUrl={user?.avatarUrl}
+                  fullName={user?.fullName}
+                  email={user?.email}
+                  sizeClass="w-9 h-9"
+                  textClass="text-xs"
+                  className="!bg-slate-200 !text-slate-700 dark:!bg-slate-700 dark:!text-slate-100"
+                />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  hideRailTooltip();
+                  handleLogout();
+                }}
+                aria-label="Sign out"
+                onMouseEnter={(e) => showRailTooltip(e.currentTarget, 'Sign out')}
+                onMouseLeave={hideRailTooltip}
+                onFocus={(e) => showRailTooltip(e.currentTarget, 'Sign out')}
+                onBlur={hideRailTooltip}
+                className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors focus-visible:outline-2 focus-visible:outline-slate-400 dark:focus-visible:outline-slate-500"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  navigate('/app/profile');
+                  setSidebarOpen(false);
+                }}
+                className="flex-1 min-w-0 flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-left focus-visible:outline-2 focus-visible:outline-slate-400 dark:focus-visible:outline-slate-500"
+              >
+                <UserAvatar
+                  avatarUrl={user?.avatarUrl}
+                  fullName={user?.fullName}
+                  email={user?.email}
+                  sizeClass="w-8 h-8"
+                  textClass="text-[11px]"
+                  className="!bg-slate-200 !text-slate-700 dark:!bg-slate-700 dark:!text-slate-100 ring-1 ring-slate-200/80 dark:ring-slate-700"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 truncate leading-tight">
+                    {user?.fullName ?? 'Account'}
+                  </p>
+                  {footerCaption && (
+                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight">
+                      {footerCaption}
+                    </p>
+                  )}
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                title="Sign out"
+                aria-label="Sign out"
+                className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-slate-400 dark:focus-visible:outline-slate-500"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 sticky top-0 h-screen">
-        {SidebarContent}
+      <aside
+        className={`hidden lg:flex lg:flex-col lg:shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 sticky top-0 h-screen transition-[width] duration-200 ease-out motion-reduce:transition-none ${
+          sidebarCollapsed ? 'lg:w-[72px]' : 'lg:w-[260px]'
+        }`}
+      >
+        {renderSidebar(sidebarCollapsed)}
       </aside>
+
+      {/* Collapsed Sidebar Floating Tooltip */}
+      {sidebarCollapsed && railTooltip && (
+        <div
+          role="tooltip"
+          style={{ top: railTooltip.top, left: railTooltip.left }}
+          className="hidden lg:block fixed z-50 -translate-y-1/2 pointer-events-none max-w-[240px] rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-3 py-2 shadow-lg shadow-slate-950/20 dark:shadow-black/30 animate-darasa-fade-in"
+        >
+          <span
+            aria-hidden="true"
+            className="w-2 h-2 bg-slate-900 dark:bg-slate-100 rotate-45 absolute -left-1 top-1/2 -translate-y-1/2"
+          />
+          <p className="relative text-[12.5px] font-semibold leading-snug whitespace-nowrap">
+            {railTooltip.label}
+          </p>
+          {railTooltip.detail && (
+            <p className="relative mt-0.5 text-[11px] leading-snug text-slate-300 dark:text-slate-600">
+              {railTooltip.detail}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Mobile Drawer */}
       {sidebarOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-950/40"
+            className="fixed inset-0 bg-slate-950/40 backdrop-blur-[1px]"
             onClick={() => setSidebarOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative w-72 max-w-[85vw] h-full bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 z-10">
-            {SidebarContent}
+          <aside className="relative w-[272px] max-w-[85vw] h-full bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 z-10">
+            {renderSidebar(false)}
           </aside>
         </div>
       )}
@@ -1930,12 +2670,12 @@ export function AppShell({
                         role="menuitem"
                         onClick={() => {
                           setProfileMenuOpen(false);
-                          navigate('/app/account');
+                          navigate('/app/profile');
                         }}
                         className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 transition-colors"
                       >
-                        <UserCircle2 className="w-3.5 h-3.5 text-slate-400" />
-                        <span>Profile &amp; account</span>
+                        <UserRound className="w-3.5 h-3.5 text-slate-400" />
+                        <span>Profile &amp; security</span>
                       </button>
                       <button
                         type="button"
@@ -2006,10 +2746,10 @@ export function AppShell({
               )}
               <button
                 type="button"
-                onClick={() => navigate('/app/account')}
+                onClick={() => navigate('/app/profile')}
                 className="hover:text-slate-900 dark:hover:text-slate-100 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
               >
-                Account
+                Profile
               </button>
               <button
                 type="button"

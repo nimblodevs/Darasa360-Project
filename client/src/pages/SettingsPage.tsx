@@ -564,7 +564,7 @@ export function SettingsPage() {
             </div>
             <button
               type="button"
-              onClick={() => navigate('/app/account')}
+              onClick={() => navigate('/app/profile')}
               className="h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <UserCircle2 className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />

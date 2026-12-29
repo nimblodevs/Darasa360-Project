@@ -46,6 +46,8 @@ export const createPlatformUserSchema = z.object({
   scope: z.enum(['SCHOOL', 'CAMPUS']).optional(),
   campusIds: z.array(z.string().uuid()).optional(),
   roleKey: z.string().trim().min(2).max(60).optional(),
+  sourceEntityType: z.enum(['STAFF', 'STUDENT', 'GUARDIAN']).optional(),
+  sourceEntityId: z.string().uuid().optional(),
 });
 
 export const platformOrganizationMembershipSchema = z.object({

@@ -421,7 +421,6 @@ export class AdmissionsController {
       campusId: data.campusId,
       gradeLevel: data.gradeLevel,
       stream: data.stream,
-      admissionDate: data.admissionDate,
       actorUserId: ctx.userId,
       requestId: req.requestId ?? 'unknown',
       ip: req.ip,

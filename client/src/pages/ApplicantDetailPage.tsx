@@ -342,7 +342,6 @@ export function ApplicantDetailPage({ applicantId }: { applicantId: string }) {
     campusId: '',
     gradeLevel: '',
     stream: 'East',
-    admissionDate: new Date().toISOString().slice(0, 10),
   });
 
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
@@ -727,7 +726,6 @@ export function ApplicantDetailPage({ applicantId }: { applicantId: string }) {
       campusId: applicant.campusId,
       gradeLevel: applicant.targetGradeLevel,
       stream: applicant.preferredStream || 'East',
-      admissionDate: new Date().toISOString().slice(0, 10),
     });
     setEnrollOpen(true);
   };
@@ -775,7 +773,6 @@ export function ApplicantDetailPage({ applicantId }: { applicantId: string }) {
           campusId: isMultiCampus ? enrollForm.campusId || applicant.campusId : applicant.campusId,
           gradeLevel: enrollForm.gradeLevel.trim(),
           stream: enrollForm.stream.trim(),
-          admissionDate: enrollForm.admissionDate || undefined,
         }),
       });
       setEnrollOpen(false);
@@ -3008,12 +3005,18 @@ export function ApplicantDetailPage({ applicantId }: { applicantId: string }) {
               />
             </div>
             <div className="sm:col-span-2">
-              <FormFieldLabel htmlFor="enr-date" label="Admission Date" required />
-              <DatePicker
+              <FormFieldLabel htmlFor="enr-date" label="Admission Date" />
+              <div
                 id="enr-date"
-                value={enrollForm.admissionDate}
-                onChange={(val) => setEnrollForm((p) => ({ ...p, admissionDate: val }))}
-              />
+                className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 flex items-center justify-between gap-3 text-xs"
+              >
+                <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                  {new Date().toISOString().slice(0, 10)}
+                </span>
+                <span className="text-slate-500 dark:text-slate-400">
+                  System-generated on enroll
+                </span>
+              </div>
             </div>
             {(applicant.applicantUserId || (applicant.documents?.length ?? 0) > 0) && (
               <div className="sm:col-span-2 rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 px-3.5 py-2.5 text-xs text-emerald-900 dark:text-emerald-200 space-y-1">

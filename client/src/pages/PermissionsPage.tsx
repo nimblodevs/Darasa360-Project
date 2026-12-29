@@ -1,20 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  Check,
   Lock,
   RotateCcw,
 } from 'lucide-react';
 import type { PermissionRecord, RoleWithPermissions } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
-import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
-
-type ViewMode = 'editor' | 'matrix';
 
 const RESOURCE_LABEL: Record<string, string> = {
   platform: 'Platform Governance',
@@ -56,7 +52,6 @@ export function PermissionsPage() {
   const { navigate } = useRouter();
   const { notify } = useToast();
 
-  const [view, setView] = useState<ViewMode>('editor');
   const [roles, setRoles] = useState<RoleWithPermissions[]>([]);
   const [permissions, setPermissions] = useState<PermissionRecord[]>([]);
   const [lockedOrganizationAdminPerms, setLockedOrganizationAdminPerms] = useState<string[]>([]);
@@ -220,35 +215,6 @@ export function PermissionsPage() {
     }
   };
 
-  const handleMatrixToggle = async (role: RoleWithPermissions, permKey: string) => {
-    const editable =
-      canEdit &&
-      (role.key !== 'platform_admin' || isPlatformAdmin) &&
-      (role.key !== 'organization_admin' || isOrganizationAdmin) &&
-      !isLockedPerm(role, permKey);
-    if (!editable) return;
-    const next = new Set(role.permissions);
-    if (next.has(permKey)) next.delete(permKey);
-    else next.add(permKey);
-    try {
-      const endpoint = isPlatformAdmin
-        ? `/platform/roles/${role.id}/permissions`
-        : `/rbac/roles/${role.id}/permissions`;
-      const res = await apiFetch<{ role: RoleWithPermissions }>(
-        endpoint,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({ permissionKeys: Array.from(next).sort() }),
-        }
-      );
-      setRoles((prev) => prev.map((r) => (r.id === res.role.id ? res.role : r)));
-      notify('success', `${role.name}: ${permKey} ${next.has(permKey) ? 'enabled' : 'removed'}.`);
-      await refreshContexts();
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to update permission.');
-    }
-  };
-
   if (!activeContext && !isPlatformAdmin) {
     return (
       <AppShell title="Permissions">
@@ -275,52 +241,17 @@ export function PermissionsPage() {
     <AppShell
       title="Permissions"
       actions={
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => navigate('/app/roles')}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Roles</span>
-          </button>
-          <div
-            className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5"
-            role="tablist"
-            aria-label="Permissions view mode"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === 'editor'}
-              onClick={() => setView('editor')}
-              className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                view === 'editor'
-                  ? 'bg-[#228B22] text-white'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-              }`}
-            >
-              Role Editor
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === 'matrix'}
-              onClick={() => setView('matrix')}
-              className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                view === 'matrix'
-                  ? 'bg-[#228B22] text-white'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-              }`}
-            >
-              Matrix
-            </button>
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={() => navigate('/app/roles')}
+          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Back to Roles</span>
+        </button>
       }
     >
-      {view === 'editor' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Role Picker */}
           <aside className="lg:col-span-4 xl:col-span-3 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
             <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800">
@@ -522,87 +453,7 @@ export function PermissionsPage() {
               </div>
             )}
           </div>
-        </div>
-      ) : (
-        /* Matrix Overview Mode */
-        <DataTable<PermissionRecord>
-          dense
-          stickyHeader
-          loading={loading}
-          rows={permissions}
-          rowKey={(perm) => perm.key}
-          groups={groupedPermissions.map(([resource, items]) => ({
-            key: resource,
-            label: RESOURCE_LABEL[resource] ?? resource,
-            rows: items,
-          }))}
-          columns={[
-            {
-              key: 'permission',
-              header: 'Permission',
-              sticky: true,
-              className: 'min-w-[230px]',
-              render: (perm) => (
-                <p className="font-mono text-xs text-slate-900 dark:text-slate-100">
-                  {perm.key}
-                </p>
-              ),
-            },
-            ...roles.map<ColumnDef<PermissionRecord>>((r) => ({
-              key: r.id,
-              align: 'center',
-              header: (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedRoleId(r.id);
-                    setView('editor');
-                  }}
-                  className="hover:text-[#228B22] dark:hover:text-[#4ade80] transition-colors whitespace-nowrap"
-                >
-                  {r.name}
-                </button>
-              ),
-              render: (perm) => {
-                const has = r.permissions.includes(perm.key);
-                const locked = isLockedPerm(r, perm.key);
-                const editable =
-                  canEdit &&
-                  (r.key !== 'platform_admin' || isPlatformAdmin) &&
-                  (r.key !== 'organization_admin' || isOrganizationAdmin) &&
-                  !locked;
-                return (
-                  <button
-                    type="button"
-                    disabled={!editable}
-                    onClick={() => handleMatrixToggle(r, perm.key)}
-                    aria-label={`${has ? 'Revoke' : 'Grant'} ${perm.key} for ${r.name}`}
-                    className={`inline-flex items-center justify-center w-6 h-6 rounded-md transition-colors ${
-                      has
-                        ? locked
-                          ? 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-300'
-                          : 'bg-[#228B22]/15 text-[#228B22] dark:text-[#4ade80] hover:bg-[#228B22]/25'
-                        : editable
-                          ? 'text-slate-300 dark:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-500'
-                          : 'text-transparent'
-                    } ${!editable ? 'cursor-not-allowed' : 'cursor-pointer'}`}
-                  >
-                    {has ? (
-                      locked ? (
-                        <Lock className="w-3 h-3" />
-                      ) : (
-                        <Check className="w-3.5 h-3.5" />
-                      )
-                    ) : (
-                      <span className="text-[11px]">·</span>
-                    )}
-                  </button>
-                );
-              },
-            })),
-          ]}
-        />
-      )}
+      </div>
 
       <ConfirmDialog
         open={resetConfirmOpen}

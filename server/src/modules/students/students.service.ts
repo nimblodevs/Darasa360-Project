@@ -1,7 +1,12 @@
 import type {
   Gender,
+  GuardianDetail,
+  GuardianLinkedStudent,
   GuardianLinkRecord,
   GuardianRelationship,
+  GuardianStats,
+  GuardianSummary,
+  LinkableStudentOption,
   StudentDocumentRecord,
   StudentDocumentType,
   StudentRecord,
@@ -10,7 +15,7 @@ import type {
   StudentWithGuardians,
 } from './students.types.ts';
 import { generateUuid } from '../../core/crypto.ts';
-import type { DarasaDatabase } from '../../core/db.ts';
+import type { DarasaDatabase, DbGuardianRow } from '../../core/db.ts';
 import { ApiError } from '../../core/errors.ts';
 import type { DomainEventBus } from '../../core/eventBus.ts';
 import type { AuditService } from '../audit/index.ts';
@@ -55,9 +60,28 @@ export interface EnrollStudentInput {
     gender: Gender;
     gradeLevel: string;
     stream: string;
-    admissionDate?: string;
     nationalNemisUpi?: string | null;
     medicalNotes?: string | null;
+    enrollmentSource?: 'WALK_IN' | 'TRANSFER' | 'ONLINE' | null;
+    intakeYear?: string | null;
+    intakeTerm?: 'TERM_1' | 'TERM_2' | 'TERM_3' | null;
+    boardingPreference?: 'DAY' | 'BOARDING' | 'FLEXIBLE' | null;
+    mealPlanPreference?: 'SCHOOL_LUNCH' | 'PACKED_LUNCH' | 'NOT_APPLICABLE' | null;
+    transportRequired?: boolean | null;
+    coCurricularInterests?: string | null;
+    previousSchool?: string | null;
+    previousGradeCompleted?: string | null;
+    reasonForTransfer?: string | null;
+    birthCertificateNumber?: string | null;
+    nationality?: string | null;
+    religion?: string | null;
+    languagesSpoken?: string | null;
+    bloodGroup?: string | null;
+    county?: string | null;
+    subCounty?: string | null;
+    homeAddress?: string | null;
+    allergies?: string | null;
+    specialNeeds?: string | null;
   };
   actorUserId: string;
   requestId: string;
@@ -83,6 +107,26 @@ export interface UpdateStudentInput {
     reason?: string;
     nationalNemisUpi?: string | null;
     medicalNotes?: string | null;
+    enrollmentSource?: 'WALK_IN' | 'TRANSFER' | 'ONLINE' | null;
+    intakeYear?: string | null;
+    intakeTerm?: 'TERM_1' | 'TERM_2' | 'TERM_3' | null;
+    boardingPreference?: 'DAY' | 'BOARDING' | 'FLEXIBLE' | null;
+    mealPlanPreference?: 'SCHOOL_LUNCH' | 'PACKED_LUNCH' | 'NOT_APPLICABLE' | null;
+    transportRequired?: boolean | null;
+    coCurricularInterests?: string | null;
+    previousSchool?: string | null;
+    previousGradeCompleted?: string | null;
+    reasonForTransfer?: string | null;
+    birthCertificateNumber?: string | null;
+    nationality?: string | null;
+    religion?: string | null;
+    languagesSpoken?: string | null;
+    bloodGroup?: string | null;
+    county?: string | null;
+    subCounty?: string | null;
+    homeAddress?: string | null;
+    allergies?: string | null;
+    specialNeeds?: string | null;
   };
   actorUserId: string;
   requestId: string;
@@ -291,18 +335,21 @@ export class StudentsService {
 
     if (input.search) {
       const q = input.search.trim().toLowerCase();
+      const qDigits = q.replace(/\D/g, '');
       enriched = enriched.filter((s) => {
         const fullName = [s.firstName, s.middleName, s.lastName].filter(Boolean).join(' ').toLowerCase();
-        const guardianHit = s.guardians.some(
-          (g) => g.fullName.toLowerCase().includes(q) || g.phone.toLowerCase().includes(q)
-        );
+        const guardianPhoneHit = s.guardians.some((g) => {
+          if (g.phone.toLowerCase().includes(q)) return true;
+          if (qDigits.length >= 3) {
+            return g.phone.replace(/\D/g, '').includes(qDigits);
+          }
+          return false;
+        });
         return (
           s.admissionNumber.toLowerCase().includes(q) ||
           fullName.includes(q) ||
-          s.gradeLevel.toLowerCase().includes(q) ||
-          (s.stream ?? '').toLowerCase().includes(q) ||
           (s.nationalNemisUpi ?? '').toLowerCase().includes(q) ||
-          guardianHit
+          guardianPhoneHit
         );
       });
     }
@@ -402,10 +449,30 @@ export class StudentsService {
         gender: input.data.gender,
         gradeLevel: input.data.gradeLevel,
         stream,
-        admissionDate: input.data.admissionDate || today,
+        admissionDate: today,
         status: 'ACTIVE',
         nationalNemisUpi: input.data.nationalNemisUpi?.trim().toUpperCase() || null,
         medicalNotes: input.data.medicalNotes?.trim() || null,
+        enrollmentSource: input.data.enrollmentSource ?? 'WALK_IN',
+        intakeYear: input.data.intakeYear?.trim() || null,
+        intakeTerm: input.data.intakeTerm ?? null,
+        boardingPreference: input.data.boardingPreference ?? null,
+        mealPlanPreference: input.data.mealPlanPreference ?? null,
+        transportRequired: input.data.transportRequired ?? null,
+        coCurricularInterests: input.data.coCurricularInterests?.trim() || null,
+        previousSchool: input.data.previousSchool?.trim() || null,
+        previousGradeCompleted: input.data.previousGradeCompleted?.trim() || null,
+        reasonForTransfer: input.data.reasonForTransfer?.trim() || null,
+        birthCertificateNumber: input.data.birthCertificateNumber?.trim() || null,
+        nationality: input.data.nationality?.trim() || null,
+        religion: input.data.religion?.trim() || null,
+        languagesSpoken: input.data.languagesSpoken?.trim() || null,
+        bloodGroup: input.data.bloodGroup?.trim() || null,
+        county: input.data.county?.trim() || null,
+        subCounty: input.data.subCounty?.trim() || null,
+        homeAddress: input.data.homeAddress?.trim() || null,
+        allergies: input.data.allergies?.trim() || null,
+        specialNeeds: input.data.specialNeeds?.trim() || null,
         createdAt: now,
         updatedAt: now,
         deletedAt: null,
@@ -493,6 +560,66 @@ export class StudentsService {
           : {}),
         ...(input.patch.medicalNotes !== undefined
           ? { medicalNotes: input.patch.medicalNotes?.trim() || null }
+          : {}),
+        ...(input.patch.enrollmentSource !== undefined
+          ? { enrollmentSource: input.patch.enrollmentSource }
+          : {}),
+        ...(input.patch.intakeYear !== undefined
+          ? { intakeYear: input.patch.intakeYear?.trim() || null }
+          : {}),
+        ...(input.patch.intakeTerm !== undefined
+          ? { intakeTerm: input.patch.intakeTerm }
+          : {}),
+        ...(input.patch.boardingPreference !== undefined
+          ? { boardingPreference: input.patch.boardingPreference }
+          : {}),
+        ...(input.patch.mealPlanPreference !== undefined
+          ? { mealPlanPreference: input.patch.mealPlanPreference }
+          : {}),
+        ...(input.patch.transportRequired !== undefined
+          ? { transportRequired: input.patch.transportRequired }
+          : {}),
+        ...(input.patch.coCurricularInterests !== undefined
+          ? { coCurricularInterests: input.patch.coCurricularInterests?.trim() || null }
+          : {}),
+        ...(input.patch.previousSchool !== undefined
+          ? { previousSchool: input.patch.previousSchool?.trim() || null }
+          : {}),
+        ...(input.patch.previousGradeCompleted !== undefined
+          ? { previousGradeCompleted: input.patch.previousGradeCompleted?.trim() || null }
+          : {}),
+        ...(input.patch.reasonForTransfer !== undefined
+          ? { reasonForTransfer: input.patch.reasonForTransfer?.trim() || null }
+          : {}),
+        ...(input.patch.birthCertificateNumber !== undefined
+          ? { birthCertificateNumber: input.patch.birthCertificateNumber?.trim() || null }
+          : {}),
+        ...(input.patch.nationality !== undefined
+          ? { nationality: input.patch.nationality?.trim() || null }
+          : {}),
+        ...(input.patch.religion !== undefined
+          ? { religion: input.patch.religion?.trim() || null }
+          : {}),
+        ...(input.patch.languagesSpoken !== undefined
+          ? { languagesSpoken: input.patch.languagesSpoken?.trim() || null }
+          : {}),
+        ...(input.patch.bloodGroup !== undefined
+          ? { bloodGroup: input.patch.bloodGroup?.trim() || null }
+          : {}),
+        ...(input.patch.county !== undefined
+          ? { county: input.patch.county?.trim() || null }
+          : {}),
+        ...(input.patch.subCounty !== undefined
+          ? { subCounty: input.patch.subCounty?.trim() || null }
+          : {}),
+        ...(input.patch.homeAddress !== undefined
+          ? { homeAddress: input.patch.homeAddress?.trim() || null }
+          : {}),
+        ...(input.patch.allergies !== undefined
+          ? { allergies: input.patch.allergies?.trim() || null }
+          : {}),
+        ...(input.patch.specialNeeds !== undefined
+          ? { specialNeeds: input.patch.specialNeeds?.trim() || null }
           : {}),
       });
       if (!row) {
@@ -1590,5 +1717,838 @@ export class StudentsService {
       input.allowedCampusIds,
       existing.id
     )!;
+  }
+
+  // ---- Guardian / Parent Directory & Cross-School Student Linking ----
+
+  private normalizePhoneKey(phone: string | null | undefined): string {
+    if (!phone) return '';
+    const digits = phone.replace(/\D/g, '');
+    if (digits.length < 7) return '';
+    return digits.length >= 9 ? digits.slice(-9) : digits;
+  }
+
+  private normalizeEmailKey(email: string | null | undefined): string {
+    const trimmed = email?.trim().toLowerCase() ?? '';
+    return trimmed;
+  }
+
+  private clusterGuardians(rows: DbGuardianRow[]): DbGuardianRow[][] {
+    const n = rows.length;
+    if (n === 0) return [];
+    const parent = Array.from({ length: n }, (_, i) => i);
+    const find = (x: number): number => {
+      let cur = x;
+      while (parent[cur] !== cur) {
+        parent[cur] = parent[parent[cur]];
+        cur = parent[cur];
+      }
+      return cur;
+    };
+    const union = (a: number, b: number) => {
+      const ra = find(a);
+      const rb = find(b);
+      if (ra !== rb) parent[rb] = ra;
+    };
+
+    const byUserId = new Map<string, number>();
+    const byEmail = new Map<string, number>();
+    const byPhone = new Map<string, number>();
+
+    for (let i = 0; i < n; i += 1) {
+      const g = rows[i];
+      if (g.userId) {
+        const prev = byUserId.get(g.userId);
+        if (prev !== undefined) union(i, prev);
+        else byUserId.set(g.userId, i);
+      }
+      const ek = this.normalizeEmailKey(g.email);
+      if (ek) {
+        const prev = byEmail.get(ek);
+        if (prev !== undefined) union(i, prev);
+        else byEmail.set(ek, i);
+      }
+      const pk = this.normalizePhoneKey(g.phone);
+      if (pk) {
+        const prev = byPhone.get(pk);
+        if (prev !== undefined) union(i, prev);
+        else byPhone.set(pk, i);
+      }
+    }
+
+    const clusters = new Map<number, DbGuardianRow[]>();
+    for (let i = 0; i < n; i += 1) {
+      const root = find(i);
+      const list = clusters.get(root) ?? [];
+      list.push(rows[i]);
+      clusters.set(root, list);
+    }
+    return Array.from(clusters.values());
+  }
+
+  private buildGuardianSummaryFromCluster(
+    cluster: DbGuardianRow[],
+    preferredId: string | null,
+    scopeMap: Map<string, { organizationId: string; allowedCampusIds: string[] | null }>,
+    includePrimarySchoolId?: string | null
+  ): GuardianSummary {
+    const sorted = [...cluster].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const primary =
+      (preferredId ? sorted.find((r) => r.id === preferredId) : null) ??
+      (includePrimarySchoolId ? sorted.find((r) => r.schoolId === includePrimarySchoolId) : null) ??
+      sorted[0];
+
+    const orgById = new Map(this.db.tables.organizations.filter((o) => o.deletedAt === null).map((o) => [o.id, o]));
+    const schoolById = new Map(this.db.tables.schools.filter((s) => s.deletedAt === null).map((s) => [s.id, s]));
+    const campusById = new Map(this.db.tables.campuses.filter((c) => c.deletedAt === null).map((c) => [c.id, c]));
+    const studentById = new Map(this.db.tables.students.filter((s) => s.deletedAt === null).map((s) => [s.id, s]));
+    const clusterIds = new Set(sorted.map((r) => r.id));
+
+    const linkedStudents: GuardianLinkedStudent[] = [];
+    const seenStudentIds = new Set<string>();
+
+    for (const sg of this.db.tables.studentGuardians) {
+      if (sg.deletedAt !== null || !clusterIds.has(sg.guardianId)) continue;
+      const scope = scopeMap.get(sg.schoolId);
+      if (!scope) continue;
+      const student = studentById.get(sg.studentId);
+      if (!student || seenStudentIds.has(student.id)) continue;
+      if (scope.allowedCampusIds !== null && !scope.allowedCampusIds.includes(student.campusId)) continue;
+      seenStudentIds.add(student.id);
+
+      const school = schoolById.get(student.schoolId);
+      const org = orgById.get(student.organizationId);
+      const campus = campusById.get(student.campusId);
+      linkedStudents.push({
+        linkId: sg.id,
+        guardianRowId: sg.guardianId,
+        studentId: student.id,
+        admissionNumber: student.admissionNumber,
+        fullName: [student.firstName, student.middleName, student.lastName].filter(Boolean).join(' '),
+        gradeLevel: student.gradeLevel,
+        stream: student.stream,
+        status: student.status,
+        schoolId: student.schoolId,
+        schoolName: school?.name ?? 'School',
+        campusId: student.campusId,
+        campusName: campus?.name ?? 'Campus',
+        organizationId: student.organizationId,
+        organizationName: org?.name ?? 'Organization',
+        isSameSchool: student.schoolId === primary.schoolId,
+        relationship: sg.relationship,
+        isPrimary: sg.isPrimary,
+        isEmergencyContact: sg.isEmergencyContact,
+        linkedAt: sg.createdAt,
+      });
+    }
+
+    linkedStudents.sort((a, b) => {
+      if (a.isSameSchool !== b.isSameSchool) return a.isSameSchool ? -1 : 1;
+      return a.fullName.localeCompare(b.fullName);
+    });
+
+    const userId =
+      primary.userId ??
+      sorted.find((r) => Boolean(r.userId))?.userId ??
+      null;
+    const primaryEmail = this.normalizeEmailKey(primary.email ?? sorted.find((r) => Boolean(r.email))?.email);
+    const linkedUser =
+      (userId ? this.db.tables.users.find((u) => u.id === userId && u.deletedAt === null) : null) ??
+      (primaryEmail
+        ? this.db.tables.users.find((u) => u.deletedAt === null && u.email.trim().toLowerCase() === primaryEmail)
+        : null) ??
+      null;
+
+    const schoolIdSet = new Set<string>([primary.schoolId]);
+    for (const ls of linkedStudents) schoolIdSet.add(ls.schoolId);
+    const schoolNames = Array.from(schoolIdSet)
+      .map((sid) => schoolById.get(sid)?.name)
+      .filter((name): name is string => Boolean(name));
+
+    const primarySchool = schoolById.get(primary.schoolId);
+    const primaryOrg = orgById.get(primary.organizationId);
+    const latestUpdatedAt = sorted.reduce(
+      (max, r) => (r.updatedAt > max ? r.updatedAt : max),
+      primary.updatedAt
+    );
+
+    return {
+      id: primary.id,
+      organizationId: primary.organizationId,
+      organizationName: primaryOrg?.name ?? 'Organization',
+      schoolId: primary.schoolId,
+      schoolName: primarySchool?.name ?? 'School',
+      userId: linkedUser?.id ?? userId,
+      account: linkedUser
+        ? {
+            id: linkedUser.id,
+            userCode: linkedUser.userCode ?? null,
+            fullName: linkedUser.fullName,
+            email: linkedUser.email,
+            status: linkedUser.status,
+          }
+        : null,
+      fullName: primary.fullName,
+      phone: primary.phone,
+      email: primary.email ?? sorted.find((r) => Boolean(r.email))?.email ?? null,
+      phoneVerifiedAt: primary.phoneVerifiedAt ?? sorted.find((r) => Boolean(r.phoneVerifiedAt))?.phoneVerifiedAt ?? null,
+      emailVerifiedAt: primary.emailVerifiedAt ?? sorted.find((r) => Boolean(r.emailVerifiedAt))?.emailVerifiedAt ?? null,
+      occupation: primary.occupation ?? sorted.find((r) => Boolean(r.occupation))?.occupation ?? null,
+      studentCount: linkedStudents.length,
+      schoolCount: Math.max(1, schoolNames.length),
+      isCrossSchool: schoolNames.length > 1 || linkedStudents.some((ls) => !ls.isSameSchool),
+      isMultiChild: linkedStudents.length > 1,
+      primaryForCount: linkedStudents.filter((ls) => ls.isPrimary).length,
+      emergencyForCount: linkedStudents.filter((ls) => ls.isEmergencyContact).length,
+      schoolNames,
+      linkedStudents,
+      siblingGuardianIds: sorted.map((r) => r.id),
+      createdAt: sorted[0].createdAt,
+      updatedAt: latestUpdatedAt,
+    };
+  }
+
+  public listGuardians(input: {
+    actorUserId: string;
+    authorizedScopes: Array<{ schoolId: string; organizationId: string; allowedCampusIds: string[] | null }>;
+    search?: string;
+    schoolId?: string;
+    filter?: 'all' | 'multi_child' | 'cross_school' | 'with_account' | 'no_account';
+    limit: number;
+    offset: number;
+  }): { items: GuardianSummary[]; total: number; stats: GuardianStats } {
+    return this.db.withRls(
+      { currentOrganizationId: null, currentUserId: input.actorUserId, systemBypass: true },
+      () => {
+        const scopeMap = new Map(
+          input.authorizedScopes.map((s) => [s.schoolId, { organizationId: s.organizationId, allowedCampusIds: s.allowedCampusIds }])
+        );
+        const visibleGuardians = this.db.tables.guardians.filter(
+          (g) => g.deletedAt === null && scopeMap.has(g.schoolId)
+        );
+        const clusters = this.clusterGuardians(visibleGuardians);
+
+        let allSummaries = clusters.map((cluster) =>
+          this.buildGuardianSummaryFromCluster(cluster, null, scopeMap, input.schoolId ?? null)
+        );
+
+        if (input.schoolId) {
+          allSummaries = allSummaries.filter(
+            (g) =>
+              g.schoolId === input.schoolId ||
+              g.linkedStudents.some((ls) => ls.schoolId === input.schoolId)
+          );
+        }
+
+        const stats: GuardianStats = {
+          total: allSummaries.length,
+          multiChild: allSummaries.filter((g) => g.studentCount > 1).length,
+          crossSchool: allSummaries.filter((g) => g.isCrossSchool).length,
+          totalStudentLinks: allSummaries.reduce((sum, g) => sum + g.studentCount, 0),
+          withAccount: allSummaries.filter((g) => Boolean(g.account)).length,
+        };
+
+        let filtered = allSummaries;
+        if (input.filter === 'multi_child') {
+          filtered = filtered.filter((g) => g.studentCount > 1);
+        } else if (input.filter === 'cross_school') {
+          filtered = filtered.filter((g) => g.isCrossSchool);
+        } else if (input.filter === 'with_account') {
+          filtered = filtered.filter((g) => Boolean(g.account));
+        } else if (input.filter === 'no_account') {
+          filtered = filtered.filter((g) => !g.account);
+        }
+
+        const q = input.search?.trim().toLowerCase() ?? '';
+        if (q) {
+          const qDigits = q.replace(/\D/g, '');
+          filtered = filtered.filter((g) => {
+            if (g.fullName.toLowerCase().includes(q)) return true;
+            if (g.phone.toLowerCase().includes(q)) return true;
+            if (qDigits.length >= 4 && g.phone.replace(/\D/g, '').includes(qDigits)) return true;
+            if (g.email && g.email.toLowerCase().includes(q)) return true;
+            if (g.occupation && g.occupation.toLowerCase().includes(q)) return true;
+            if (g.schoolNames.some((sn) => sn.toLowerCase().includes(q))) return true;
+            if (
+              g.linkedStudents.some(
+                (ls) =>
+                  ls.fullName.toLowerCase().includes(q) ||
+                  ls.admissionNumber.toLowerCase().includes(q) ||
+                  ls.schoolName.toLowerCase().includes(q)
+              )
+            ) {
+              return true;
+            }
+            return false;
+          });
+        }
+
+        filtered.sort((a, b) => {
+          if (b.studentCount !== a.studentCount) return b.studentCount - a.studentCount;
+          return a.fullName.localeCompare(b.fullName);
+        });
+
+        const total = filtered.length;
+        const items = filtered.slice(input.offset, input.offset + input.limit);
+        return { items, total, stats };
+      }
+    );
+  }
+
+  public getGuardianDetail(input: {
+    actorUserId: string;
+    guardianId: string;
+    authorizedScopes: Array<{ schoolId: string; organizationId: string; allowedCampusIds: string[] | null }>;
+  }): GuardianDetail {
+    return this.db.withRls(
+      { currentOrganizationId: null, currentUserId: input.actorUserId, systemBypass: true },
+      () => {
+        const scopeMap = new Map(
+          input.authorizedScopes.map((s) => [s.schoolId, { organizationId: s.organizationId, allowedCampusIds: s.allowedCampusIds }])
+        );
+        const visibleGuardians = this.db.tables.guardians.filter(
+          (g) => g.deletedAt === null && scopeMap.has(g.schoolId)
+        );
+        const target = visibleGuardians.find((g) => g.id === input.guardianId);
+        if (!target) {
+          throw new ApiError(404, 'GUARDIAN_NOT_FOUND', 'Parent/guardian record not found in your scope.');
+        }
+
+        const clusters = this.clusterGuardians(visibleGuardians);
+        const matchingCluster =
+          clusters.find((c) => c.some((r) => r.id === target.id)) ?? [target];
+        const summary = this.buildGuardianSummaryFromCluster(matchingCluster, target.id, scopeMap);
+
+        const orgById = new Map(this.db.tables.organizations.filter((o) => o.deletedAt === null).map((o) => [o.id, o]));
+        const schoolById = new Map(this.db.tables.schools.filter((s) => s.deletedAt === null).map((s) => [s.id, s]));
+        const schoolIds = new Set<string>([summary.schoolId, ...summary.linkedStudents.map((ls) => ls.schoolId)]);
+        const schools = Array.from(schoolIds)
+          .map((sid) => schoolById.get(sid))
+          .filter((s): s is NonNullable<typeof s> => Boolean(s))
+          .map((s) => ({
+            id: s.id,
+            name: s.name,
+            organizationId: s.organizationId,
+            organizationName: orgById.get(s.organizationId)?.name ?? 'Organization',
+            isPrimarySchool: s.id === summary.schoolId,
+          }));
+
+        return { ...summary, schools };
+      }
+    );
+  }
+
+  public createGuardianStandalone(input: {
+    actorUserId: string;
+    organizationId: string;
+    schoolId: string;
+    authorizedUpdateScopes: Array<{ schoolId: string; organizationId: string; allowedCampusIds: string[] | null }>;
+    data: {
+      fullName: string;
+      phone: string;
+      email?: string;
+      occupation?: string | null;
+      studentLinks: Array<{
+        studentId: string;
+        relationship: GuardianRelationship;
+        isPrimary: boolean;
+        isEmergencyContact: boolean;
+      }>;
+    };
+    requestId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): GuardianDetail {
+    const parsedPhone = assertValidMpesaPhone(input.data.phone, 'Guardian phone number');
+    const normalizedEmail = input.data.email?.trim().toLowerCase() || null;
+    const now = new Date().toISOString();
+    const guardianId = generateUuid();
+
+    this.db.withRls(
+      { currentOrganizationId: null, currentUserId: input.actorUserId, systemBypass: true },
+      () => {
+        const updateScopeMap = new Map(
+          input.authorizedUpdateScopes.map((s) => [
+            s.schoolId,
+            { organizationId: s.organizationId, allowedCampusIds: s.allowedCampusIds },
+          ])
+        );
+
+        this.db.transaction(() => {
+          const baseGuardian = this.db.insertGuardian({
+            id: guardianId,
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            userId: null,
+            fullName: input.data.fullName.trim(),
+            phone: parsedPhone.display,
+            email: normalizedEmail,
+            phoneVerifiedAt: null,
+            emailVerifiedAt: null,
+            occupation: input.data.occupation?.trim() || null,
+            createdAt: now,
+            updatedAt: now,
+            deletedAt: null,
+          });
+
+          const guardianRowBySchoolId = new Map<string, DbGuardianRow>([[baseGuardian.schoolId, baseGuardian]]);
+
+          const seenStudentIds = new Set<string>();
+          for (const link of input.data.studentLinks) {
+            if (seenStudentIds.has(link.studentId)) continue;
+            seenStudentIds.add(link.studentId);
+            const student = this.db.tables.students.find((s) => s.id === link.studentId && s.deletedAt === null);
+            if (!student) {
+              throw new ApiError(404, 'STUDENT_NOT_FOUND', 'One of the selected students could not be found.');
+            }
+            const scope = updateScopeMap.get(student.schoolId);
+            if (!scope) {
+              throw new ApiError(403, 'FORBIDDEN_SCOPE', 'You do not have permission to link students in that school.');
+            }
+            if (scope.allowedCampusIds !== null && !scope.allowedCampusIds.includes(student.campusId)) {
+              throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for one of the selected student campuses.');
+            }
+
+            let schoolGuardian = guardianRowBySchoolId.get(student.schoolId);
+            if (!schoolGuardian) {
+              schoolGuardian = this.findOrCreateCrossSchoolGuardianRow(baseGuardian, student.schoolId, student.organizationId, now);
+              guardianRowBySchoolId.set(student.schoolId, schoolGuardian);
+            }
+
+            this.db.insertStudentGuardian({
+              id: generateUuid(),
+              organizationId: student.organizationId,
+              schoolId: student.schoolId,
+              studentId: student.id,
+              guardianId: schoolGuardian.id,
+              relationship: link.relationship,
+              isPrimary: link.isPrimary,
+              isEmergencyContact: link.isEmergencyContact,
+              createdAt: now,
+              deletedAt: null,
+            });
+          }
+
+          this.audit.record({
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            campusId: null,
+            actorUserId: input.actorUserId,
+            action: 'guardian.created',
+            entityType: 'guardian',
+            entityId: guardianId,
+            metadata: {
+              fullName: baseGuardian.fullName,
+              linkedStudentsCount: seenStudentIds.size,
+              crossSchool: guardianRowBySchoolId.size > 1,
+            },
+            requestId: input.requestId,
+            ip: input.ip,
+            userAgent: input.userAgent,
+          });
+        });
+      }
+    );
+
+    return this.getGuardianDetail({
+      actorUserId: input.actorUserId,
+      guardianId,
+      authorizedScopes: input.authorizedUpdateScopes,
+    });
+  }
+
+  private findOrCreateCrossSchoolGuardianRow(
+    source: DbGuardianRow,
+    targetSchoolId: string,
+    targetOrganizationId: string,
+    now: string
+  ): DbGuardianRow {
+    const srcEmail = this.normalizeEmailKey(source.email);
+    const srcPhone = this.normalizePhoneKey(source.phone);
+    const existing = this.db.tables.guardians.find((g) => {
+      if (g.deletedAt !== null || g.schoolId !== targetSchoolId) return false;
+      if (source.userId && g.userId && g.userId === source.userId) return true;
+      if (srcEmail && this.normalizeEmailKey(g.email) === srcEmail) return true;
+      if (srcPhone && this.normalizePhoneKey(g.phone) === srcPhone) return true;
+      return false;
+    });
+    if (existing) {
+      if (source.userId && !existing.userId) {
+        this.db.updateGuardian(existing.id, { userId: source.userId });
+      }
+      return existing;
+    }
+
+    return this.db.insertGuardian({
+      id: generateUuid(),
+      organizationId: targetOrganizationId,
+      schoolId: targetSchoolId,
+      userId: source.userId ?? null,
+      fullName: source.fullName,
+      phone: source.phone,
+      email: source.email,
+      phoneVerifiedAt: source.phoneVerifiedAt ?? null,
+      emailVerifiedAt: source.emailVerifiedAt ?? null,
+      occupation: source.occupation,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    });
+  }
+
+  public updateGuardianProfile(input: {
+    actorUserId: string;
+    guardianId: string;
+    authorizedUpdateScopes: Array<{ schoolId: string; organizationId: string; allowedCampusIds: string[] | null }>;
+    patch: {
+      fullName?: string;
+      phone?: string;
+      email?: string | null;
+      occupation?: string | null;
+      syncAcrossSchools?: boolean;
+    };
+    requestId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): GuardianDetail {
+    this.db.withRls(
+      { currentOrganizationId: null, currentUserId: input.actorUserId, systemBypass: true },
+      () => {
+        const scopeMap = new Map(input.authorizedUpdateScopes.map((s) => [s.schoolId, s]));
+        const visibleGuardians = this.db.tables.guardians.filter(
+          (g) => g.deletedAt === null && scopeMap.has(g.schoolId)
+        );
+        const target = visibleGuardians.find((g) => g.id === input.guardianId);
+        if (!target) {
+          throw new ApiError(404, 'GUARDIAN_NOT_FOUND', 'Parent/guardian record not found in your scope.');
+        }
+
+        const parsedPhone = input.patch.phone
+          ? assertValidMpesaPhone(input.patch.phone, 'Guardian phone number').display
+          : undefined;
+        const normalizedEmail =
+          input.patch.email === undefined
+            ? undefined
+            : input.patch.email === null || input.patch.email.trim() === ''
+              ? null
+              : input.patch.email.trim().toLowerCase();
+
+        const dbPatch: Partial<Pick<DbGuardianRow, 'fullName' | 'phone' | 'email' | 'occupation' | 'phoneVerifiedAt' | 'emailVerifiedAt'>> = {};
+        if (input.patch.fullName !== undefined) dbPatch.fullName = input.patch.fullName.trim();
+        if (parsedPhone !== undefined) {
+          dbPatch.phone = parsedPhone;
+          if (this.normalizePhoneKey(parsedPhone) !== this.normalizePhoneKey(target.phone)) {
+            dbPatch.phoneVerifiedAt = null;
+          }
+        }
+        if (normalizedEmail !== undefined) {
+          dbPatch.email = normalizedEmail;
+          if (this.normalizeEmailKey(normalizedEmail) !== this.normalizeEmailKey(target.email)) {
+            dbPatch.emailVerifiedAt = null;
+          }
+        }
+        if (input.patch.occupation !== undefined) {
+          dbPatch.occupation = input.patch.occupation?.trim() || null;
+        }
+
+        const clusters = this.clusterGuardians(visibleGuardians);
+        const matchingCluster =
+          input.patch.syncAcrossSchools !== false
+            ? clusters.find((c) => c.some((r) => r.id === target.id)) ?? [target]
+            : [target];
+
+        this.db.transaction(() => {
+          for (const row of matchingCluster) {
+            this.db.updateGuardian(row.id, dbPatch);
+          }
+          this.audit.record({
+            organizationId: target.organizationId,
+            schoolId: target.schoolId,
+            campusId: null,
+            actorUserId: input.actorUserId,
+            action: 'guardian.updated',
+            entityType: 'guardian',
+            entityId: target.id,
+            metadata: {
+              updatedFields: Object.keys(dbPatch),
+              syncedRows: matchingCluster.length,
+            },
+            requestId: input.requestId,
+            ip: input.ip,
+            userAgent: input.userAgent,
+          });
+        });
+      }
+    );
+
+    return this.getGuardianDetail({
+      actorUserId: input.actorUserId,
+      guardianId: input.guardianId,
+      authorizedScopes: input.authorizedUpdateScopes,
+    });
+  }
+
+  public linkStudentToGuardianProfile(input: {
+    actorUserId: string;
+    guardianId: string;
+    authorizedUpdateScopes: Array<{ schoolId: string; organizationId: string; allowedCampusIds: string[] | null }>;
+    data: {
+      studentId: string;
+      relationship: GuardianRelationship;
+      isPrimary: boolean;
+      isEmergencyContact: boolean;
+    };
+    requestId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): GuardianDetail {
+    const now = new Date().toISOString();
+    this.db.withRls(
+      { currentOrganizationId: null, currentUserId: input.actorUserId, systemBypass: true },
+      () => {
+        const scopeMap = new Map(input.authorizedUpdateScopes.map((s) => [s.schoolId, s]));
+        const visibleGuardians = this.db.tables.guardians.filter(
+          (g) => g.deletedAt === null && scopeMap.has(g.schoolId)
+        );
+        const targetGuardian = visibleGuardians.find((g) => g.id === input.guardianId);
+        if (!targetGuardian) {
+          throw new ApiError(404, 'GUARDIAN_NOT_FOUND', 'Parent/guardian record not found in your scope.');
+        }
+        const student = this.db.tables.students.find((s) => s.id === input.data.studentId && s.deletedAt === null);
+        if (!student) {
+          throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+        }
+        const targetScope = scopeMap.get(student.schoolId);
+        if (!targetScope) {
+          throw new ApiError(403, 'FORBIDDEN_SCOPE', 'You do not have permission to link students in that school.');
+        }
+        if (targetScope.allowedCampusIds !== null && !targetScope.allowedCampusIds.includes(student.campusId)) {
+          throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this student branch scope.');
+        }
+
+        const clusters = this.clusterGuardians(visibleGuardians);
+        const matchingCluster = clusters.find((c) => c.some((r) => r.id === targetGuardian.id)) ?? [targetGuardian];
+        const clusterIds = new Set(matchingCluster.map((r) => r.id));
+
+        const alreadyLinked = this.db.tables.studentGuardians.some(
+          (sg) => sg.deletedAt === null && sg.studentId === student.id && clusterIds.has(sg.guardianId)
+        );
+        if (alreadyLinked) {
+          throw new ApiError(409, 'ALREADY_LINKED', 'This student is already linked to this parent/guardian.');
+        }
+
+        this.db.transaction(() => {
+          const scopedGuardian =
+            targetGuardian.schoolId === student.schoolId
+              ? targetGuardian
+              : this.findOrCreateCrossSchoolGuardianRow(
+                  targetGuardian,
+                  student.schoolId,
+                  student.organizationId,
+                  now
+                );
+
+          this.db.insertStudentGuardian({
+            id: generateUuid(),
+            organizationId: student.organizationId,
+            schoolId: student.schoolId,
+            studentId: student.id,
+            guardianId: scopedGuardian.id,
+            relationship: input.data.relationship,
+            isPrimary: input.data.isPrimary,
+            isEmergencyContact: input.data.isEmergencyContact,
+            createdAt: now,
+            deletedAt: null,
+          });
+
+          this.audit.record({
+            organizationId: student.organizationId,
+            schoolId: student.schoolId,
+            campusId: student.campusId,
+            actorUserId: input.actorUserId,
+            action: 'student.guardian_linked',
+            entityType: 'student',
+            entityId: student.id,
+            metadata: {
+              guardianId: scopedGuardian.id,
+              primaryGuardianId: targetGuardian.id,
+              crossSchool: targetGuardian.schoolId !== student.schoolId,
+              relationship: input.data.relationship,
+              isPrimary: input.data.isPrimary,
+            },
+            requestId: input.requestId,
+            ip: input.ip,
+            userAgent: input.userAgent,
+          });
+        });
+      }
+    );
+
+    return this.getGuardianDetail({
+      actorUserId: input.actorUserId,
+      guardianId: input.guardianId,
+      authorizedScopes: input.authorizedUpdateScopes,
+    });
+  }
+
+  public unlinkStudentFromGuardianProfile(input: {
+    actorUserId: string;
+    guardianId: string;
+    studentId: string;
+    authorizedUpdateScopes: Array<{ schoolId: string; organizationId: string; allowedCampusIds: string[] | null }>;
+    requestId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  }): GuardianDetail {
+    this.db.withRls(
+      { currentOrganizationId: null, currentUserId: input.actorUserId, systemBypass: true },
+      () => {
+        const scopeMap = new Map(input.authorizedUpdateScopes.map((s) => [s.schoolId, s]));
+        const visibleGuardians = this.db.tables.guardians.filter(
+          (g) => g.deletedAt === null && scopeMap.has(g.schoolId)
+        );
+        const targetGuardian = visibleGuardians.find((g) => g.id === input.guardianId);
+        if (!targetGuardian) {
+          throw new ApiError(404, 'GUARDIAN_NOT_FOUND', 'Parent/guardian record not found in your scope.');
+        }
+        const student = this.db.tables.students.find((s) => s.id === input.studentId && s.deletedAt === null);
+        if (!student) {
+          throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+        }
+        const targetScope = scopeMap.get(student.schoolId);
+        if (!targetScope) {
+          throw new ApiError(403, 'FORBIDDEN_SCOPE', 'You do not have permission to unlink students in that school.');
+        }
+
+        const clusters = this.clusterGuardians(visibleGuardians);
+        const matchingCluster = clusters.find((c) => c.some((r) => r.id === targetGuardian.id)) ?? [targetGuardian];
+        const clusterIds = new Set(matchingCluster.map((r) => r.id));
+
+        const link = this.db.tables.studentGuardians.find(
+          (sg) =>
+            sg.deletedAt === null &&
+            sg.studentId === student.id &&
+            sg.schoolId === student.schoolId &&
+            clusterIds.has(sg.guardianId)
+        );
+        if (!link) {
+          throw new ApiError(404, 'GUARDIAN_LINK_NOT_FOUND', 'No active link found between this parent and student.');
+        }
+
+        this.db.transaction(() => {
+          this.db.softDeleteStudentGuardian(student.id, link.guardianId, student.schoolId, student.organizationId);
+          this.audit.record({
+            organizationId: student.organizationId,
+            schoolId: student.schoolId,
+            campusId: student.campusId,
+            actorUserId: input.actorUserId,
+            action: 'student.guardian_unlinked',
+            entityType: 'student',
+            entityId: student.id,
+            metadata: { guardianId: link.guardianId, primaryGuardianId: targetGuardian.id },
+            requestId: input.requestId,
+            ip: input.ip,
+            userAgent: input.userAgent,
+          });
+        });
+      }
+    );
+
+    return this.getGuardianDetail({
+      actorUserId: input.actorUserId,
+      guardianId: input.guardianId,
+      authorizedScopes: input.authorizedUpdateScopes,
+    });
+  }
+
+  public searchLinkableStudents(input: {
+    actorUserId: string;
+    authorizedScopes: Array<{ schoolId: string; organizationId: string; allowedCampusIds: string[] | null }>;
+    search?: string;
+    schoolId?: string;
+    excludeGuardianId?: string;
+    limit: number;
+  }): LinkableStudentOption[] {
+    return this.db.withRls(
+      { currentOrganizationId: null, currentUserId: input.actorUserId, systemBypass: true },
+      () => {
+        const scopeMap = new Map(input.authorizedScopes.map((s) => [s.schoolId, s]));
+        const orgById = new Map(this.db.tables.organizations.filter((o) => o.deletedAt === null).map((o) => [o.id, o]));
+        const schoolById = new Map(this.db.tables.schools.filter((s) => s.deletedAt === null).map((s) => [s.id, s]));
+        const campusById = new Map(this.db.tables.campuses.filter((c) => c.deletedAt === null).map((c) => [c.id, c]));
+
+        let primaryGuardianSchoolId: string | null = null;
+        const alreadyLinkedIds = new Set<string>();
+
+        if (input.excludeGuardianId) {
+          const visibleGuardians = this.db.tables.guardians.filter(
+            (g) => g.deletedAt === null && scopeMap.has(g.schoolId)
+          );
+          const target = visibleGuardians.find((g) => g.id === input.excludeGuardianId);
+          if (target) {
+            primaryGuardianSchoolId = target.schoolId;
+            const clusters = this.clusterGuardians(visibleGuardians);
+            const cluster = clusters.find((c) => c.some((r) => r.id === target.id)) ?? [target];
+            const clusterIds = new Set(cluster.map((r) => r.id));
+            for (const sg of this.db.tables.studentGuardians) {
+              if (sg.deletedAt === null && clusterIds.has(sg.guardianId)) {
+                alreadyLinkedIds.add(sg.studentId);
+              }
+            }
+          }
+        }
+
+        const q = input.search?.trim().toLowerCase() ?? '';
+        const candidates = this.db.tables.students.filter((s) => {
+          if (s.deletedAt !== null) return false;
+          const scope = scopeMap.get(s.schoolId);
+          if (!scope) return false;
+          if (scope.allowedCampusIds !== null && !scope.allowedCampusIds.includes(s.campusId)) return false;
+          if (input.schoolId && s.schoolId !== input.schoolId) return false;
+          if (!q) return true;
+          const fullName = [s.firstName, s.middleName, s.lastName].filter(Boolean).join(' ').toLowerCase();
+          const schoolName = schoolById.get(s.schoolId)?.name.toLowerCase() ?? '';
+          return (
+            fullName.includes(q) ||
+            s.admissionNumber.toLowerCase().includes(q) ||
+            s.gradeLevel.toLowerCase().includes(q) ||
+            schoolName.includes(q)
+          );
+        });
+
+        candidates.sort((a, b) => {
+          if (primaryGuardianSchoolId) {
+            const aSame = a.schoolId === primaryGuardianSchoolId ? 0 : 1;
+            const bSame = b.schoolId === primaryGuardianSchoolId ? 0 : 1;
+            if (aSame !== bSame) return aSame - bSame;
+          }
+          const aName = `${a.firstName} ${a.lastName}`;
+          const bName = `${b.firstName} ${b.lastName}`;
+          return aName.localeCompare(bName);
+        });
+
+        return candidates.slice(0, input.limit).map((s) => {
+          const school = schoolById.get(s.schoolId);
+          const org = orgById.get(s.organizationId);
+          const campus = campusById.get(s.campusId);
+          return {
+            id: s.id,
+            admissionNumber: s.admissionNumber,
+            fullName: [s.firstName, s.middleName, s.lastName].filter(Boolean).join(' '),
+            gradeLevel: s.gradeLevel,
+            stream: s.stream,
+            status: s.status,
+            schoolId: s.schoolId,
+            schoolName: school?.name ?? 'School',
+            campusId: s.campusId,
+            campusName: campus?.name ?? 'Campus',
+            organizationId: s.organizationId,
+            organizationName: org?.name ?? 'Organization',
+            isSameSchool: primaryGuardianSchoolId ? s.schoolId === primaryGuardianSchoolId : true,
+            alreadyLinked: alreadyLinkedIds.has(s.id),
+          };
+        });
+      }
+    );
   }
 }

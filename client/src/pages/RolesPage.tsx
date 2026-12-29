@@ -268,7 +268,7 @@ export function RolesPage() {
           {canManageRoles && Boolean(organizationId) && (
             <button
               type="button"
-              onClick={() => openCreateModal()}
+              onClick={() => navigate('/app/roles/new')}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />

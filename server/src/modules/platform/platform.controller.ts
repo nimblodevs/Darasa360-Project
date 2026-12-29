@@ -874,6 +874,7 @@ export class PlatformController {
           })
           .filter((s) => {
             if (!search) return true;
+            const searchDigits = search.replace(/\D/g, '');
             const fullName = [s.firstName, s.middleName, s.lastName]
               .filter(Boolean)
               .join(' ')
@@ -881,14 +882,14 @@ export class PlatformController {
             return (
               fullName.includes(search) ||
               s.admissionNumber.toLowerCase().includes(search) ||
-              s.gradeLevel.toLowerCase().includes(search) ||
-              (s.stream ?? '').toLowerCase().includes(search) ||
               (s.nationalNemisUpi ?? '').toLowerCase().includes(search) ||
-              s.guardians.some(
-                (g) =>
-                  g.fullName.toLowerCase().includes(search) ||
-                  g.phone.toLowerCase().includes(search)
-              )
+              s.guardians.some((g) => {
+                if (g.phone.toLowerCase().includes(search)) return true;
+                if (searchDigits.length >= 3) {
+                  return g.phone.replace(/\D/g, '').includes(searchDigits);
+                }
+                return false;
+              })
             );
           })
           .sort((a, b) => a.admissionNumber.localeCompare(b.admissionNumber));

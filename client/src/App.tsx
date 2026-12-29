@@ -8,7 +8,9 @@ import { ConfirmEmailPage } from './pages/ConfirmEmailPage.tsx';
 import { TwoFactorPage } from './pages/TwoFactorPage.tsx';
 import { ChangePasswordPage } from './pages/ChangePasswordPage.tsx';
 import { DashboardPage } from './pages/DashboardPage.tsx';
+import { OrganizationOverviewPage } from './pages/OrganizationOverviewPage.tsx';
 import { OrganizationPage } from './pages/OrganizationPage.tsx';
+import { SchoolsOverviewPage } from './pages/SchoolsOverviewPage.tsx';
 import { SchoolsPage } from './pages/SchoolsPage.tsx';
 import { BranchesPage } from './pages/BranchesPage.tsx';
 import { CreateSchoolPage } from './pages/CreateSchoolPage.tsx';
@@ -18,14 +20,15 @@ import { PermissionsPage } from './pages/PermissionsPage.tsx';
 import { StudentsPage } from './pages/StudentsPage.tsx';
 import { StudentsOverviewPage } from './pages/StudentsOverviewPage.tsx';
 import { AcademicsPage } from './pages/AcademicsPage.tsx';
+import { StaffOverviewPage } from './pages/StaffOverviewPage.tsx';
 import { StaffPage } from './pages/StaffPage.tsx';
 import { AuditLogsPage } from './pages/AuditLogsPage.tsx';
 import { IsolationSuitePage } from './pages/IsolationSuitePage.tsx';
 import { ApiDocsPage } from './pages/ApiDocsPage.tsx';
-import { AccountPage } from './pages/AccountPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { UsersPage } from './pages/UsersPage.tsx';
 import { UserDetailPage } from './pages/UserDetailPage.tsx';
+import { UserProfilePage } from './pages/UserProfilePage.tsx';
 import { StudentDetailPage } from './pages/StudentDetailPage.tsx';
 import { StudentEditPage } from './pages/StudentEditPage.tsx';
 import { StaffDetailPage } from './pages/StaffDetailPage.tsx';
@@ -37,6 +40,13 @@ import { ApplicantDetailPage } from './pages/ApplicantDetailPage.tsx';
 import { ApplicationFormPage } from './pages/ApplicationFormPage.tsx';
 import { MyApplicationsPage } from './pages/MyApplicationsPage.tsx';
 import { MyStudentProfilePage } from './pages/MyStudentProfilePage.tsx';
+import { GuardiansPage } from './pages/GuardiansPage.tsx';
+import { AddGuardianPage } from './pages/AddGuardianPage.tsx';
+import { GuardianDetailPage } from './pages/GuardianDetailPage.tsx';
+import { AddUserPage } from './pages/AddUserPage.tsx';
+import { AddStudentPage } from './pages/AddStudentPage.tsx';
+import { AddStaffPage } from './pages/AddStaffPage.tsx';
+import { AddRolePage } from './pages/AddRolePage.tsx';
 
 function AppRoutes() {
   const { user, activeContext, activeRoleKey, contexts, contextsLoaded, hasPermission } = useAuth();
@@ -54,7 +64,10 @@ function AppRoutes() {
     isPlatformAdmin
   );
 
-  const userDetailMatch = path.match(/^\/app\/users\/(?!details$)([^/]+)$/);
+  const isAddUserRoute = path === '/app/users/new';
+  const userDetailMatch = !isAddUserRoute
+    ? path.match(/^\/app\/users\/(?!details$|list$|new$)([^/]+)$/)
+    : null;
   const userDetailId = userDetailMatch ? decodeURIComponent(userDetailMatch[1]) : null;
   const legacyApplicantDetailMatch = path.match(/^\/app\/students\/applicants\/([^/]+)$/);
   const legacyApplicantDetailId = legacyApplicantDetailMatch
@@ -69,9 +82,10 @@ function AppRoutes() {
   const isApplicantsListRoute = path === '/app/applicants' || isLegacyApplicantsListRoute;
 
   const isStudentListRoute = path === '/app/students/list';
+  const isAddStudentRoute = path === '/app/students/new';
   const isStudentAssignmentsRoute = path === '/app/students/assignments';
   const studentEditMatch = path.match(
-    /^\/app\/students\/(?!list$|details$|applicants$|assignments$)([^/]+)\/edit$/
+    /^\/app\/students\/(?!list$|details$|applicants$|assignments$|new$)([^/]+)\/edit$/
   );
   const studentEditId = studentEditMatch ? decodeURIComponent(studentEditMatch[1]) : null;
   const studentDetailMatch =
@@ -79,21 +93,35 @@ function AppRoutes() {
     !applicantDetailId &&
     !studentEditId &&
     !isStudentListRoute &&
+    !isAddStudentRoute &&
     !isStudentAssignmentsRoute
-      ? path.match(/^\/app\/students\/(?!list$|details$|assignments$)([^/]+)$/)
+      ? path.match(/^\/app\/students\/(?!list$|details$|assignments$|new$)([^/]+)$/)
       : null;
   const studentDetailId = studentDetailMatch ? decodeURIComponent(studentDetailMatch[1]) : null;
+  const isStaffListRoute = path === '/app/staff/list';
+  const isAddStaffRoute = path === '/app/staff/new';
   const isStaffAssignmentsRoute = path === '/app/staff/assignments';
-  const staffEditMatch = path.match(/^\/app\/staff\/(?!details$|assignments$)([^/]+)\/edit$/);
+  const staffEditMatch = path.match(/^\/app\/staff\/(?!list$|details$|assignments$|new$)([^/]+)\/edit$/);
   const staffEditId = staffEditMatch ? decodeURIComponent(staffEditMatch[1]) : null;
   const staffDetailMatch =
-    !staffEditId && !isStaffAssignmentsRoute
-      ? path.match(/^\/app\/staff\/(?!details$|assignments$)([^/]+)$/)
+    !staffEditId && !isStaffListRoute && !isAddStaffRoute && !isStaffAssignmentsRoute
+      ? path.match(/^\/app\/staff\/(?!list$|details$|assignments$|new$)([^/]+)$/)
       : null;
   const staffDetailId = staffDetailMatch ? decodeURIComponent(staffDetailMatch[1]) : null;
+  const isAddRoleRoute = path === '/app/roles/new';
+  const isGuardiansListRoute = path === '/app/guardians';
+  const isAddGuardianRoute = path === '/app/guardians/new';
+  const guardianDetailMatch =
+    !isGuardiansListRoute && !isAddGuardianRoute
+      ? path.match(/^\/app\/guardians\/(?!new$)([^/]+)$/)
+      : null;
+  const guardianDetailId = guardianDetailMatch ? decodeURIComponent(guardianDetailMatch[1]) : null;
 
   const canAccessRoute = (routePath: string): boolean => {
     if (isPlatformAdmin) return true;
+    if (routePath === '/app/users/new') {
+      return Boolean(activeContext && hasPermission('membership.create'));
+    }
     if (/^\/app\/users\/[^/]+$/.test(routePath)) {
       return Boolean(activeContext && hasPermission('membership.read'));
     }
@@ -105,11 +133,17 @@ function AppRoutes() {
     ) {
       return Boolean(activeContext && hasPermission('application.read'));
     }
+    if (routePath === '/app/students/new') {
+      return Boolean(activeContext && hasPermission('student.create'));
+    }
     if (/^\/app\/students\/[^/]+\/edit$/.test(routePath)) {
       return Boolean(activeContext && hasPermission('student.update'));
     }
     if (/^\/app\/students\/[^/]+$/.test(routePath)) {
       return Boolean(activeContext && hasPermission('student.read'));
+    }
+    if (routePath === '/app/staff/new') {
+      return Boolean(activeContext && hasPermission('staff.manage'));
     }
     if (/^\/app\/staff\/[^/]+\/edit$/.test(routePath)) {
       return Boolean(activeContext && hasPermission('staff.manage'));
@@ -117,26 +151,40 @@ function AppRoutes() {
     if (/^\/app\/staff\/[^/]+$/.test(routePath)) {
       return Boolean(activeContext && hasPermission('staff.read'));
     }
+    if (routePath === '/app/roles/new') {
+      return Boolean(activeContext && hasPermission('membership.role.assign'));
+    }
+    if (routePath === '/app/guardians/new') {
+      return Boolean(activeContext && hasPermission('student.update'));
+    }
+    if (routePath === '/app/guardians' || /^\/app\/guardians\/[^/]+$/.test(routePath)) {
+      return Boolean(activeContext && hasPermission('student.read'));
+    }
     switch (routePath) {
       case '/app/apply':
       case '/app/my-applications':
       case '/app/my-profile':
+      case '/app/profile':
         return true;
       case '/app/isolation':
       case '/app/api-docs':
         return false;
       case '/app/organization':
+      case '/app/organization/list':
         return Boolean(activeContext && hasPermission('organization.read'));
       case '/app/schools':
+      case '/app/schools/list':
       case '/app/schools/new':
       case '/app/organizations':
         return canViewSchools;
       case '/app/branches':
         return canViewBranches;
       case '/app/users':
+      case '/app/users/list':
       case '/app/memberships':
         return Boolean(activeContext && hasPermission('membership.read'));
       case '/app/roles':
+      case '/app/roles/new':
       case '/app/permissions':
         return Boolean(activeContext && hasPermission('membership.role.assign'));
       case '/app/academics':
@@ -147,13 +195,13 @@ function AppRoutes() {
       case '/app/academics/classes':
       case '/app/academics/streams':
       case '/app/academics/subjects':
-      case '/app/academics/enrollments':
         return Boolean(activeContext && hasPermission('academic.read'));
       case '/app/students':
       case '/app/students/list':
       case '/app/students/assignments':
         return Boolean(activeContext && hasPermission('student.read'));
       case '/app/staff':
+      case '/app/staff/list':
       case '/app/staff/assignments':
         return Boolean(activeContext && hasPermission('staff.read'));
       case '/app/audit':
@@ -186,6 +234,7 @@ function AppRoutes() {
         '/app/my-applications',
         '/app/my-profile',
         '/app/organizations/new',
+        '/app/profile',
         '/app/account',
         '/app/settings',
       ]);
@@ -197,14 +246,14 @@ function AppRoutes() {
         navigate(defaultHomeRoute, true);
       } else if (path === '/app/dashboard' && (isSelfUser || isSelfStudent)) {
         navigate(defaultHomeRoute, true);
-      } else if (path === '/app/memberships') {
-        navigate(canAccessRoute('/app/users') ? '/app/users?tab=memberships' : defaultHomeRoute, true);
+      } else if (path === '/app/account') {
+        navigate('/app/profile', true);
       } else if (path === '/app/applicants/details') {
         navigate(canAccessRoute('/app/applicants') ? '/app/applicants' : defaultHomeRoute, true);
       } else if (path === '/app/students/details') {
         navigate(canAccessRoute('/app/students/list') ? '/app/students/list' : defaultHomeRoute, true);
       } else if (path === '/app/staff/details') {
-        navigate(canAccessRoute('/app/staff') ? '/app/staff' : defaultHomeRoute, true);
+        navigate(canAccessRoute('/app/staff/list') ? '/app/staff/list' : defaultHomeRoute, true);
       } else if (path === '/app/users/details') {
         navigate(canAccessRoute('/app/users') ? '/app/users' : defaultHomeRoute, true);
       } else if (isLegacyApplicantsListRoute) {
@@ -217,7 +266,10 @@ function AppRoutes() {
           true
         );
       } else if (
-        (path === '/app/schools' || path === '/app/schools/new' || path === '/app/organizations') &&
+        (path === '/app/schools' ||
+          path === '/app/schools/list' ||
+          path === '/app/schools/new' ||
+          path === '/app/organizations') &&
         !canViewSchools
       ) {
         navigate(canViewBranches ? '/app/branches' : defaultHomeRoute, true);
@@ -257,7 +309,13 @@ function AppRoutes() {
   }
 
   if (!canAccessRoute(path)) {
-    if ((path === '/app/schools' || path === '/app/schools/new' || path === '/app/organizations') && canViewBranches) {
+    if (
+      (path === '/app/schools' ||
+        path === '/app/schools/list' ||
+        path === '/app/schools/new' ||
+        path === '/app/organizations') &&
+      canViewBranches
+    ) {
       return <BranchesPage />;
     }
     return isSelfStudent ? (
@@ -267,6 +325,10 @@ function AppRoutes() {
     ) : (
       <DashboardPage />
     );
+  }
+
+  if (isAddUserRoute && (isPlatformAdmin || Boolean(activeContext && hasPermission('membership.create')))) {
+    return <AddUserPage />;
   }
 
   if (userDetailId && (isPlatformAdmin || Boolean(activeContext && hasPermission('membership.read')))) {
@@ -288,6 +350,13 @@ function AppRoutes() {
   }
 
   if (
+    isAddStudentRoute &&
+    (isPlatformAdmin || Boolean(activeContext && hasPermission('student.create')))
+  ) {
+    return <AddStudentPage />;
+  }
+
+  if (
     studentEditId &&
     (isPlatformAdmin || Boolean(activeContext && hasPermission('student.update')))
   ) {
@@ -296,6 +365,13 @@ function AppRoutes() {
 
   if (studentDetailId && (isPlatformAdmin || Boolean(activeContext && hasPermission('student.read')))) {
     return <StudentDetailPage studentId={studentDetailId} />;
+  }
+
+  if (
+    isAddStaffRoute &&
+    (isPlatformAdmin || Boolean(activeContext && hasPermission('staff.manage')))
+  ) {
+    return <AddStaffPage />;
   }
 
   if (
@@ -309,6 +385,27 @@ function AppRoutes() {
     return <StaffDetailPage staffId={staffDetailId} />;
   }
 
+  if (
+    isAddRoleRoute &&
+    (isPlatformAdmin || Boolean(activeContext && hasPermission('membership.role.assign')))
+  ) {
+    return <AddRolePage />;
+  }
+
+  if (
+    isAddGuardianRoute &&
+    (isPlatformAdmin || Boolean(activeContext && hasPermission('student.update')))
+  ) {
+    return <AddGuardianPage />;
+  }
+
+  if (
+    guardianDetailId &&
+    (isPlatformAdmin || Boolean(activeContext && hasPermission('student.read')))
+  ) {
+    return <GuardianDetailPage guardianId={guardianDetailId} />;
+  }
+
   switch (path) {
     case '/app/apply':
       return <ApplicationFormPage />;
@@ -317,9 +414,13 @@ function AppRoutes() {
     case '/app/my-profile':
       return <MyStudentProfilePage />;
     case '/app/organization':
+      return <OrganizationOverviewPage />;
+    case '/app/organization/list':
       return <OrganizationPage />;
     case '/app/schools':
     case '/app/organizations':
+      return <SchoolsOverviewPage />;
+    case '/app/schools/list':
       return <SchoolsPage />;
     case '/app/branches':
       return <BranchesPage />;
@@ -330,7 +431,8 @@ function AppRoutes() {
     case '/app/memberships':
       return <UsersPage initialTab="memberships" />;
     case '/app/users':
-      return <UsersPage />;
+    case '/app/users/list':
+      return <UsersPage initialTab="users" />;
     case '/app/roles':
       return <RolesPage />;
     case '/app/permissions':
@@ -351,15 +453,17 @@ function AppRoutes() {
       return <AcademicsPage section="streams" />;
     case '/app/academics/subjects':
       return <AcademicsPage section="subjects" />;
-    case '/app/academics/enrollments':
-      return <AcademicsPage section="enrollments" />;
     case '/app/students':
       return <StudentsOverviewPage />;
     case '/app/students/list':
       return <StudentsPage />;
     case '/app/students/assignments':
       return <StudentAssignmentsPage />;
+    case '/app/guardians':
+      return <GuardiansPage />;
     case '/app/staff':
+      return <StaffOverviewPage />;
+    case '/app/staff/list':
       return <StaffPage />;
     case '/app/staff/assignments':
       return <StaffAssignmentsPage />;
@@ -371,8 +475,9 @@ function AppRoutes() {
       return <ApiDocsPage />;
     case '/app/settings':
       return <SettingsPage />;
+    case '/app/profile':
     case '/app/account':
-      return <AccountPage />;
+      return <UserProfilePage />;
     case '/app/dashboard':
     default:
       if (isSelfStudent) return <MyStudentProfilePage />;

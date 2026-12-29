@@ -438,6 +438,26 @@ export interface StudentRecord {
   status: StudentStatus;
   nationalNemisUpi: string | null;
   medicalNotes: string | null;
+  enrollmentSource?: 'WALK_IN' | 'TRANSFER' | 'ONLINE' | null;
+  intakeYear?: string | null;
+  intakeTerm?: 'TERM_1' | 'TERM_2' | 'TERM_3' | null;
+  boardingPreference?: 'DAY' | 'BOARDING' | 'FLEXIBLE' | null;
+  mealPlanPreference?: 'SCHOOL_LUNCH' | 'PACKED_LUNCH' | 'NOT_APPLICABLE' | null;
+  transportRequired?: boolean | null;
+  coCurricularInterests?: string | null;
+  previousSchool?: string | null;
+  previousGradeCompleted?: string | null;
+  reasonForTransfer?: string | null;
+  birthCertificateNumber?: string | null;
+  nationality?: string | null;
+  religion?: string | null;
+  languagesSpoken?: string | null;
+  bloodGroup?: string | null;
+  county?: string | null;
+  subCounty?: string | null;
+  homeAddress?: string | null;
+  allergies?: string | null;
+  specialNeeds?: string | null;
   documents?: StudentDocumentRecord[];
   sourceApplicationId?: string | null;
   sourceApplicationNumber?: string | null;
@@ -1479,4 +1499,121 @@ export const DEFAULT_COMPLIANCE_SETTINGS: ComplianceSettings = {
   requireChangeReason: true,
   alertOnSensitiveAction: true,
 };
+
+export interface GuardianLinkedStudent {
+  linkId: string;
+  guardianRowId: string;
+  studentId: string;
+  admissionNumber: string;
+  fullName: string;
+  gradeLevel: string;
+  stream: string | null;
+  status: StudentStatus;
+  schoolId: string;
+  schoolName: string;
+  campusId: string;
+  campusName: string;
+  organizationId: string;
+  organizationName: string;
+  isSameSchool: boolean;
+  relationship: GuardianRelationship;
+  isPrimary: boolean;
+  isEmergencyContact: boolean;
+  linkedAt: string;
+}
+
+export interface GuardianAccountSummary {
+  id: string;
+  userCode?: string | null;
+  fullName: string;
+  email: string;
+  status: 'ACTIVE' | 'INACTIVE' | 'SUSPENDED';
+}
+
+export interface GuardianSummary {
+  id: string;
+  organizationId: string;
+  organizationName: string;
+  schoolId: string;
+  schoolName: string;
+  userId: string | null;
+  account: GuardianAccountSummary | null;
+  fullName: string;
+  phone: string;
+  email: string | null;
+  phoneVerifiedAt: string | null;
+  emailVerifiedAt: string | null;
+  occupation: string | null;
+  studentCount: number;
+  schoolCount: number;
+  isCrossSchool: boolean;
+  isMultiChild: boolean;
+  primaryForCount: number;
+  emergencyForCount: number;
+  schoolNames: string[];
+  linkedStudents: GuardianLinkedStudent[];
+  siblingGuardianIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GuardianStats {
+  total: number;
+  multiChild: number;
+  crossSchool: number;
+  totalStudentLinks: number;
+  withAccount: number;
+}
+
+export interface GuardianDetail extends GuardianSummary {
+  schools: Array<{
+    id: string;
+    name: string;
+    organizationId: string;
+    organizationName: string;
+    isPrimarySchool: boolean;
+  }>;
+}
+
+export interface LinkableStudentOption {
+  id: string;
+  admissionNumber: string;
+  fullName: string;
+  gradeLevel: string;
+  stream: string | null;
+  status: StudentStatus;
+  schoolId: string;
+  schoolName: string;
+  campusId: string;
+  campusName: string;
+  organizationId: string;
+  organizationName: string;
+  isSameSchool: boolean;
+  alreadyLinked: boolean;
+}
+
+export type UserLookupEntityType = 'STAFF' | 'STUDENT' | 'GUARDIAN';
+
+export interface UserLookupCandidate {
+  id: string;
+  entityType: UserLookupEntityType;
+  fullName: string;
+  email: string | null;
+  phone: string | null;
+  code: string | null;
+  schoolId: string;
+  schoolName: string;
+  campusId: string | null;
+  campusName: string | null;
+  organizationId: string;
+  organizationName: string;
+  subtitle: string;
+  suggestedRoleKey: string;
+  suggestedScope: 'SCHOOL' | 'CAMPUS';
+  userId: string | null;
+  alreadyHasAccount: boolean;
+  existingUserCode?: string | null;
+  existingUserEmail?: string | null;
+}
+
 

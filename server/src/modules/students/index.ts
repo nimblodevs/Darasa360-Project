@@ -8,14 +8,22 @@ export {
 } from './students.service.ts';
 export type {
   Gender,
+  GuardianAccountSummary,
+  GuardianDetail,
   GuardianLinkRecord,
+  GuardianLinkedStudent,
   GuardianRelationship,
+  GuardianStats,
+  GuardianSummary,
+  LinkableStudentOption,
   StudentDocumentRecord,
   StudentDocumentType,
   StudentRecord,
   StudentStatus,
   StudentSummaryStats,
   StudentWithGuardians,
+  UserLookupCandidate,
+  UserLookupEntityType,
 } from './students.types.ts';
 
 export {

@@ -88,7 +88,13 @@ export function SchoolsPage() {
   const [loadingSchools, setLoadingSchools] = useState(false);
   const [refreshingSchools, setRefreshingSchools] = useState(false);
 
-  const [schoolSearch, setSchoolSearch] = useState('');
+  const [schoolSearch, setSchoolSearch] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('search') ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [modelFilter, setModelFilter] = useState<ModelFilter>('ALL');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('ALL');
 

@@ -19,9 +19,28 @@ export const createStudentSchema = z.object({
   gender: z.enum(['FEMALE', 'MALE', 'OTHER']),
   gradeLevel: z.string().trim().min(1, 'Grade level is required').max(40),
   stream: z.string().trim().min(1, 'Stream is required').max(40),
-  admissionDate: z.string().regex(isoDateRegex, 'Use YYYY-MM-DD format').optional(),
   nationalNemisUpi: z.string().trim().max(32).optional().nullable(),
   medicalNotes: z.string().trim().max(500).optional().nullable(),
+  enrollmentSource: z.enum(['WALK_IN', 'TRANSFER', 'ONLINE']).optional().nullable(),
+  intakeYear: z.string().trim().max(10).optional().nullable(),
+  intakeTerm: z.enum(['TERM_1', 'TERM_2', 'TERM_3']).optional().nullable(),
+  boardingPreference: z.enum(['DAY', 'BOARDING', 'FLEXIBLE']).optional().nullable(),
+  mealPlanPreference: z.enum(['SCHOOL_LUNCH', 'PACKED_LUNCH', 'NOT_APPLICABLE']).optional().nullable(),
+  transportRequired: z.boolean().optional().nullable(),
+  coCurricularInterests: z.string().trim().max(240).optional().nullable(),
+  previousSchool: z.string().trim().max(160).optional().nullable(),
+  previousGradeCompleted: z.string().trim().max(60).optional().nullable(),
+  reasonForTransfer: z.string().trim().max(500).optional().nullable(),
+  birthCertificateNumber: z.string().trim().max(64).optional().nullable(),
+  nationality: z.string().trim().max(80).optional().nullable(),
+  religion: z.string().trim().max(80).optional().nullable(),
+  languagesSpoken: z.string().trim().max(160).optional().nullable(),
+  bloodGroup: z.string().trim().max(16).optional().nullable(),
+  county: z.string().trim().max(80).optional().nullable(),
+  subCounty: z.string().trim().max(80).optional().nullable(),
+  homeAddress: z.string().trim().max(240).optional().nullable(),
+  allergies: z.string().trim().max(240).optional().nullable(),
+  specialNeeds: z.string().trim().max(240).optional().nullable(),
 });
 
 export const updateStudentSchema = z.object({
@@ -37,6 +56,26 @@ export const updateStudentSchema = z.object({
   reason: z.string().trim().max(500, 'Reason must be 500 characters or fewer').optional(),
   nationalNemisUpi: z.string().trim().max(32).optional().nullable(),
   medicalNotes: z.string().trim().max(500).optional().nullable(),
+  enrollmentSource: z.enum(['WALK_IN', 'TRANSFER', 'ONLINE']).optional().nullable(),
+  intakeYear: z.string().trim().max(10).optional().nullable(),
+  intakeTerm: z.enum(['TERM_1', 'TERM_2', 'TERM_3']).optional().nullable(),
+  boardingPreference: z.enum(['DAY', 'BOARDING', 'FLEXIBLE']).optional().nullable(),
+  mealPlanPreference: z.enum(['SCHOOL_LUNCH', 'PACKED_LUNCH', 'NOT_APPLICABLE']).optional().nullable(),
+  transportRequired: z.boolean().optional().nullable(),
+  coCurricularInterests: z.string().trim().max(240).optional().nullable(),
+  previousSchool: z.string().trim().max(160).optional().nullable(),
+  previousGradeCompleted: z.string().trim().max(60).optional().nullable(),
+  reasonForTransfer: z.string().trim().max(500).optional().nullable(),
+  birthCertificateNumber: z.string().trim().max(64).optional().nullable(),
+  nationality: z.string().trim().max(80).optional().nullable(),
+  religion: z.string().trim().max(80).optional().nullable(),
+  languagesSpoken: z.string().trim().max(160).optional().nullable(),
+  bloodGroup: z.string().trim().max(16).optional().nullable(),
+  county: z.string().trim().max(80).optional().nullable(),
+  subCounty: z.string().trim().max(80).optional().nullable(),
+  homeAddress: z.string().trim().max(240).optional().nullable(),
+  allergies: z.string().trim().max(240).optional().nullable(),
+  specialNeeds: z.string().trim().max(240).optional().nullable(),
 });
 
 export const archiveStudentSchema = z.object({
@@ -92,3 +131,54 @@ export const studentDocumentSchema = z.object({
       'Document must be a PDF, PNG, JPG, or WebP file'
     ),
 });
+
+export const guardianQuerySchema = z.object({
+  search: z.string().trim().max(120).optional(),
+  schoolId: z.string().uuid().optional(),
+  filter: z.enum(['all', 'multi_child', 'cross_school', 'with_account', 'no_account']).optional().default('all'),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+export const guardianStudentLinkInputSchema = z.object({
+  studentId: z.string().uuid(),
+  relationship: z.enum(['MOTHER', 'FATHER', 'GUARDIAN', 'SPONSOR', 'OTHER']).default('GUARDIAN'),
+  isPrimary: z.boolean().default(false),
+  isEmergencyContact: z.boolean().default(true),
+});
+
+export const createGuardianSchema = z.object({
+  schoolId: z.string().uuid().optional(),
+  fullName: z.string().trim().min(2, 'Full name is required').max(120),
+  phone: z.string().trim().min(7, 'Phone number is required').max(30),
+  email: z.string().trim().email('Enter a valid email').max(255).toLowerCase().optional().or(z.literal('')),
+  occupation: z.string().trim().max(80).optional().nullable(),
+  studentLinks: z.array(guardianStudentLinkInputSchema).max(25).optional().default([]),
+});
+
+export const updateGuardianSchema = z
+  .object({
+    fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(120).optional(),
+    phone: z.string().trim().min(7, 'Phone number is required').max(30).optional(),
+    email: z.string().trim().email('Enter a valid email').max(255).toLowerCase().optional().or(z.literal('')).nullable(),
+    occupation: z.string().trim().max(80).optional().nullable(),
+    syncAcrossSchools: z.boolean().optional().default(true),
+  })
+  .refine(
+    (val) =>
+      val.fullName !== undefined ||
+      val.phone !== undefined ||
+      val.email !== undefined ||
+      val.occupation !== undefined,
+    { message: 'Provide at least one guardian field to update' }
+  );
+
+export const linkStudentToGuardianSchema = guardianStudentLinkInputSchema;
+
+export const linkStudentSearchQuerySchema = z.object({
+  search: z.string().trim().max(120).optional().default(''),
+  schoolId: z.string().uuid().optional(),
+  excludeGuardianId: z.string().uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+

@@ -85,7 +85,13 @@ export function OrganizationPage() {
     Boolean(user?.isPlatformAdmin)
   );
 
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('search') ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [structureFilter, setStructureFilter] = useState<StructureFilter>('ALL');
   const [statusTarget, setStatusTarget] = useState<{
     org: OrganizationDetailRecord;

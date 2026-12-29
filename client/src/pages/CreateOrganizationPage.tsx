@@ -4565,7 +4565,7 @@ export function CreateOrganizationPage() {
             type="button"
             onClick={() => {
               setOnboardingSidebarOpen(false);
-              navigate('/app/account');
+              navigate('/app/profile');
             }}
             aria-label="Open account and security settings"
             className="w-full flex items-center gap-3 p-2 mb-2.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors text-left group focus-visible:outline-2 focus-visible:outline-[#228B22]"
@@ -4659,7 +4659,7 @@ export function CreateOrganizationPage() {
               </button>
               <button
                 type="button"
-                onClick={() => navigate('/app/account')}
+                onClick={() => navigate('/app/profile')}
                 aria-label="Profile"
                 title="Profile"
                 className="inline-flex h-9 w-9 rounded-full hover:ring-2 hover:ring-[#228B22]/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22] items-center justify-center transition-shadow shrink-0"
@@ -4690,7 +4690,7 @@ export function CreateOrganizationPage() {
               <nav className="flex flex-wrap items-center justify-center gap-5" aria-label="Footer navigation">
                 <button
                   type="button"
-                  onClick={() => navigate('/app/account')}
+                  onClick={() => navigate('/app/profile')}
                   className="hover:text-slate-900 dark:hover:text-slate-100 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
                 >
                   Account &amp; security

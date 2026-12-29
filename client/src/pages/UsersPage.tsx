@@ -45,7 +45,7 @@ import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 
-type ActiveTab = 'users' | 'memberships' | 'matrix';
+type ActiveTab = 'users' | 'memberships';
 
 interface DirectoryUsersResponse {
   users: PlatformUserSummary[];
@@ -112,7 +112,7 @@ function getTwoFactorLabel(u: PlatformUserSummary): string {
 }
 
 const FILTER_SELECT_CLASS =
-  'h-9 pl-3 pr-7 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 appearance-none cursor-pointer hover:border-slate-300 dark:hover:border-slate-600 focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22] transition-colors whitespace-nowrap';
+  'h-9 w-full pl-3 pr-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 appearance-none cursor-pointer truncate hover:bg-slate-50 dark:hover:bg-slate-800/70 hover:border-slate-300 dark:hover:border-slate-600 focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22] transition-colors';
 
 export function UsersPage({
   initialTab,
@@ -150,7 +150,6 @@ export function UsersPage({
   const [tab, setTab] = useState<ActiveTab>(() => {
     const params = new URLSearchParams(window.location.search);
     const urlTab = params.get('tab');
-    if (urlTab === 'matrix') return 'matrix';
     if (initialTab) return initialTab;
     return urlTab === 'memberships' ? 'memberships' : 'users';
   });
@@ -158,10 +157,6 @@ export function UsersPage({
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const urlTab = params.get('tab');
-    if (urlTab === 'matrix') {
-      setTab('matrix');
-      return;
-    }
     if (initialTab) {
       setTab(initialTab);
       return;
@@ -445,10 +440,10 @@ export function UsersPage({
     return { total: memberships.length, schoolWide, branchScoped, totalRolesAssigned };
   }, [memberships]);
 
-  // ---------------- User Modal navigation ----------------
+  // ---------------- User Detail page navigation ----------------
   const openUserModal = (userId: string, mode: 'view' | 'edit' = 'view') => {
-    setDetailUserId(userId);
-    setDetailMode(mode);
+    const query = mode === 'edit' ? '?mode=edit' : '';
+    navigate(`/app/users/${encodeURIComponent(userId)}${query}`);
   };
 
   const closeUserModal = () => {
@@ -466,17 +461,6 @@ export function UsersPage({
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to remove role.');
     }
-  };
-
-  const handleTabChange = (nextTab: ActiveTab) => {
-    setTab(nextTab);
-    const nextUrl =
-      nextTab === 'memberships'
-        ? '/app/users?tab=memberships'
-        : nextTab === 'matrix'
-          ? '/app/users?tab=matrix'
-          : '/app/users';
-    window.history.replaceState(null, '', nextUrl);
   };
 
   // ---------------- Columns ----------------
@@ -1269,7 +1253,6 @@ export function UsersPage({
   ];
 
   const showUsersTab = canReadUsers && tab === 'users';
-  const showMatrixTab = tab === 'matrix';
 
   const heroDescription =
     callerScope === 'PLATFORM'
@@ -1282,8 +1265,8 @@ export function UsersPage({
 
   return (
     <AppShell
-      title="Users & Memberships"
-      breadcrumb={isPlatformAdmin ? 'Platform' : undefined}
+      title={showUsersTab ? 'Users List' : 'School Memberships'}
+      breadcrumb="Users"
     >
       <div className="space-y-6">
         <section className="rounded-xl bg-[#1B6E1B] dark:bg-[#143d1d] px-5 py-5 sm:px-6 sm:py-6 text-white">
@@ -1294,70 +1277,13 @@ export function UsersPage({
               </div>
               <div className="min-w-0">
                 <h2 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-white">
-                  Users &amp; Memberships
+                  {showUsersTab ? 'Users List' : 'School Memberships'}
                 </h2>
                 <p className="text-xs sm:text-sm text-white/80 mt-0.5">{heroDescription}</p>
               </div>
             </div>
           </div>
         </section>
-
-        <div
-          role="tablist"
-          aria-label="Users, memberships, and role matrix view"
-          className="flex items-center gap-6 border-b border-slate-200 dark:border-slate-800 overflow-x-auto"
-        >
-          {canReadUsers && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'users'}
-              onClick={() => handleTabChange('users')}
-              className={`pb-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                tab === 'users'
-                  ? 'border-[#1B6E1B] text-[#1B6E1B] dark:border-[#4ade80] dark:text-[#4ade80]'
-                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-              }`}
-            >
-              {isPlatformAdmin ? 'All Users' : 'Users'}
-              <span className="ml-2 font-mono text-xs tabular-nums text-slate-400 dark:text-slate-500">
-                {userStats.total}
-              </span>
-            </button>
-          )}
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'memberships'}
-            onClick={() => handleTabChange('memberships')}
-            className={`pb-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-              tab === 'memberships'
-                ? 'border-[#1B6E1B] text-[#1B6E1B] dark:border-[#4ade80] dark:text-[#4ade80]'
-                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-            }`}
-          >
-            School Memberships
-            <span className="ml-2 font-mono text-xs tabular-nums text-slate-400 dark:text-slate-500">
-              {membershipStats.total}
-            </span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'matrix'}
-            onClick={() => handleTabChange('matrix')}
-            className={`pb-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-              tab === 'matrix'
-                ? 'border-[#1B6E1B] text-[#1B6E1B] dark:border-[#4ade80] dark:text-[#4ade80]'
-                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-            }`}
-          >
-            System Role &amp; Permission Matrix
-            <span className="ml-2 font-mono text-xs tabular-nums text-slate-400 dark:text-slate-500">
-              {roles.length}
-            </span>
-          </button>
-        </div>
 
         {showUsersTab ? (
           <>
@@ -1439,7 +1365,7 @@ export function UsersPage({
                 canAddUsers ? (
                   <button
                     type="button"
-                    onClick={() => setAddUserOpen(true)}
+                    onClick={() => navigate('/app/users/new')}
                     className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
                     <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1461,9 +1387,9 @@ export function UsersPage({
                 ) : undefined
               }
               toolbar={
-                <div className="flex flex-wrap items-center gap-2">
+                <>
                   {(callerScope === 'PLATFORM' || callerScope === 'ORGANIZATION') && (
-                    <div className="relative inline-flex items-center">
+                    <div className="relative inline-flex items-center w-full sm:w-auto sm:min-w-[152px]">
                       <select
                         aria-label="Filter users by account type"
                         value={accessFilter}
@@ -1490,12 +1416,12 @@ export function UsersPage({
                         )}
                       </select>
                       <ChevronDown
-                        className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2"
+                        className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2.5"
                         aria-hidden="true"
                       />
                     </div>
                   )}
-                  <div className="relative inline-flex items-center">
+                  <div className="relative inline-flex items-center w-full sm:w-auto sm:min-w-[132px]">
                     <select
                       aria-label="Filter users by security status"
                       value={securityFilter}
@@ -1512,11 +1438,11 @@ export function UsersPage({
                       <option value="UNVERIFIED">Unverified email</option>
                     </select>
                     <ChevronDown
-                      className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2"
+                      className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2.5"
                       aria-hidden="true"
                     />
                   </div>
-                  <div className="relative inline-flex items-center">
+                  <div className="relative inline-flex items-center w-full sm:w-auto sm:min-w-[124px]">
                     <select
                       aria-label="Filter users by status"
                       value={statusFilter}
@@ -1529,7 +1455,7 @@ export function UsersPage({
                       <option value="INACTIVE">Inactive</option>
                     </select>
                     <ChevronDown
-                      className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2"
+                      className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2.5"
                       aria-hidden="true"
                     />
                   </div>
@@ -1537,52 +1463,15 @@ export function UsersPage({
                     <button
                       type="button"
                       onClick={resetUserFilters}
-                      className="h-9 px-2.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap"
+                      className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
                     >
                       Reset
                     </button>
                   )}
-                </div>
+                </>
               }
             />
           </>
-        ) : showMatrixTab ? (
-          <section className="space-y-3">
-            <div>
-              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                System Role &amp; Permission Matrix
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Default scope and granted permission keys for each system role.
-              </p>
-            </div>
-            {roles.length === 0 ? (
-              <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                No system roles available to display.
-              </div>
-            ) : (
-              <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
-                {roles.map((r) => (
-                  <div
-                    key={r.id}
-                    className="px-4 py-3 flex flex-col sm:flex-row sm:items-baseline gap-2 sm:gap-6"
-                  >
-                    <div className="sm:w-52 shrink-0">
-                      <span className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                        {r.name}
-                      </span>
-                      <span className="ml-2 text-xs font-mono text-slate-500 dark:text-slate-400">
-                        {r.scopeDefault}
-                      </span>
-                    </div>
-                    <p className="text-xs font-mono text-slate-600 dark:text-slate-400 leading-relaxed">
-                      {r.permissions.join('  ·  ')}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
         ) : (
           <>
             <InfoCardStrip
@@ -1654,7 +1543,7 @@ export function UsersPage({
                 canAddUsers ? (
                   <button
                     type="button"
-                    onClick={() => setAddUserOpen(true)}
+                    onClick={() => navigate('/app/users/new')}
                     className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
                     <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1666,7 +1555,7 @@ export function UsersPage({
               emptyDescription="Click Add user to create a new account or link an existing member to this school."
               toolbar={
                 schools.length > 0 ? (
-                  <div className="relative inline-flex items-center">
+                  <div className="relative inline-flex items-center w-full sm:w-auto sm:min-w-[220px] sm:max-w-[300px]">
                     <select
                       aria-label="Select school"
                       value={selectedSchoolId}
@@ -1683,7 +1572,7 @@ export function UsersPage({
                       ))}
                     </select>
                     <ChevronDown
-                      className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2"
+                      className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2.5"
                       aria-hidden="true"
                     />
                   </div>

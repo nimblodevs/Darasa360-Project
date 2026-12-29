@@ -726,6 +726,237 @@ export class RbacController {
     });
   }
 
+  @Get('directory/candidates')
+  searchUserCandidates(@Query() rawQuery: Record<string, unknown>, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    if (!ctx.isPlatformAdmin) {
+      if (!ctx.organizationId) {
+        throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Select an organization context first.');
+      }
+      this.authz.assertOrganizationAccess(ctx, ctx.organizationId);
+      this.authz.assertPermission(ctx, 'membership.create');
+    }
+
+    const search = typeof rawQuery.search === 'string' ? rawQuery.search.trim().toLowerCase() : '';
+    const rawType = typeof rawQuery.type === 'string' ? rawQuery.type.trim().toUpperCase() : 'ALL';
+    const typeFilter: 'ALL' | 'STAFF' | 'STUDENT' | 'GUARDIAN' =
+      rawType === 'STAFF' || rawType === 'STUDENT' || rawType === 'GUARDIAN' ? rawType : 'ALL';
+    const rawLimit = Number(rawQuery.limit);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 40) : 20;
+
+    return this.withDirectoryRead(ctx.userId, () => {
+      const callerScope = this.getCallerRoleScope(ctx);
+      const allowedSchoolIds =
+        callerScope === 'PLATFORM'
+          ? new Set(this.db.tables.schools.filter((s) => s.deletedAt === null).map((s) => s.id))
+          : this.getAllowedSchoolIdsForCtx(ctx);
+
+      const orgById = new Map(
+        this.db.tables.organizations.filter((o) => o.deletedAt === null).map((o) => [o.id, o])
+      );
+      const schoolById = new Map(
+        this.db.tables.schools.filter((s) => s.deletedAt === null).map((s) => [s.id, s])
+      );
+      const campusById = new Map(
+        this.db.tables.campuses.filter((c) => c.deletedAt === null).map((c) => [c.id, c])
+      );
+      const activeUsers = this.db.tables.users.filter((u) => u.deletedAt === null);
+      const userById = new Map(activeUsers.map((u) => [u.id, u]));
+      const userByEmail = new Map(
+        activeUsers.map((u) => [u.email.trim().toLowerCase(), u])
+      );
+
+      const isCampusAllowed = (schoolId: string, campusId: string | null): boolean => {
+        if (!allowedSchoolIds.has(schoolId)) return false;
+        if (callerScope !== 'CAMPUS') return true;
+        const allowedCampuses = this.getAllowedCampusIdsForCtx(ctx, schoolId);
+        if (!allowedCampuses) return true;
+        return Boolean(campusId && allowedCampuses.has(campusId));
+      };
+
+      const matches = (fields: Array<string | null | undefined>): boolean => {
+        if (!search) return true;
+        return fields.some((f) => f && f.toLowerCase().includes(search));
+      };
+
+      const candidates: Array<{
+        id: string;
+        entityType: 'STAFF' | 'STUDENT' | 'GUARDIAN';
+        fullName: string;
+        email: string | null;
+        phone: string | null;
+        code: string | null;
+        schoolId: string;
+        schoolName: string;
+        campusId: string | null;
+        campusName: string | null;
+        organizationId: string;
+        organizationName: string;
+        subtitle: string;
+        suggestedRoleKey: string;
+        suggestedScope: 'SCHOOL' | 'CAMPUS';
+        userId: string | null;
+        alreadyHasAccount: boolean;
+        existingUserCode: string | null;
+        existingUserEmail: string | null;
+      }> = [];
+
+      if (typeFilter === 'ALL' || typeFilter === 'STAFF') {
+        for (const st of this.db.tables.staffProfiles) {
+          if (st.deletedAt !== null || !isCampusAllowed(st.schoolId, st.campusId)) continue;
+          if (
+            !matches([st.fullName, st.email, st.phone, st.staffNumber, st.designation, st.department])
+          ) {
+            continue;
+          }
+          const linkedUser =
+            (st.userId ? userById.get(st.userId) : undefined) ??
+            (st.email ? userByEmail.get(st.email.trim().toLowerCase()) : undefined) ??
+            null;
+          const school = schoolById.get(st.schoolId);
+          const campus = campusById.get(st.campusId);
+          const org = orgById.get(st.organizationId);
+          const isTeacherLike = /teach|tutor|lectur|instruct/i.test(st.designation ?? '');
+          candidates.push({
+            id: st.id,
+            entityType: 'STAFF',
+            fullName: st.fullName,
+            email: st.email || null,
+            phone: st.phone ?? null,
+            code: st.staffNumber,
+            schoolId: st.schoolId,
+            schoolName: school?.name ?? 'School',
+            campusId: st.campusId,
+            campusName: campus?.name ?? null,
+            organizationId: st.organizationId,
+            organizationName: org?.name ?? 'Organization',
+            subtitle: [st.designation, st.department, school?.name].filter(Boolean).join(' · '),
+            suggestedRoleKey: isTeacherLike ? 'teacher' : 'teacher',
+            suggestedScope: callerScope === 'CAMPUS' ? 'CAMPUS' : 'CAMPUS',
+            userId: linkedUser?.id ?? st.userId ?? null,
+            alreadyHasAccount: Boolean(linkedUser),
+            existingUserCode: linkedUser?.userCode ?? null,
+            existingUserEmail: linkedUser?.email ?? null,
+          });
+        }
+      }
+
+      if (typeFilter === 'ALL' || typeFilter === 'STUDENT') {
+        for (const stu of this.db.tables.students) {
+          if (stu.deletedAt !== null || !isCampusAllowed(stu.schoolId, stu.campusId)) continue;
+          const fullName = [stu.firstName, stu.middleName, stu.lastName].filter(Boolean).join(' ');
+          if (!matches([fullName, stu.admissionNumber, stu.gradeLevel, stu.stream, stu.nationalNemisUpi])) {
+            continue;
+          }
+          const linkedUser = stu.userId ? (userById.get(stu.userId) ?? null) : null;
+          const school = schoolById.get(stu.schoolId);
+          const campus = campusById.get(stu.campusId);
+          const org = orgById.get(stu.organizationId);
+          candidates.push({
+            id: stu.id,
+            entityType: 'STUDENT',
+            fullName,
+            email: linkedUser?.email ?? null,
+            phone: null,
+            code: stu.admissionNumber,
+            schoolId: stu.schoolId,
+            schoolName: school?.name ?? 'School',
+            campusId: stu.campusId,
+            campusName: campus?.name ?? null,
+            organizationId: stu.organizationId,
+            organizationName: org?.name ?? 'Organization',
+            subtitle: [
+              [stu.gradeLevel, stu.stream].filter(Boolean).join(' '),
+              school?.name,
+            ]
+              .filter(Boolean)
+              .join(' · '),
+            suggestedRoleKey: 'student',
+            suggestedScope: callerScope === 'CAMPUS' ? 'CAMPUS' : 'SCHOOL',
+            userId: linkedUser?.id ?? stu.userId ?? null,
+            alreadyHasAccount: Boolean(linkedUser),
+            existingUserCode: linkedUser?.userCode ?? null,
+            existingUserEmail: linkedUser?.email ?? null,
+          });
+        }
+      }
+
+      if (typeFilter === 'ALL' || typeFilter === 'GUARDIAN') {
+        const seenGuardianKeys = new Set<string>();
+        const studentById = new Map(
+          this.db.tables.students.filter((s) => s.deletedAt === null).map((s) => [s.id, s])
+        );
+        const childNamesByGuardianId = new Map<string, string[]>();
+        for (const sg of this.db.tables.studentGuardians) {
+          if (sg.deletedAt !== null) continue;
+          const stu = studentById.get(sg.studentId);
+          if (!stu) continue;
+          const name = [stu.firstName, stu.lastName].filter(Boolean).join(' ');
+          const list = childNamesByGuardianId.get(sg.guardianId) ?? [];
+          list.push(name);
+          childNamesByGuardianId.set(sg.guardianId, list);
+        }
+
+        for (const g of this.db.tables.guardians) {
+          if (g.deletedAt !== null || !allowedSchoolIds.has(g.schoolId)) continue;
+          const dedupeKey = `${g.userId ?? ''}|${(g.email ?? '').trim().toLowerCase()}|${g.phone.replace(/\D/g, '').slice(-9)}`;
+          if (dedupeKey !== '||' && seenGuardianKeys.has(dedupeKey)) continue;
+          const childNames = childNamesByGuardianId.get(g.id) ?? [];
+          if (!matches([g.fullName, g.email, g.phone, g.occupation, ...childNames])) {
+            continue;
+          }
+          if (dedupeKey !== '||') seenGuardianKeys.add(dedupeKey);
+          const linkedUser =
+            (g.userId ? userById.get(g.userId) : undefined) ??
+            (g.email ? userByEmail.get(g.email.trim().toLowerCase()) : undefined) ??
+            null;
+          const school = schoolById.get(g.schoolId);
+          const org = orgById.get(g.organizationId);
+          const childLabel =
+            childNames.length > 0
+              ? `Parent of ${childNames.slice(0, 2).join(', ')}${childNames.length > 2 ? ` +${childNames.length - 2}` : ''}`
+              : 'No linked students yet';
+          candidates.push({
+            id: g.id,
+            entityType: 'GUARDIAN',
+            fullName: g.fullName,
+            email: g.email || null,
+            phone: g.phone || null,
+            code: null,
+            schoolId: g.schoolId,
+            schoolName: school?.name ?? 'School',
+            campusId: null,
+            campusName: null,
+            organizationId: g.organizationId,
+            organizationName: org?.name ?? 'Organization',
+            subtitle: [childLabel, school?.name].filter(Boolean).join(' · '),
+            suggestedRoleKey: 'user',
+            suggestedScope: callerScope === 'CAMPUS' ? 'CAMPUS' : 'SCHOOL',
+            userId: linkedUser?.id ?? g.userId ?? null,
+            alreadyHasAccount: Boolean(linkedUser),
+            existingUserCode: linkedUser?.userCode ?? null,
+            existingUserEmail: linkedUser?.email ?? null,
+          });
+        }
+      }
+
+      // Rank candidates without accounts first, then exact prefix matches
+      candidates.sort((a, b) => {
+        if (a.alreadyHasAccount !== b.alreadyHasAccount) {
+          return a.alreadyHasAccount ? 1 : -1;
+        }
+        if (search) {
+          const aPrefix = a.fullName.toLowerCase().startsWith(search) ? 0 : 1;
+          const bPrefix = b.fullName.toLowerCase().startsWith(search) ? 0 : 1;
+          if (aPrefix !== bPrefix) return aPrefix - bPrefix;
+        }
+        return a.fullName.localeCompare(b.fullName);
+      });
+
+      return { items: candidates.slice(0, limit), total: candidates.length };
+    });
+  }
+
   @Post('users')
   @HttpCode(201)
   async createScopedUser(@Body() rawBody: unknown, @Req() req: AuthFastifyRequest) {
@@ -909,6 +1140,49 @@ export class RbacController {
         });
       }
 
+      if (body.sourceEntityType && body.sourceEntityId) {
+        const allowedForLink =
+          callerScope === 'PLATFORM'
+            ? null
+            : this.getAllowedSchoolIdsForCtx(ctx);
+        const canLinkSchool = (targetSchoolId: string) =>
+          allowedForLink === null || allowedForLink.has(targetSchoolId);
+
+        if (body.sourceEntityType === 'STAFF') {
+          const st = this.db.tables.staffProfiles.find(
+            (row) => row.id === body.sourceEntityId && row.deletedAt === null
+          );
+          if (st && canLinkSchool(st.schoolId)) {
+            this.db.updateStaffProfile(st.id, st.schoolId, st.organizationId, { userId });
+          }
+        } else if (body.sourceEntityType === 'STUDENT') {
+          const stu = this.db.tables.students.find(
+            (row) => row.id === body.sourceEntityId && row.deletedAt === null
+          );
+          if (stu && canLinkSchool(stu.schoolId)) {
+            this.db.updateStudent(stu.id, stu.schoolId, stu.organizationId, { userId });
+          }
+        } else if (body.sourceEntityType === 'GUARDIAN') {
+          const primaryG = this.db.tables.guardians.find(
+            (row) => row.id === body.sourceEntityId && row.deletedAt === null
+          );
+          if (primaryG && canLinkSchool(primaryG.schoolId)) {
+            const pEmail = primaryG.email?.trim().toLowerCase() ?? '';
+            const pDigits = primaryG.phone.replace(/\D/g, '').slice(-9);
+            const matchesToLink = this.db.tables.guardians.filter((g) => {
+              if (g.deletedAt !== null || !canLinkSchool(g.schoolId)) return false;
+              if (g.id === primaryG.id) return true;
+              if (pEmail && g.email && g.email.trim().toLowerCase() === pEmail) return true;
+              if (pDigits.length >= 7 && g.phone.replace(/\D/g, '').slice(-9) === pDigits) return true;
+              return false;
+            });
+            for (const g of matchesToLink) {
+              this.db.updateGuardian(g.id, { userId });
+            }
+          }
+        }
+      }
+
       this.audit.record({
         organizationId: auditOrganizationId,
         schoolId: auditSchoolId,
@@ -926,6 +1200,8 @@ export class RbacController {
           emailVerified,
           initialOrganizationId: body.organizationId ?? null,
           initialSchoolId: body.schoolId ?? null,
+          sourceEntityType: body.sourceEntityType ?? null,
+          sourceEntityId: body.sourceEntityId ?? null,
         },
         requestId: req.requestId,
         ip: ctx.ip,

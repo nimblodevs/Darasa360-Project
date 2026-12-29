@@ -207,6 +207,7 @@ export interface DbGuardianRow {
   id: string;
   organizationId: string;
   schoolId: string;
+  userId?: string | null;
   fullName: string;
   phone: string;
   email: string | null;
@@ -1480,6 +1481,7 @@ export class DarasaDatabase {
     this.state.students[idx] = {
       ...this.state.students[idx],
       ...patch,
+      admissionDate: this.state.students[idx].admissionDate,
       updatedAt: new Date().toISOString(),
     };
     this.flushIfNeeded();
@@ -1546,6 +1548,26 @@ export class DarasaDatabase {
     this.state.guardians.push(row);
     this.flushIfNeeded();
     return row;
+  }
+
+  public updateGuardian(
+    id: string,
+    patch: Partial<
+      Pick<
+        DbGuardianRow,
+        'fullName' | 'phone' | 'email' | 'occupation' | 'userId' | 'phoneVerifiedAt' | 'emailVerifiedAt'
+      >
+    >
+  ): DbGuardianRow | null {
+    const idx = this.state.guardians.findIndex((g) => g.id === id && g.deletedAt === null);
+    if (idx === -1) return null;
+    this.state.guardians[idx] = {
+      ...this.state.guardians[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.guardians[idx];
   }
 
   public insertStudentGuardian(row: DbStudentGuardianRow): DbStudentGuardianRow {

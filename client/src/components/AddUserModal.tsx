@@ -1,9 +1,27 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Building2, Check, Copy, Eye, EyeOff, GitBranch, KeyRound, UserPlus, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Briefcase,
+  Building2,
+  Check,
+  CheckCircle2,
+  Copy,
+  Eye,
+  EyeOff,
+  GitBranch,
+  GraduationCap,
+  KeyRound,
+  Loader2,
+  Search,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
 import type {
   PlatformRoleItem,
   PlatformUserSummary,
   RecordStatus,
+  UserLookupCandidate,
+  UserLookupEntityType,
 } from '@shared/types.ts';
 import { FormFieldLabel } from './FormFieldLabel.tsx';
 import { VerifiedContactField } from './VerifiedContactField.tsx';
@@ -48,6 +66,7 @@ interface AddUserModalProps {
   schools: UserSchoolRef[];
   campuses: UserCampusRef[];
   roles: PlatformRoleItem[];
+  initialCandidate?: UserLookupCandidate | null;
   onClose: () => void;
   onCreated: (user?: PlatformUserSummary | null) => Promise<void> | void;
 }
@@ -89,6 +108,7 @@ export function AddUserModal({
   schools,
   campuses,
   roles,
+  initialCandidate = null,
   onClose,
   onCreated,
 }: AddUserModalProps) {
@@ -116,6 +136,16 @@ export function AddUserModal({
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Directory candidate search (Staff, Student, Parent/Guardian)
+  const [lookupType, setLookupType] = useState<'ALL' | UserLookupEntityType>('ALL');
+  const [lookupQuery, setLookupQuery] = useState('');
+  const [lookupResults, setLookupResults] = useState<UserLookupCandidate[]>([]);
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupOpen, setLookupOpen] = useState(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [selectedCandidate, setSelectedCandidate] = useState<UserLookupCandidate | null>(null);
+  const lookupRef = useRef<HTMLDivElement | null>(null);
 
   const emailOtp = useContactOtpVerification({
     kind: 'email',
@@ -170,8 +200,73 @@ export function AddUserModal({
 
     setFormError(null);
     emailOtp.reset();
+    setLookupQuery('');
+    setLookupType('ALL');
+    setLookupResults([]);
+    setLookupError(null);
+    setLookupOpen(false);
+    setSelectedCandidate(null);
+
+    if (initialCandidate) {
+      setSelectedCandidate(initialCandidate);
+      setFullName(initialCandidate.fullName);
+      setEmail(initialCandidate.email ?? '');
+      if (schools.some((s) => s.id === initialCandidate.schoolId)) {
+        setSchoolId(initialCandidate.schoolId);
+        const matchCampuses = campuses.filter((c) => c.schoolId === initialCandidate.schoolId);
+        if (initialCandidate.campusId && matchCampuses.some((c) => c.id === initialCandidate.campusId)) {
+          setCampusId(initialCandidate.campusId);
+        } else {
+          setCampusId(matchCampuses[0]?.id ?? '');
+        }
+      }
+      setAccessMode('SCHOOL_MEMBER');
+      setScope(isCampus ? 'CAMPUS' : initialCandidate.suggestedScope);
+      setRoleKey(initialCandidate.suggestedRoleKey);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, callerScope, activeOrganizationId, activeSchoolId, activeCampusId]);
+  }, [open, callerScope, activeOrganizationId, activeSchoolId, activeCampusId, initialCandidate]);
+
+  useEffect(() => {
+    if (!open || !lookupOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (lookupRef.current && !lookupRef.current.contains(e.target as Node)) {
+        setLookupOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, [open, lookupOpen]);
+
+  useEffect(() => {
+    if (!open || !lookupOpen) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setLookupLoading(true);
+      setLookupError(null);
+      try {
+        const params = new URLSearchParams();
+        if (lookupQuery.trim()) params.set('search', lookupQuery.trim());
+        params.set('type', lookupType);
+        params.set('limit', '12');
+        const res = await apiFetch<{ items: UserLookupCandidate[] }>(
+          `/directory/candidates?${params.toString()}`
+        );
+        if (!cancelled) setLookupResults(res.items ?? []);
+      } catch (err) {
+        if (!cancelled) {
+          setLookupResults([]);
+          setLookupError(err instanceof Error ? err.message : 'Unable to search directory.');
+        }
+      } finally {
+        if (!cancelled) setLookupLoading(false);
+      }
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, lookupOpen, lookupQuery, lookupType]);
 
   useEffect(() => {
     if (!open) return;
@@ -221,13 +316,20 @@ export function AddUserModal({
       setRoleKey('');
       return;
     }
-    const preferredKey = scope === 'SCHOOL' ? 'school_admin' : 'teacher';
+    const preferredKey =
+      selectedCandidate?.suggestedRoleKey ??
+      (scope === 'SCHOOL' ? 'school_admin' : 'teacher');
     setRoleKey((prev) =>
       availableRoles.some((r) => r.key === prev)
         ? prev
-        : availableRoles.find((r) => r.key === preferredKey)?.key ?? availableRoles[0].key
+        : availableRoles.find((r) => r.key === preferredKey)?.key ??
+          (selectedCandidate?.entityType === 'GUARDIAN'
+            ? availableRoles.find((r) => /parent|guardian/i.test(r.key))?.key ??
+              availableRoles.find((r) => r.key === 'user')?.key
+            : undefined) ??
+          availableRoles[0].key
     );
-  }, [availableRoles, scope]);
+  }, [availableRoles, scope, selectedCandidate]);
 
   const passwordRules = useMemo(
     () => [
@@ -269,6 +371,46 @@ export function AddUserModal({
     } catch {
       notify('error', 'Unable to copy password.');
     }
+  };
+
+  const handleSelectCandidate = (candidate: UserLookupCandidate) => {
+    setSelectedCandidate(candidate);
+    setFullName(candidate.fullName);
+    setEmail(candidate.email ?? '');
+    emailOtp.reset();
+    setFormError(null);
+    setLookupOpen(false);
+    setLookupQuery('');
+
+    if (schools.some((s) => s.id === candidate.schoolId)) {
+      setSchoolId(candidate.schoolId);
+      const matchCampuses = campuses.filter((c) => c.schoolId === candidate.schoolId);
+      if (candidate.campusId && matchCampuses.some((c) => c.id === candidate.campusId)) {
+        setCampusId(candidate.campusId);
+      } else {
+        setCampusId(matchCampuses[0]?.id ?? '');
+      }
+      setAccessMode('SCHOOL_MEMBER');
+    }
+
+    const targetScope: 'SCHOOL' | 'CAMPUS' = isCampus ? 'CAMPUS' : candidate.suggestedScope;
+    setScope(targetScope);
+    if (candidate.entityType === 'GUARDIAN') {
+      const parentRole = roles.find(
+        (r) => /parent|guardian/i.test(r.key) && r.scopeDefault === targetScope
+      );
+      setRoleKey(parentRole?.key ?? 'user');
+    } else if (candidate.entityType === 'STUDENT') {
+      setRoleKey('student');
+    } else {
+      setRoleKey(candidate.suggestedRoleKey);
+    }
+  };
+
+  const handleClearCandidate = () => {
+    setSelectedCandidate(null);
+    setLookupQuery('');
+    setFormError(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -348,6 +490,12 @@ export function AddUserModal({
                 scope,
                 roleKey,
                 ...(scope === 'CAMPUS' && campusId ? { campusIds: [campusId] } : {}),
+              }
+            : {}),
+          ...(selectedCandidate && !selectedCandidate.alreadyHasAccount
+            ? {
+                sourceEntityType: selectedCandidate.entityType,
+                sourceEntityId: selectedCandidate.id,
               }
             : {}),
         }),
@@ -439,6 +587,216 @@ export function AddUserModal({
                 {formError}
               </div>
             )}
+
+            {/* Quick-Find Existing Staff / Student / Parent-Guardian */}
+            <div
+              ref={lookupRef}
+              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-3.5 sm:p-4 space-y-2.5 relative"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    Find existing person
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Search staff, students, or parents/guardians to pre-fill and link their account.
+                  </p>
+                </div>
+                <div
+                  role="tablist"
+                  aria-label="Filter person type"
+                  className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800/80"
+                >
+                  {(
+                    [
+                      { key: 'ALL', label: 'All' },
+                      { key: 'STAFF', label: 'Staff' },
+                      { key: 'STUDENT', label: 'Student' },
+                      { key: 'GUARDIAN', label: 'Guardian' },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={lookupType === tab.key}
+                      onClick={() => {
+                        setLookupType(tab.key);
+                        setLookupOpen(true);
+                      }}
+                      className={`h-6.5 px-2.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        lookupType === tab.key
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {selectedCandidate ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-white dark:bg-slate-900 border border-[#228B22]/35 dark:border-[#4ade80]/30">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-[#228B22]/10 dark:bg-[#4ade80]/15 text-[#1B6E1B] dark:text-[#4ade80] flex items-center justify-center shrink-0">
+                      {selectedCandidate.entityType === 'STAFF' ? (
+                        <Briefcase className="w-4 h-4" />
+                      ) : selectedCandidate.entityType === 'STUDENT' ? (
+                        <GraduationCap className="w-4 h-4" />
+                      ) : (
+                        <Users className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {selectedCandidate.fullName}
+                        </p>
+                        <span className="text-[10px] font-semibold uppercase tracking-wide text-[#1B6E1B] dark:text-[#4ade80]">
+                          {selectedCandidate.entityType === 'GUARDIAN'
+                            ? 'Parent / Guardian'
+                            : selectedCandidate.entityType === 'STAFF'
+                              ? 'Staff'
+                              : 'Student'}
+                        </span>
+                        {selectedCandidate.code && (
+                          <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                            {selectedCandidate.code}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {selectedCandidate.subtitle}
+                        {!selectedCandidate.email
+                          ? ' · Add an email address below to finish account setup'
+                          : ' · Will be linked on create'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleClearCandidate}
+                    className="h-7 px-2.5 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  >
+                    Change
+                  </button>
+                </div>
+              ) : (
+                <div className="relative">
+                  <Search
+                    className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="add-user-directory-search"
+                    type="text"
+                    value={lookupQuery}
+                    onFocus={() => setLookupOpen(true)}
+                    onChange={(e) => {
+                      setLookupQuery(e.target.value);
+                      setLookupOpen(true);
+                    }}
+                    placeholder="Search by name, admission #, staff #, email, or phone…"
+                    className="w-full h-9.5 pl-9 pr-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25"
+                    aria-label="Search existing staff, students, or parents/guardians"
+                  />
+                  {lookupLoading && (
+                    <Loader2 className="w-3.5 h-3.5 text-slate-400 animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
+                  )}
+                  {!lookupLoading && lookupQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setLookupQuery('')}
+                      aria-label="Clear search"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                  {lookupOpen && (
+                    <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl overflow-hidden max-h-64 overflow-y-auto">
+                      {lookupError ? (
+                        <p className="px-4 py-3 text-xs text-red-600 dark:text-red-400">
+                          {lookupError}
+                        </p>
+                      ) : lookupLoading && lookupResults.length === 0 ? (
+                        <p className="px-4 py-5 text-xs text-slate-500 dark:text-slate-400 text-center">
+                          Searching directory…
+                        </p>
+                      ) : lookupResults.length === 0 ? (
+                        <p className="px-4 py-5 text-xs text-slate-500 dark:text-slate-400 text-center">
+                          No matching staff, students, or guardians found. You can still enter details manually below.
+                        </p>
+                      ) : (
+                        <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {lookupResults.map((cand) => {
+                            const disabled = cand.alreadyHasAccount;
+                            return (
+                              <li key={`${cand.entityType}-${cand.id}`}>
+                                <button
+                                  type="button"
+                                  disabled={disabled}
+                                  onClick={() => handleSelectCandidate(cand)}
+                                  className="w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/70 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+                                >
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
+                                      {cand.entityType === 'STAFF' ? (
+                                        <Briefcase className="w-3.5 h-3.5" />
+                                      ) : cand.entityType === 'STUDENT' ? (
+                                        <GraduationCap className="w-3.5 h-3.5" />
+                                      ) : (
+                                        <Users className="w-3.5 h-3.5" />
+                                      )}
+                                    </div>
+                                    <div className="min-w-0">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                          {cand.fullName}
+                                        </span>
+                                        <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                                          ·{' '}
+                                          {cand.entityType === 'GUARDIAN'
+                                            ? 'Guardian'
+                                            : cand.entityType === 'STAFF'
+                                              ? 'Staff'
+                                              : 'Student'}
+                                        </span>
+                                        {cand.code && (
+                                          <span className="font-mono text-[10px] text-slate-400">
+                                            {cand.code}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                        {cand.subtitle}
+                                        {cand.email ? ` · ${cand.email}` : cand.phone ? ` · ${cand.phone}` : ''}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  {disabled ? (
+                                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-[#228B22] dark:text-[#4ade80]" />
+                                      Has account
+                                    </span>
+                                  ) : (
+                                    <span className="text-[11px] font-semibold text-[#1B6E1B] dark:text-[#4ade80] whitespace-nowrap shrink-0">
+                                      Select
+                                    </span>
+                                  )}
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-0 lg:divide-x lg:divide-slate-200/80 dark:lg:divide-slate-800">
               {/* Left Column: Account Identity */}

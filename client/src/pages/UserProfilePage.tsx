@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
+  Building2,
   Check,
   Copy,
   Download,
   Eye,
   EyeOff,
+  GitBranch,
   ImagePlus,
   KeyRound,
+  Landmark,
   Laptop,
   Loader2,
   Mail,
@@ -20,7 +23,12 @@ import {
   Trash2,
   UserCheck,
 } from 'lucide-react';
-import type { SafeUser, TwoFactorMethod, UserSessionInfo } from '@shared/types.ts';
+import type {
+  AuthorizedContext,
+  SafeUser,
+  TwoFactorMethod,
+  UserSessionInfo,
+} from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable } from '../components/DataTable.tsx';
@@ -33,7 +41,7 @@ import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
 import { apiFetch, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 
-type AccountTab = 'profile' | 'security' | 'sessions';
+type ProfileTab = 'profile' | 'security' | 'sessions';
 type SessionFilter = 'ALL' | 'ACTIVE' | 'REVOKED';
 
 const NAIROBI_TZ = 'Africa/Nairobi';
@@ -131,16 +139,26 @@ function parseUserAgent(ua: string | null): {
 
 function humanizeRoleKey(roleKey?: string | null): string {
   if (!roleKey) return 'Member';
+  if (roleKey === 'platform_admin') return 'Platform Administrator';
+  if (roleKey === 'organization_admin') return 'Organization Administrator';
+  if (roleKey === 'school_admin') return 'School Administrator';
+  if (roleKey === 'campus_admin') return 'Campus Administrator';
   return roleKey
     .split(/[._-]+/)
     .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
     .join(' ');
 }
 
 function humanizeStatus(status?: string | null): string {
   if (!status) return 'Active';
   return status.charAt(0).toUpperCase() + status.slice(1).toLowerCase();
+}
+
+function scopeLabel(scope: AuthorizedContext['scope']): string {
+  if (scope === 'ORGANIZATION') return 'Organization';
+  if (scope === 'SCHOOL') return 'School';
+  return 'Branch';
 }
 
 function CopyInlineButton({
@@ -206,11 +224,34 @@ type RevokeConfirmState =
   | { kind: 'all-others'; count: number }
   | null;
 
-export function AccountPage() {
-  const { user, activeContext, activeRoleKey, updateUserLocal } = useAuth();
+function readInitialTabFromUrl(): ProfileTab {
+  try {
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (t === 'security' || t === 'sessions') return t;
+    return 'profile';
+  } catch {
+    return 'profile';
+  }
+}
+
+export function UserProfilePage() {
+  const {
+    user,
+    activeContext,
+    activeRoleKey,
+    contexts,
+    switchContext,
+    updateUserLocal,
+  } = useAuth();
   const { notify } = useToast();
 
-  const [activeTab, setActiveTab] = useState<AccountTab>('profile');
+  const [activeTab, setActiveTab] = useState<ProfileTab>(readInitialTabFromUrl);
+
+  const handleTabChange = (nextTab: ProfileTab) => {
+    setActiveTab(nextTab);
+    const nextUrl = nextTab === 'profile' ? '/app/profile' : `/app/profile?tab=${nextTab}`;
+    window.history.replaceState(null, '', nextUrl);
+  };
 
   // Profile state
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
@@ -218,6 +259,7 @@ export function AccountPage() {
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [switchingKey, setSwitchingKey] = useState<string | null>(null);
 
   // Password change state
   const [currentPassword, setCurrentPassword] = useState('');
@@ -285,7 +327,8 @@ export function AccountPage() {
     return sessions;
   }, [sessions, sessionFilter]);
 
-  const profileDirty = fullName.trim() !== (user?.fullName ?? '').trim() && fullName.trim().length >= 2;
+  const profileDirty =
+    fullName.trim() !== (user?.fullName ?? '').trim() && fullName.trim().length >= 2;
 
   const passwordRules = useMemo(
     () => [
@@ -301,15 +344,6 @@ export function AccountPage() {
   const pwDiffers = currentPassword.length === 0 || newPassword !== currentPassword;
   const canSubmitPassword =
     !pwBusy && currentPassword.length > 0 && allPwRulesMet && pwMatches && pwDiffers;
-
-  const handleCopy = async (label: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      notify('success', `${label} copied.`);
-    } catch {
-      notify('error', 'Unable to copy to clipboard.');
-    }
-  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -374,6 +408,18 @@ export function AccountPage() {
       notify('error', msg);
     } finally {
       setAvatarBusy(false);
+    }
+  };
+
+  const handleSwitchContext = async (ctx: AuthorizedContext) => {
+    setSwitchingKey(ctx.key);
+    try {
+      await switchContext(ctx);
+      notify('success', `Switched to ${ctx.schoolName ?? ctx.organizationName}.`);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to switch workspace.');
+    } finally {
+      setSwitchingKey(null);
     }
   };
 
@@ -600,7 +646,7 @@ export function AccountPage() {
         : 'default';
 
   return (
-    <AppShell title="Account">
+    <AppShell title="User Profile">
       <div className="space-y-6">
         {/* Shared hidden avatar file input */}
         <input
@@ -626,9 +672,18 @@ export function AccountPage() {
                 roundedClass="rounded-full"
               />
               <div className="min-w-0">
-                <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight text-white truncate">
-                  {user?.fullName || 'Your account'}
-                </h2>
+                <div className="flex items-center gap-2 min-w-0">
+                  <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight text-white truncate">
+                    {user?.fullName || 'Your profile'}
+                  </h2>
+                  {user?.emailVerified && (
+                    <VerifiedBadgeIcon
+                      label="Email verified"
+                      verifiedAt={user.emailVerifiedAt}
+                      className="w-4 h-4 text-emerald-200 shrink-0"
+                    />
+                  )}
+                </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-emerald-50/90">
                   <span className="truncate">{user?.email}</span>
                   <span aria-hidden="true" className="text-emerald-200/50">
@@ -695,7 +750,7 @@ export function AccountPage() {
                     : 'Authenticator active'
                   : 'Open Security to enable',
                 active: activeTab === 'security',
-                onClick: () => setActiveTab('security'),
+                onClick: () => handleTabChange('security'),
               },
               {
                 label: 'Active sessions',
@@ -706,7 +761,7 @@ export function AccountPage() {
                     ? `${otherActiveSessions.length} other device${otherActiveSessions.length === 1 ? '' : 's'}`
                     : 'Only this device',
                 active: activeTab === 'sessions',
-                onClick: () => setActiveTab('sessions'),
+                onClick: () => handleTabChange('sessions'),
               },
             ]}
           />
@@ -715,7 +770,7 @@ export function AccountPage() {
         {/* Segmented Section Tabs */}
         <div
           role="tablist"
-          aria-label="Account sections"
+          aria-label="User profile sections"
           className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/90"
         >
           {(
@@ -735,7 +790,7 @@ export function AccountPage() {
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => handleTabChange(tab.id)}
                 className={`px-4 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22] ${
                   active
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
@@ -810,9 +865,9 @@ export function AccountPage() {
 
                 <form onSubmit={handleSaveProfile} className="space-y-4 max-w-xl">
                   <div>
-                    <FormFieldLabel htmlFor="acct-name" label="Full name" required />
+                    <FormFieldLabel htmlFor="profile-name" label="Full name" required />
                     <input
-                      id="acct-name"
+                      id="profile-name"
                       type="text"
                       required
                       aria-required="true"
@@ -935,6 +990,99 @@ export function AccountPage() {
                 </div>
               </dl>
             </section>
+
+            {/* Workspace Access & Roles */}
+            <section className="p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10">
+              <div className="lg:col-span-4 space-y-1.5">
+                <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Workspace access &amp; roles
+                </h3>
+                <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed max-w-sm">
+                  Organizations, schools, and branches currently authorized for your account. Switch directly to change your working context.
+                </p>
+              </div>
+
+              <div className="lg:col-span-8 max-w-2xl">
+                {contexts.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-slate-200 dark:border-slate-800 px-5 py-6 text-sm text-slate-500 dark:text-slate-400">
+                    {user?.isPlatformAdmin
+                      ? 'Your account operates with platform-wide administrative scope across all organizations and schools.'
+                      : 'No organization or school workspace has been assigned to your account yet.'}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-200/80 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+                    {contexts.map((ctx) => {
+                      const isCurrent = activeContext?.key === ctx.key;
+                      const primaryTitle =
+                        ctx.scope === 'ORGANIZATION'
+                          ? ctx.organizationName
+                          : ctx.schoolName ?? ctx.organizationName;
+                      const ScopeIcon =
+                        ctx.scope === 'ORGANIZATION'
+                          ? Landmark
+                          : ctx.scope === 'SCHOOL'
+                            ? Building2
+                            : GitBranch;
+                      const metaParts = [
+                        scopeLabel(ctx.scope),
+                        ctx.scope !== 'ORGANIZATION' ? ctx.organizationName : null,
+                        ctx.scope === 'CAMPUS' && ctx.campusName ? ctx.campusName : null,
+                      ].filter(Boolean);
+                      const roleText = ctx.roleKeys.map(humanizeRoleKey).join(' · ') || 'Member';
+
+                      return (
+                        <div
+                          key={ctx.key}
+                          className={`px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 ${
+                            isCurrent
+                              ? 'bg-emerald-50/40 dark:bg-emerald-950/20'
+                              : 'bg-white dark:bg-slate-900'
+                          }`}
+                        >
+                          <div className="flex items-start gap-3 min-w-0">
+                            <span className="mt-0.5 inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
+                              <ScopeIcon className="w-4 h-4" aria-hidden="true" />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                  {primaryTitle}
+                                </p>
+                                {isCurrent && (
+                                  <span className="text-[11px] font-semibold text-[#1B6E1B] dark:text-[#4ade80] whitespace-nowrap">
+                                    Active
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                {metaParts.join(' · ')}
+                              </p>
+                              <p className="text-xs text-slate-700 dark:text-slate-300 mt-1">
+                                {roleText}
+                              </p>
+                            </div>
+                          </div>
+
+                          {!isCurrent && (
+                            <button
+                              type="button"
+                              disabled={switchingKey === ctx.key}
+                              onClick={() => void handleSwitchContext(ctx)}
+                              className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+                            >
+                              {switchingKey === ctx.key && (
+                                <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                              )}
+                              <span>Switch</span>
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </section>
           </div>
         )}
 
@@ -1046,7 +1194,7 @@ export function AccountPage() {
                   </div>
                 </div>
 
-                {/* Live requirement checklist (unboxed inline typography) */}
+                {/* Live requirement checklist */}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-0.5">
                   {passwordRules.map((rule) => (
                     <span
@@ -1418,7 +1566,11 @@ export function AccountPage() {
             rowKey={(s) => s.id}
             defaultSortKey="created"
             defaultSortDirection="desc"
-            emptyTitle={sessionFilter === 'ALL' ? 'No sessions found' : `No ${sessionFilter.toLowerCase()} sessions`}
+            emptyTitle={
+              sessionFilter === 'ALL'
+                ? 'No sessions found'
+                : `No ${sessionFilter.toLowerCase()} sessions`
+            }
             emptyDescription={
               sessionFilter === 'ALL'
                 ? 'Active sign-ins across your browsers and devices will appear here.'

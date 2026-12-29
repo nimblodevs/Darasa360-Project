@@ -302,7 +302,6 @@ export interface EnrollApplicantInput {
   campusId?: string;
   gradeLevel: string;
   stream: string;
-  admissionDate?: string;
   actorUserId: string;
   requestId: string;
   ip?: string | null;
@@ -2173,10 +2172,30 @@ export class AdmissionsService {
         gender: existing.gender,
         gradeLevel: input.gradeLevel.trim(),
         stream,
-        admissionDate: input.admissionDate || today,
+        admissionDate: today,
         status: 'ACTIVE',
         nationalNemisUpi: existing.nationalNemisUpi,
         medicalNotes: existing.medicalNotes,
+        enrollmentSource: existing.source,
+        intakeYear: existing.intakeYear ?? null,
+        intakeTerm: existing.intakeTerm ?? null,
+        boardingPreference: existing.boardingPreference ?? null,
+        mealPlanPreference: existing.mealPlanPreference ?? null,
+        transportRequired: existing.transportRequired ?? null,
+        coCurricularInterests: existing.coCurricularInterests ?? null,
+        previousSchool: existing.previousSchool ?? null,
+        previousGradeCompleted: existing.previousGradeCompleted ?? null,
+        reasonForTransfer: existing.reasonForTransfer ?? null,
+        birthCertificateNumber: existing.birthCertificateNumber ?? null,
+        nationality: existing.nationality ?? null,
+        religion: existing.religion ?? null,
+        languagesSpoken: existing.languagesSpoken ?? null,
+        bloodGroup: existing.bloodGroup ?? null,
+        county: existing.county ?? null,
+        subCounty: existing.subCounty ?? null,
+        homeAddress: existing.homeAddress ?? null,
+        allergies: existing.allergies ?? null,
+        specialNeeds: existing.specialNeeds ?? null,
         documents: carriedDocuments,
         sourceApplicationId: existing.id,
         sourceApplicationNumber: existing.applicationNumber,

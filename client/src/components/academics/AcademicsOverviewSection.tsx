@@ -8,7 +8,6 @@ import {
   Layers,
   ListOrdered,
   Split,
-  UserPlus,
 } from 'lucide-react';
 import { useRouter } from '../../lib/router.tsx';
 import type { AcademicsWorkspaceData } from './academicsShared.tsx';
@@ -25,7 +24,6 @@ export function AcademicsOverviewSection({ data }: { data: AcademicsWorkspaceDat
     igcseSubjectsCount,
     cbeGradesCount,
     igcseGradesCount,
-    activeEnrollmentsCount,
     isStandalone,
   } = data;
 
@@ -138,20 +136,6 @@ export function AcademicsOverviewSection({ data }: { data: AcademicsWorkspaceDat
           : 'No subjects configured yet',
       description:
         'Maintain Kenyan CBE learning areas and Cambridge IGCSE syllabus codes side by side.',
-    },
-    {
-      key: 'enrollments',
-      title: 'Enrollments',
-      path: '/app/academics/enrollments',
-      icon: UserPlus,
-      metric: `${overview.enrollments.length}`,
-      metricLabel: 'placement record' + (overview.enrollments.length === 1 ? '' : 's'),
-      status:
-        overview.enrollments.length > 0
-          ? `${activeEnrollmentsCount} currently enrolled`
-          : 'No student placements yet',
-      description:
-        'Place learners into classes by academic year and record promotions, transfers, or graduations.',
     },
   ];
 

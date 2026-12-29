@@ -1511,9 +1511,13 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                       >
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-2 text-sm">
-                            <span className="font-semibold text-slate-900 dark:text-slate-100">
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/app/guardians/${encodeURIComponent(g.guardianId)}`)}
+                              className="font-semibold text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] hover:underline transition-colors text-left"
+                            >
                               {g.fullName}
-                            </span>
+                            </button>
                             <span className="text-xs text-slate-500 dark:text-slate-400">
                               · {RELATIONSHIP_LABEL[g.relationship]}
                               {g.isPrimary ? ' · Primary' : ''}

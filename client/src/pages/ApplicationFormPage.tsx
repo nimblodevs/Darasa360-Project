@@ -202,7 +202,7 @@ interface SearchableFieldItem {
 
 const SEARCHABLE_FIELDS: ReadonlyArray<SearchableFieldItem> = [
   { id: 'school', label: 'School', step: 1, elementId: 'apply-school', keywords: 'school institution campus academy select' },
-  { id: 'source', label: 'Application type', step: 1, elementId: 'apply-source', keywords: 'online transfer walk-in source type' },
+  { id: 'source', label: 'Application type', step: 1, elementId: 'apply-source', keywords: 'online transfer source type' },
   { id: 'campus', label: 'Preferred branch / campus', step: 1, elementId: 'apply-campus', keywords: 'branch campus location preferred' },
   { id: 'alt-campus', label: 'Alternate branch', step: 1, elementId: 'apply-alt-campus', keywords: 'alternate second backup branch campus' },
   { id: 'grade', label: 'Target grade / class', step: 1, elementId: 'apply-grade', keywords: 'grade class form level year placement target' },
@@ -407,7 +407,7 @@ export function ApplicationFormPage() {
     bloodGroup: '',
     allergies: '',
     specialNeeds: '',
-    source: (isStaffSubmit ? 'WALK_IN' : 'ONLINE') as ApplicationSource,
+    source: 'ONLINE' as ApplicationSource,
     medicalNotes: '',
     notes: '',
     guardians: [
@@ -1440,7 +1440,7 @@ export function ApplicationFormPage() {
                   <FormFieldLabel htmlFor="apply-source" label="Application type" required />
                   <select
                     id="apply-source"
-                    value={form.source}
+                    value={form.source === 'WALK_IN' ? 'ONLINE' : form.source}
                     onChange={(e) =>
                       setForm((f) => ({ ...f, source: e.target.value as ApplicationSource }))
                     }
@@ -1448,8 +1448,20 @@ export function ApplicationFormPage() {
                   >
                     <option value="ONLINE">Online admission</option>
                     <option value="TRANSFER">Transfer student</option>
-                    <option value="WALK_IN">Walk-in / assisted</option>
                   </select>
+                  {isStaffSubmit && (
+                    <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      For walk-in or assisted enrollment, use{' '}
+                      <button
+                        type="button"
+                        onClick={() => navigate('/app/students/new')}
+                        className="font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline"
+                      >
+                        Add Student
+                      </button>{' '}
+                      to bypass the online application.
+                    </p>
+                  )}
                 </div>
               </div>
 

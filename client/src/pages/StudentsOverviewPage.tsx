@@ -1,17 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Archive,
   ArrowRight,
-  ArrowRightLeft,
-  Award,
   ClipboardList,
-  Clock,
   GraduationCap,
-  PauseCircle,
-  PowerOff,
   ShieldCheck,
   UserCheck,
-  UserMinus,
   UserRound,
   Users,
 } from 'lucide-react';
@@ -22,10 +15,7 @@ import type {
 } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
-import {
-  StudentQuickSearch,
-  type RecentStudentEntry,
-} from '../components/StudentQuickSearch.tsx';
+import { StudentQuickSearch } from '../components/StudentQuickSearch.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
@@ -76,7 +66,6 @@ export function StudentsOverviewPage() {
     useState<StudentAssignmentSummaryStats>(EMPTY_ASSIGNMENT_STATS);
   const [loading, setLoading] = useState(false);
   const [hasLoaded, setHasLoaded] = useState(false);
-  const [recentStudents, setRecentStudents] = useState<RecentStudentEntry[]>([]);
 
   const activeOrganizationId = activeContext?.organizationId ?? null;
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
@@ -343,68 +332,6 @@ export function StudentsOverviewPage() {
     },
   ];
 
-  const statusShortcuts: Array<{
-    key: string;
-    label: string;
-    count: number;
-    icon: React.ComponentType<{ className?: string }>;
-    toneClass: string;
-  }> = [
-    {
-      key: 'active',
-      label: 'Active',
-      count: stats.active,
-      icon: UserCheck,
-      toneClass: 'text-[#228B22] dark:text-[#4ade80]',
-    },
-    {
-      key: 'suspended',
-      label: 'Suspended',
-      count: stats.suspended ?? 0,
-      icon: PauseCircle,
-      toneClass: 'text-amber-700 dark:text-amber-400',
-    },
-    {
-      key: 'inactive',
-      label: 'Inactive',
-      count: stats.inactive ?? 0,
-      icon: PowerOff,
-      toneClass: 'text-slate-500 dark:text-slate-400',
-    },
-    {
-      key: 'graduated',
-      label: 'Graduated',
-      count: stats.graduated,
-      icon: Award,
-      toneClass: 'text-slate-700 dark:text-slate-300',
-    },
-    {
-      key: 'transferred',
-      label: 'Transferred',
-      count: stats.transferred,
-      icon: ArrowRightLeft,
-      toneClass: 'text-amber-700 dark:text-amber-400',
-    },
-    {
-      key: 'withdrawn',
-      label: 'Withdrawn',
-      count: stats.withdrawn,
-      icon: UserMinus,
-      toneClass: 'text-slate-500 dark:text-slate-400',
-    },
-    ...(canViewArchived
-      ? [
-          {
-            key: 'archived',
-            label: 'Archived',
-            count: stats.archived ?? 0,
-            icon: Archive,
-            toneClass: 'text-slate-500 dark:text-slate-400',
-          },
-        ]
-      : []),
-  ];
-
   return (
     <AppShell title="Students">
       <div className="space-y-6">
@@ -511,61 +438,25 @@ export function StudentsOverviewPage() {
           aria-labelledby="find-student-heading"
           className="relative z-20 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5"
         >
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2
-                id="find-student-heading"
-                className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100"
-              >
-                Find a Student
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Search by name, admission number, NEMIS UPI, grade, stream, or guardian, then click a match to open their details page.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => navigate('/app/students/list')}
-              className="inline-flex items-center gap-1 text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline shrink-0"
+          <div className="text-center">
+            <h2
+              id="find-student-heading"
+              className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100"
             >
-              <span>Browse all</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+              Find a Student
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Search by name, admission no., NEMIS UPI, or guardian phone no., then click a match to open their details page.
+            </p>
           </div>
 
           <StudentQuickSearch
-            className="mt-3.5"
+            className="mt-3.5 w-full max-w-xl mx-auto"
             schoolId={selectedSchoolId}
             isAllSchools={isAllSchools}
             isMultiCampus={selectedSchool?.operatingModel === 'MULTI_CAMPUS'}
             enableSlashShortcut
-            onRecentChange={setRecentStudents}
-            onBrowseAll={() => navigate('/app/students/list')}
           />
-
-          {recentStudents.length > 0 && (
-            <div className="mt-3.5 flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                <Clock className="w-3.5 h-3.5" />
-                Recent:
-              </span>
-              {recentStudents.slice(0, 5).map((entry) => (
-                <button
-                  key={entry.id}
-                  type="button"
-                  onClick={() => navigate(`/app/students/${encodeURIComponent(entry.id)}`)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 hover:border-[#228B22]/50 hover:bg-[#228B22]/5 dark:hover:border-[#4ade80]/40 text-xs transition-colors"
-                >
-                  <span className="font-medium text-slate-800 dark:text-slate-200">
-                    {entry.fullName}
-                  </span>
-                  <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                    {entry.admissionNumber}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
         </section>
 
         {/* Student Modules */}
@@ -621,49 +512,6 @@ export function StudentsOverviewPage() {
                       <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
                     </span>
                   </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Status Breakdown Shortcuts */}
-        <div className="space-y-3">
-          <div>
-            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Directory by Status
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Jump straight to a filtered view inside Student List.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3">
-            {statusShortcuts.map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() =>
-                    navigate(
-                      item.key === 'archived'
-                        ? '/app/students/list?archive=archived'
-                        : `/app/students/list?status=${encodeURIComponent(item.key)}`
-                    )
-                  }
-                  className="group text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-[#228B22]/50 dark:hover:border-[#4ade80]/40 p-3.5 transition-colors focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <Icon className={`w-4 h-4 shrink-0 ${item.toneClass}`} />
-                    <ArrowRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 group-hover:text-[#1B6E1B] dark:group-hover:text-[#4ade80] transition-colors shrink-0" />
-                  </div>
-                  <p className="mt-3 font-mono text-lg font-bold tabular-nums text-slate-900 dark:text-slate-100 leading-none">
-                    {item.count}
-                  </p>
-                  <p className="mt-1 text-xs font-medium text-slate-600 dark:text-slate-400 truncate">
-                    {item.label}
-                  </p>
                 </button>
               );
             })}
