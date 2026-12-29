@@ -986,7 +986,8 @@ export function ApplicantDetailPage({ applicantId }: { applicantId: string }) {
                     onClick={() => openWorkflowModal('WAITLIST')}
                     className={PAGE_HEADER_SECONDARY_BTN}
                   >
-                    Waitlist
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>Waitlist</span>
                   </button>
                 )}
 

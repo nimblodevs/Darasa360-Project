@@ -11,6 +11,7 @@ import {
   ScrollText,
   Shield,
   ShieldCheck,
+  Sparkles,
   UserPlus,
 } from 'lucide-react';
 import type {
@@ -397,6 +398,7 @@ export function DashboardPage() {
         disabled={seeding}
         className={PAGE_HEADER_SECONDARY_BTN}
       >
+        <Sparkles className={`w-3.5 h-3.5 ${seeding ? 'animate-pulse' : ''}`} />
         <span>{seeding ? 'Creating sample…' : 'Load sample group'}</span>
       </button>
     </>

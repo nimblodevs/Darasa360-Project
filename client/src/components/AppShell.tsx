@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Banknote,
+  BarChart3,
   BookMarked,
   BookOpen,
   Briefcase,
@@ -21,10 +23,12 @@ import {
   GitBranch,
   Globe,
   GraduationCap,
+  HandCoins,
   KeyRound,
   Landmark,
   Layers,
   LayoutDashboard,
+  ListChecks,
   ListOrdered,
   LogOut,
   Menu,
@@ -37,6 +41,7 @@ import {
   Shield,
   ShieldCheck,
   ShieldPlus,
+  SlidersHorizontal,
   Split,
   UserCircle2,
   UserCog,
@@ -50,6 +55,7 @@ import { getSchoolsBranchAccess, useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
+import { Tooltip } from './Tooltip.tsx';
 import { useToast } from './ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { SYSTEM_ROLES, type AuthorizedContext, type ScopeLevel } from '@shared/types.ts';
@@ -122,9 +128,6 @@ function isNavItemActive(item: NavItem, path: string): boolean {
   if (item.path === '/app/applicants') {
     return path === '/app/applicants' || path === '/app/students/applicants';
   }
-  if (item.path === '/app/finance') {
-    return path === '/app/finance' || path.startsWith('/app/finance/');
-  }
   return (
     path === item.path ||
     (item.path === '/app/schools' && path === '/app/organizations')
@@ -150,6 +153,24 @@ const NAV_ITEMS: NavItem[] = [
     permission: 'finance.read',
   },
   {
+    label: 'Voteheads',
+    path: '/app/finance/voteheads',
+    icon: ListChecks,
+    section: 'operations',
+    permission: 'finance.read',
+    indent: true,
+    parentPath: '/app/finance',
+  },
+  {
+    label: 'Fee Structures',
+    path: '/app/finance/fee-structures',
+    icon: Layers,
+    section: 'operations',
+    permission: 'finance.read',
+    indent: true,
+    parentPath: '/app/finance',
+  },
+  {
     label: 'Invoices',
     path: '/app/finance/invoices',
     icon: FileText,
@@ -162,6 +183,24 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Payments',
     path: '/app/finance/payments',
     icon: Receipt,
+    section: 'operations',
+    permission: 'finance.read',
+    indent: true,
+    parentPath: '/app/finance',
+  },
+  {
+    label: 'Suspense Queue',
+    path: '/app/finance/suspense',
+    icon: AlertTriangle,
+    section: 'operations',
+    permission: 'finance.read',
+    indent: true,
+    parentPath: '/app/finance',
+  },
+  {
+    label: 'Bursaries & Waivers',
+    path: '/app/finance/adjustments',
+    icon: HandCoins,
     section: 'operations',
     permission: 'finance.read',
     indent: true,
@@ -189,6 +228,42 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Surplus Wallets',
     path: '/app/finance/wallets',
     icon: CreditCard,
+    section: 'operations',
+    permission: 'finance.read',
+    indent: true,
+    parentPath: '/app/finance',
+  },
+  {
+    label: 'Payment Channels',
+    path: '/app/finance/channels',
+    icon: Landmark,
+    section: 'operations',
+    permission: 'finance.read',
+    indent: true,
+    parentPath: '/app/finance',
+  },
+  {
+    label: 'Reports & Exports',
+    path: '/app/finance/reports',
+    icon: BarChart3,
+    section: 'operations',
+    permission: 'finance.read',
+    indent: true,
+    parentPath: '/app/finance',
+  },
+  {
+    label: 'Audit Logs',
+    path: '/app/finance/audit-logs',
+    icon: ScrollText,
+    section: 'operations',
+    permission: 'finance.read',
+    indent: true,
+    parentPath: '/app/finance',
+  },
+  {
+    label: 'Finance Settings',
+    path: '/app/finance/settings',
+    icon: SlidersHorizontal,
     section: 'operations',
     permission: 'finance.read',
     indent: true,
@@ -2126,14 +2201,16 @@ export function AppShell({
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="h-16 sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm px-4 sm:px-5 lg:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(true)}
-              aria-label="Open navigation menu"
-              className="lg:hidden p-1.5 -ml-1.5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
+            <Tooltip label="Open navigation menu" placement="bottom" className="lg:hidden">
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                aria-label="Open navigation menu"
+                className="h-9 w-9 -ml-1.5 rounded-lg inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+            </Tooltip>
             <div className="flex items-center gap-2 text-sm min-w-0">
               <span className="text-slate-500 dark:text-slate-400 hidden sm:inline whitespace-nowrap">
                 {breadcrumb ?? formatRoleBreadcrumb(activeContext, currentRoleKey)}
@@ -2151,6 +2228,14 @@ export function AppShell({
               {/* Organization Switcher (active Platform Admin role only) */}
               {Boolean(user?.isPlatformAdmin) && currentRoleKey === 'platform_admin' && (
               <div className="relative">
+                <Tooltip
+                  label={
+                    user?.isPlatformAdmin
+                      ? `Organization: ${activeContext?.organizationName ?? 'All Organizations'}`
+                      : `Workspace: ${activeContext ? activeContext.schoolName ?? activeContext.organizationName : 'No workspace'}`
+                  }
+                  placement="bottom"
+                >
                 <button
                   type="button"
                   onClick={() => {
@@ -2179,6 +2264,7 @@ export function AppShell({
                   </span>
                   <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 </button>
+                </Tooltip>
 
                 {contextMenuOpen && (
                   <div className="absolute right-0 top-full mt-1.5 w-72 sm:w-80 z-50 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg overflow-hidden">
@@ -2342,6 +2428,10 @@ export function AppShell({
               {/* Schools Switcher (Platform Admin, Org Admin, or multi-school users) */}
               {schoolSwitcherMode && (
                 <div className="relative">
+                  <Tooltip
+                    label={`School: ${activeContext?.schoolName ?? 'All Schools'}`}
+                    placement="bottom"
+                  >
                   <button
                     type="button"
                     onClick={() => {
@@ -2362,6 +2452,7 @@ export function AppShell({
                     </span>
                     <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                   </button>
+                  </Tooltip>
 
                   {schoolMenuOpen && (
                     <div className="absolute right-0 top-full mt-1.5 w-72 sm:w-80 z-50 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg overflow-hidden">
@@ -2488,6 +2579,10 @@ export function AppShell({
               {/* Branches Switcher (School-wide roles on multi-branch schools, or multi-campus roles) */}
               {branchSwitcherMode && (
                 <div className="relative">
+                  <Tooltip
+                    label={`Branch: ${activeContext?.campusName ?? 'All Branches'}`}
+                    placement="bottom"
+                  >
                   <button
                     type="button"
                     onClick={() => {
@@ -2508,6 +2603,7 @@ export function AppShell({
                     </span>
                     <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                   </button>
+                  </Tooltip>
 
                   {branchMenuOpen && (
                     <div className="absolute right-0 top-full mt-1.5 w-72 sm:w-80 z-50 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg overflow-hidden">
@@ -2631,6 +2727,7 @@ export function AppShell({
               {/* Role Switcher (Platform Admin only; other roles see a static badge) */}
               <div className="relative">
                 {isPlatformAdminAccount ? (
+                <Tooltip label={`Switch role (${currentRoleLabel})`} placement="bottom">
                 <button
                   type="button"
                   onClick={() => {
@@ -2649,6 +2746,7 @@ export function AppShell({
                   <span className="hidden sm:inline truncate">{currentRoleLabel}</span>
                   <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 </button>
+                </Tooltip>
                 ) : (
                 <div
                   aria-label={`Current role: ${currentRoleLabel}`}
@@ -2735,6 +2833,10 @@ export function AppShell({
               </div>
               {/* Profile Menu */}
               <div className="relative">
+                <Tooltip
+                  label={`Account: ${user?.fullName ?? 'Profile'}`}
+                  placement="bottom"
+                >
                 <button
                   type="button"
                   onClick={() => {
@@ -2762,6 +2864,7 @@ export function AppShell({
                   </span>
                   <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 </button>
+                </Tooltip>
 
                 {profileMenuOpen && (
                   <div

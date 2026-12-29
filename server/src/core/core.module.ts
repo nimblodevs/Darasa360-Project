@@ -9,6 +9,18 @@ import {
 import { ConfigService } from '../config/config.service.ts';
 import { DomainEventBus } from '../events/domain-event-bus.ts';
 import { AcademicsService, ACADEMICS_CONTRACT } from '../modules/academics/index.ts';
+import {
+  AssignmentAuditService,
+  AssignmentExportService,
+  AssignmentRosterSyncListener,
+  AssignmentsAnalyticsService,
+  AssignmentScheduler,
+  AssignmentSettingsService,
+  AssignmentsService,
+  AssignmentWorkerDispatcher,
+  ASSIGNMENTS_CONTRACT,
+  SubmissionsService,
+} from '../modules/assignments/index.ts';
 import { AuditService, AUDIT_CONTRACT } from '../modules/audit/index.ts';
 import { AuthService, AUTH_CONTRACT } from '../modules/auth/index.ts';
 import { AuthzService, AUTHZ_CONTRACT } from '../modules/authz/index.ts';
@@ -20,6 +32,18 @@ import { StudentsService, STUDENTS_CONTRACT } from '../modules/students/index.ts
 import { AdmissionsService, ADMISSIONS_CONTRACT } from '../modules/admissions/index.ts';
 import { OrganizationsService, ORGANIZATIONS_CONTRACT } from '../modules/organizations/index.ts';
 import { BillingService, BILLING_CONTRACT } from '../modules/billing/index.ts';
+import {
+  FinanceAdjustmentsService,
+  FinanceChannelsService,
+  FinanceExportService,
+  FinanceInvoicingService,
+  FinancePdfService,
+  FinanceReconciliationService,
+  FinanceReminderWorker,
+  FinanceReportingService,
+  FinanceRepository,
+  FINANCE_CONTRACT,
+} from '../modules/finance/index.ts';
 import { MailService, MAIL_CONTRACT } from '../modules/mail/index.ts';
 import { DarasaDatabase } from './db.ts';
 import { SlidingWindowRateLimiter } from './rateLimiter.ts';
@@ -28,6 +52,8 @@ import {
   seedDemoDataIfEmpty,
   seedV2PlacementsAndBillingIfEmpty,
 } from './seed.ts';
+import { seedExpandedModuleData } from './seedExpanded.ts';
+import { seedFinanceDataIfEmpty } from './seedFinance.ts';
 import { PostgresClient } from '../database/postgres.client.ts';
 
 const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -47,7 +73,24 @@ export interface DarasaRuntime {
   students: StudentsService;
   admissions: AdmissionsService;
   academics: AcademicsService;
+  assignments: AssignmentsService;
+  assignmentSubmissions: SubmissionsService;
+  assignmentSettings: AssignmentSettingsService;
+  assignmentAnalytics: AssignmentsAnalyticsService;
+  assignmentAudit: AssignmentAuditService;
+  assignmentExports: AssignmentExportService;
+  assignmentWorkers: AssignmentWorkerDispatcher;
+  assignmentScheduler: AssignmentScheduler;
   billing: BillingService;
+  financeRepository: FinanceRepository;
+  financeChannels: FinanceChannelsService;
+  financeInvoicing: FinanceInvoicingService;
+  financeReconciliation: FinanceReconciliationService;
+  financeAdjustments: FinanceAdjustmentsService;
+  financePdf: FinancePdfService;
+  financeReporting: FinanceReportingService;
+  financeExports: FinanceExportService;
+  financeReminders: FinanceReminderWorker;
   staff: StaffService;
   mail: MailService;
   authIpLimiter: SlidingWindowRateLimiter;
@@ -65,6 +108,7 @@ export function createDarasaRuntime(): DarasaRuntime {
     seedDemoDataIfEmpty(db);
     seedDemoApplicantsIfEmpty(db);
     seedV2PlacementsAndBillingIfEmpty(db);
+    seedExpandedModuleData(db);
   }
   const postgres = cfg.databaseUrl ? new PostgresClient(cfg.databaseUrl) : null;
   const events = new DomainEventBus();
@@ -79,8 +123,50 @@ export function createDarasaRuntime(): DarasaRuntime {
   const students = new StudentsService(db, organizations, audit, events);
   const admissions = new AdmissionsService(db, organizations, audit, events);
   const academics = new AcademicsService(db, organizations, audit, events);
+  const assignmentSettings = new AssignmentSettingsService(db);
+  const assignmentAudit = new AssignmentAuditService(db);
+  const assignmentWorkers = new AssignmentWorkerDispatcher(db, assignmentSettings);
+  const assignmentScheduler = new AssignmentScheduler(assignmentWorkers);
+  const assignmentAnalytics = new AssignmentsAnalyticsService(db, assignmentSettings);
+  const assignmentExports = new AssignmentExportService(db);
+  const assignments = new AssignmentsService(db, audit, {
+    settingsService: assignmentSettings,
+    auditService: assignmentAudit,
+    dispatcher: assignmentWorkers,
+    analyticsService: assignmentAnalytics,
+  });
+  const assignmentSubmissions = new SubmissionsService(
+    db,
+    assignmentSettings,
+    assignmentAudit,
+    assignmentWorkers
+  );
+  const assignmentRosterSync = new AssignmentRosterSyncListener(db, events);
+  assignmentRosterSync.register();
+  if (cfg.nodeEnv !== 'test') {
+    assignmentScheduler.start();
+  }
   const billing = new BillingService(db, organizations, academics, audit, events);
   billing.registerEventHandlers();
+  const financeRepository = new FinanceRepository(db);
+  const financeChannels = new FinanceChannelsService(financeRepository, config);
+  const financeInvoicing = new FinanceInvoicingService(financeRepository);
+  const financeReconciliation = new FinanceReconciliationService(financeRepository, financeChannels);
+  const financeAdjustments = new FinanceAdjustmentsService(financeRepository);
+  const financePdf = new FinancePdfService(financeRepository, config);
+  const financeReporting = new FinanceReportingService(financeRepository);
+  const financeExports = new FinanceExportService(financeRepository);
+  const financeReminders = new FinanceReminderWorker(financeRepository);
+  if (cfg.nodeEnv !== 'production') {
+    seedFinanceDataIfEmpty({
+      db,
+      repo: financeRepository,
+      channels: financeChannels,
+      invoicing: financeInvoicing,
+      reconciliation: financeReconciliation,
+      adjustments: financeAdjustments,
+    });
+  }
   const staff = new StaffService(db, organizations, audit, events);
 
   const authIpLimiter = new SlidingWindowRateLimiter(60_000, 30);
@@ -118,7 +204,24 @@ export function createDarasaRuntime(): DarasaRuntime {
     students,
     admissions,
     academics,
+    assignments,
+    assignmentSubmissions,
+    assignmentSettings,
+    assignmentAnalytics,
+    assignmentAudit,
+    assignmentExports,
+    assignmentWorkers,
+    assignmentScheduler,
     billing,
+    financeRepository,
+    financeChannels,
+    financeInvoicing,
+    financeReconciliation,
+    financeAdjustments,
+    financePdf,
+    financeReporting,
+    financeExports,
+    financeReminders,
     staff,
     mail,
     authIpLimiter,
@@ -145,7 +248,23 @@ export class CoreModule {
       { provide: TOKENS.STUDENTS, useValue: runtime.students },
       { provide: TOKENS.ADMISSIONS, useValue: runtime.admissions },
       { provide: TOKENS.ACADEMICS, useValue: runtime.academics },
+      { provide: TOKENS.ASSIGNMENTS, useValue: runtime.assignments },
+      { provide: TOKENS.ASSIGNMENT_SUBMISSIONS, useValue: runtime.assignmentSubmissions },
+      { provide: TOKENS.ASSIGNMENT_SETTINGS, useValue: runtime.assignmentSettings },
+      { provide: TOKENS.ASSIGNMENT_ANALYTICS, useValue: runtime.assignmentAnalytics },
+      { provide: TOKENS.ASSIGNMENT_AUDIT, useValue: runtime.assignmentAudit },
+      { provide: TOKENS.ASSIGNMENT_EXPORTS, useValue: runtime.assignmentExports },
+      { provide: TOKENS.ASSIGNMENT_WORKERS, useValue: runtime.assignmentWorkers },
       { provide: TOKENS.BILLING, useValue: runtime.billing },
+      { provide: TOKENS.FINANCE_REPOSITORY, useValue: runtime.financeRepository },
+      { provide: TOKENS.FINANCE_CHANNELS, useValue: runtime.financeChannels },
+      { provide: TOKENS.FINANCE_INVOICING, useValue: runtime.financeInvoicing },
+      { provide: TOKENS.FINANCE_RECONCILIATION, useValue: runtime.financeReconciliation },
+      { provide: TOKENS.FINANCE_ADJUSTMENTS, useValue: runtime.financeAdjustments },
+      { provide: TOKENS.FINANCE_PDF, useValue: runtime.financePdf },
+      { provide: TOKENS.FINANCE_REPORTING, useValue: runtime.financeReporting },
+      { provide: TOKENS.FINANCE_EXPORTS, useValue: runtime.financeExports },
+      { provide: TOKENS.FINANCE_REMINDERS, useValue: runtime.financeReminders },
       { provide: TOKENS.STAFF, useValue: runtime.staff },
       { provide: TOKENS.MAIL, useValue: runtime.mail },
       { provide: TOKENS.AUTH_IP_LIMITER, useValue: runtime.authIpLimiter },
@@ -161,7 +280,9 @@ export class CoreModule {
       { provide: STUDENTS_CONTRACT, useValue: runtime.students },
       { provide: ADMISSIONS_CONTRACT, useValue: runtime.admissions },
       { provide: ACADEMICS_CONTRACT, useValue: runtime.academics },
+      { provide: ASSIGNMENTS_CONTRACT, useValue: runtime.assignments },
       { provide: BILLING_CONTRACT, useValue: runtime.billing },
+      { provide: FINANCE_CONTRACT, useValue: runtime.financeInvoicing },
       { provide: STAFF_CONTRACT, useValue: runtime.staff },
       { provide: MAIL_CONTRACT, useValue: runtime.mail },
     ];
@@ -183,7 +304,23 @@ export class CoreModule {
         TOKENS.STUDENTS,
         TOKENS.ADMISSIONS,
         TOKENS.ACADEMICS,
+        TOKENS.ASSIGNMENTS,
+        TOKENS.ASSIGNMENT_SUBMISSIONS,
+        TOKENS.ASSIGNMENT_SETTINGS,
+        TOKENS.ASSIGNMENT_ANALYTICS,
+        TOKENS.ASSIGNMENT_AUDIT,
+        TOKENS.ASSIGNMENT_EXPORTS,
+        TOKENS.ASSIGNMENT_WORKERS,
         TOKENS.BILLING,
+        TOKENS.FINANCE_REPOSITORY,
+        TOKENS.FINANCE_CHANNELS,
+        TOKENS.FINANCE_INVOICING,
+        TOKENS.FINANCE_RECONCILIATION,
+        TOKENS.FINANCE_ADJUSTMENTS,
+        TOKENS.FINANCE_PDF,
+        TOKENS.FINANCE_REPORTING,
+        TOKENS.FINANCE_EXPORTS,
+        TOKENS.FINANCE_REMINDERS,
         TOKENS.STAFF,
         TOKENS.MAIL,
         TOKENS.AUTH_IP_LIMITER,
@@ -199,7 +336,9 @@ export class CoreModule {
         STUDENTS_CONTRACT,
         ADMISSIONS_CONTRACT,
         ACADEMICS_CONTRACT,
+        ASSIGNMENTS_CONTRACT,
         BILLING_CONTRACT,
+        FINANCE_CONTRACT,
         STAFF_CONTRACT,
         MAIL_CONTRACT,
       ],

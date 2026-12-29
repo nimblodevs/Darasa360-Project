@@ -24,6 +24,7 @@ import {
 } from '../components/DataTable.tsx';
 import { DatePicker } from '../components/DatePicker.tsx';
 import { PageHeader } from '../components/PageHeader.tsx';
+import { Tooltip } from '../components/Tooltip.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
@@ -1147,14 +1148,16 @@ export function AuditLogsPage() {
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    aria-label="Close event details"
-                    onClick={() => setSelectedId(null)}
-                    className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                  >
-                    <X className="w-4 h-4" aria-hidden="true" />
-                  </button>
+                  <Tooltip label="Close event details" placement="bottom">
+                    <button
+                      type="button"
+                      aria-label="Close event details"
+                      onClick={() => setSelectedId(null)}
+                      className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                    >
+                      <X className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </Tooltip>
                 </header>
               );
             })()}

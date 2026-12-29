@@ -46,6 +46,7 @@ import {
 import { FormFieldLabel as FieldLabel } from '../components/FormFieldLabel.tsx';
 import { LogoUploadAvatar } from '../components/LogoUploadAvatar.tsx';
 import { PAGE_HEADER_SECONDARY_BTN, PageHeader } from '../components/PageHeader.tsx';
+import { Tooltip } from '../components/Tooltip.tsx';
 import { UserAvatar } from '../components/UserAvatar.tsx';
 import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
 import {
@@ -4634,14 +4635,16 @@ export function CreateOrganizationPage() {
         <div className="flex-1 min-w-0 flex flex-col">
           <header className="h-16 sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200/80 dark:border-slate-800 px-4 sm:px-5 lg:px-6 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
-              <button
-                type="button"
-                onClick={() => setOnboardingSidebarOpen(true)}
-                aria-label="Open setup navigation"
-                className="lg:hidden h-9 w-9 -ml-1.5 rounded-lg inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
-              >
-                <Menu className="w-5 h-5" />
-              </button>
+              <Tooltip label="Open setup navigation" placement="bottom" className="lg:hidden">
+                <button
+                  type="button"
+                  onClick={() => setOnboardingSidebarOpen(true)}
+                  aria-label="Open setup navigation"
+                  className="h-9 w-9 -ml-1.5 rounded-lg inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+                >
+                  <Menu className="w-5 h-5" />
+                </button>
+              </Tooltip>
               <div className="flex items-center gap-2 text-sm min-w-0">
                 <span className="text-slate-500 dark:text-slate-400 hidden sm:inline whitespace-nowrap">
                   Workspace setup
@@ -4659,30 +4662,36 @@ export function CreateOrganizationPage() {
               <span className="hidden sm:inline text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 pr-1 whitespace-nowrap">
                 Step {step} of {setupSchoolsNow ? 3 : 2}
               </span>
-              <button
-                type="button"
-                onClick={toggleTheme}
-                aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-                className="h-9 w-9 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center transition-colors shrink-0"
+              <Tooltip
+                label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                placement="bottom"
               >
-                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/app/profile')}
-                aria-label="Profile"
-                title="Profile"
-                className="inline-flex h-9 w-9 rounded-full hover:ring-2 hover:ring-[#228B22]/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22] items-center justify-center transition-shadow shrink-0"
-              >
-                <UserAvatar
-                  avatarUrl={user?.avatarUrl}
-                  fullName={user?.fullName}
-                  email={user?.email}
-                  sizeClass="w-9 h-9"
-                  textClass="text-xs"
-                  roundedClass="rounded-full"
-                />
-              </button>
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                  className="h-9 w-9 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center transition-colors shrink-0"
+                >
+                  {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                </button>
+              </Tooltip>
+              <Tooltip label="Profile & security" placement="bottom">
+                <button
+                  type="button"
+                  onClick={() => navigate('/app/profile')}
+                  aria-label="Profile"
+                  className="inline-flex h-9 w-9 rounded-full hover:ring-2 hover:ring-[#228B22]/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22] items-center justify-center transition-shadow shrink-0"
+                >
+                  <UserAvatar
+                    avatarUrl={user?.avatarUrl}
+                    fullName={user?.fullName}
+                    email={user?.email}
+                    sizeClass="w-9 h-9"
+                    textClass="text-xs"
+                    roundedClass="rounded-full"
+                  />
+                </button>
+              </Tooltip>
             </div>
           </header>
 

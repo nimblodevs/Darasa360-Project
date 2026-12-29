@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
+import React, { type ReactNode } from 'react';
 import { ArrowLeft, type LucideIcon } from 'lucide-react';
+import { Tooltip } from './Tooltip.tsx';
 
 export type PageHeaderVariant = 'brand' | 'surface' | 'archived';
 
@@ -56,21 +57,191 @@ export interface PageHeaderProps {
   className?: string;
 }
 
-/** Standard button classes for controls placed inside PageHeader (`brand` / `archived` vs `surface`) */
+/** Standard icon-button classes for controls placed inside PageHeader (`brand` / `archived` vs `surface`) */
 export const PAGE_HEADER_PRIMARY_BTN =
-  'h-9 px-3.5 rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 dark:bg-white dark:text-[#143d1d] dark:hover:bg-emerald-50 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed';
+  'h-9 w-9 p-0 rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 dark:bg-white dark:text-[#143d1d] dark:hover:bg-emerald-50 text-xs font-semibold inline-flex items-center justify-center transition-colors shrink-0 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white';
 
 export const PAGE_HEADER_SECONDARY_BTN =
-  'h-9 px-3.5 rounded-lg border border-white/25 bg-white/12 hover:bg-white/20 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed';
+  'h-9 w-9 p-0 rounded-lg border border-white/25 bg-white/12 hover:bg-white/20 text-white text-xs font-medium inline-flex items-center justify-center transition-colors shrink-0 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white';
 
 export const PAGE_HEADER_SELECT =
   'h-9 px-3 rounded-lg border border-white/25 bg-white/15 hover:bg-white/20 text-xs font-medium text-white transition-colors focus:outline-none focus:ring-2 focus:ring-white/40 whitespace-nowrap shrink-0';
 
 export const PAGE_HEADER_SURFACE_PRIMARY_BTN =
-  'h-9 px-3.5 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed';
+  'h-9 w-9 p-0 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white text-xs font-semibold inline-flex items-center justify-center transition-colors shrink-0 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22]';
 
 export const PAGE_HEADER_SURFACE_SECONDARY_BTN =
-  'h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed';
+  'h-9 w-9 p-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium inline-flex items-center justify-center transition-colors shrink-0 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22]';
+
+function isIconElement(node: ReactNode): boolean {
+  if (!React.isValidElement(node)) return false;
+  if (typeof node.type === 'function' || typeof node.type === 'object') return true;
+  if (node.type === 'svg') return true;
+  return false;
+}
+
+function extractReadableText(children: ReactNode): string {
+  const parts: string[] = [];
+  let capturedHiddenMobile = false;
+
+  const walk = (node: ReactNode) => {
+    React.Children.forEach(node, (child) => {
+      if (child === null || child === undefined || typeof child === 'boolean') return;
+      if (typeof child === 'string' || typeof child === 'number') {
+        const text = String(child).trim();
+        if (text) parts.push(text);
+        return;
+      }
+      if (!React.isValidElement<{ children?: ReactNode; className?: string; role?: string }>(child)) {
+        return;
+      }
+      const elem = child as React.ReactElement<{
+        children?: ReactNode;
+        className?: string;
+        role?: string;
+      }>;
+      // Skip icons and nested menus
+      if (isIconElement(elem)) return;
+      if (elem.props.role === 'menu' || elem.props.role === 'listbox') return;
+      const cls = elem.props.className ?? '';
+      // Avoid duplicating responsive pairs like `<span className="hidden sm:inline">Download A4 PDF</span><span className="sm:hidden">A4 PDF</span>`
+      if (cls.includes('hidden sm:inline') || cls.includes('hidden md:inline')) {
+        capturedHiddenMobile = true;
+        walk(elem.props.children);
+        return;
+      }
+      if ((cls.includes('sm:hidden') || cls.includes('md:hidden')) && capturedHiddenMobile) {
+        return;
+      }
+      walk(elem.props.children);
+    });
+  };
+
+  walk(children);
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+function normalizeHeaderActionButton(
+  el: React.ReactElement<{
+    children?: ReactNode;
+    className?: string;
+    title?: string;
+    'aria-label'?: string;
+    role?: string;
+  }>,
+  keyPrefix: string
+): ReactNode {
+  // Never alter dropdown menu items inside header action menus
+  if (el.props.role === 'menuitem' || el.props.role === 'option') {
+    return el;
+  }
+
+  const icons: React.ReactElement<{ className?: string; 'aria-hidden'?: boolean }>[] = [];
+  React.Children.forEach(el.props.children, (child) => {
+    if (isIconElement(child)) {
+      icons.push(child as React.ReactElement<{ className?: string; 'aria-hidden'?: boolean }>);
+    }
+  });
+
+  const labelText = extractReadableText(el.props.children);
+  const ariaLabel = el.props['aria-label']?.trim() || labelText || el.props.title?.trim() || '';
+  const nativeTitle = el.props.title?.trim() || '';
+  const tooltipText =
+    nativeTitle && labelText && nativeTitle.toLowerCase() !== labelText.toLowerCase()
+      ? `${labelText} — ${nativeTitle}`
+      : nativeTitle || labelText || ariaLabel;
+
+  const origClass = el.props.className ?? '';
+  const responsiveHiddenMatch = /\bhidden\s+(sm|md|lg):inline(?:-flex)?\b/.exec(origClass);
+  const wrapperVisibilityClass = responsiveHiddenMatch ? `hidden ${responsiveHiddenMatch[1]}:inline-flex` : '';
+
+  if (icons.length === 0) {
+    if (!tooltipText) return el;
+    const withoutTitle = React.cloneElement(el, {
+      title: undefined,
+      'aria-label': ariaLabel || undefined,
+    });
+    return (
+      <Tooltip key={keyPrefix} label={tooltipText} className={wrapperVisibilityClass}>
+        {withoutTitle}
+      </Tooltip>
+    );
+  }
+
+  // Keep the primary icon (ignore trailing ChevronDown when paired with a leading action icon)
+  const primaryIcon = icons[0];
+  const iconCls = primaryIcon.props.className ?? '';
+  const scaledIconCls = iconCls
+    .replace(/\bw-3\.5\b/g, 'w-4')
+    .replace(/\bh-3\.5\b/g, 'h-4')
+    .trim();
+  const normalizedIcon = React.cloneElement(primaryIcon, {
+    className: scaledIconCls || 'w-4 h-4',
+    'aria-hidden': true,
+  });
+
+  const normalizedClass = `${origClass} !h-9 !w-9 !p-0 !px-0 !py-0 !gap-0 inline-flex items-center justify-center`.trim();
+
+  const iconButton = React.cloneElement(el, {
+    className: normalizedClass,
+    title: undefined,
+    'aria-label': ariaLabel || tooltipText || undefined,
+    children: normalizedIcon,
+  });
+
+  return (
+    <Tooltip key={keyPrefix} label={tooltipText} className={wrapperVisibilityClass}>
+      {iconButton}
+    </Tooltip>
+  );
+}
+
+function transformHeaderActions(node: ReactNode, keyPrefix = 'hdr-act'): ReactNode {
+  return React.Children.map(node, (child, index) => {
+    if (child === null || child === undefined || typeof child === 'boolean') return child;
+    if (!React.isValidElement(child)) return child;
+
+    const childKey = child.key !== null ? String(child.key) : `${keyPrefix}-${index}`;
+
+    if (child.type === React.Fragment) {
+      const frag = child as React.ReactElement<{ children?: ReactNode }>;
+      return (
+        <React.Fragment key={childKey}>
+          {transformHeaderActions(frag.props.children, childKey)}
+        </React.Fragment>
+      );
+    }
+
+    if (child.type === 'button') {
+      return normalizeHeaderActionButton(
+        child as React.ReactElement<{
+          children?: ReactNode;
+          className?: string;
+          title?: string;
+          'aria-label'?: string;
+          role?: string;
+        }>,
+        childKey
+      );
+    }
+
+    if (child.type === 'div') {
+      const div = child as React.ReactElement<{
+        children?: ReactNode;
+        role?: string;
+        className?: string;
+      }>;
+      if (div.props.role === 'menu' || div.props.role === 'listbox') {
+        return div;
+      }
+      return React.cloneElement(div, {
+        children: transformHeaderActions(div.props.children, childKey),
+      });
+    }
+
+    return child;
+  });
+}
 
 export function PageHeader({
   title,
@@ -182,6 +353,7 @@ export function PageHeader({
   };
 
   const hasTopNav = Boolean(backAction || (breadcrumbs && breadcrumbs.length > 0));
+  const normalizedActions = actions ? transformHeaderActions(actions) : null;
 
   return (
     <section
@@ -200,18 +372,20 @@ export function PageHeader({
             }`}
           >
             {backAction && (
-              <button
-                type="button"
-                onClick={backAction.onClick}
-                className={`inline-flex items-center gap-1 font-medium hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 ${
-                  isSurface
-                    ? 'text-slate-700 hover:text-slate-900 dark:text-slate-200 dark:hover:text-white'
-                    : 'text-white/95 hover:text-white'
-                }`}
-              >
-                <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{backAction.label}</span>
-              </button>
+              <Tooltip label={`Back to ${backAction.label}`}>
+                <button
+                  type="button"
+                  onClick={backAction.onClick}
+                  aria-label={`Back to ${backAction.label}`}
+                  className={`h-7 w-7 rounded-md inline-flex items-center justify-center transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                    isSurface
+                      ? 'text-slate-700 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-200 dark:hover:text-white dark:hover:bg-slate-800 focus-visible:outline-[#228B22]'
+                      : 'text-white/95 hover:text-white hover:bg-white/15 focus-visible:outline-white'
+                  }`}
+                >
+                  <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </Tooltip>
             )}
 
             {backAction && breadcrumbs && breadcrumbs.length > 0 && (
@@ -234,17 +408,19 @@ export function PageHeader({
                   </span>
                 )}
                 {crumb.onClick ? (
-                  <button
-                    type="button"
-                    onClick={crumb.onClick}
-                    className={`font-medium hover:underline underline-offset-4 transition-colors truncate ${
-                      isSurface
-                        ? 'text-slate-700 hover:text-slate-900 dark:text-slate-200 dark:hover:text-white'
-                        : 'text-white/90 hover:text-white'
-                    }`}
-                  >
-                    {crumb.label}
-                  </button>
+                  <Tooltip label={`Go to ${crumb.label}`}>
+                    <button
+                      type="button"
+                      onClick={crumb.onClick}
+                      className={`font-medium hover:underline underline-offset-4 transition-colors truncate ${
+                        isSurface
+                          ? 'text-slate-700 hover:text-slate-900 dark:text-slate-200 dark:hover:text-white'
+                          : 'text-white/90 hover:text-white'
+                      }`}
+                    >
+                      {crumb.label}
+                    </button>
+                  </Tooltip>
                 ) : (
                   <span
                     className={`truncate ${
@@ -350,7 +526,7 @@ export function PageHeader({
             </div>
           </div>
 
-          {(aside || actions) && (
+          {(aside || normalizedActions) && (
             <div className="flex flex-wrap items-center gap-3 shrink-0 md:justify-end">
               {aside && (
                 <div className="hidden sm:block text-left md:text-right pr-1">
@@ -390,7 +566,11 @@ export function PageHeader({
                 </div>
               )}
 
-              {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
+              {normalizedActions && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {normalizedActions}
+                </div>
+              )}
             </div>
           )}
         </div>

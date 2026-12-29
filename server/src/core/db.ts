@@ -22,6 +22,16 @@ import type {
   TermEnrollmentRecord,
   TermRecord,
 } from '../modules/academics/index.ts';
+import type {
+  AssignmentAttachmentRecord,
+  AssignmentAuditLogRecord,
+  AssignmentNotificationLogRecord,
+  AssignmentRecord,
+  AssignmentSettingsRecord,
+  AssignmentSubmissionRecord,
+  OrphanedStorageKeyRecord,
+  SubmissionAttachmentRecord,
+} from '../modules/assignments/index.ts';
 import type { AuditLogRecord } from '../modules/audit/index.ts';
 import type {
   CampusRecord,
@@ -204,6 +214,15 @@ export interface DarasaSchemaState {
   creditNotes: CreditNoteRecord[];
   studentCreditBalances: StudentCreditBalanceRecord[];
   invoicePayments: InvoicePaymentRecord[];
+  assignments: AssignmentRecord[];
+  assignmentSubmissions: AssignmentSubmissionRecord[];
+  assignmentAttachments: AssignmentAttachmentRecord[];
+  submissionAttachments: SubmissionAttachmentRecord[];
+  assignmentSettings: AssignmentSettingsRecord[];
+  assignmentNotificationLogs: AssignmentNotificationLogRecord[];
+  assignmentAuditLogs: AssignmentAuditLogRecord[];
+  orphanedStorageKeys: OrphanedStorageKeyRecord[];
+  finance?: unknown;
   settings?: DbSettingsStore;
 }
 
@@ -316,6 +335,14 @@ function createEmptyState(): DarasaSchemaState {
     creditNotes: [],
     studentCreditBalances: [],
     invoicePayments: [],
+    assignments: [],
+    assignmentSubmissions: [],
+    assignmentAttachments: [],
+    submissionAttachments: [],
+    assignmentSettings: [],
+    assignmentNotificationLogs: [],
+    assignmentAuditLogs: [],
+    orphanedStorageKeys: [],
     settings: {
       userPreferences: {},
       organizations: {},
@@ -464,6 +491,28 @@ export class DarasaDatabase {
           ? base.studentCreditBalances
           : [];
         base.invoicePayments = Array.isArray(base.invoicePayments) ? base.invoicePayments : [];
+        base.assignments = Array.isArray(base.assignments) ? base.assignments : [];
+        base.assignmentSubmissions = Array.isArray(base.assignmentSubmissions)
+          ? base.assignmentSubmissions
+          : [];
+        base.assignmentAttachments = Array.isArray(base.assignmentAttachments)
+          ? base.assignmentAttachments
+          : [];
+        base.submissionAttachments = Array.isArray(base.submissionAttachments)
+          ? base.submissionAttachments
+          : [];
+        base.assignmentSettings = Array.isArray(base.assignmentSettings)
+          ? base.assignmentSettings
+          : [];
+        base.assignmentNotificationLogs = Array.isArray(base.assignmentNotificationLogs)
+          ? base.assignmentNotificationLogs
+          : [];
+        base.assignmentAuditLogs = Array.isArray(base.assignmentAuditLogs)
+          ? base.assignmentAuditLogs
+          : [];
+        base.orphanedStorageKeys = Array.isArray(base.orphanedStorageKeys)
+          ? base.orphanedStorageKeys
+          : [];
         const existingSettings = base.settings;
         base.settings = {
           platform: existingSettings?.platform,
@@ -630,6 +679,10 @@ export class DarasaDatabase {
       };
     }
     return this.state.settings;
+  }
+
+  public flushFinanceState(): void {
+    this.flushIfNeeded();
   }
 
   // ---- RLS-filtered reads matching PostgreSQL policies ----
@@ -3508,4 +3561,305 @@ export class DarasaDatabase {
     this.flushIfNeeded();
     return row;
   }
+
+  // ---- Phase 1 Assignment Module Constraint-Enforced Writes ----
+  public insertAssignment(row: AssignmentRecord): AssignmentRecord {
+    if (
+      !this.state.schools.some(
+        (s) => s.id === row.schoolId && s.organizationId === row.organizationId && s.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_assignments_school_scope', 'Composite FK violation: school mismatch.');
+    }
+    if (
+      row.campusId &&
+      !this.state.campuses.some(
+        (c) =>
+          c.id === row.campusId &&
+          c.schoolId === row.schoolId &&
+          c.organizationId === row.organizationId &&
+          c.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_assignments_campus_scope', 'Composite FK violation: campus mismatch.');
+    }
+    if (
+      !this.state.terms.some(
+        (t) =>
+          t.id === row.academicTermId &&
+          t.schoolId === row.schoolId &&
+          t.organizationId === row.organizationId &&
+          t.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_assignments_term_scope', 'Composite FK violation: academic term mismatch.');
+    }
+    if (
+      !this.state.subjects.some(
+        (s) =>
+          s.id === row.subjectId &&
+          s.schoolId === row.schoolId &&
+          s.organizationId === row.organizationId &&
+          s.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_assignments_subject_scope', 'Composite FK violation: subject mismatch.');
+    }
+    if (
+      !this.state.classes.some(
+        (c) =>
+          c.id === row.classSectionId &&
+          c.schoolId === row.schoolId &&
+          c.organizationId === row.organizationId &&
+          c.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_assignments_class_scope', 'Composite FK violation: class section mismatch.');
+    }
+    this.state.assignments.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public updateAssignment(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    patch: Partial<AssignmentRecord>
+  ): AssignmentRecord | null {
+    const idx = this.state.assignments.findIndex(
+      (a) => a.id === id && a.schoolId === schoolId && a.organizationId === organizationId
+    );
+    if (idx === -1) return null;
+    this.state.assignments[idx] = {
+      ...this.state.assignments[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.assignments[idx];
+  }
+
+  /**
+   * Inserts a submission row with ON CONFLICT DO NOTHING semantics on
+   * UNIQUE (school_id, assignment_id, student_id). Returns true if inserted.
+   */
+  public insertAssignmentSubmissionIfMissing(row: AssignmentSubmissionRecord): boolean {
+    if (
+      !this.state.assignments.some(
+        (a) =>
+          a.id === row.assignmentId &&
+          a.schoolId === row.schoolId &&
+          a.organizationId === row.organizationId
+      )
+    ) {
+      throw new DbConstraintError(
+        'fk_assignment_submissions_assignment',
+        'Composite FK violation: assignment mismatch.'
+      );
+    }
+    if (
+      !this.state.students.some(
+        (s) =>
+          s.id === row.studentId &&
+          s.schoolId === row.schoolId &&
+          s.organizationId === row.organizationId &&
+          s.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError(
+        'fk_assignment_submissions_student_scope',
+        'Composite FK violation: student mismatch.'
+      );
+    }
+    const exists = this.state.assignmentSubmissions.some(
+      (s) =>
+        s.schoolId === row.schoolId &&
+        s.assignmentId === row.assignmentId &&
+        s.studentId === row.studentId
+    );
+    if (exists) return false;
+    this.state.assignmentSubmissions.push(row);
+    this.flushIfNeeded();
+    return true;
+  }
+
+  public updateAssignmentSubmission(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    patch: Partial<AssignmentSubmissionRecord>
+  ): AssignmentSubmissionRecord | null {
+    const idx = this.state.assignmentSubmissions.findIndex(
+      (s) => s.id === id && s.schoolId === schoolId && s.organizationId === organizationId
+    );
+    if (idx === -1) return null;
+    this.state.assignmentSubmissions[idx] = {
+      ...this.state.assignmentSubmissions[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.assignmentSubmissions[idx];
+  }
+
+  public insertAssignmentAttachment(row: AssignmentAttachmentRecord): AssignmentAttachmentRecord {
+    if (
+      !this.state.assignments.some(
+        (a) =>
+          a.id === row.assignmentId &&
+          a.schoolId === row.schoolId &&
+          a.organizationId === row.organizationId
+      )
+    ) {
+      throw new DbConstraintError(
+        'fk_assignment_attachments_assignment',
+        'Composite FK violation: assignment mismatch.'
+      );
+    }
+    this.state.assignmentAttachments.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public insertSubmissionAttachment(row: SubmissionAttachmentRecord): SubmissionAttachmentRecord {
+    if (
+      !this.state.assignmentSubmissions.some(
+        (s) =>
+          s.id === row.submissionId &&
+          s.schoolId === row.schoolId &&
+          s.organizationId === row.organizationId
+      )
+    ) {
+      throw new DbConstraintError(
+        'fk_submission_attachments_submission',
+        'Composite FK violation: submission mismatch.'
+      );
+    }
+    this.state.submissionAttachments.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public removeSubmissionAttachments(
+    submissionId: string,
+    schoolId: string,
+    organizationId: string
+  ): SubmissionAttachmentRecord[] {
+    const removed: SubmissionAttachmentRecord[] = [];
+    this.state.submissionAttachments = this.state.submissionAttachments.filter((att) => {
+      if (
+        att.submissionId === submissionId &&
+        att.schoolId === schoolId &&
+        att.organizationId === organizationId
+      ) {
+        removed.push(att);
+        return false;
+      }
+      return true;
+    });
+    if (removed.length > 0) this.flushIfNeeded();
+    return removed;
+  }
+
+  public deletePendingSubmissionsForStudentInClass(input: {
+    schoolId: string;
+    organizationId: string;
+    studentId: string;
+    classSectionId: string;
+    academicTermId?: string;
+  }): number {
+    const targetAssignmentIds = new Set(
+      this.state.assignments
+        .filter(
+          (a) =>
+            a.schoolId === input.schoolId &&
+            a.organizationId === input.organizationId &&
+            a.classSectionId === input.classSectionId &&
+            (!input.academicTermId || a.academicTermId === input.academicTermId)
+        )
+        .map((a) => a.id)
+    );
+    const before = this.state.assignmentSubmissions.length;
+    this.state.assignmentSubmissions = this.state.assignmentSubmissions.filter(
+      (s) =>
+        !(
+          s.schoolId === input.schoolId &&
+          s.organizationId === input.organizationId &&
+          s.studentId === input.studentId &&
+          s.status === 'pending' &&
+          targetAssignmentIds.has(s.assignmentId)
+        )
+    );
+    const removed = before - this.state.assignmentSubmissions.length;
+    if (removed > 0) this.flushIfNeeded();
+    return removed;
+  }
+
+  public upsertAssignmentSettings(row: AssignmentSettingsRecord): AssignmentSettingsRecord {
+    const idx = this.state.assignmentSettings.findIndex(
+      (s) => s.schoolId === row.schoolId && s.organizationId === row.organizationId
+    );
+    if (idx === -1) {
+      this.state.assignmentSettings.push(row);
+    } else {
+      this.state.assignmentSettings[idx] = { ...row };
+    }
+    this.flushIfNeeded();
+    return row;
+  }
+
+  /**
+   * Idempotent notification log insert matching
+   * UNIQUE (school_id, assignment_id, recipient_user_id, notification_type, channel).
+   */
+  public insertAssignmentNotificationLogIfMissing(
+    row: AssignmentNotificationLogRecord
+  ): boolean {
+    const exists = this.state.assignmentNotificationLogs.some(
+      (n) =>
+        n.schoolId === row.schoolId &&
+        n.assignmentId === row.assignmentId &&
+        n.recipientUserId === row.recipientUserId &&
+        n.notificationType === row.notificationType &&
+        n.channel === row.channel
+    );
+    if (exists) return false;
+    this.state.assignmentNotificationLogs.push(row);
+    this.flushIfNeeded();
+    return true;
+  }
+
+  /** Append-only immutable assignment audit log entry. */
+  public insertAssignmentAuditLog(row: AssignmentAuditLogRecord): AssignmentAuditLogRecord {
+    const frozen = Object.freeze({ ...row }) as AssignmentAuditLogRecord;
+    this.state.assignmentAuditLogs.push(frozen);
+    this.flushIfNeeded();
+    return frozen;
+  }
+
+  public queueOrphanedStorageKey(row: OrphanedStorageKeyRecord): void {
+    if (
+      this.state.orphanedStorageKeys.some(
+        (k) => k.schoolId === row.schoolId && k.fileKey === row.fileKey && k.deletedAt === null
+      )
+    ) {
+      return;
+    }
+    this.state.orphanedStorageKeys.push(row);
+    this.flushIfNeeded();
+  }
+
+  public markOrphanedStorageKeysDeleted(schoolId: string | null, deletedAtIso: string): number {
+    let count = 0;
+    for (const item of this.state.orphanedStorageKeys) {
+      if (item.deletedAt !== null) continue;
+      if (schoolId !== null && item.schoolId !== schoolId) continue;
+      item.deletedAt = deletedAtIso;
+      count += 1;
+    }
+    if (count > 0) this.flushIfNeeded();
+    return count;
+  }
 }
+

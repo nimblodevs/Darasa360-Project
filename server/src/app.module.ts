@@ -9,7 +9,9 @@ import { EventsModule } from './events/events.module.ts';
 import { HealthModule } from './health/health.module.ts';
 import { AuditModule } from './modules/audit/audit.module.ts';
 import { AcademicsModule } from './modules/academics/academics.module.ts';
+import { AssignmentsModule } from './modules/assignments/assignments.module.ts';
 import { BillingModule } from './modules/billing/billing.module.ts';
+import { FinanceModule } from './modules/finance/finance.module.ts';
 import { AuthModule } from './modules/auth/auth.module.ts';
 import { AuthzModule } from './modules/authz/authz.module.ts';
 import { IdentityModule } from './modules/identity/identity.module.ts';
@@ -62,7 +64,9 @@ export class AppModule {
         StudentsModule,
         AdmissionsModule,
         AcademicsModule,
+        AssignmentsModule,
         BillingModule,
+        FinanceModule,
         StaffModule,
       ],
     };

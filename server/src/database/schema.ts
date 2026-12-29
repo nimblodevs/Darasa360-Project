@@ -1,6 +1,8 @@
+import { sql } from 'drizzle-orm';
 import {
   boolean,
   index,
+  integer,
   jsonb,
   numeric,
   pgEnum,
@@ -448,4 +450,596 @@ export const invoicePayments = pgTable(
     index('idx_invoice_payments_student').on(table.organizationId, table.schoolId, table.studentId),
   ]
 );
+
+// ---------------------------------------------------------------------------
+// Assignment Module (Phase 1: Schema, RBAC & Core CRUD)
+// Strictly separated from formal Exams / Assessments / Report-Card ranking.
+// ---------------------------------------------------------------------------
+
+export const assignmentCategoryEnum = pgEnum('assignment_category_enum', [
+  'homework',
+  'classwork',
+  'project',
+  'holiday_work',
+  'cbc_activity',
+]);
+
+export const submissionModeEnum = pgEnum('submission_mode_enum', [
+  'digital',
+  'physical',
+  'no_submission',
+]);
+
+export const evaluationModeEnum = pgEnum('evaluation_mode_enum', [
+  'none',
+  'feedback_only',
+  'rubric',
+  'scored',
+]);
+
+export const assignmentStatusEnum = pgEnum('assignment_status_enum', [
+  'draft',
+  'published',
+  'closed',
+]);
+
+export const submissionStatusEnum = pgEnum('submission_status_enum', [
+  'pending',
+  'submitted',
+  'completed',
+  'returned',
+  'reviewed',
+]);
+
+export const assignments = pgTable(
+  'assignments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    campusId: uuid('campus_id'),
+    academicTermId: uuid('academic_term_id').notNull(),
+    subjectId: uuid('subject_id').notNull(),
+    classSectionId: uuid('class_section_id').notNull(),
+    createdByTeacherId: uuid('created_by_teacher_id').notNull(),
+    title: varchar('title', { length: 200 }).notNull(),
+    instructions: text('instructions'),
+    category: assignmentCategoryEnum('category').notNull().default('homework'),
+    submissionMode: submissionModeEnum('submission_mode').notNull().default('digital'),
+    evaluationMode: evaluationModeEnum('evaluation_mode').notNull().default('none'),
+    maxScore: numeric('max_score', { precision: 6, scale: 2 }),
+    rubricJson: jsonb('rubric_json'),
+    dueAt: timestamp('due_at', { withTimezone: true }).notNull(),
+    allowLate: boolean('allow_late').notNull().default(true),
+    status: assignmentStatusEnum('status').notNull().default('draft'),
+    isCbcPortfolio: boolean('is_cbc_portfolio').notNull().default(false),
+    coveredByTeacherId: uuid('covered_by_teacher_id'),
+    publishedAt: timestamp('published_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_assignments_class_due').on(
+      table.schoolId,
+      table.campusId,
+      table.classSectionId,
+      table.status,
+      table.dueAt
+    ),
+    index('idx_assignments_teacher').on(
+      table.schoolId,
+      table.createdByTeacherId,
+      table.academicTermId
+    ),
+  ]
+);
+
+export const assignmentSubmissions = pgTable(
+  'assignment_submissions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    assignmentId: uuid('assignment_id')
+      .notNull()
+      .references(() => assignments.id, { onDelete: 'cascade' }),
+    studentId: uuid('student_id').notNull(),
+    status: submissionStatusEnum('status').notNull().default('pending'),
+    textResponse: text('text_response'),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }),
+    isLate: boolean('is_late').notNull().default(false),
+    lateWaived: boolean('late_waived').notNull().default(false),
+    teacherFeedback: text('teacher_feedback'),
+    score: numeric('score', { precision: 6, scale: 2 }),
+    rubricRating: varchar('rubric_rating', { length: 50 }),
+    reviewedByTeacherId: uuid('reviewed_by_teacher_id'),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_submission_student').on(table.schoolId, table.assignmentId, table.studentId),
+    index('idx_submissions_student_status').on(table.schoolId, table.studentId, table.status),
+  ]
+);
+
+// Phase 2: Attachments
+export const assignmentAttachments = pgTable(
+  'assignment_attachments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    assignmentId: uuid('assignment_id')
+      .notNull()
+      .references(() => assignments.id, { onDelete: 'cascade' }),
+    fileKey: text('file_key').notNull(),
+    fileName: varchar('file_name', { length: 255 }).notNull(),
+    mimeType: varchar('mime_type', { length: 100 }).notNull(),
+    sizeBytes: numeric('size_bytes', { precision: 12, scale: 0 }).notNull(),
+    uploadedBy: uuid('uploaded_by').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_assignment_attachments_assignment').on(table.schoolId, table.assignmentId),
+  ]
+);
+
+export const submissionAttachments = pgTable(
+  'submission_attachments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    submissionId: uuid('submission_id')
+      .notNull()
+      .references(() => assignmentSubmissions.id, { onDelete: 'cascade' }),
+    fileKey: text('file_key').notNull(),
+    fileName: varchar('file_name', { length: 255 }).notNull(),
+    mimeType: varchar('mime_type', { length: 100 }).notNull(),
+    sizeBytes: numeric('size_bytes', { precision: 12, scale: 0 }).notNull(),
+    uploadedBy: uuid('uploaded_by').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_submission_attachments_submission').on(table.schoolId, table.submissionId),
+  ]
+);
+
+// Phase 3: Settings & Notification Idempotency Logs
+export const assignmentSettings = pgTable('assignment_settings', {
+  schoolId: uuid('school_id').primaryKey(),
+  organizationId: uuid('organization_id').notNull(),
+  maxDailyAssignmentsPerClass: numeric('max_daily_assignments_per_class', { precision: 4, scale: 0 })
+    .notNull()
+    .default('3'),
+  maxUploadSizeMb: numeric('max_upload_size_mb', { precision: 4, scale: 0 }).notNull().default('10'),
+  defaultAllowLate: boolean('default_allow_late').notNull().default(true),
+  reminderHoursBeforeDue: numeric('reminder_hours_before_due', { precision: 4, scale: 0 })
+    .notNull()
+    .default('24'),
+  notifyParentsOnPublish: boolean('notify_parents_on_publish').notNull().default(true),
+  notifyParentsOnOverdue: boolean('notify_parents_on_overdue').notNull().default(true),
+  quietHoursStart: varchar('quiet_hours_start', { length: 5 }).default('20:00'),
+  quietHoursEnd: varchar('quiet_hours_end', { length: 5 }).default('06:30'),
+  updatedBy: uuid('updated_by'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const assignmentNotificationLogs = pgTable(
+  'assignment_notification_logs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    assignmentId: uuid('assignment_id')
+      .notNull()
+      .references(() => assignments.id, { onDelete: 'cascade' }),
+    recipientUserId: uuid('recipient_user_id').notNull(),
+    notificationType: varchar('notification_type', { length: 50 }).notNull(),
+    channel: varchar('channel', { length: 20 }).notNull(),
+    sentAt: timestamp('sent_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_notification_idempotency').on(
+      table.schoolId,
+      table.assignmentId,
+      table.recipientUserId,
+      table.notificationType,
+      table.channel
+    ),
+  ]
+);
+
+// Phase 4: Immutable Assignment Audit Logs
+export const assignmentAuditLogs = pgTable(
+  'assignment_audit_logs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    campusId: uuid('campus_id'),
+    assignmentId: uuid('assignment_id')
+      .notNull()
+      .references(() => assignments.id, { onDelete: 'cascade' }),
+    submissionId: uuid('submission_id').references(() => assignmentSubmissions.id, {
+      onDelete: 'set null',
+    }),
+    actorUserId: uuid('actor_user_id').notNull(),
+    actorRole: varchar('actor_role', { length: 30 }).notNull(),
+    action: varchar('action', { length: 50 }).notNull(),
+    changesJson: jsonb('changes_json').notNull().default({}),
+    reason: text('reason'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_audit_logs_assignment').on(table.schoolId, table.assignmentId, table.createdAt),
+    index('idx_audit_logs_school_time').on(table.schoolId, table.campusId, table.createdAt),
+  ]
+);
+
+// =========================================================================
+// Finance Module (Phases 1–4): Voteheads, Fee Structures, Invoicing,
+// Payment Channels, Reconciliation, Adjustments, PDF & Immutable Audit
+// =========================================================================
+
+export const studentBoardingTypeEnum = pgEnum('student_boarding_type', ['day', 'boarding']);
+export const financeChannelTypeEnum = pgEnum('finance_channel_type', [
+  'mpesa_paybill',
+  'mpesa_till',
+  'mpesa_ratiba',
+  'bank_account',
+  'cash',
+]);
+export const financeInvoiceStatusEnum = pgEnum('finance_invoice_status', [
+  'draft',
+  'issued',
+  'partially_paid',
+  'paid',
+  'voided',
+]);
+export const financePaymentMethodEnum = pgEnum('finance_payment_method', [
+  'mpesa_stk',
+  'mpesa_c2b',
+  'mpesa_ratiba',
+  'bank_slip',
+  'cheque',
+  'cash',
+]);
+export const financePaymentStatusEnum = pgEnum('finance_payment_status', [
+  'pending_stk',
+  'reconciled',
+  'unallocated',
+  'reversed',
+  'failed',
+]);
+export const financeStandingOrderStatusEnum = pgEnum('finance_standing_order_status', [
+  'pending',
+  'active',
+  'paused',
+  'cancelled',
+  'expired',
+]);
+export const financeAdjustmentTypeEnum = pgEnum('finance_adjustment_type', [
+  'bursary',
+  'scholarship',
+  'sibling_discount',
+  'waiver',
+  'credit_note',
+  'carry_forward',
+]);
+export const financeApprovalStatusEnum = pgEnum('finance_approval_status', [
+  'pending_approval',
+  'approved',
+  'rejected',
+]);
+
+export const feeVoteheads = pgTable(
+  'fee_voteheads',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    name: varchar('name', { length: 100 }).notNull(),
+    code: varchar('code', { length: 30 }).notNull(),
+    allocationPriority: integer('allocation_priority').notNull().default(10),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_fee_voteheads_school_code').on(table.schoolId, table.code),
+    index('idx_fee_voteheads_priority').on(table.schoolId, table.allocationPriority),
+  ]
+);
+
+export const feeStructures = pgTable(
+  'fee_structures',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    campusId: uuid('campus_id').notNull(),
+    academicTermId: uuid('academic_term_id').notNull(),
+    gradeLevelId: uuid('grade_level_id').notNull(),
+    boardingType: studentBoardingTypeEnum('boarding_type').notNull(),
+    status: varchar('status', { length: 20 }).notNull().default('draft'),
+    name: varchar('name', { length: 160 }).notNull(),
+    publishedAt: timestamp('published_at', { withTimezone: true }),
+    createdBy: uuid('created_by').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_fee_structures_scope').on(
+      table.schoolId,
+      table.campusId,
+      table.academicTermId,
+      table.gradeLevelId,
+      table.boardingType
+    ),
+  ]
+);
+
+export const feeStructureItems = pgTable(
+  'fee_structure_items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    schoolId: uuid('school_id').notNull(),
+    feeStructureId: uuid('fee_structure_id')
+      .notNull()
+      .references(() => feeStructures.id, { onDelete: 'cascade' }),
+    voteheadId: uuid('votehead_id')
+      .notNull()
+      .references(() => feeVoteheads.id, { onDelete: 'restrict' }),
+    amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
+    isOptional: boolean('is_optional').notNull().default(false),
+  },
+  (table) => [
+    uniqueIndex('uq_fee_structure_items_votehead').on(table.feeStructureId, table.voteheadId),
+  ]
+);
+
+export const schoolInvoiceSequences = pgTable(
+  'school_invoice_sequences',
+  {
+    schoolId: uuid('school_id').notNull(),
+    academicTermId: uuid('academic_term_id').notNull(),
+    lastSeq: integer('last_seq').notNull().default(0),
+  },
+  (table) => [
+    uniqueIndex('pk_school_invoice_sequences').on(table.schoolId, table.academicTermId),
+  ]
+);
+
+export const studentInvoices = pgTable(
+  'student_invoices',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    campusId: uuid('campus_id').notNull(),
+    academicTermId: uuid('academic_term_id').notNull(),
+    studentId: uuid('student_id').notNull(),
+    feeStructureId: uuid('fee_structure_id').references(() => feeStructures.id, {
+      onDelete: 'set null',
+    }),
+    invoiceNumber: varchar('invoice_number', { length: 50 }).notNull(),
+    subtotalAmount: numeric('subtotal_amount', { precision: 12, scale: 2 }).notNull(),
+    discountAmount: numeric('discount_amount', { precision: 12, scale: 2 }).notNull().default('0'),
+    totalAmount: numeric('total_amount', { precision: 12, scale: 2 }).notNull(),
+    amountPaid: numeric('amount_paid', { precision: 12, scale: 2 }).notNull().default('0'),
+    status: financeInvoiceStatusEnum('status').notNull().default('issued'),
+    dueDate: timestamp('due_date', { withTimezone: true }).notNull(),
+    issuedAt: timestamp('issued_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_student_invoices_number').on(table.schoolId, table.invoiceNumber),
+    uniqueIndex('uq_student_invoices_no_double_bill')
+      .on(table.schoolId, table.academicTermId, table.studentId, table.feeStructureId)
+      .where(sql`${table.status} != 'voided' AND ${table.feeStructureId} IS NOT NULL`),
+    index('idx_student_invoices_lookup').on(
+      table.schoolId,
+      table.campusId,
+      table.academicTermId,
+      table.status
+    ),
+  ]
+);
+
+export const studentInvoiceItems = pgTable(
+  'student_invoice_items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    schoolId: uuid('school_id').notNull(),
+    invoiceId: uuid('invoice_id')
+      .notNull()
+      .references(() => studentInvoices.id, { onDelete: 'cascade' }),
+    voteheadId: uuid('votehead_id').references(() => feeVoteheads.id, { onDelete: 'set null' }),
+    description: varchar('description', { length: 200 }).notNull(),
+    amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
+    amountPaid: numeric('amount_paid', { precision: 12, scale: 2 }).notNull().default('0'),
+    isCarryForward: boolean('is_carry_forward').notNull().default(false),
+  },
+  (table) => [index('idx_student_invoice_items_inv').on(table.schoolId, table.invoiceId)]
+);
+
+export const schoolPaymentChannels = pgTable(
+  'school_payment_channels',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    campusId: uuid('campus_id'),
+    channelType: financeChannelTypeEnum('channel_type').notNull(),
+    displayName: varchar('display_name', { length: 120 }).notNull(),
+    accountNumber: varchar('account_number', { length: 60 }).notNull(),
+    encryptedCredentials: text('encrypted_credentials'),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_school_channel_account').on(
+      table.schoolId,
+      table.channelType,
+      table.accountNumber
+    ),
+  ]
+);
+
+export const feePayments = pgTable(
+  'fee_payments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    campusId: uuid('campus_id'),
+    studentId: uuid('student_id'),
+    channelId: uuid('channel_id')
+      .notNull()
+      .references(() => schoolPaymentChannels.id, { onDelete: 'restrict' }),
+    paymentMethod: financePaymentMethodEnum('payment_method').notNull(),
+    providerTxRef: varchar('provider_tx_ref', { length: 100 }),
+    checkoutRequestId: varchar('checkout_request_id', { length: 100 }),
+    accountRefEntered: varchar('account_ref_entered', { length: 100 }),
+    receiptNumber: varchar('receipt_number', { length: 50 }),
+    amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
+    payerName: varchar('payer_name', { length: 150 }),
+    payerPhone: varchar('payer_phone', { length: 20 }),
+    status: financePaymentStatusEnum('status').notNull().default('reconciled'),
+    paidAt: timestamp('paid_at', { withTimezone: true }).notNull().defaultNow(),
+    recordedBy: uuid('recorded_by'),
+    reversalReason: text('reversal_reason'),
+    reversedAt: timestamp('reversed_at', { withTimezone: true }),
+    reversedBy: uuid('reversed_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_payment_provider_tx_ref')
+      .on(table.schoolId, table.channelId, table.providerTxRef)
+      .where(sql`${table.providerTxRef} IS NOT NULL`),
+    index('idx_payments_checkout_request').on(table.checkoutRequestId),
+    index('idx_payments_student_paid').on(table.schoolId, table.studentId, table.paidAt),
+    index('idx_payments_unallocated')
+      .on(table.schoolId, table.campusId, table.status)
+      .where(sql`${table.status} = 'unallocated'`),
+  ]
+);
+
+export const paymentAllocations = pgTable(
+  'payment_allocations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    schoolId: uuid('school_id').notNull(),
+    paymentId: uuid('payment_id')
+      .notNull()
+      .references(() => feePayments.id, { onDelete: 'cascade' }),
+    invoiceId: uuid('invoice_id')
+      .notNull()
+      .references(() => studentInvoices.id, { onDelete: 'restrict' }),
+    invoiceItemId: uuid('invoice_item_id')
+      .notNull()
+      .references(() => studentInvoiceItems.id, { onDelete: 'restrict' }),
+    amountAllocated: numeric('amount_allocated', { precision: 12, scale: 2 }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_payment_allocations_payment').on(table.schoolId, table.paymentId),
+    index('idx_payment_allocations_invoice').on(table.schoolId, table.invoiceId),
+  ]
+);
+
+export const mpesaStandingOrders = pgTable('mpesa_standing_orders', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  schoolId: uuid('school_id').notNull(),
+  studentId: uuid('student_id').notNull(),
+  parentUserId: uuid('parent_user_id').notNull(),
+  channelId: uuid('channel_id')
+    .notNull()
+    .references(() => schoolPaymentChannels.id, { onDelete: 'restrict' }),
+  standingOrderName: varchar('standing_order_name', { length: 100 }).notNull(),
+  phone: varchar('phone', { length: 20 }).notNull(),
+  amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
+  frequency: varchar('frequency', { length: 20 }).notNull(),
+  startDate: varchar('start_date', { length: 10 }).notNull(),
+  endDate: varchar('end_date', { length: 10 }).notNull(),
+  accountReference: varchar('account_reference', { length: 60 }).notNull(),
+  providerStandingOrderId: varchar('provider_standing_order_id', { length: 100 }),
+  status: financeStandingOrderStatusEnum('status').notNull().default('pending'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const paymentWebhookLogs = pgTable('payment_webhook_logs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  schoolId: uuid('school_id'),
+  provider: varchar('provider', { length: 40 }).notNull(),
+  providerTxRef: varchar('provider_tx_ref', { length: 100 }),
+  rawPayload: jsonb('raw_payload').notNull(),
+  processingStatus: varchar('processing_status', { length: 30 }).notNull().default('received'),
+  errorMessage: text('error_message'),
+  receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const feeAdjustments = pgTable(
+  'fee_adjustments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    campusId: uuid('campus_id').notNull(),
+    academicTermId: uuid('academic_term_id').notNull(),
+    studentId: uuid('student_id').notNull(),
+    invoiceId: uuid('invoice_id').references(() => studentInvoices.id, { onDelete: 'restrict' }),
+    type: financeAdjustmentTypeEnum('type').notNull(),
+    amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
+    referenceNo: varchar('reference_no', { length: 100 }),
+    reason: text('reason').notNull(),
+    status: financeApprovalStatusEnum('status').notNull().default('pending_approval'),
+    requestedBy: uuid('requested_by').notNull(),
+    approvedBy: uuid('approved_by'),
+    approvedAt: timestamp('approved_at', { withTimezone: true }),
+    rejectionReason: text('rejection_reason'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_adjustments_school_status').on(
+      table.schoolId,
+      table.campusId,
+      table.status,
+      table.createdAt
+    ),
+    index('idx_adjustments_student_term').on(
+      table.schoolId,
+      table.studentId,
+      table.academicTermId
+    ),
+  ]
+);
+
+export const financeAuditLogs = pgTable(
+  'finance_audit_logs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    campusId: uuid('campus_id'),
+    actorUserId: uuid('actor_user_id').notNull(),
+    actorRole: varchar('actor_role', { length: 30 }).notNull(),
+    action: varchar('action', { length: 60 }).notNull(),
+    entityType: varchar('entity_type', { length: 40 }).notNull(),
+    entityId: uuid('entity_id').notNull(),
+    metadataJson: jsonb('metadata_json').notNull().default({}),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_finance_audit_school_time').on(table.schoolId, table.campusId, table.createdAt),
+  ]
+);
+
+
 

@@ -44,7 +44,9 @@ export type DomainEventName =
   | 'PaymentRecorded'
   | 'StaffCreated'
   | 'TeacherAssigned'
-  | 'ApplicantCreated';
+  | 'ApplicantCreated'
+  | 'student.enrolled_in_section'
+  | 'student.transferred_section';
 
 export interface DomainEvent<TPayload = Record<string, unknown>> {
   name: DomainEventName;

@@ -48,6 +48,7 @@ import { AddStudentPage } from './pages/AddStudentPage.tsx';
 import { AddStaffPage } from './pages/AddStaffPage.tsx';
 import { AddRolePage } from './pages/AddRolePage.tsx';
 import { FinancePage } from './pages/FinancePage.tsx';
+import { FinanceModulePage } from './pages/FinanceModulePage.tsx';
 
 function AppRoutes() {
   const { user, activeContext, activeRoleKey, contexts, contextsLoaded, hasPermission } = useAuth();
@@ -230,13 +231,22 @@ function AppRoutes() {
       case '/app/academics/classes':
       case '/app/academics/streams':
       case '/app/academics/subjects':
+        return Boolean(activeContext && hasPermission('academic.read'));
       case '/app/finance':
+      case '/app/finance/voteheads':
+      case '/app/finance/fee-structures':
       case '/app/finance/invoices':
       case '/app/finance/payments':
+      case '/app/finance/suspense':
+      case '/app/finance/adjustments':
       case '/app/finance/credit-notes':
       case '/app/finance/fee-schedules':
       case '/app/finance/wallets':
-        return Boolean(activeContext && (hasPermission('academic.read') || hasPermission('finance.read') || hasPermission('finance.manage')));
+      case '/app/finance/channels':
+      case '/app/finance/reports':
+      case '/app/finance/audit-logs':
+      case '/app/finance/settings':
+        return Boolean(activeContext && (hasPermission('finance.read') || hasPermission('finance.manage')));
       case '/app/students':
       case '/app/students/list':
         return Boolean(activeContext && hasPermission('student.read'));
@@ -492,8 +502,27 @@ function AppRoutes() {
     case '/app/academics':
       return <AcademicsPage section="overview" />;
     case '/app/finance':
+      return <FinanceModulePage section="overview" />;
+    case '/app/finance/voteheads':
+      return <FinanceModulePage section="voteheads" />;
+    case '/app/finance/fee-structures':
+      return <FinanceModulePage section="fee-structures" />;
     case '/app/finance/invoices':
+      return <FinanceModulePage section="invoices" />;
     case '/app/finance/payments':
+      return <FinanceModulePage section="payments" />;
+    case '/app/finance/suspense':
+      return <FinanceModulePage section="suspense" />;
+    case '/app/finance/adjustments':
+      return <FinanceModulePage section="adjustments" />;
+    case '/app/finance/channels':
+      return <FinanceModulePage section="channels" />;
+    case '/app/finance/reports':
+      return <FinanceModulePage section="reports" />;
+    case '/app/finance/audit-logs':
+      return <FinanceModulePage section="audit-logs" />;
+    case '/app/finance/settings':
+      return <FinanceModulePage section="settings" />;
     case '/app/finance/credit-notes':
     case '/app/finance/fee-schedules':
     case '/app/finance/wallets':

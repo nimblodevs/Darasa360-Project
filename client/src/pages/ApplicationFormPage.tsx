@@ -1226,7 +1226,8 @@ export function ApplicationFormPage() {
                   onClick={() => navigate('/app/my-applications')}
                   className={PAGE_HEADER_SECONDARY_BTN}
                 >
-                  My Applications
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>My Applications</span>
                 </button>
               )}
             </>

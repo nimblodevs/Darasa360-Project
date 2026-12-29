@@ -763,6 +763,11 @@ export function UserDetailPage({ userId }: { userId: string }) {
                         }
                         className={PAGE_HEADER_PRIMARY_BTN}
                       >
+                        {targetUser.status === 'ACTIVE' ? (
+                          <ShieldOff className="w-3.5 h-3.5" />
+                        ) : (
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                        )}
                         <span>{targetUser.status === 'ACTIVE' ? 'Suspend' : 'Activate'}</span>
                       </button>
                     )}
