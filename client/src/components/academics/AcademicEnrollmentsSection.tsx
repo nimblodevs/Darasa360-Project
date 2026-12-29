@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRightLeft, Pencil } from 'lucide-react';
+import { ArrowRightLeft, Pencil, Power } from 'lucide-react';
 import type { EnrollmentStatus, StudentEnrollmentRecord } from '@shared/types.ts';
+import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../DataTable.tsx';
 import { useToast } from '../ToastProvider.tsx';
 import { apiFetch } from '../../lib/api.ts';
@@ -37,6 +38,8 @@ export function AcademicEnrollmentsSection({ data }: { data: AcademicsWorkspaceD
   );
   const [editNotes, setEditNotes] = useState('');
   const [transitionTarget, setTransitionTarget] = useState<StudentEnrollmentRecord | null>(null);
+  const [deactivateTarget, setDeactivateTarget] = useState<StudentEnrollmentRecord | null>(null);
+  const [deactivating, setDeactivating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const [placeForm, setPlaceForm] = useState({
@@ -132,6 +135,27 @@ export function AcademicEnrollmentsSection({ data }: { data: AcademicsWorkspaceD
     }
   };
 
+  const handleConfirmDeactivateEnrollment = async (reason?: string) => {
+    if (!deactivateTarget) return;
+    setDeactivating(true);
+    try {
+      await apiFetch(`/enrollments/${deactivateTarget.id}/transition`, {
+        method: 'POST',
+        body: JSON.stringify({
+          status: 'WITHDRAWN',
+          notes: reason?.trim() || deactivateTarget.notes || 'Deactivated from enrollments table.',
+        }),
+      });
+      await loadAcademics();
+      notify('success', `Enrollment for "${deactivateTarget.studentName}" deactivated.`);
+      setDeactivateTarget(null);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to deactivate enrollment.');
+    } finally {
+      setDeactivating(false);
+    }
+  };
+
   const enrollmentColumns = useMemo<ColumnDef<StudentEnrollmentRecord>[]>(() => {
     const cols: ColumnDef<StudentEnrollmentRecord>[] = [
       {
@@ -216,6 +240,18 @@ export function AcademicEnrollmentsSection({ data }: { data: AcademicsWorkspaceD
                   <ArrowRightLeft className="w-3.5 h-3.5" />
                 </AcademicsIconButton>
               )}
+              <AcademicsIconButton
+                label={
+                  row.status === 'ENROLLED' && row.endedAt === null
+                    ? `Deactivate enrollment for ${row.studentName}`
+                    : `Enrollment already ended (${row.status.toLowerCase()})`
+                }
+                tone="danger"
+                disabled={!(row.status === 'ENROLLED' && row.endedAt === null)}
+                onClick={() => setDeactivateTarget(row)}
+              >
+                <Power className="w-3.5 h-3.5" />
+              </AcademicsIconButton>
             </div>
           ) : null,
       }
@@ -474,6 +510,25 @@ export function AcademicEnrollmentsSection({ data }: { data: AcademicsWorkspaceD
           </form>
         </AcademicsModalShell>
       )}
+
+      <ConfirmDialog
+        open={Boolean(deactivateTarget)}
+        title={`Deactivate enrollment · ${deactivateTarget?.studentName ?? ''}`}
+        description={
+          deactivateTarget
+            ? `Mark ${deactivateTarget.studentName}'s placement in "${deactivateTarget.className ?? 'class'}" (${deactivateTarget.academicYearName ?? ''}) as withdrawn? Full enrollment history is preserved.`
+            : ''
+        }
+        confirmLabel="Deactivate"
+        destructive
+        showReason
+        reasonRequired={false}
+        reasonLabel="Reason"
+        reasonPlaceholder="Optional note explaining why this placement is being deactivated…"
+        busy={deactivating}
+        onConfirm={(reason) => void handleConfirmDeactivateEnrollment(reason)}
+        onCancel={() => setDeactivateTarget(null)}
+      />
     </div>
   );
 }

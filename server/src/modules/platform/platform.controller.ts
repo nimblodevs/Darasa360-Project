@@ -783,6 +783,14 @@ export class PlatformController {
         ? rawQuery.status
         : null;
     const search = typeof rawQuery.search === 'string' ? rawQuery.search.trim().toLowerCase() : '';
+    const parsedLimit =
+      typeof rawQuery.limit === 'string' && rawQuery.limit.trim() !== ''
+        ? Number.parseInt(rawQuery.limit, 10)
+        : NaN;
+    const limit =
+      Number.isFinite(parsedLimit) && parsedLimit > 0
+        ? Math.min(parsedLimit, 200)
+        : null;
     const archiveScope =
       rawQuery.archiveScope === 'archived' || rawQuery.archiveScope === 'all'
         ? rawQuery.archiveScope
@@ -832,18 +840,9 @@ export class PlatformController {
         archived: archivedCount,
       };
 
-      const students: Array<StudentWithGuardians & { organizationName: string; schoolName: string }> =
+      const matchedStudents: Array<StudentWithGuardians & { organizationName: string; schoolName: string }> =
         scopedAll
           .filter((s) => (!statusFilter ? true : s.status === statusFilter))
-          .filter((s) => {
-            if (!search) return true;
-            const fullName = `${s.firstName} ${s.middleName ?? ''} ${s.lastName}`.toLowerCase();
-            return (
-              fullName.includes(search) ||
-              s.admissionNumber.toLowerCase().includes(search) ||
-              s.gradeLevel.toLowerCase().includes(search)
-            );
-          })
           .map((s) => {
             const guardians = this.db.tables.studentGuardians
               .filter((sg) => sg.studentId === s.id && sg.deletedAt === null)
@@ -873,9 +872,29 @@ export class PlatformController {
               guardians,
             };
           })
+          .filter((s) => {
+            if (!search) return true;
+            const fullName = [s.firstName, s.middleName, s.lastName]
+              .filter(Boolean)
+              .join(' ')
+              .toLowerCase();
+            return (
+              fullName.includes(search) ||
+              s.admissionNumber.toLowerCase().includes(search) ||
+              s.gradeLevel.toLowerCase().includes(search) ||
+              (s.stream ?? '').toLowerCase().includes(search) ||
+              (s.nationalNemisUpi ?? '').toLowerCase().includes(search) ||
+              s.guardians.some(
+                (g) =>
+                  g.fullName.toLowerCase().includes(search) ||
+                  g.phone.toLowerCase().includes(search)
+              )
+            );
+          })
           .sort((a, b) => a.admissionNumber.localeCompare(b.admissionNumber));
 
-      return { students, total: students.length, stats };
+      const students = limit !== null ? matchedStudents.slice(0, limit) : matchedStudents;
+      return { students, total: matchedStudents.length, stats };
     });
   }
 

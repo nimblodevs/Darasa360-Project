@@ -1642,15 +1642,30 @@ export class DarasaDatabase {
   }
 
   public selectGradeLevels(): GradeLevelRecord[] {
-    return this.state.gradeLevels.filter((g) => g.deletedAt === null && this.organizationVisible(g.organizationId));
+    return this.state.gradeLevels
+      .filter((g) => g.deletedAt === null && this.organizationVisible(g.organizationId))
+      .map((g) => ({
+        ...g,
+        status: (g.status as string) === 'ARCHIVED' ? 'INACTIVE' : (g.status ?? 'ACTIVE'),
+      }));
   }
 
   public selectClasses(): ClassRecord[] {
-    return this.state.classes.filter((c) => c.deletedAt === null && this.organizationVisible(c.organizationId));
+    return this.state.classes
+      .filter((c) => c.deletedAt === null && this.organizationVisible(c.organizationId))
+      .map((c) => ({
+        ...c,
+        status: (c.status as string) === 'ARCHIVED' ? 'INACTIVE' : (c.status ?? 'ACTIVE'),
+      }));
   }
 
   public selectSubjects(): SubjectRecord[] {
-    return this.state.subjects.filter((s) => s.deletedAt === null && this.organizationVisible(s.organizationId));
+    return this.state.subjects
+      .filter((s) => s.deletedAt === null && this.organizationVisible(s.organizationId))
+      .map((s) => ({
+        ...s,
+        status: (s.status as string) === 'ARCHIVED' ? 'INACTIVE' : (s.status ?? 'ACTIVE'),
+      }));
   }
 
   public selectStudentEnrollments(): StudentEnrollmentRecord[] {
@@ -2040,7 +2055,7 @@ export class DarasaDatabase {
     if (this.state.gradeLevels.some((g) => g.schoolId === row.schoolId && g.code.toUpperCase() === normCode && g.deletedAt === null)) {
       throw new DbConstraintError('uq_grade_levels_school_code', `Grade code "${normCode}" already exists.`);
     }
-    const copy = { ...row, code: normCode };
+    const copy: GradeLevelRecord = { ...row, code: normCode, status: row.status ?? 'ACTIVE' };
     this.state.gradeLevels.push(copy);
     this.flushIfNeeded();
     return copy;
@@ -2092,6 +2107,7 @@ export class DarasaDatabase {
       code?: string;
       curriculumCode?: GradeLevelRecord['curriculumCode'];
       sequenceOrder?: number;
+      status?: GradeLevelRecord['status'];
     }
   ): GradeLevelRecord | null {
     const target = this.state.gradeLevels.find(
@@ -2110,6 +2126,11 @@ export class DarasaDatabase {
     if (patch.name !== undefined) target.name = patch.name.trim();
     if (patch.curriculumCode !== undefined) target.curriculumCode = patch.curriculumCode;
     if (patch.sequenceOrder !== undefined) target.sequenceOrder = patch.sequenceOrder;
+    if (patch.status !== undefined) {
+      target.status = patch.status;
+    } else if (!target.status) {
+      target.status = 'ACTIVE';
+    }
     this.flushIfNeeded();
     return target;
   }

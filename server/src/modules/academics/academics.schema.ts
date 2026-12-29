@@ -166,6 +166,7 @@ export const updateGradeLevelSchema = z.object({
     .optional(),
   curriculumCode: curriculumCodeSchema.optional(),
   sequenceOrder: z.coerce.number().int().min(1).max(100).optional(),
+  status: z.enum(['ACTIVE', 'INACTIVE']).optional(),
 });
 
 export const updateClassSchema = z.object({
@@ -182,7 +183,7 @@ export const updateClassSchema = z.object({
     .transform((v) => v.toUpperCase())
     .optional(),
   capacity: z.coerce.number().int().min(1).max(500).optional().nullable(),
-  status: z.enum(['ACTIVE', 'ARCHIVED']).optional(),
+  status: z.enum(['ACTIVE', 'INACTIVE']).optional(),
 });
 
 export const updateSubjectSchema = z.object({
@@ -198,7 +199,7 @@ export const updateSubjectSchema = z.object({
   curriculumCode: curriculumCodeSchema.optional(),
   syllabusRef: z.string().trim().max(60).optional().nullable(),
   isElective: z.boolean().optional(),
-  status: z.enum(['ACTIVE', 'ARCHIVED']).optional(),
+  status: z.enum(['ACTIVE', 'INACTIVE']).optional(),
 });
 
 export const updateEnrollmentSchema = z.object({

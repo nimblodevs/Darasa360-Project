@@ -16,6 +16,7 @@ import { CreateOrganizationPage } from './pages/CreateOrganizationPage.tsx';
 import { RolesPage } from './pages/RolesPage.tsx';
 import { PermissionsPage } from './pages/PermissionsPage.tsx';
 import { StudentsPage } from './pages/StudentsPage.tsx';
+import { StudentsOverviewPage } from './pages/StudentsOverviewPage.tsx';
 import { AcademicsPage } from './pages/AcademicsPage.tsx';
 import { StaffPage } from './pages/StaffPage.tsx';
 import { AuditLogsPage } from './pages/AuditLogsPage.tsx';
@@ -67,12 +68,19 @@ function AppRoutes() {
     : legacyApplicantDetailId;
   const isApplicantsListRoute = path === '/app/applicants' || isLegacyApplicantsListRoute;
 
+  const isStudentListRoute = path === '/app/students/list';
   const isStudentAssignmentsRoute = path === '/app/students/assignments';
-  const studentEditMatch = path.match(/^\/app\/students\/(?!details$|applicants$|assignments$)([^/]+)\/edit$/);
+  const studentEditMatch = path.match(
+    /^\/app\/students\/(?!list$|details$|applicants$|assignments$)([^/]+)\/edit$/
+  );
   const studentEditId = studentEditMatch ? decodeURIComponent(studentEditMatch[1]) : null;
   const studentDetailMatch =
-    !isApplicantsListRoute && !applicantDetailId && !studentEditId && !isStudentAssignmentsRoute
-      ? path.match(/^\/app\/students\/(?!details$|assignments$)([^/]+)$/)
+    !isApplicantsListRoute &&
+    !applicantDetailId &&
+    !studentEditId &&
+    !isStudentListRoute &&
+    !isStudentAssignmentsRoute
+      ? path.match(/^\/app\/students\/(?!list$|details$|assignments$)([^/]+)$/)
       : null;
   const studentDetailId = studentDetailMatch ? decodeURIComponent(studentDetailMatch[1]) : null;
   const isStaffAssignmentsRoute = path === '/app/staff/assignments';
@@ -137,10 +145,12 @@ function AppRoutes() {
       case '/app/academics/curricula':
       case '/app/academics/grades':
       case '/app/academics/classes':
+      case '/app/academics/streams':
       case '/app/academics/subjects':
       case '/app/academics/enrollments':
         return Boolean(activeContext && hasPermission('academic.read'));
       case '/app/students':
+      case '/app/students/list':
       case '/app/students/assignments':
         return Boolean(activeContext && hasPermission('student.read'));
       case '/app/staff':
@@ -192,7 +202,7 @@ function AppRoutes() {
       } else if (path === '/app/applicants/details') {
         navigate(canAccessRoute('/app/applicants') ? '/app/applicants' : defaultHomeRoute, true);
       } else if (path === '/app/students/details') {
-        navigate(canAccessRoute('/app/students') ? '/app/students' : defaultHomeRoute, true);
+        navigate(canAccessRoute('/app/students/list') ? '/app/students/list' : defaultHomeRoute, true);
       } else if (path === '/app/staff/details') {
         navigate(canAccessRoute('/app/staff') ? '/app/staff' : defaultHomeRoute, true);
       } else if (path === '/app/users/details') {
@@ -337,11 +347,15 @@ function AppRoutes() {
       return <AcademicsPage section="grades" />;
     case '/app/academics/classes':
       return <AcademicsPage section="classes" />;
+    case '/app/academics/streams':
+      return <AcademicsPage section="streams" />;
     case '/app/academics/subjects':
       return <AcademicsPage section="subjects" />;
     case '/app/academics/enrollments':
       return <AcademicsPage section="enrollments" />;
     case '/app/students':
+      return <StudentsOverviewPage />;
+    case '/app/students/list':
       return <StudentsPage />;
     case '/app/students/assignments':
       return <StudentAssignmentsPage />;

@@ -225,7 +225,7 @@ export function BulkClassesModal({
   };
 
   return (
-    <AcademicsModalShell title="Bulk Add Classes & Streams" size="xl" onClose={onClose}>
+    <AcademicsModalShell title="Bulk Add Classes" size="xl" onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-5">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Grade Multi-Select */}

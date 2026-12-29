@@ -27,6 +27,7 @@ export type AcademicsSection =
   | 'curricula'
   | 'grades'
   | 'classes'
+  | 'streams'
   | 'subjects'
   | 'enrollments';
 
@@ -48,7 +49,7 @@ export const ACADEMICS_PAGE_META: Record<
 > = {
   overview: {
     title: 'Academics',
-    subtitle: 'Academic calendar, dual curricula, classes, subjects, and student placements',
+    subtitle: 'Academic calendar, dual curricula, classes, streams, subjects, and student placements',
     path: '/app/academics',
   },
   years: {
@@ -72,9 +73,14 @@ export const ACADEMICS_PAGE_META: Record<
     path: '/app/academics/grades',
   },
   classes: {
-    title: 'Classes & Streams',
-    subtitle: 'Configure classes, streams, capacities, and campus class rosters',
+    title: 'Classes',
+    subtitle: 'Configure classes, room capacities, and campus class rosters',
     path: '/app/academics/classes',
+  },
+  streams: {
+    title: 'Streams',
+    subtitle: 'Organize class streams, cohorts, and grade-level stream assignments',
+    path: '/app/academics/streams',
   },
   subjects: {
     title: 'Subjects',
@@ -112,7 +118,7 @@ export function statusTextClass(status: string): string {
   if (status === 'ACTIVE' || status === 'ENROLLED') {
     return 'text-[#228B22] dark:text-[#4ade80] font-medium';
   }
-  if (status === 'CLOSED' || status === 'WITHDRAWN') {
+  if (status === 'CLOSED' || status === 'WITHDRAWN' || status === 'INACTIVE') {
     return 'text-slate-500 dark:text-slate-400 font-medium';
   }
   if (status === 'TRANSFERRED') {

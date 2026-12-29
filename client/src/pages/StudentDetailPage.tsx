@@ -52,6 +52,7 @@ import {
   type StudentAcademicContext,
   type StudentActivityItem,
 } from '../components/student-detail/StudentDetailTabPanels.tsx';
+import { recordRecentStudent } from '../components/StudentQuickSearch.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
 import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
@@ -383,6 +384,7 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
     try {
       const res = await apiFetch<{ student: StudentDetailRecord }>(`/students/${studentId}`);
       setStudent(res.student);
+      recordRecentStudent(res.student);
       const acadRes = await apiFetch<{
         academicYears: AcademicYearRecord[];
         terms: TermRecord[];

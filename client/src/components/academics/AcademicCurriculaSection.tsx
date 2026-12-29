@@ -92,6 +92,8 @@ export function AcademicCurriculaSection({ data }: { data: AcademicsWorkspaceDat
   const [deletingBand, setDeletingBand] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resettingScale, setResettingScale] = useState(false);
+  const [toggleTarget, setToggleTarget] = useState<CurriculumRow | null>(null);
+  const [togglingCurriculum, setTogglingCurriculum] = useState(false);
 
   const isCampusCurriculumEnabled = (campusId: string, code: CurriculumCode) =>
     overview.campusCurricula.some(
@@ -200,6 +202,17 @@ export function AcademicCurriculaSection({ data }: { data: AcademicsWorkspaceDat
       );
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to update curriculum.');
+    }
+  };
+
+  const handleConfirmToggleCurriculum = async () => {
+    if (!toggleTarget) return;
+    setTogglingCurriculum(true);
+    try {
+      await handleToggleCurriculum(toggleTarget.code, !toggleTarget.isEnabled);
+      setToggleTarget(null);
+    } finally {
+      setTogglingCurriculum(false);
     }
   };
 
@@ -504,9 +517,9 @@ export function AcademicCurriculaSection({ data }: { data: AcademicsWorkspaceDat
                 <Pencil className="w-3.5 h-3.5" />
               </AcademicsIconButton>
               <AcademicsIconButton
-                label={row.isEnabled ? `Disable ${row.code}` : `Enable ${row.code}`}
+                label={row.isEnabled ? `Deactivate ${row.code}` : `Activate ${row.code}`}
                 tone={row.isEnabled ? 'danger' : 'primary'}
-                onClick={() => void handleToggleCurriculum(row.code, !row.isEnabled)}
+                onClick={() => setToggleTarget(row)}
               >
                 <Power className="w-3.5 h-3.5" />
               </AcademicsIconButton>
@@ -920,6 +933,25 @@ export function AcademicCurriculaSection({ data }: { data: AcademicsWorkspaceDat
         busy={resettingScale}
         onConfirm={() => void handleResetDefaults()}
         onCancel={() => setResetConfirmOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(toggleTarget)}
+        title={
+          toggleTarget?.isEnabled
+            ? `Deactivate curriculum "${toggleTarget.code}"`
+            : `Activate curriculum "${toggleTarget?.code ?? ''}"`
+        }
+        description={
+          toggleTarget?.isEnabled
+            ? `Deactivate "${toggleTarget.name}" (${toggleTarget.code}) for this school? Linked grades, subjects, and grading scales are preserved.`
+            : `Activate "${toggleTarget?.name ?? ''}" (${toggleTarget?.code ?? ''}) for this school?`
+        }
+        confirmLabel={toggleTarget?.isEnabled ? 'Deactivate' : 'Activate'}
+        destructive={Boolean(toggleTarget?.isEnabled)}
+        busy={togglingCurriculum}
+        onConfirm={() => void handleConfirmToggleCurriculum()}
+        onCancel={() => setToggleTarget(null)}
       />
     </div>
   );

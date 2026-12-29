@@ -13,6 +13,7 @@ import { AcademicClassesSection } from '../components/academics/AcademicClassesS
 import { AcademicCurriculaSection } from '../components/academics/AcademicCurriculaSection.tsx';
 import { AcademicEnrollmentsSection } from '../components/academics/AcademicEnrollmentsSection.tsx';
 import { AcademicGradesSection } from '../components/academics/AcademicGradesSection.tsx';
+import { AcademicStreamsSection } from '../components/academics/AcademicStreamsSection.tsx';
 import { AcademicSubjectsSection } from '../components/academics/AcademicSubjectsSection.tsx';
 import { AcademicTermsSection } from '../components/academics/AcademicTermsSection.tsx';
 import { AcademicYearsSection } from '../components/academics/AcademicYearsSection.tsx';
@@ -47,6 +48,15 @@ export function AcademicsPage({ section = 'overview' }: { section?: AcademicsSec
     activeEnrollmentsCount,
     isEmpty,
   } = data;
+
+  const uniqueStreamsCount = React.useMemo(() => {
+    const names = new Set<string>();
+    for (const cls of overview.classes) {
+      const normalized = cls.streamName?.trim().toLowerCase();
+      if (normalized) names.add(normalized);
+    }
+    return names.size;
+  }, [overview.classes]);
 
   const schoolInitials = (selectedSchool?.name ?? 'AC')
     .trim()
@@ -161,10 +171,10 @@ export function AcademicsPage({ section = 'overview' }: { section?: AcademicsSec
                     hint: `${overview.gradeLevels.length} grade level${overview.gradeLevels.length === 1 ? '' : 's'}`,
                   },
                   {
-                    label: 'Classes & streams',
+                    label: 'Classes',
                     value: overview.classes.length,
                     icon: GraduationCap,
-                    hint: `${campuses.length} active campus${campuses.length === 1 ? '' : 'es'}`,
+                    hint: `${uniqueStreamsCount} stream${uniqueStreamsCount === 1 ? '' : 's'} · ${campuses.length} campus${campuses.length === 1 ? '' : 'es'}`,
                   },
                   {
                     label: 'Subjects',
@@ -219,6 +229,7 @@ export function AcademicsPage({ section = 'overview' }: { section?: AcademicsSec
           {section === 'curricula' && <AcademicCurriculaSection data={data} />}
           {section === 'grades' && <AcademicGradesSection data={data} />}
           {section === 'classes' && <AcademicClassesSection data={data} />}
+          {section === 'streams' && <AcademicStreamsSection data={data} />}
           {section === 'subjects' && <AcademicSubjectsSection data={data} />}
           {section === 'enrollments' && <AcademicEnrollmentsSection data={data} />}
         </div>

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { ListPlus, Pencil, Plus } from 'lucide-react';
+import { ListPlus, Pencil, Plus, Power } from 'lucide-react';
 import type { SubjectCurriculumScope, SubjectRecord } from '@shared/types.ts';
+import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../DataTable.tsx';
 import { useToast } from '../ToastProvider.tsx';
 import { apiFetch } from '../../lib/api.ts';
@@ -31,6 +32,11 @@ export function AcademicSubjectsSection({ data }: { data: AcademicsWorkspaceData
   );
   const [subjectModalOpen, setSubjectModalOpen] = useState(false);
   const [editingSubject, setEditingSubject] = useState<SubjectRecord | null>(null);
+  const [statusTarget, setStatusTarget] = useState<{
+    subject: SubjectRecord;
+    nextStatus: SubjectRecord['status'];
+  } | null>(null);
+  const [togglingStatus, setTogglingStatus] = useState(false);
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [subjectForm, setSubjectForm] = useState({
@@ -114,6 +120,30 @@ export function AcademicSubjectsSection({ data }: { data: AcademicsWorkspaceData
     }
   };
 
+  const handleConfirmSubjectStatus = async () => {
+    if (!statusTarget) return;
+    const { subject, nextStatus } = statusTarget;
+    setTogglingStatus(true);
+    try {
+      await apiFetch(`/subjects/${subject.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      await loadAcademics();
+      notify(
+        'success',
+        nextStatus === 'INACTIVE'
+          ? `Subject "${subject.name}" set to inactive.`
+          : `Subject "${subject.name}" reactivated.`
+      );
+      setStatusTarget(null);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to update subject status.');
+    } finally {
+      setTogglingStatus(false);
+    }
+  };
+
   const handleCreateSubject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSchoolId) return;
@@ -192,7 +222,7 @@ export function AcademicSubjectsSection({ data }: { data: AcademicsWorkspaceData
         sortValue: (row) => row.status,
         render: (row) => (
           <span className={`text-xs ${statusTextClass(row.status)}`}>
-            {row.status === 'ACTIVE' ? 'Active' : 'Archived'}
+            {row.status === 'ACTIVE' ? 'Active' : 'Inactive'}
           </span>
         ),
       },
@@ -210,6 +240,22 @@ export function AcademicSubjectsSection({ data }: { data: AcademicsWorkspaceData
               onClick={() => openEditSubjectModal(row)}
             >
               <Pencil className="w-3.5 h-3.5" />
+            </AcademicsIconButton>
+            <AcademicsIconButton
+              label={
+                row.status === 'ACTIVE'
+                  ? `Deactivate ${row.name}`
+                  : `Reactivate ${row.name}`
+              }
+              tone={row.status === 'ACTIVE' ? 'danger' : 'primary'}
+              onClick={() =>
+                setStatusTarget({
+                  subject: row,
+                  nextStatus: row.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE',
+                })
+              }
+            >
+              <Power className="w-3.5 h-3.5" />
             </AcademicsIconButton>
           </div>
         ),
@@ -438,7 +484,7 @@ export function AcademicSubjectsSection({ data }: { data: AcademicsWorkspaceData
                   className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 >
                   <option value="ACTIVE">Active</option>
-                  <option value="ARCHIVED">Archived</option>
+                  <option value="INACTIVE">Inactive</option>
                 </select>
               </AcademicsField>
             </div>
@@ -469,6 +515,25 @@ export function AcademicSubjectsSection({ data }: { data: AcademicsWorkspaceData
           onSaved={loadAcademics}
         />
       )}
+
+      <ConfirmDialog
+        open={Boolean(statusTarget)}
+        title={
+          statusTarget?.nextStatus === 'INACTIVE'
+            ? `Deactivate "${statusTarget.subject.name}"`
+            : `Reactivate "${statusTarget?.subject.name ?? ''}"`
+        }
+        description={
+          statusTarget?.nextStatus === 'INACTIVE'
+            ? `Mark "${statusTarget.subject.name}" (${statusTarget.subject.code}) as inactive? Historical grades and assignments are preserved.`
+            : `Reactivate "${statusTarget?.subject.name ?? ''}" (${statusTarget?.subject.code ?? ''}) so it is available again?`
+        }
+        confirmLabel={statusTarget?.nextStatus === 'INACTIVE' ? 'Deactivate' : 'Reactivate'}
+        destructive={statusTarget?.nextStatus === 'INACTIVE'}
+        busy={togglingStatus}
+        onConfirm={() => void handleConfirmSubjectStatus()}
+        onCancel={() => setStatusTarget(null)}
+      />
     </div>
   );
 }

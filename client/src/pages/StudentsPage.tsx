@@ -46,7 +46,7 @@ interface SchoolWithCount extends SchoolRecord {
 }
 
 const STATUS_OPTIONS: Array<{ value: 'ALL' | StudentStatus; label: string }> = [
-  { value: 'ALL', label: 'All' },
+  { value: 'ALL', label: 'All statuses' },
   { value: 'ACTIVE', label: 'Active' },
   { value: 'SUSPENDED', label: 'Suspended' },
   { value: 'INACTIVE', label: 'Inactive' },
@@ -54,6 +54,41 @@ const STATUS_OPTIONS: Array<{ value: 'ALL' | StudentStatus; label: string }> = [
   { value: 'TRANSFERRED', label: 'Transferred' },
   { value: 'WITHDRAWN', label: 'Withdrawn' },
 ];
+
+const VALID_STATUS_VALUES = new Set<string>([
+  'ACTIVE',
+  'SUSPENDED',
+  'INACTIVE',
+  'GRADUATED',
+  'TRANSFERRED',
+  'WITHDRAWN',
+]);
+
+function readInitialFilters(): {
+  status: 'ALL' | StudentStatus;
+  archiveScope: 'active' | 'archived' | 'all';
+} {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const rawArchive = params.get('archive')?.trim().toLowerCase();
+    const rawStatus = params.get('status')?.trim().toUpperCase();
+    const rawTab = params.get('tab')?.trim().toLowerCase();
+
+    if (rawArchive === 'archived' || rawTab === 'archived') {
+      return { status: 'ALL', archiveScope: 'archived' };
+    }
+    const archiveScope: 'active' | 'archived' | 'all' = rawArchive === 'all' ? 'all' : 'active';
+    if (rawStatus && VALID_STATUS_VALUES.has(rawStatus)) {
+      return { status: rawStatus as StudentStatus, archiveScope };
+    }
+    if (rawTab && VALID_STATUS_VALUES.has(rawTab.toUpperCase())) {
+      return { status: rawTab.toUpperCase() as StudentStatus, archiveScope };
+    }
+  } catch {
+    // ignore URL parsing errors
+  }
+  return { status: 'ALL', archiveScope: 'active' };
+}
 
 const STATUS_LABEL: Record<StudentStatus, string> = {
   ACTIVE: 'Active',
@@ -131,9 +166,63 @@ export function StudentsPage() {
   const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(null);
 
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | StudentStatus>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | StudentStatus>(
+    () => readInitialFilters().status
+  );
+  const [archiveScope, setArchiveScope] = useState<'active' | 'archived' | 'all'>(
+    () => readInitialFilters().archiveScope
+  );
+  const [gradeFilter, setGradeFilter] = useState<string>('ALL');
+  const [streamFilter, setStreamFilter] = useState<string>('ALL');
   const [campusFilter, setCampusFilter] = useState<string>('ALL');
-  const [archiveScope, setArchiveScope] = useState<'active' | 'archived' | 'all'>('active');
+
+  const syncFilterUrl = useCallback(
+    (nextStatus: 'ALL' | StudentStatus, nextArchive: 'active' | 'archived' | 'all') => {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('tab');
+        if (nextStatus === 'ALL') {
+          url.searchParams.delete('status');
+        } else {
+          url.searchParams.set('status', nextStatus.toLowerCase());
+        }
+        if (nextArchive === 'active') {
+          url.searchParams.delete('archive');
+        } else {
+          url.searchParams.set('archive', nextArchive);
+        }
+        window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+      } catch {
+        // ignore history errors
+      }
+    },
+    []
+  );
+
+  const handleStatusChange = useCallback(
+    (nextStatus: 'ALL' | StudentStatus) => {
+      setStatusFilter(nextStatus);
+      syncFilterUrl(nextStatus, archiveScope);
+    },
+    [archiveScope, syncFilterUrl]
+  );
+
+  const handleArchiveScopeChange = useCallback(
+    (nextArchive: 'active' | 'archived' | 'all') => {
+      setArchiveScope(nextArchive);
+      syncFilterUrl(statusFilter, nextArchive);
+    },
+    [statusFilter, syncFilterUrl]
+  );
+
+  const handleResetFilters = useCallback(() => {
+    setStatusFilter('ALL');
+    setArchiveScope('active');
+    setGradeFilter('ALL');
+    setStreamFilter('ALL');
+    setCampusFilter('ALL');
+    syncFilterUrl('ALL', 'active');
+  }, [syncFilterUrl]);
 
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [enrolling, setEnrolling] = useState(false);
@@ -235,9 +324,9 @@ export function StudentsPage() {
 
   useEffect(() => {
     if (!canViewArchived && archiveScope !== 'active') {
-      setArchiveScope('active');
+      handleArchiveScopeChange('active');
     }
-  }, [canViewArchived, archiveScope]);
+  }, [canViewArchived, archiveScope, handleArchiveScopeChange]);
 
   // Derive effective permissions for the currently selected school
   const schoolPermissions = useMemo(() => {
@@ -823,37 +912,22 @@ export function StudentsPage() {
       },
     ];
 
-    if (isAllSchools) {
+    if (isAllSchools || isMultiCampus) {
       base.push({
         key: 'school',
-        header: 'School',
+        header: 'School / Campus',
         sortable: true,
-        sortValue: (row) => (row.schoolName ?? '').toLowerCase(),
+        sortValue: (row) =>
+          `${row.schoolName ?? selectedSchool?.name ?? ''} ${row.campusName ?? ''}`.toLowerCase(),
         render: (row) => (
-          <div className="min-w-0">
+          <div className="min-w-0 whitespace-nowrap">
             <p className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
-              {row.schoolName ?? '—'}
+              {row.schoolName ?? selectedSchool?.name ?? '—'}
             </p>
-            {row.organizationName && (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                {row.organizationName}
-              </p>
-            )}
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+              {row.campusName ?? 'Default'}
+            </p>
           </div>
-        ),
-      });
-    }
-
-    if (isMultiCampus || isAllSchools) {
-      base.push({
-        key: 'campus',
-        header: 'Campus',
-        sortable: true,
-        sortValue: (row) => (row.campusName ?? '').toLowerCase(),
-        render: (row) => (
-          <span className="text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
-            {row.campusName ?? 'Default'}
-          </span>
         ),
       });
     }
@@ -970,7 +1044,7 @@ export function StudentsPage() {
     }
 
     return base;
-  }, [isMultiCampus, isAllSchools, canUpdate, canViewArchived, navigate]);
+  }, [isMultiCampus, isAllSchools, selectedSchool?.name, canUpdate, canViewArchived, navigate]);
 
   if (!activeContext && !isPlatformAdmin) {
     return (
@@ -1008,8 +1082,53 @@ export function StudentsPage() {
       : 'Choose a school to inspect student enrollment and guardians.';
   const headerLogoUrl = isAllSchools ? null : selectedSchool?.logoUrl ?? null;
 
+  const gradeOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of students) {
+      if (s.gradeLevel?.trim()) set.add(s.gradeLevel.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }, [students]);
+
+  const streamOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of students) {
+      if (s.stream?.trim()) set.add(s.stream.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [students]);
+
+  const displayedStudents = useMemo(
+    () =>
+      students.filter((s) => {
+        if (gradeFilter !== 'ALL' && (s.gradeLevel?.trim() ?? '') !== gradeFilter) return false;
+        if (streamFilter !== 'ALL' && (s.stream?.trim() ?? '') !== streamFilter) return false;
+        return true;
+      }),
+    [students, gradeFilter, streamFilter]
+  );
+
+  const hasActiveFilters =
+    statusFilter !== 'ALL' ||
+    archiveScope !== 'active' ||
+    gradeFilter !== 'ALL' ||
+    streamFilter !== 'ALL' ||
+    campusFilter !== 'ALL';
+
+  const statusCountByValue: Partial<Record<StudentStatus, number>> = {
+    ACTIVE: stats.active,
+    SUSPENDED: stats.suspended ?? 0,
+    INACTIVE: stats.inactive ?? 0,
+    GRADUATED: stats.graduated,
+    TRANSFERRED: stats.transferred,
+    WITHDRAWN: stats.withdrawn,
+  };
+
   return (
-    <AppShell title="Students">
+    <AppShell
+      title="Student List"
+      breadcrumb={selectedSchool ? `Students · ${selectedSchool.name}` : 'Students'}
+    >
       <div className="space-y-6">
         {/* Scoped Header Banner & Embedded KPI Strip */}
         <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
@@ -1099,10 +1218,12 @@ export function StudentsPage() {
         {/* Unified Students Table */}
         <DataTable
           columns={columns}
-          rows={students}
+          rows={displayedStudents}
           rowKey={(r) => r.id}
           countLabel="students"
-          totalUnfilteredCount={total}
+          totalUnfilteredCount={
+            gradeFilter !== 'ALL' || streamFilter !== 'ALL' ? displayedStudents.length : total
+          }
           loading={isInitialLoading}
           refreshing={isRefreshing}
           refreshingLabel="Refreshing students…"
@@ -1113,59 +1234,53 @@ export function StudentsPage() {
           onSearchChange={setSearch}
           onRowClick={(student) => navigate(`/app/students/${encodeURIComponent(student.id)}`)}
           toolbar={
-            <>
-              {canViewArchived && (
-                <div
-                  role="tablist"
-                  aria-label="Filter by archive state"
-                  className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg"
-                >
-                  {(
-                    [
-                      { value: 'active', label: 'Active' },
-                      {
-                        value: 'archived',
-                        label:
-                          (stats.archived ?? 0) > 0
-                            ? `Archived (${stats.archived})`
-                            : 'Archived',
-                      },
-                      { value: 'all', label: 'All' },
-                    ] as const
-                  ).map((opt) => {
-                    const active = archiveScope === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => setArchiveScope(opt.value)}
-                        className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap tabular-nums ${
-                          active
-                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
+            <div className="flex flex-wrap items-center gap-2">
               <select
                 aria-label="Filter by student status"
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as 'ALL' | StudentStatus)}
+                onChange={(e) => handleStatusChange(e.target.value as 'ALL' | StudentStatus)}
                 className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
               >
                 {STATUS_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
-                    {opt.value === 'ALL' ? 'All statuses' : opt.label}
+                    {opt.value === 'ALL'
+                      ? opt.label
+                      : `${opt.label} (${statusCountByValue[opt.value] ?? 0})`}
                   </option>
                 ))}
               </select>
+
+              {gradeOptions.length > 0 && (
+                <select
+                  aria-label="Filter by grade level"
+                  value={gradeFilter}
+                  onChange={(e) => setGradeFilter(e.target.value)}
+                  className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                >
+                  <option value="ALL">All grades</option>
+                  {gradeOptions.map((grade) => (
+                    <option key={grade} value={grade}>
+                      {grade}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {streamOptions.length > 0 && (
+                <select
+                  aria-label="Filter by stream"
+                  value={streamFilter}
+                  onChange={(e) => setStreamFilter(e.target.value)}
+                  className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                >
+                  <option value="ALL">All streams</option>
+                  {streamOptions.map((stream) => (
+                    <option key={stream} value={stream}>
+                      {stream}
+                    </option>
+                  ))}
+                </select>
+              )}
 
               {isMultiCampus && campuses.length > 0 && (
                 <select
@@ -1182,7 +1297,17 @@ export function StudentsPage() {
                   ))}
                 </select>
               )}
-            </>
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="h-9 px-2.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap"
+                >
+                  Reset filters
+                </button>
+              )}
+            </div>
           }
           exportConfig={{
             onExport: handleExport,
@@ -1202,17 +1327,17 @@ export function StudentsPage() {
             ) : undefined
           }
           emptyTitle={
-            archiveScope === 'archived'
+            archiveScope === 'archived' && !search && statusFilter === 'ALL'
               ? 'No archived students'
-              : search || statusFilter !== 'ALL' || campusFilter !== 'ALL'
+              : search || hasActiveFilters
                 ? 'No matching students'
                 : 'No students enrolled yet'
           }
           emptyDescription={
-            archiveScope === 'archived'
+            archiveScope === 'archived' && !search && statusFilter === 'ALL'
               ? 'Archived student records will appear here for read-only review.'
-              : search || statusFilter !== 'ALL' || campusFilter !== 'ALL'
-                ? 'Adjust your search or status filter to view more student records.'
+              : search || hasActiveFilters
+                ? 'Adjust your search or filters to view more student records.'
                 : isAllSchools
                   ? 'No student records exist across organizations yet. Select a specific school to enroll students.'
                   : 'Enroll your first student or load a realistic sample roster to explore guardian links and status tracking.'
@@ -1221,8 +1346,7 @@ export function StudentsPage() {
             archiveScope === 'active' &&
             !isAllSchools &&
             !search &&
-            statusFilter === 'ALL' &&
-            campusFilter === 'ALL' &&
+            !hasActiveFilters &&
             canCreate ? (
               <div className="flex flex-wrap items-center justify-center gap-2.5">
                 <button

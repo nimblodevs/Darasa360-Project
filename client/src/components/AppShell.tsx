@@ -30,6 +30,7 @@ import {
   Settings,
   Shield,
   ShieldCheck,
+  Split,
   UserCheck,
   UserCircle2,
   UserCog,
@@ -98,9 +99,16 @@ const NAV_ITEMS: NavItem[] = [
     indent: true,
   },
   {
-    label: 'Classes & Streams',
+    label: 'Classes',
     path: '/app/academics/classes',
     icon: GraduationCap,
+    permission: 'academic.read',
+    indent: true,
+  },
+  {
+    label: 'Streams',
+    path: '/app/academics/streams',
+    icon: Split,
     permission: 'academic.read',
     indent: true,
   },
@@ -132,6 +140,13 @@ const NAV_ITEMS: NavItem[] = [
     detailKind: 'applicant',
   },
   { label: 'Students', path: '/app/students', icon: GraduationCap, permission: 'student.read' },
+  {
+    label: 'Student List',
+    path: '/app/students/list',
+    icon: Users,
+    permission: 'student.read',
+    indent: true,
+  },
   {
     label: 'Student Details',
     path: '/app/students/details',
@@ -968,6 +983,7 @@ export function AppShell({
       const studentMatch = path.match(/^\/app\/students\/([^/]+)$/);
       if (
         studentMatch &&
+        studentMatch[1] !== 'list' &&
         studentMatch[1] !== 'details' &&
         studentMatch[1] !== 'applicants' &&
         studentMatch[1] !== 'assignments'
@@ -1002,7 +1018,7 @@ export function AppShell({
       student: {
         storageKey: LAST_STUDENT_ID_KEY,
         baseRoute: '/app/students',
-        detailRegex: /^\/app\/students\/(?!details$|applicants$)[^/]+$/,
+        detailRegex: /^\/app\/students\/(?!list$|details$|applicants$|assignments$)[^/]+$/,
         emptyMessage: 'No student records available yet. Select a student from the list.',
       },
       staff: {
@@ -1152,6 +1168,7 @@ export function AppShell({
                 /^\/app\/students\/applicants\/[^/]+$/.test(path)
               : item.detailKind === 'student'
                 ? /^\/app\/students\/[^/]+$/.test(path) &&
+                  path !== '/app/students/list' &&
                   path !== '/app/students/applicants' &&
                   path !== '/app/students/details' &&
                   path !== '/app/students/assignments'

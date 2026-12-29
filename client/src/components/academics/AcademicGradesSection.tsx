@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { GraduationCap, ListPlus, Pencil, Plus } from 'lucide-react';
+import { GraduationCap, ListPlus, Pencil, Plus, Power } from 'lucide-react';
 import type { GradeLevelRecord, SubjectCurriculumScope } from '@shared/types.ts';
+import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../DataTable.tsx';
 import { useToast } from '../ToastProvider.tsx';
 import { apiFetch } from '../../lib/api.ts';
@@ -11,6 +12,7 @@ import {
   AcademicsModalFooter,
   AcademicsModalShell,
   curriculumTextClass,
+  statusTextClass,
   type AcademicsWorkspaceData,
 } from './academicsShared.tsx';
 import { BulkGradesModal } from './BulkGradesModal.tsx';
@@ -34,6 +36,11 @@ export function AcademicGradesSection({ data }: { data: AcademicsWorkspaceData }
   const [curriculumFilter, setCurriculumFilter] = useState<'ALL' | SubjectCurriculumScope>('ALL');
   const [gradeModalOpen, setGradeModalOpen] = useState(false);
   const [editingGrade, setEditingGrade] = useState<GradeLevelRecord | null>(null);
+  const [statusTarget, setStatusTarget] = useState<{
+    grade: GradeLevelRecord;
+    nextStatus: 'ACTIVE' | 'INACTIVE';
+  } | null>(null);
+  const [togglingStatus, setTogglingStatus] = useState(false);
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [gradeForm, setGradeForm] = useState({
@@ -47,6 +54,7 @@ export function AcademicGradesSection({ data }: { data: AcademicsWorkspaceData }
     code: '',
     curriculumCode: 'CBE' as SubjectCurriculumScope,
     sequenceOrder: 1,
+    status: 'ACTIVE' as 'ACTIVE' | 'INACTIVE',
   });
 
   const curriculumOptions = useMemo(() => {
@@ -73,6 +81,7 @@ export function AcademicGradesSection({ data }: { data: AcademicsWorkspaceData }
       code: grade.code,
       curriculumCode: grade.curriculumCode,
       sequenceOrder: grade.sequenceOrder,
+      status: grade.status ?? 'ACTIVE',
     });
     setEditingGrade(grade);
   };
@@ -89,6 +98,7 @@ export function AcademicGradesSection({ data }: { data: AcademicsWorkspaceData }
           code: editForm.code.trim().toUpperCase(),
           curriculumCode: editForm.curriculumCode,
           sequenceOrder: editForm.sequenceOrder,
+          status: editForm.status,
         }),
       });
       setEditingGrade(null);
@@ -98,6 +108,30 @@ export function AcademicGradesSection({ data }: { data: AcademicsWorkspaceData }
       notify('error', err instanceof Error ? err.message : 'Unable to update grade level.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleConfirmGradeStatus = async () => {
+    if (!statusTarget) return;
+    const { grade, nextStatus } = statusTarget;
+    setTogglingStatus(true);
+    try {
+      await apiFetch(`/grades/${grade.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      await loadAcademics();
+      notify(
+        'success',
+        nextStatus === 'INACTIVE'
+          ? `Grade level "${grade.name}" set to inactive.`
+          : `Grade level "${grade.name}" reactivated.`
+      );
+      setStatusTarget(null);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to update grade level status.');
+    } finally {
+      setTogglingStatus(false);
     }
   };
 
@@ -207,29 +241,64 @@ export function AcademicGradesSection({ data }: { data: AcademicsWorkspaceData }
         ),
       },
       {
+        key: 'status',
+        header: 'Status',
+        sortable: true,
+        sortValue: (row) => row.status ?? 'ACTIVE',
+        render: (row) => {
+          const st = row.status ?? 'ACTIVE';
+          return (
+            <span className={`text-xs ${statusTextClass(st)}`}>
+              {st === 'ACTIVE' ? 'Active' : 'Inactive'}
+            </span>
+          );
+        },
+      },
+      {
         key: 'actions',
         header: 'Actions',
         align: 'right',
         exportable: false,
-        render: (row) => (
-          <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
-            {canManage && (
+        render: (row) => {
+          const st = row.status ?? 'ACTIVE';
+          return (
+            <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
+              {canManage && (
+                <>
+                  <AcademicsIconButton
+                    label={`Edit ${row.name}`}
+                    onClick={() => openEditGradeModal(row)}
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </AcademicsIconButton>
+                  <AcademicsIconButton
+                    label={
+                      st === 'ACTIVE'
+                        ? `Deactivate ${row.name}`
+                        : `Reactivate ${row.name}`
+                    }
+                    tone={st === 'ACTIVE' ? 'danger' : 'primary'}
+                    onClick={() =>
+                      setStatusTarget({
+                        grade: row,
+                        nextStatus: st === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE',
+                      })
+                    }
+                  >
+                    <Power className="w-3.5 h-3.5" />
+                  </AcademicsIconButton>
+                </>
+              )}
               <AcademicsIconButton
-                label={`Edit ${row.name}`}
-                onClick={() => openEditGradeModal(row)}
+                label={`View classes for ${row.name}`}
+                tone="primary"
+                onClick={() => navigate(`/app/academics/classes?grade=${encodeURIComponent(row.id)}`)}
               >
-                <Pencil className="w-3.5 h-3.5" />
+                <GraduationCap className="w-3.5 h-3.5" />
               </AcademicsIconButton>
-            )}
-            <AcademicsIconButton
-              label={`View classes for ${row.name}`}
-              tone="primary"
-              onClick={() => navigate(`/app/academics/classes?grade=${encodeURIComponent(row.id)}`)}
-            >
-              <GraduationCap className="w-3.5 h-3.5" />
-            </AcademicsIconButton>
-          </div>
-        ),
+            </div>
+          );
+        },
       },
     ],
     [canManage, navigate]
@@ -292,7 +361,7 @@ export function AcademicGradesSection({ data }: { data: AcademicsWorkspaceData }
           </select>
         }
         emptyTitle="No grade levels configured"
-        emptyDescription="Add a grade level before creating classes and streams."
+        emptyDescription="Add a grade level before creating classes."
       />
 
       {gradeModalOpen && (
@@ -404,7 +473,7 @@ export function AcademicGradesSection({ data }: { data: AcademicsWorkspaceData }
                 />
               </AcademicsField>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <AcademicsField label="Curriculum" required htmlFor="edit-acad-grade-curriculum">
                 <select
                   id="edit-acad-grade-curriculum"
@@ -440,6 +509,24 @@ export function AcademicGradesSection({ data }: { data: AcademicsWorkspaceData }
                   className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 />
               </AcademicsField>
+              <AcademicsField label="Status" required htmlFor="edit-acad-grade-status">
+                <select
+                  id="edit-acad-grade-status"
+                  required
+                  aria-required="true"
+                  value={editForm.status}
+                  onChange={(e) =>
+                    setEditForm((f) => ({
+                      ...f,
+                      status: e.target.value as 'ACTIVE' | 'INACTIVE',
+                    }))
+                  }
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                >
+                  <option value="ACTIVE">Active</option>
+                  <option value="INACTIVE">Inactive</option>
+                </select>
+              </AcademicsField>
             </div>
             <AcademicsModalFooter
               submitting={submitting}
@@ -459,6 +546,25 @@ export function AcademicGradesSection({ data }: { data: AcademicsWorkspaceData }
           onSaved={loadAcademics}
         />
       )}
+
+      <ConfirmDialog
+        open={Boolean(statusTarget)}
+        title={
+          statusTarget?.nextStatus === 'INACTIVE'
+            ? `Deactivate "${statusTarget.grade.name}"`
+            : `Reactivate "${statusTarget?.grade.name ?? ''}"`
+        }
+        description={
+          statusTarget?.nextStatus === 'INACTIVE'
+            ? `Mark "${statusTarget.grade.name}" (${statusTarget.grade.code}) as inactive? Linked classes and historical records will be preserved.`
+            : `Reactivate "${statusTarget?.grade.name ?? ''}" (${statusTarget?.grade.code ?? ''}) so it can be used for active classes and enrollments?`
+        }
+        confirmLabel={statusTarget?.nextStatus === 'INACTIVE' ? 'Deactivate' : 'Reactivate'}
+        destructive={statusTarget?.nextStatus === 'INACTIVE'}
+        busy={togglingStatus}
+        onConfirm={() => void handleConfirmGradeStatus()}
+        onCancel={() => setStatusTarget(null)}
+      />
     </div>
   );
 }

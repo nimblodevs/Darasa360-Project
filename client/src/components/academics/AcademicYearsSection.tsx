@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarRange, CheckCircle2, Pencil, Plus } from 'lucide-react';
+import { CalendarRange, CheckCircle2, Pencil, Plus, Power } from 'lucide-react';
 import type { AcademicYearRecord, TermRecord } from '@shared/types.ts';
+import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../DataTable.tsx';
 import { DatePicker } from '../DatePicker.tsx';
 import { useToast } from '../ToastProvider.tsx';
@@ -29,6 +30,11 @@ export function AcademicYearsSection({ data }: { data: AcademicsWorkspaceData })
 
   const [yearModalOpen, setYearModalOpen] = useState(false);
   const [editingYear, setEditingYear] = useState<AcademicYearRecord | null>(null);
+  const [statusTarget, setStatusTarget] = useState<{
+    year: AcademicYearRecord;
+    nextStatus: AcademicYearRecord['status'];
+  } | null>(null);
+  const [togglingStatus, setTogglingStatus] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const currentCalendarYear = new Date().getFullYear();
@@ -135,6 +141,30 @@ export function AcademicYearsSection({ data }: { data: AcademicsWorkspaceData })
     }
   };
 
+  const handleConfirmYearStatus = async () => {
+    if (!statusTarget) return;
+    const { year, nextStatus } = statusTarget;
+    setTogglingStatus(true);
+    try {
+      await apiFetch(`/academic-years/${year.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      await loadAcademics();
+      notify(
+        'success',
+        nextStatus === 'CLOSED'
+          ? `Academic year "${year.name}" deactivated.`
+          : `Academic year "${year.name}" reactivated.`
+      );
+      setStatusTarget(null);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to update academic year status.');
+    } finally {
+      setTogglingStatus(false);
+    }
+  };
+
   const termsByYearId = useMemo(() => {
     const map = new Map<string, TermRecord[]>();
     for (const t of overview.terms) {
@@ -237,6 +267,24 @@ export function AcademicYearsSection({ data }: { data: AcademicsWorkspaceData })
                 onClick={() => handleActivateYear(row)}
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
+              </AcademicsIconButton>
+            )}
+            {canManage && (
+              <AcademicsIconButton
+                label={
+                  row.status === 'CLOSED'
+                    ? `Reactivate ${row.name}`
+                    : `Deactivate ${row.name}`
+                }
+                tone={row.status === 'CLOSED' ? 'primary' : 'danger'}
+                onClick={() =>
+                  setStatusTarget({
+                    year: row,
+                    nextStatus: row.status === 'CLOSED' ? 'ACTIVE' : 'CLOSED',
+                  })
+                }
+              >
+                <Power className="w-3.5 h-3.5" />
               </AcademicsIconButton>
             )}
             <AcademicsIconButton
@@ -444,6 +492,25 @@ export function AcademicYearsSection({ data }: { data: AcademicsWorkspaceData })
           </form>
         </AcademicsModalShell>
       )}
+
+      <ConfirmDialog
+        open={Boolean(statusTarget)}
+        title={
+          statusTarget?.nextStatus === 'CLOSED'
+            ? `Deactivate "${statusTarget.year.name}"`
+            : `Reactivate "${statusTarget?.year.name ?? ''}"`
+        }
+        description={
+          statusTarget?.nextStatus === 'CLOSED'
+            ? `Mark "${statusTarget.year.name}" (${statusTarget.year.code}) as closed? It will no longer be the current academic year, and linked records are preserved.`
+            : `Reactivate "${statusTarget?.year.name ?? ''}" (${statusTarget?.year.code ?? ''}) so it can be used for active terms and placements?`
+        }
+        confirmLabel={statusTarget?.nextStatus === 'CLOSED' ? 'Deactivate' : 'Reactivate'}
+        destructive={statusTarget?.nextStatus === 'CLOSED'}
+        busy={togglingStatus}
+        onConfirm={() => void handleConfirmYearStatus()}
+        onCancel={() => setStatusTarget(null)}
+      />
     </div>
   );
 }

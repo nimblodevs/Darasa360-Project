@@ -104,6 +104,7 @@ export interface GradeLevelRecord {
   code: string;
   curriculumCode: SubjectCurriculumScope;
   sequenceOrder: number;
+  status?: 'ACTIVE' | 'INACTIVE';
   createdAt: string;
   deletedAt: string | null;
 }
@@ -121,7 +122,7 @@ export interface ClassRecord {
   streamName: string | null;
   code: string;
   capacity: number | null;
-  status: 'ACTIVE' | 'ARCHIVED';
+  status: 'ACTIVE' | 'INACTIVE';
   studentCount?: number;
   createdAt: string;
   updatedAt: string;
@@ -137,7 +138,7 @@ export interface SubjectRecord {
   curriculumCode: SubjectCurriculumScope;
   syllabusRef: string | null;
   isElective: boolean;
-  status: 'ACTIVE' | 'ARCHIVED';
+  status: 'ACTIVE' | 'INACTIVE';
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;

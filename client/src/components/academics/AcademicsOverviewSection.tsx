@@ -7,6 +7,7 @@ import {
   GraduationCap,
   Layers,
   ListOrdered,
+  Split,
   UserPlus,
 } from 'lucide-react';
 import { useRouter } from '../../lib/router.tsx';
@@ -27,6 +28,20 @@ export function AcademicsOverviewSection({ data }: { data: AcademicsWorkspaceDat
     activeEnrollmentsCount,
     isStandalone,
   } = data;
+
+  const uniqueStreamsCount = React.useMemo(() => {
+    const names = new Set<string>();
+    for (const cls of overview.classes) {
+      const normalized = cls.streamName?.trim().toLowerCase();
+      if (normalized) names.add(normalized);
+    }
+    return names.size;
+  }, [overview.classes]);
+
+  const assignedToStreamCount = React.useMemo(
+    () => overview.classes.filter((c) => Boolean(c.streamName?.trim())).length,
+    [overview.classes]
+  );
 
   const modules = [
     {
@@ -84,7 +99,7 @@ export function AcademicsOverviewSection({ data }: { data: AcademicsWorkspaceDat
     },
     {
       key: 'classes',
-      title: 'Classes & Streams',
+      title: 'Classes',
       path: '/app/academics/classes',
       icon: GraduationCap,
       metric: `${overview.classes.length}`,
@@ -94,7 +109,21 @@ export function AcademicsOverviewSection({ data }: { data: AcademicsWorkspaceDat
           ? `${overview.classes.reduce((sum, c) => sum + (c.studentCount ?? 0), 0)} learners seated`
           : 'No classes configured yet',
       description:
-        'Manage streams, room capacities, and campus-scoped class rosters linked to grade levels.',
+        'Manage class records, room capacities, and campus-scoped rosters linked to grade levels.',
+    },
+    {
+      key: 'streams',
+      title: 'Streams',
+      path: '/app/academics/streams',
+      icon: Split,
+      metric: `${uniqueStreamsCount}`,
+      metricLabel: `stream${uniqueStreamsCount === 1 ? '' : 's'}`,
+      status:
+        uniqueStreamsCount > 0
+          ? `${assignedToStreamCount} of ${overview.classes.length} classes assigned`
+          : 'No streams defined yet',
+      description:
+        'Organize stream cohorts, rename streams in bulk, and assign streams across grades and campuses.',
     },
     {
       key: 'subjects',

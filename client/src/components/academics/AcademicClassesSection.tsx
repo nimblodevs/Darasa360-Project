@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { ListPlus, Pencil, Plus } from 'lucide-react';
+import { ListPlus, Pencil, Plus, Power, Split } from 'lucide-react';
 import type { ClassRecord } from '@shared/types.ts';
+import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../DataTable.tsx';
 import { useToast } from '../ToastProvider.tsx';
 import { apiFetch } from '../../lib/api.ts';
@@ -37,8 +38,20 @@ export function AcademicClassesSection({ data }: { data: AcademicsWorkspaceData 
       return 'ALL';
     }
   });
+  const [streamFilter, setStreamFilter] = useState<'ALL' | 'UNASSIGNED' | string>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('stream') || 'ALL';
+    } catch {
+      return 'ALL';
+    }
+  });
   const [classModalOpen, setClassModalOpen] = useState(false);
   const [editingClass, setEditingClass] = useState<ClassRecord | null>(null);
+  const [statusTarget, setStatusTarget] = useState<{
+    cls: ClassRecord;
+    nextStatus: ClassRecord['status'];
+  } | null>(null);
+  const [togglingStatus, setTogglingStatus] = useState(false);
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -65,11 +78,13 @@ export function AcademicClassesSection({ data }: { data: AcademicsWorkspaceData 
       gradeFilter !== 'ALL' && overview.gradeLevels.some((g) => g.id === gradeFilter)
         ? gradeFilter
         : (overview.gradeLevels[0]?.id ?? '');
+    const preferredStream =
+      streamFilter !== 'ALL' && streamFilter !== 'UNASSIGNED' ? streamFilter : '';
     setClassForm({
       gradeLevelId: preferredGrade,
       campusId: campuses[0]?.id ?? '',
       name: '',
-      streamName: '',
+      streamName: preferredStream,
       code: '',
       capacity: 30,
     });
@@ -116,6 +131,30 @@ export function AcademicClassesSection({ data }: { data: AcademicsWorkspaceData 
     }
   };
 
+  const handleConfirmClassStatus = async () => {
+    if (!statusTarget) return;
+    const { cls, nextStatus } = statusTarget;
+    setTogglingStatus(true);
+    try {
+      await apiFetch(`/classes/${cls.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      await loadAcademics();
+      notify(
+        'success',
+        nextStatus === 'INACTIVE'
+          ? `Class "${cls.name}" set to inactive.`
+          : `Class "${cls.name}" reactivated.`
+      );
+      setStatusTarget(null);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to update class status.');
+    } finally {
+      setTogglingStatus(false);
+    }
+  };
+
   const handleCreateClass = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSchoolId) return;
@@ -150,17 +189,51 @@ export function AcademicClassesSection({ data }: { data: AcademicsWorkspaceData 
     }
   };
 
+  const streamOptions = useMemo(() => {
+    const byKey = new Map<string, string>();
+    for (const cls of overview.classes) {
+      const trimmed = cls.streamName?.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (!byKey.has(key)) byKey.set(key, trimmed);
+    }
+    return Array.from(byKey.values()).sort((a, b) => a.localeCompare(b));
+  }, [overview.classes]);
+
+  const hasUnassignedStream = useMemo(
+    () => overview.classes.some((cls) => !cls.streamName?.trim()),
+    [overview.classes]
+  );
+
   const effectiveGradeFilter =
     gradeFilter !== 'ALL' && !overview.gradeLevels.some((g) => g.id === gradeFilter)
       ? 'ALL'
       : gradeFilter;
 
+  const effectiveStreamFilter = useMemo(() => {
+    if (streamFilter === 'ALL') return 'ALL';
+    if (streamFilter === 'UNASSIGNED') return hasUnassignedStream ? 'UNASSIGNED' : 'ALL';
+    const match = streamOptions.find(
+      (opt) => opt.toLowerCase() === streamFilter.trim().toLowerCase()
+    );
+    return match ?? 'ALL';
+  }, [streamFilter, streamOptions, hasUnassignedStream]);
+
   const filteredClasses = useMemo(
     () =>
-      effectiveGradeFilter === 'ALL'
-        ? overview.classes
-        : overview.classes.filter((c) => c.gradeLevelId === effectiveGradeFilter),
-    [overview.classes, effectiveGradeFilter]
+      overview.classes.filter((c) => {
+        if (effectiveGradeFilter !== 'ALL' && c.gradeLevelId !== effectiveGradeFilter) {
+          return false;
+        }
+        if (effectiveStreamFilter === 'UNASSIGNED') {
+          return !c.streamName?.trim();
+        }
+        if (effectiveStreamFilter !== 'ALL') {
+          return (c.streamName?.trim().toLowerCase() ?? '') === effectiveStreamFilter.toLowerCase();
+        }
+        return true;
+      }),
+    [overview.classes, effectiveGradeFilter, effectiveStreamFilter]
   );
 
   const classColumns = useMemo<ColumnDef<ClassRecord>[]>(() => {
@@ -178,7 +251,7 @@ export function AcademicClassesSection({ data }: { data: AcademicsWorkspaceData 
       },
       {
         key: 'name',
-        header: 'Class / Stream',
+        header: 'Class Name',
         sortable: true,
         sortValue: (row) => row.name.toLowerCase(),
         render: (row) => (
@@ -186,6 +259,24 @@ export function AcademicClassesSection({ data }: { data: AcademicsWorkspaceData 
             {row.name}
           </span>
         ),
+      },
+      {
+        key: 'stream',
+        header: 'Stream',
+        sortable: true,
+        sortValue: (row) => (row.streamName ?? '').toLowerCase(),
+        render: (row) =>
+          row.streamName?.trim() ? (
+            <button
+              type="button"
+              onClick={() => navigate(`/app/academics/streams?stream=${encodeURIComponent(row.streamName!.trim())}`)}
+              className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline whitespace-nowrap"
+            >
+              {row.streamName.trim()}
+            </button>
+          ) : (
+            <span className="text-xs text-slate-400 dark:text-slate-500">Unassigned</span>
+          ),
       },
       {
         key: 'grade',
@@ -236,7 +327,7 @@ export function AcademicClassesSection({ data }: { data: AcademicsWorkspaceData 
         sortValue: (row) => row.status,
         render: (row) => (
           <span className={`text-xs ${statusTextClass(row.status)}`}>
-            {row.status === 'ACTIVE' ? 'Active' : 'Archived'}
+            {row.status === 'ACTIVE' ? 'Active' : 'Inactive'}
           </span>
         ),
       }
@@ -255,50 +346,76 @@ export function AcademicClassesSection({ data }: { data: AcademicsWorkspaceData 
             >
               <Pencil className="w-3.5 h-3.5" />
             </AcademicsIconButton>
+            <AcademicsIconButton
+              label={
+                row.status === 'ACTIVE'
+                  ? `Deactivate ${row.name}`
+                  : `Reactivate ${row.name}`
+              }
+              tone={row.status === 'ACTIVE' ? 'danger' : 'primary'}
+              onClick={() =>
+                setStatusTarget({
+                  cls: row,
+                  nextStatus: row.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE',
+                })
+              }
+            >
+              <Power className="w-3.5 h-3.5" />
+            </AcademicsIconButton>
           </div>
         ),
       });
     }
     return cols;
-  }, [isStandalone, canManage]);
+  }, [isStandalone, canManage, navigate]);
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          Manage classes, streams, room capacities, and campus assignments linked to your grade levels.
+          Manage classes, room capacities, and campus assignments linked to your grade levels.
         </p>
-        {canManage && (
-          <div className="flex items-center gap-2 shrink-0">
-            {overview.gradeLevels.length === 0 && (
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => navigate('/app/academics/streams')}
+            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Split className="w-3.5 h-3.5" />
+            <span>Manage streams</span>
+          </button>
+          {canManage && (
+            <>
+              {overview.gradeLevels.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/app/academics/grades')}
+                  className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  Go to Grade Levels
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => navigate('/app/academics/grades')}
-                className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                disabled={overview.gradeLevels.length === 0}
+                onClick={() => setBulkModalOpen(true)}
+                className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
               >
-                Go to Grade Levels
+                <ListPlus className="w-3.5 h-3.5" />
+                <span>Bulk add</span>
               </button>
-            )}
-            <button
-              type="button"
-              disabled={overview.gradeLevels.length === 0}
-              onClick={() => setBulkModalOpen(true)}
-              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
-            >
-              <ListPlus className="w-3.5 h-3.5" />
-              <span>Bulk add</span>
-            </button>
-            <button
-              type="button"
-              disabled={overview.gradeLevels.length === 0}
-              onClick={openAddClassModal}
-              className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add class / stream</span>
-            </button>
-          </div>
-        )}
+              <button
+                type="button"
+                disabled={overview.gradeLevels.length === 0}
+                onClick={openAddClassModal}
+                className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add class</span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       <DataTable
@@ -311,34 +428,54 @@ export function AcademicClassesSection({ data }: { data: AcademicsWorkspaceData 
         refreshing={isRefreshing}
         onRefresh={loadAcademics}
         searchable
-        searchPlaceholder="Search class name, stream, grade, code…"
+        searchPlaceholder="Search class name, grade, stream, code…"
         toolbar={
-          overview.gradeLevels.length > 0 ? (
-            <select
-              aria-label="Filter classes by grade level"
-              value={effectiveGradeFilter}
-              onChange={(e) => setGradeFilter(e.target.value)}
-              className="h-9 px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
-            >
-              <option value="ALL">All grade levels</option>
-              {overview.gradeLevels.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name} ({g.curriculumCode})
-                </option>
-              ))}
-            </select>
+          overview.gradeLevels.length > 0 || streamOptions.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {overview.gradeLevels.length > 0 && (
+                <select
+                  aria-label="Filter classes by grade level"
+                  value={effectiveGradeFilter}
+                  onChange={(e) => setGradeFilter(e.target.value)}
+                  className="h-9 px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
+                >
+                  <option value="ALL">All grade levels</option>
+                  {overview.gradeLevels.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name} ({g.curriculumCode})
+                    </option>
+                  ))}
+                </select>
+              )}
+              {(streamOptions.length > 0 || hasUnassignedStream) && (
+                <select
+                  aria-label="Filter classes by stream"
+                  value={effectiveStreamFilter}
+                  onChange={(e) => setStreamFilter(e.target.value)}
+                  className="h-9 px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
+                >
+                  <option value="ALL">All streams</option>
+                  {streamOptions.map((stream) => (
+                    <option key={stream} value={stream}>
+                      {stream}
+                    </option>
+                  ))}
+                  {hasUnassignedStream && <option value="UNASSIGNED">Unassigned</option>}
+                </select>
+              )}
+            </div>
           ) : undefined
         }
-        emptyTitle="No classes or streams yet"
+        emptyTitle="No classes yet"
         emptyDescription={
           overview.gradeLevels.length === 0
-            ? 'Create a grade level first, then add classes and streams.'
-            : 'Add classes and streams, or load the sample CBE & IGCSE academic setup.'
+            ? 'Create a grade level first, then add classes.'
+            : 'Add classes, or load the sample CBE & IGCSE academic setup.'
         }
       />
 
       {classModalOpen && (
-        <AcademicsModalShell title="Add Class / Stream" onClose={() => setClassModalOpen(false)}>
+        <AcademicsModalShell title="Add Class" onClose={() => setClassModalOpen(false)}>
           <form onSubmit={handleCreateClass} className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
               <AcademicsField label="Grade Level" required htmlFor="acad-class-grade">
@@ -389,16 +526,12 @@ export function AcademicClassesSection({ data }: { data: AcademicsWorkspaceData 
                   className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 />
               </AcademicsField>
-              <AcademicsField label="Stream" optional htmlFor="acad-class-stream">
-                <input
-                  id="acad-class-stream"
-                  type="text"
-                  placeholder="East"
-                  value={classForm.streamName}
-                  onChange={(e) => setClassForm((f) => ({ ...f, streamName: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                />
-              </AcademicsField>
+              <StreamSelectField
+                id="acad-class-stream"
+                value={classForm.streamName}
+                options={streamOptions}
+                onChange={(streamName) => setClassForm((f) => ({ ...f, streamName }))}
+              />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <AcademicsField label="Class Code" required htmlFor="acad-class-code">
@@ -492,15 +625,12 @@ export function AcademicClassesSection({ data }: { data: AcademicsWorkspaceData 
                   className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 />
               </AcademicsField>
-              <AcademicsField label="Stream" optional htmlFor="edit-acad-class-stream">
-                <input
-                  id="edit-acad-class-stream"
-                  type="text"
-                  value={editForm.streamName}
-                  onChange={(e) => setEditForm((f) => ({ ...f, streamName: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
-                />
-              </AcademicsField>
+              <StreamSelectField
+                id="edit-acad-class-stream"
+                value={editForm.streamName}
+                options={streamOptions}
+                onChange={(streamName) => setEditForm((f) => ({ ...f, streamName }))}
+              />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <AcademicsField label="Class Code" required htmlFor="edit-acad-class-code">
@@ -539,7 +669,7 @@ export function AcademicClassesSection({ data }: { data: AcademicsWorkspaceData 
                   className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                 >
                   <option value="ACTIVE">Active</option>
-                  <option value="ARCHIVED">Archived</option>
+                  <option value="INACTIVE">Inactive</option>
                 </select>
               </AcademicsField>
             </div>
@@ -564,6 +694,62 @@ export function AcademicClassesSection({ data }: { data: AcademicsWorkspaceData 
           onSaved={loadAcademics}
         />
       )}
+
+      <ConfirmDialog
+        open={Boolean(statusTarget)}
+        title={
+          statusTarget?.nextStatus === 'INACTIVE'
+            ? `Deactivate "${statusTarget.cls.name}"`
+            : `Reactivate "${statusTarget?.cls.name ?? ''}"`
+        }
+        description={
+          statusTarget?.nextStatus === 'INACTIVE'
+            ? `Mark "${statusTarget.cls.name}" (${statusTarget.cls.code}) as inactive? Historical records and enrollments are preserved.`
+            : `Reactivate "${statusTarget?.cls.name ?? ''}" (${statusTarget?.cls.code ?? ''}) so learners can be placed in it again?`
+        }
+        confirmLabel={statusTarget?.nextStatus === 'INACTIVE' ? 'Deactivate' : 'Reactivate'}
+        destructive={statusTarget?.nextStatus === 'INACTIVE'}
+        busy={togglingStatus}
+        onConfirm={() => void handleConfirmClassStatus()}
+        onCancel={() => setStatusTarget(null)}
+      />
     </div>
+  );
+}
+
+function StreamSelectField({
+  id,
+  value,
+  options,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  options: string[];
+  onChange: (next: string) => void;
+}) {
+  const matchedOption = options.find((opt) => opt.toLowerCase() === value.trim().toLowerCase());
+
+  return (
+    <AcademicsField label="Stream" optional htmlFor={id}>
+      <select
+        id={id}
+        value={matchedOption ?? ''}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+      >
+        <option value="">No stream</option>
+        {options.map((stream) => (
+          <option key={stream} value={stream}>
+            {stream}
+          </option>
+        ))}
+      </select>
+      {options.length === 0 && (
+        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+          No streams saved yet. Create streams on the Streams page.
+        </p>
+      )}
+    </AcademicsField>
   );
 }

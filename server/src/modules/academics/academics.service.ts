@@ -1222,6 +1222,7 @@ export class AcademicsService {
       code?: string;
       curriculumCode?: SubjectCurriculumScope;
       sequenceOrder?: number;
+      status?: GradeLevelRecord['status'];
     }
   ): GradeLevelRecord {
     const existing = this.getGradeLevelById(input.gradeId);
@@ -1235,6 +1236,7 @@ export class AcademicsService {
           code: input.code,
           curriculumCode: input.curriculumCode,
           sequenceOrder: input.sequenceOrder,
+          status: input.status,
         });
         if (!row) throw new ApiError(404, 'GRADE_NOT_FOUND', 'Grade level not found.');
         this.audit.record({
@@ -1245,7 +1247,12 @@ export class AcademicsService {
           action: 'grade_level.updated',
           entityType: 'grade_level',
           entityId: row.id,
-          metadata: { code: row.code, name: row.name, curriculumCode: row.curriculumCode },
+          metadata: {
+            code: row.code,
+            name: row.name,
+            curriculumCode: row.curriculumCode,
+            status: row.status ?? 'ACTIVE',
+          },
           requestId: input.requestId,
           ip: input.ip,
           userAgent: input.userAgent,
