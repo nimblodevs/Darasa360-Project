@@ -1,4 +1,5 @@
 import type { RequestAuthContext } from '../../common/types/authz-context.ts';
+import type { DarasaDatabase } from '../../core/db.ts';
 import { ApiError } from '../../core/errors.ts';
 import type { AssignmentRecord } from './assignments.types.ts';
 
@@ -254,3 +255,89 @@ export function assertCanParentRead(scope: AssignmentScopeContext): void {
     );
   }
 }
+
+export function hasActiveAssignmentGuardianLink(
+  db: DarasaDatabase,
+  userId: string,
+  organizationId: string,
+  schoolId: string
+): boolean {
+  const guardianIds = db.tables.guardians
+    .filter(
+      (g) =>
+        g.schoolId === schoolId &&
+        g.organizationId === organizationId &&
+        g.deletedAt === null &&
+        g.userId === userId
+    )
+    .map((g) => g.id);
+  if (guardianIds.length === 0) return false;
+  return db.tables.studentGuardians.some(
+    (sg) =>
+      sg.schoolId === schoolId &&
+      sg.organizationId === organizationId &&
+      sg.deletedAt === null &&
+      guardianIds.includes(sg.guardianId)
+  );
+}
+
+/**
+ * Resolves scope for parent/guardian assignment & CBC portfolio endpoints.
+ * Permits parent role, student.guardian.self.read permission, school_admin, OR
+ * staff/campus_admin users who hold an active guardian link inside the active school.
+ * Child-level ownership is always enforced downstream for non-school_admin callers.
+ */
+export function resolveParentAssignmentScope(
+  ctx: RequestAuthContext,
+  db: DarasaDatabase
+): { scope: AssignmentScopeContext; enforceChildLink: boolean } {
+  if (!ctx.organizationId || !ctx.schoolId) {
+    throw new ApiError(
+      400,
+      'SCHOOL_CONTEXT_REQUIRED',
+      'Select an active school context (x-darasa-context header) before accessing assignments.'
+    );
+  }
+  const roleTier = resolveAssignmentRoleTier(ctx);
+  const isLinkedGuardian = hasActiveAssignmentGuardianLink(
+    db,
+    ctx.userId,
+    ctx.organizationId,
+    ctx.schoolId
+  );
+
+  if (roleTier === 'school_admin') {
+    return {
+      scope: {
+        organizationId: ctx.organizationId,
+        schoolId: ctx.schoolId,
+        roleTier: 'school_admin',
+        userId: ctx.userId,
+        allowedCampusIds: null,
+      },
+      enforceChildLink: isLinkedGuardian,
+    };
+  }
+
+  const isParentRole = roleTier === 'parent' || ctx.roleKeys.includes('parent');
+  const hasGuardianSelfRead = ctx.permissions.includes('student.guardian.self.read');
+  if (!isParentRole && !hasGuardianSelfRead && !isLinkedGuardian) {
+    throw new ApiError(
+      403,
+      'FORBIDDEN_PERMISSION',
+      'This endpoint is restricted to linked parent/guardian accounts.'
+    );
+  }
+
+  return {
+    scope: {
+      organizationId: ctx.organizationId,
+      schoolId: ctx.schoolId,
+      roleTier: 'parent',
+      userId: ctx.userId,
+      allowedCampusIds: [],
+    },
+    enforceChildLink: true,
+  };
+}
+

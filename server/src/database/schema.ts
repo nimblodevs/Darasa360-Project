@@ -733,6 +733,16 @@ export const financeApprovalStatusEnum = pgEnum('finance_approval_status', [
   'approved',
   'rejected',
 ]);
+export const feeStructureStatusEnum = pgEnum('fee_structure_status', [
+  'draft',
+  'published',
+  'archived',
+]);
+export const itemApplicabilityEnum = pgEnum('item_applicability', [
+  'mandatory_all',
+  'optional_opt_in',
+  'new_admissions_only',
+]);
 
 export const feeVoteheads = pgTable(
   'fee_voteheads',
@@ -763,20 +773,29 @@ export const feeStructures = pgTable(
     academicTermId: uuid('academic_term_id').notNull(),
     gradeLevelId: uuid('grade_level_id').notNull(),
     boardingType: studentBoardingTypeEnum('boarding_type').notNull(),
-    status: varchar('status', { length: 20 }).notNull().default('draft'),
+    status: feeStructureStatusEnum('status').notNull().default('draft'),
     name: varchar('name', { length: 160 }).notNull(),
     publishedAt: timestamp('published_at', { withTimezone: true }),
+    publishedBy: uuid('published_by'),
     createdBy: uuid('created_by').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex('uq_fee_structures_scope').on(
+    uniqueIndex('uq_fee_structure_grade_scope')
+      .on(
+        table.schoolId,
+        table.campusId,
+        table.academicTermId,
+        table.gradeLevelId,
+        table.boardingType
+      )
+      .where(sql`${table.status} != 'archived'`),
+    index('idx_fee_structures_workspace').on(
       table.schoolId,
       table.campusId,
       table.academicTermId,
-      table.gradeLevelId,
-      table.boardingType
+      table.gradeLevelId
     ),
   ]
 );
@@ -794,6 +813,9 @@ export const feeStructureItems = pgTable(
       .references(() => feeVoteheads.id, { onDelete: 'restrict' }),
     amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
     isOptional: boolean('is_optional').notNull().default(false),
+    applicability: itemApplicabilityEnum('applicability').notNull().default('mandatory_all'),
+    notes: varchar('notes', { length: 200 }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex('uq_fee_structure_items_votehead').on(table.feeStructureId, table.voteheadId),

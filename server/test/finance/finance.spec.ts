@@ -6,6 +6,8 @@ import { generateUuid } from '../../src/core/crypto.ts';
 import { DarasaDatabase } from '../../src/core/db.ts';
 import { ApiError } from '../../src/core/errors.ts';
 import {
+  FINANCE_CRON_JOBS,
+  FINANCE_QUEUE_NAMES,
   FinanceAdjustmentsService,
   FinanceChannelsService,
   FinanceExportService,
@@ -844,5 +846,610 @@ describe('Finance Module (Phases 1-4, M-Pesa deferred)', () => {
     const logs = f.reporting.listAuditLogs(t1.admin1Ctx, { limit: 50, offset: 0 });
     assert.ok(logs.total >= 5);
     assert.equal(Object.isFrozen(logs.items[0]), true);
+  });
+
+  it('supports Per-Grade Fee Structure Builder, RBAC, immutability, clone/copy shortcuts, new_admissions_only billing, and published parent/student views', () => {
+    const f = createFixture();
+    const { t1 } = f;
+    const now = new Date().toISOString();
+
+    // Add a second grade (Grade 8) for Copy-from-Grade tests
+    const grade8Id = generateUuid();
+    f.db.insertGradeLevel({
+      id: grade8Id,
+      organizationId: t1.orgId,
+      schoolId: t1.schoolId,
+      curriculumId: null,
+      name: 'Grade 8',
+      code: 'G8-A',
+      stage: 'Junior Secondary',
+      sortOrder: 8,
+      status: 'ACTIVE',
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    });
+
+    // 1. Votehead create & update RBAC
+    const tuition = f.invoicing.createVotehead(t1.admin1Ctx, { name: 'Tuition', code: 'TUI', allocationPriority: 1 });
+    const boarding = f.invoicing.createVotehead(t1.admin1Ctx, { name: 'Boarding', code: 'BRD', allocationPriority: 2 });
+    const caution = f.invoicing.createVotehead(t1.admin1Ctx, { name: 'Caution Money', code: 'CAU', allocationPriority: 5 });
+    const transport = f.invoicing.createVotehead(t1.admin1Ctx, { name: 'Transport', code: 'TRN', allocationPriority: 8 });
+
+    const renamed = f.invoicing.updateVotehead(t1.admin1Ctx, caution.id, { name: 'Caution Deposit', allocationPriority: 4 });
+    assert.equal(renamed.name, 'Caution Deposit');
+    assert.equal(renamed.allocationPriority, 4);
+    expectApiError(
+      () => f.invoicing.updateVotehead(t1.campusAdminACtx, caution.id, { name: 'Blocked' }),
+      403,
+      'FINANCE_ROLE_FORBIDDEN'
+    );
+    expectApiError(
+      () => f.invoicing.updateVotehead(t1.teacherCtx, caution.id, { name: 'Blocked' }),
+      403,
+      'FINANCE_FORBIDDEN'
+    );
+
+    // 2. Grade workspace RBAC & summary strip
+    expectApiError(
+      () => f.invoicing.getGradeWorkspace(t1.campusAdminACtx, { campusId: t1.campusB, academicTermId: t1.term1Id }),
+      403,
+      'FINANCE_CAMPUS_FORBIDDEN'
+    );
+    expectApiError(
+      () => f.invoicing.getGradeWorkspace(t1.teacherCtx, { campusId: t1.campusA, academicTermId: t1.term1Id }),
+      403,
+      'FINANCE_FORBIDDEN'
+    );
+
+    const initialWs = f.invoicing.getGradeWorkspace(t1.campusAdminACtx, {
+      campusId: t1.campusA,
+      academicTermId: t1.term1Id,
+      gradeLevelId: t1.gradeId,
+    });
+    assert.equal(initialWs.gradeSummaryStrip.length, 2);
+    assert.equal(initialWs.activeGrade?.day, null);
+    assert.equal(initialWs.activeGrade?.boarding, null);
+
+    // 3. Save drafts atomically (Day + Boarding)
+    const saved = f.invoicing.saveByGradeFeeStructures(t1.campusAdminACtx, {
+      campusId: t1.campusA,
+      academicTermId: t1.term1Id,
+      gradeLevelId: t1.gradeId,
+      day: {
+        enabled: true,
+        items: [
+          { voteheadId: tuition.id, amount: 10000, applicability: 'mandatory_all', notes: 'Term tuition' },
+          { voteheadId: caution.id, amount: 2500, applicability: 'new_admissions_only', notes: 'Refundable once' },
+          { voteheadId: transport.id, amount: 3000, applicability: 'optional_opt_in' },
+        ],
+      },
+      boarding: {
+        enabled: true,
+        items: [
+          { voteheadId: tuition.id, amount: 12000, applicability: 'mandatory_all' },
+          { voteheadId: boarding.id, amount: 15000, applicability: 'mandatory_all' },
+        ],
+      },
+    });
+    assert.equal(saved.activeGrade?.day?.status, 'draft');
+    assert.equal(saved.activeGrade?.day?.totals?.mandatoryAll, '10000.00');
+    assert.equal(saved.activeGrade?.day?.totals?.newAdmissionsOnly, '2500.00');
+    assert.equal(saved.activeGrade?.day?.totals?.optionalOptIn, '3000.00');
+    assert.equal(saved.activeGrade?.boarding?.totals?.mandatoryAll, '27000.00');
+
+    // Disable unpublished Boarding draft deletes it cleanly (Day-only campus)
+    const dayOnly = f.invoicing.saveByGradeFeeStructures(t1.campusAdminACtx, {
+      campusId: t1.campusA,
+      academicTermId: t1.term1Id,
+      gradeLevelId: t1.gradeId,
+      day: {
+        enabled: true,
+        items: [
+          { voteheadId: tuition.id, amount: 10000, applicability: 'mandatory_all', notes: 'Term tuition' },
+          { voteheadId: caution.id, amount: 2500, applicability: 'new_admissions_only', notes: 'Refundable once' },
+          { voteheadId: transport.id, amount: 3000, applicability: 'optional_opt_in' },
+        ],
+      },
+      boarding: { enabled: false, items: [] },
+    });
+    assert.equal(dayOnly.activeGrade?.boarding, null);
+    assert.equal(
+      dayOnly.gradeSummaryStrip.find((g) => g.gradeLevelId === t1.gradeId)?.boardingStatus,
+      'none'
+    );
+
+    // Re-add Boarding with only optional items -> publish MUST reject zero mandatory total
+    f.invoicing.saveByGradeFeeStructures(t1.campusAdminACtx, {
+      campusId: t1.campusA,
+      academicTermId: t1.term1Id,
+      gradeLevelId: t1.gradeId,
+      day: {
+        enabled: true,
+        items: [
+          { voteheadId: tuition.id, amount: 10000, applicability: 'mandatory_all', notes: 'Term tuition' },
+          { voteheadId: caution.id, amount: 2500, applicability: 'new_admissions_only', notes: 'Refundable once' },
+          { voteheadId: transport.id, amount: 3000, applicability: 'optional_opt_in' },
+        ],
+      },
+      boarding: {
+        enabled: true,
+        items: [{ voteheadId: transport.id, amount: 3000, applicability: 'optional_opt_in' }],
+      },
+    });
+    expectApiError(
+      () =>
+        f.invoicing.publishByGradeFeeStructures(t1.campusAdminACtx, {
+          campusId: t1.campusA,
+          academicTermId: t1.term1Id,
+          gradeLevelId: t1.gradeId,
+          boardingTypes: ['boarding'],
+        }),
+      400,
+      'MANDATORY_FEE_REQUIRED'
+    );
+
+    // Fix boarding mandatory item & publish both Day and Boarding
+    f.invoicing.saveByGradeFeeStructures(t1.campusAdminACtx, {
+      campusId: t1.campusA,
+      academicTermId: t1.term1Id,
+      gradeLevelId: t1.gradeId,
+      day: {
+        enabled: true,
+        items: [
+          { voteheadId: tuition.id, amount: 10000, applicability: 'mandatory_all', notes: 'Term tuition' },
+          { voteheadId: caution.id, amount: 2500, applicability: 'new_admissions_only', notes: 'Refundable once' },
+          { voteheadId: transport.id, amount: 3000, applicability: 'optional_opt_in' },
+        ],
+      },
+      boarding: {
+        enabled: true,
+        items: [
+          { voteheadId: tuition.id, amount: 12000, applicability: 'mandatory_all' },
+          { voteheadId: boarding.id, amount: 15000, applicability: 'mandatory_all' },
+        ],
+      },
+    });
+
+    const published = f.invoicing.publishByGradeFeeStructures(t1.campusAdminACtx, {
+      campusId: t1.campusA,
+      academicTermId: t1.term1Id,
+      gradeLevelId: t1.gradeId,
+      boardingTypes: ['day', 'boarding'],
+    });
+    assert.equal(published.activeGrade?.day?.status, 'published');
+    assert.equal(published.activeGrade?.day?.publishedBy, t1.campusAdminACtx.userId);
+    assert.equal(published.activeGrade?.boarding?.status, 'published');
+
+    // 4. Immutability: 409 on mutating or disabling a published track
+    expectApiError(
+      () =>
+        f.invoicing.saveByGradeFeeStructures(t1.admin1Ctx, {
+          campusId: t1.campusA,
+          academicTermId: t1.term1Id,
+          gradeLevelId: t1.gradeId,
+          day: {
+            enabled: true,
+            items: [{ voteheadId: tuition.id, amount: 9999, applicability: 'mandatory_all' }],
+          },
+          boarding: { enabled: true, items: [] },
+        }),
+      409,
+      'FEE_STRUCTURE_PUBLISHED_LOCKED'
+    );
+    expectApiError(
+      () =>
+        f.invoicing.saveByGradeFeeStructures(t1.admin1Ctx, {
+          campusId: t1.campusA,
+          academicTermId: t1.term1Id,
+          gradeLevelId: t1.gradeId,
+          day: { enabled: false, items: [] },
+          boarding: { enabled: true, items: [] },
+        }),
+      409,
+      'FEE_STRUCTURE_PUBLISHED_LOCKED'
+    );
+
+    // 5. Copy from Grade (Grade 7 -> Grade 8) preserves applicability & notes, rejects same grade / published target
+    expectApiError(
+      () =>
+        f.invoicing.copyFeeStructuresFromGrade(t1.campusAdminACtx, {
+          campusId: t1.campusA,
+          academicTermId: t1.term1Id,
+          sourceGradeLevelId: t1.gradeId,
+          targetGradeLevelId: t1.gradeId,
+          boardingTypes: ['day'],
+          overwriteExistingDrafts: true,
+        }),
+      400,
+      'SAME_GRADE_LEVEL'
+    );
+    const copied = f.invoicing.copyFeeStructuresFromGrade(t1.campusAdminACtx, {
+      campusId: t1.campusA,
+      academicTermId: t1.term1Id,
+      sourceGradeLevelId: t1.gradeId,
+      targetGradeLevelId: grade8Id,
+      boardingTypes: ['day', 'boarding'],
+      overwriteExistingDrafts: true,
+    });
+    assert.equal(copied.activeGrade?.gradeLevelId, grade8Id);
+    assert.equal(copied.activeGrade?.day?.status, 'draft');
+    const copiedCaution = copied.activeGrade?.day?.items.find((i) => i.voteheadId === caution.id);
+    assert.equal(copiedCaution?.applicability, 'new_admissions_only');
+    assert.equal(copiedCaution?.notes, 'Refundable once');
+
+    // Reject copying into a published grade
+    expectApiError(
+      () =>
+        f.invoicing.copyFeeStructuresFromGrade(t1.campusAdminACtx, {
+          campusId: t1.campusA,
+          academicTermId: t1.term1Id,
+          sourceGradeLevelId: grade8Id,
+          targetGradeLevelId: t1.gradeId,
+          boardingTypes: ['day'],
+          overwriteExistingDrafts: true,
+        }),
+      409,
+      'FEE_STRUCTURE_PUBLISHED_LOCKED'
+    );
+
+    // 6. Clone from Previous Term (Term 1 -> Term 2) with +7.5% adjustment
+    const cloned = f.invoicing.cloneGradeFromPreviousTerm(t1.campusAdminACtx, {
+      campusId: t1.campusA,
+      sourceAcademicTermId: t1.term1Id,
+      targetAcademicTermId: t1.term2Id,
+      gradeLevelId: t1.gradeId,
+      percentageAdjustment: 7.5,
+      overwriteExistingDrafts: true,
+    });
+    assert.equal(cloned.activeGrade?.day?.status, 'draft');
+    assert.equal(cloned.activeGrade?.day?.totals?.mandatoryAll, '10750.00');
+    assert.equal(cloned.activeGrade?.day?.totals?.newAdmissionsOnly, '2687.50');
+    assert.equal(cloned.activeGrade?.day?.totals?.optionalOptIn, '3225.00');
+
+    // 7. Bulk invoicing: new_admissions_only billed ONLY when student.admittedTermId === academicTermId AND never re-billed
+    const s1Record = f.db.tables.students.find((s) => s.id === t1.s1)!;
+    s1Record.admittedTermId = t1.term1Id; // new admission in Term 1
+
+    f.invoicing.bulkGenerateInvoices(t1.admin1Ctx, {
+      campusId: t1.campusA,
+      academicTermId: t1.term1Id,
+      dueDate: '2026-02-01',
+      includeCarryForward: false,
+    });
+    const s1Term1Inv = f.invoicing.listInvoices(t1.admin1Ctx, { studentId: t1.s1, academicTermId: t1.term1Id, limit: 5, offset: 0 }).items[0];
+    const s2Term1Inv = f.invoicing.listInvoices(t1.admin1Ctx, { studentId: t1.s2, academicTermId: t1.term1Id, limit: 5, offset: 0 }).items[0];
+    assert.equal(s1Term1Inv.totalAmount, 12500); // Tuition 10000 + Caution 2500
+    assert.equal(s2Term1Inv.totalAmount, 10000); // Tuition 10000 only (not admitted in Term 1)
+
+    // Publish Term 2 & move s1's admittedTermId to term2Id -> still must NOT re-bill caution because Term 1 already billed it
+    f.invoicing.publishByGradeFeeStructures(t1.campusAdminACtx, {
+      campusId: t1.campusA,
+      academicTermId: t1.term2Id,
+      gradeLevelId: t1.gradeId,
+      boardingTypes: ['day', 'boarding'],
+    });
+    s1Record.admittedTermId = t1.term2Id;
+    f.invoicing.bulkGenerateInvoices(t1.admin1Ctx, {
+      campusId: t1.campusA,
+      academicTermId: t1.term2Id,
+      dueDate: '2026-05-15',
+      includeCarryForward: false,
+    });
+    const s1Term2Inv = f.invoicing.listInvoices(t1.admin1Ctx, { studentId: t1.s1, academicTermId: t1.term2Id, limit: 5, offset: 0 }).items[0];
+    assert.equal(s1Term2Inv.totalAmount, 10750); // Caution NOT re-billed
+
+    // 8. Parent & Student published fee schedules
+    const parentSchedule = f.invoicing.getParentChildPublishedFeeStructure(t1.parent1Ctx, t1.s1, t1.term1Id);
+    assert.equal(parentSchedule.totals.mandatoryAll, '10000.00');
+    assert.equal(parentSchedule.totals.newAdmissionsOnly, '2500.00');
+    assert.equal(parentSchedule.totals.optionalOptIn, '3000.00');
+    assert.equal(parentSchedule.groups.termlyMandatoryFees.length, 1);
+    assert.equal(parentSchedule.groups.oneTimeAdmissionFees.length, 1);
+    assert.equal(parentSchedule.groups.optionalAddOns.length, 1);
+
+    expectApiError(
+      () => f.invoicing.getParentChildPublishedFeeStructure(t1.parent2Ctx, t1.s1, t1.term1Id),
+      403,
+      'CHILD_ACCESS_FORBIDDEN'
+    );
+    expectApiError(
+      () => f.invoicing.getParentChildPublishedFeeStructure(t1.teacherCtx, t1.s1, t1.term1Id),
+      403,
+      'FINANCE_FORBIDDEN'
+    );
+
+    // Disabled by default -> 403 for student; enabled -> returns published schedule
+    expectApiError(
+      () => f.invoicing.getStudentPublishedFeeStructure(t1.student1Ctx, t1.term1Id),
+      403,
+      'STUDENT_FINANCE_VIEW_DISABLED'
+    );
+    const settings = f.repo.getSettings(t1.schoolId, t1.orgId);
+    f.repo.upsertSettings({ ...settings, allowStudentView: true, updatedAt: now });
+    const studentSchedule = f.invoicing.getStudentPublishedFeeStructure(t1.student1Ctx, t1.term1Id);
+    assert.equal(studentSchedule.totals.mandatoryAll, '10000.00');
+  });
+
+  it('enforces grade/campus report filters, 2-step Maker-Checker reversals, student PDF RBAC, multi-page PDFs & scheduler exports', () => {
+    const f = createFixture();
+    const { t1 } = f;
+    const now = new Date().toISOString();
+
+    // 1. Scheduler exports
+    assert.ok(FINANCE_CRON_JOBS.length >= 2);
+    assert.ok(FINANCE_CRON_JOBS.every((j) => j.timezone === 'Africa/Nairobi' && j.cron.split(' ').length === 5));
+    assert.ok(FINANCE_QUEUE_NAMES.FEE_REMINDERS && FINANCE_QUEUE_NAMES.EOD_SUMMARY);
+
+    // 2. Setup invoices on Campus A & Campus B
+    const tuition = f.invoicing.createVotehead(t1.admin1Ctx, { name: 'Tuition', code: 'TUI', allocationPriority: 1 });
+    const fsA = f.invoicing.createFeeStructure(t1.admin1Ctx, {
+      campusId: t1.campusA,
+      academicTermId: t1.term1Id,
+      gradeLevelId: t1.gradeId,
+      boardingType: 'day',
+      items: [{ voteheadId: tuition.id, amount: 10000 }],
+    });
+    f.invoicing.publishFeeStructure(t1.admin1Ctx, fsA.id);
+    f.invoicing.bulkGenerateInvoices(t1.admin1Ctx, {
+      campusId: t1.campusA,
+      academicTermId: t1.term1Id,
+      dueDate: '2026-01-01',
+      includeCarryForward: false,
+    });
+    const fsB = f.invoicing.createFeeStructure(t1.admin1Ctx, {
+      campusId: t1.campusB,
+      academicTermId: t1.term1Id,
+      gradeLevelId: t1.gradeId,
+      boardingType: 'day',
+      items: [{ voteheadId: tuition.id, amount: 8000 }],
+    });
+    f.invoicing.publishFeeStructure(t1.admin1Ctx, fsB.id);
+    f.invoicing.bulkGenerateInvoices(t1.admin1Ctx, {
+      campusId: t1.campusB,
+      academicTermId: t1.term1Id,
+      dueDate: '2026-01-01',
+      includeCarryForward: false,
+    });
+
+    // 3. gradeLevelId filter in getArrearsReport & sendFeeReminders (UUID resolved to grade name)
+    const matchingArrears = f.reporting.getArrearsReport(t1.admin1Ctx, {
+      gradeLevelId: t1.gradeId,
+      limit: 50,
+      offset: 0,
+    });
+    assert.ok(matchingArrears.total >= 2);
+    const missingArrears = f.reporting.getArrearsReport(t1.admin1Ctx, {
+      gradeLevelId: generateUuid(),
+      limit: 50,
+      offset: 0,
+    });
+    assert.equal(missingArrears.total, 0);
+
+    const remMatch = f.reminders.sendFeeReminders(t1.admin1Ctx, { gradeLevelId: t1.gradeId });
+    assert.ok(remMatch.queuedCount >= 1);
+    const remLog = f.repo.store.reminderLogs.find((r) => r.schoolId === t1.schoolId);
+    assert.ok(remLog?.message.includes('/app/my-fees'));
+    const remMiss = f.reminders.sendFeeReminders(t1.admin1Ctx, { gradeLevelId: generateUuid() });
+    assert.equal(remMiss.queuedCount, 0);
+
+    // 4. Payments & EOD campusId filter
+    const payA = f.reconciliation.recordManualPayment(t1.bursarCtx, {
+      studentId: t1.s1,
+      paymentMethod: 'cash',
+      amount: 5000,
+    });
+    const payB = f.reconciliation.recordManualPayment(t1.admin1Ctx, {
+      studentId: t1.sCampusB,
+      paymentMethod: 'bank_slip',
+      amount: 3000,
+    });
+    const today = new Date().toISOString().slice(0, 10);
+    const eodA = f.reporting.getEndOfDaySummary(t1.admin1Ctx, today, t1.campusA);
+    assert.ok(eodA.groups.length > 0);
+    assert.ok(eodA.groups.every((g) => g.campusId === t1.campusA));
+    assert.ok(eodA.groups.some((g) => g.totalAmount === 5000));
+    const eodB = f.reporting.getEndOfDaySummary(t1.admin1Ctx, today, t1.campusB);
+    assert.ok(eodB.groups.every((g) => g.campusId === t1.campusB));
+    assert.ok(payB.payment.id);
+
+    // 5. 2-step Maker-Checker payment reversal for bursar / campus_admin
+    const revReq = f.adjustments.reversePayment(t1.bursarCtx, payA.payment.id, 'Duplicate deposit slip');
+    assert.equal(revReq.status, 'pending_approval');
+    assert.ok(revReq.adjustment);
+    assert.equal(revReq.adjustment!.type, 'payment_reversal');
+    // Payment must NOT be reversed yet
+    assert.equal(f.repo.findPaymentById(t1.schoolId, payA.payment.id)?.status, 'reconciled');
+    // Duplicate pending request blocked with 409
+    expectApiError(
+      () => f.adjustments.reversePayment(t1.campusAdminACtx, payA.payment.id, 'Second request'),
+      409,
+      'REVERSAL_ALREADY_PENDING'
+    );
+    // Non-admin approval blocked
+    expectApiError(
+      () => f.adjustments.approveAdjustment(t1.campusAdminACtx, revReq.adjustment!.id),
+      403,
+      'APPROVAL_ROLE_FORBIDDEN'
+    );
+    // School admin approves -> executes reversal atomically
+    const revApproved = f.adjustments.approveAdjustment(t1.admin1Ctx, revReq.adjustment!.id);
+    assert.equal(revApproved.adjustment.status, 'approved');
+    assert.equal(f.repo.findPaymentById(t1.schoolId, payA.payment.id)?.status, 'reversed');
+    const s1InvAfter = f.invoicing.listInvoices(t1.admin1Ctx, { studentId: t1.s1, limit: 5, offset: 0 }).items[0];
+    assert.equal(s1InvAfter.amountPaid, 0);
+    assert.ok(
+      f.repo.store.financeAuditLogs.some(
+        (l) =>
+          l.action === 'payment_reversal_requested' &&
+          l.entityId === revReq.adjustment!.id &&
+          l.metadataJson.paymentId === payA.payment.id
+      )
+    );
+
+    // 6. Student PDF RBAC & ownership enforcement
+    expectApiError(
+      () => f.pdf.generateReceiptPdf(t1.student1Ctx, payA.payment.id),
+      403,
+      'STUDENT_FINANCE_VIEW_DISABLED'
+    );
+    expectApiError(
+      () => f.pdf.generateStatementPdf(t1.student1Ctx, t1.s1),
+      403,
+      'STUDENT_FINANCE_VIEW_DISABLED'
+    );
+
+    const settings = f.repo.getSettings(t1.schoolId, t1.orgId);
+    f.repo.upsertSettings({ ...settings, allowStudentView: true, updatedAt: now });
+
+    const ownReceipt = f.pdf.generateReceiptPdf(t1.student1Ctx, payA.payment.id);
+    assert.ok(ownReceipt.buffer.toString('utf8').startsWith('%PDF-1.4'));
+    const ownStmt = f.pdf.generateStatementPdf(t1.student1Ctx, t1.s1);
+    assert.ok(ownStmt.buffer.toString('utf8').startsWith('%PDF-1.4'));
+
+    expectApiError(
+      () => f.pdf.generateReceiptPdf(t1.student1Ctx, payB.payment.id),
+      403,
+      'CHILD_ACCESS_FORBIDDEN'
+    );
+    expectApiError(
+      () => f.pdf.generateStatementPdf(t1.student1Ctx, t1.sCampusB),
+      403,
+      'CHILD_ACCESS_FORBIDDEN'
+    );
+
+    // 7. Multi-page PDF pagination (50+ payments -> /Count > 1)
+    for (let i = 0; i < 45; i++) {
+      f.reconciliation.recordManualPayment(t1.bursarCtx, {
+        studentId: t1.s1,
+        paymentMethod: 'cash',
+        amount: 100,
+        providerTxRef: `MP-${i}`,
+      });
+    }
+    const bigStmt = f.pdf.generateStatementPdf(t1.admin1Ctx, t1.s1);
+    const bigText = bigStmt.buffer.toString('utf8');
+    assert.ok(bigText.startsWith('%PDF-1.4'));
+    const countMatch = bigText.match(/\/Count\s+(\d+)/);
+    assert.ok(countMatch && Number(countMatch[1]) > 1, `Expected multi-page PDF, got /Count ${countMatch?.[1]}`);
+    assert.ok(bigText.includes('Page 2 of'));
+  });
+
+  it('allows staff who are linked parents to view their own child fees & PDFs while blocking other students', () => {
+    const f = createFixture();
+    const { t1 } = f;
+    const now = new Date().toISOString();
+
+    const tuition = f.invoicing.createVotehead(t1.admin1Ctx, { name: 'Tuition', code: 'TUI', allocationPriority: 1 });
+    const fs = f.invoicing.createFeeStructure(t1.admin1Ctx, {
+      campusId: t1.campusA,
+      academicTermId: t1.term1Id,
+      gradeLevelId: t1.gradeId,
+      boardingType: 'day',
+      items: [{ voteheadId: tuition.id, amount: 12000 }],
+    });
+    f.invoicing.publishFeeStructure(t1.admin1Ctx, fs.id);
+    f.invoicing.bulkGenerateInvoices(t1.admin1Ctx, {
+      campusId: t1.campusA,
+      academicTermId: t1.term1Id,
+      dueDate: '2026-02-01',
+      includeCarryForward: false,
+    });
+    const payChild = f.reconciliation.recordManualPayment(t1.bursarCtx, {
+      studentId: t1.s1,
+      paymentMethod: 'cash',
+      amount: 4000,
+    });
+    const payOther = f.reconciliation.recordManualPayment(t1.admin1Ctx, {
+      studentId: t1.sCampusB,
+      paymentMethod: 'cash',
+      amount: 3000,
+    });
+
+    // Non-parent teacher still strictly blocked
+    expectApiError(
+      () => f.invoicing.getParentChildFinanceSummary(t1.teacherCtx, t1.s1),
+      403,
+      'FINANCE_FORBIDDEN'
+    );
+    expectApiError(
+      () => f.pdf.generateReceiptPdf(t1.teacherCtx, payChild.payment.id),
+      403,
+      'FINANCE_FORBIDDEN'
+    );
+
+    // Link teacherCtx AND admin1Ctx as guardians of s1 ONLY
+    const linkStaffAsGuardian = (userId: string, name: string) => {
+      const guardianId = generateUuid();
+      f.db.tables.guardians.push({
+        id: guardianId,
+        organizationId: t1.orgId,
+        schoolId: t1.schoolId,
+        campusId: t1.campusA,
+        userId,
+        fullName: name,
+        phone: '+254711000111',
+        email: `${name.toLowerCase().replace(/\s+/g, '.')}@test.local`,
+        occupation: 'Staff',
+        nationalId: null,
+        address: null,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      });
+      f.db.tables.studentGuardians.push({
+        id: generateUuid(),
+        organizationId: t1.orgId,
+        schoolId: t1.schoolId,
+        studentId: t1.s1,
+        guardianId,
+        relationship: 'FATHER',
+        isPrimary: false,
+        canPickup: true,
+        emergencyContact: true,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      });
+    };
+
+    linkStaffAsGuardian(t1.teacherCtx.userId, 'Teacher Parent');
+    linkStaffAsGuardian(t1.admin1Ctx.userId, 'Admin Parent');
+
+    // Teacher who is a parent can view/download ONLY their linked child's records
+    const teacherSum = f.invoicing.getParentChildFinanceSummary(t1.teacherCtx, t1.s1);
+    assert.equal(teacherSum.student.id, t1.s1);
+    const teacherSched = f.invoicing.getParentChildPublishedFeeStructure(t1.teacherCtx, t1.s1, t1.term1Id);
+    assert.equal(teacherSched.totals.mandatoryAll, '12000.00');
+    const teacherReceipt = f.pdf.generateReceiptPdf(t1.teacherCtx, payChild.payment.id);
+    assert.ok(teacherReceipt.buffer.toString('utf8').startsWith('%PDF-1.4'));
+    const teacherStmt = f.pdf.generateStatementPdf(t1.teacherCtx, t1.s1);
+    assert.ok(teacherStmt.buffer.toString('utf8').startsWith('%PDF-1.4'));
+
+    // Still strictly forbidden from accessing another student's fees or PDFs
+    expectApiError(
+      () => f.invoicing.getParentChildFinanceSummary(t1.teacherCtx, t1.sCampusB),
+      403,
+      'CHILD_ACCESS_FORBIDDEN'
+    );
+    expectApiError(
+      () => f.pdf.generateReceiptPdf(t1.teacherCtx, payOther.payment.id),
+      403,
+      'CHILD_ACCESS_FORBIDDEN'
+    );
+    expectApiError(
+      () => f.pdf.generateStatementPdf(t1.teacherCtx, t1.sCampusB),
+      403,
+      'CHILD_ACCESS_FORBIDDEN'
+    );
+
+    // School admin who is also a parent can use parent child endpoints for their own child
+    const adminSum = f.invoicing.getParentChildFinanceSummary(t1.admin1Ctx, t1.s1);
+    assert.equal(adminSum.student.id, t1.s1);
+    expectApiError(
+      () => f.invoicing.getParentChildFinanceSummary(t1.admin1Ctx, t1.sCampusB),
+      403,
+      'CHILD_ACCESS_FORBIDDEN'
+    );
   });
 });

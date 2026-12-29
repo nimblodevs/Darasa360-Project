@@ -44,15 +44,31 @@ export type FeeAdjustmentType =
   | 'sibling_discount'
   | 'waiver'
   | 'credit_note'
-  | 'carry_forward';
+  | 'carry_forward'
+  | 'payment_reversal';
 
 export type ApprovalStatus = 'pending_approval' | 'approved' | 'rejected';
 
-export type FeeStructureStatus = 'draft' | 'published';
+export type FeeStructureStatus = 'draft' | 'published' | 'archived';
+
+export type ItemApplicability = 'mandatory_all' | 'optional_opt_in' | 'new_admissions_only';
+
+export function resolveItemApplicability(item: {
+  applicability?: ItemApplicability;
+  isOptional?: boolean;
+}): ItemApplicability {
+  if (item.applicability) return item.applicability;
+  return item.isOptional ? 'optional_opt_in' : 'mandatory_all';
+}
 
 export type FinanceAuditAction =
   | 'votehead_created'
+  | 'votehead_updated'
   | 'fee_structure_created'
+  | 'fee_structure_draft_saved'
+  | 'fee_structure_draft_deleted'
+  | 'fee_structure_copied_from_grade'
+  | 'fee_structure_cloned_from_term'
   | 'fee_structure_published'
   | 'bulk_invoices_generated'
   | 'invoice_voided'
@@ -67,6 +83,7 @@ export type FinanceAuditAction =
   | 'adjustment_requested'
   | 'adjustment_approved'
   | 'adjustment_rejected'
+  | 'payment_reversal_requested'
   | 'payment_reversed'
   | 'reminder_campaign_sent'
   | 'finance_settings_updated';
@@ -90,6 +107,9 @@ export interface FeeStructureItemRecord {
   voteheadId: string;
   amount: number;
   isOptional: boolean;
+  applicability?: ItemApplicability;
+  notes?: string | null;
+  createdAt?: string;
 }
 
 export interface FeeStructureRecord {
@@ -103,15 +123,33 @@ export interface FeeStructureRecord {
   name: string;
   status: FeeStructureStatus;
   publishedAt: string | null;
+  publishedBy?: string | null;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
 }
 
+export interface FeeStructureHydratedItem extends FeeStructureItemRecord {
+  applicability: ItemApplicability;
+  notes: string | null;
+  createdAt: string;
+  voteheadName: string;
+  voteheadCode: string;
+  allocationPriority: number;
+}
+
+export interface FeeStructureTotals {
+  mandatoryAll: string;
+  newAdmissionsOnly: string;
+  optionalOptIn: string;
+}
+
 export interface FeeStructureWithItems extends FeeStructureRecord {
-  items: Array<FeeStructureItemRecord & { voteheadName: string; voteheadCode: string; allocationPriority: number }>;
+  items: FeeStructureHydratedItem[];
   totalMandatory: number;
+  totalNewAdmissions: number;
   totalOptional: number;
+  totals: FeeStructureTotals;
 }
 
 export interface StudentOptionalVoteheadRecord {
@@ -289,6 +327,7 @@ export interface FeeAdjustmentRecord {
   academicTermId: string;
   studentId: string;
   invoiceId: string | null;
+  paymentId?: string | null;
   type: FeeAdjustmentType;
   amount: number;
   referenceNo: string | null;

@@ -69,6 +69,7 @@ export interface StudentRecord {
   enrollmentSource?: 'WALK_IN' | 'TRANSFER' | 'ONLINE' | null;
   intakeYear?: string | null;
   intakeTerm?: 'TERM_1' | 'TERM_2' | 'TERM_3' | null;
+  admittedTermId?: string | null;
   boardingPreference?: 'DAY' | 'BOARDING' | 'FLEXIBLE' | null;
   mealPlanPreference?: 'SCHOOL_LUNCH' | 'PACKED_LUNCH' | 'NOT_APPLICABLE' | null;
   transportRequired?: boolean | null;

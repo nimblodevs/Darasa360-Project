@@ -58,11 +58,26 @@ export class FinanceReminderWorker {
 
     const db = this.repo.getDb();
     const studentsMap = this.repo.getStudentNameMap(actor.schoolId);
+    const targetGradeName = input.gradeLevelId
+      ? db.tables.gradeLevels
+          .find(
+            (g) => g.schoolId === actor.schoolId && g.id === input.gradeLevelId && g.deletedAt === null
+          )
+          ?.name?.trim()
+          .toLowerCase() ?? '__missing__'
+      : null;
     const byGuardian = new Map<string, Array<{ studentId: string; name: string; balanceCents: number }>>();
     let skippedRatibaCount = 0;
     let skippedBelowThresholdCount = 0;
 
     for (const [studentId, balanceCents] of balancesByStudent.entries()) {
+      const studentMeta = studentsMap.get(studentId);
+      if (
+        targetGradeName &&
+        (studentMeta?.gradeLevel ?? '').trim().toLowerCase() !== targetGradeName
+      ) {
+        continue;
+      }
       if (balanceCents <= minCents) {
         skippedBelowThresholdCount += 1;
         continue;
@@ -104,8 +119,8 @@ export class FinanceReminderWorker {
         .join('; ');
       const message =
         children.length > 1
-          ? `Fee balance reminder for ${children.length} learners (${summary}). Total due: ${currency} ${fromCents(totalCents).toFixed(2)}.`
-          : `Fee balance reminder: ${summary}.`;
+          ? `Fee balance reminder for ${children.length} learners (${summary}). Total due: ${currency} ${fromCents(totalCents).toFixed(2)}. View & pay: /app/my-fees`
+          : `Fee balance reminder: ${summary}. View & pay: /app/my-fees`;
 
       const row = this.repo.insertReminderLog({
         id: generateUuid(),

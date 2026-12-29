@@ -46,6 +46,46 @@ export const createVoteheadSchema = z.object({
   isActive: z.boolean().default(true),
 });
 
+export const itemApplicabilitySchema = z.enum([
+  'mandatory_all',
+  'optional_opt_in',
+  'new_admissions_only',
+]);
+
+export const updateVoteheadSchema = z
+  .object({
+    name: z.string().trim().min(2).max(100).optional(),
+    code: z
+      .string()
+      .trim()
+      .min(2)
+      .max(30)
+      .transform((s) => s.toUpperCase().replace(/[^A-Z0-9_-]/g, ''))
+      .optional(),
+    allocationPriority: z.number().int().min(1).max(1000).optional(),
+    isActive: z.boolean().optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, {
+    message: 'At least one field must be provided to update a votehead.',
+  });
+
+const feeStructureItemInputSchema = z.object({
+  voteheadId: z.string().uuid(),
+  amount: positiveMoneySchema,
+  isOptional: z.boolean().optional(),
+  applicability: itemApplicabilitySchema.optional(),
+  notes: z.string().trim().max(200).nullable().optional(),
+});
+
+function hasDuplicateVotehead(items: Array<{ voteheadId: string }>): string | null {
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (seen.has(item.voteheadId)) return item.voteheadId;
+    seen.add(item.voteheadId);
+  }
+  return null;
+}
+
 export const createFeeStructureSchema = z
   .object({
     campusId: z.string().uuid(),
@@ -54,27 +94,17 @@ export const createFeeStructureSchema = z
     boardingType: z.enum(['day', 'boarding']),
     name: z.string().trim().min(2).max(160).optional(),
     items: z
-      .array(
-        z.object({
-          voteheadId: z.string().uuid(),
-          amount: positiveMoneySchema,
-          isOptional: z.boolean().default(false),
-        })
-      )
+      .array(feeStructureItemInputSchema)
       .min(1, 'At least one fee structure item is required.'),
   })
   .superRefine((val, ctx) => {
-    const seen = new Set<string>();
-    for (const item of val.items) {
-      if (seen.has(item.voteheadId)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: `Duplicate voteheadId "${item.voteheadId}" in fee structure items.`,
-          path: ['items'],
-        });
-        return;
-      }
-      seen.add(item.voteheadId);
+    const dup = hasDuplicateVotehead(val.items);
+    if (dup) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Duplicate voteheadId "${dup}" in fee structure items.`,
+        path: ['items'],
+      });
     }
   });
 
@@ -82,7 +112,88 @@ export const listFeeStructuresQuerySchema = z.object({
   campusId: z.string().uuid().optional(),
   academicTermId: z.string().uuid().optional(),
   gradeLevelId: z.string().uuid().optional(),
-  status: z.enum(['draft', 'published']).optional(),
+  status: z.enum(['draft', 'published', 'archived']).optional(),
+});
+
+export const gradeWorkspaceQuerySchema = z.object({
+  campusId: z.string().uuid(),
+  academicTermId: z.string().uuid(),
+  gradeLevelId: z.string().uuid().optional(),
+});
+
+const gradeTrackDraftSchema = z
+  .object({
+    enabled: z.boolean(),
+    name: z.string().trim().min(2).max(150).optional(),
+    items: z.array(feeStructureItemInputSchema).default([]),
+  })
+  .superRefine((val, ctx) => {
+    const dup = hasDuplicateVotehead(val.items);
+    if (dup) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Duplicate voteheadId "${dup}" in fee structure items.`,
+        path: ['items'],
+      });
+    }
+  });
+
+export const saveByGradeFeeStructuresSchema = z
+  .object({
+    campusId: z.string().uuid(),
+    academicTermId: z.string().uuid(),
+    gradeLevelId: z.string().uuid(),
+    day: gradeTrackDraftSchema,
+    boarding: gradeTrackDraftSchema,
+  })
+  .refine((v) => v.day.enabled || v.boarding.enabled, {
+    message: 'At least one of Day or Boarding fee schedules must be enabled.',
+    path: ['day'],
+  });
+
+export const copyFromGradeSchema = z
+  .object({
+    campusId: z.string().uuid(),
+    academicTermId: z.string().uuid(),
+    sourceGradeLevelId: z.string().uuid(),
+    targetGradeLevelId: z.string().uuid(),
+    boardingTypes: z
+      .array(z.enum(['day', 'boarding']))
+      .min(1, 'Select at least one track to copy.')
+      .default(['day', 'boarding']),
+    overwriteExistingDrafts: z.boolean().default(true),
+  })
+  .refine((v) => v.sourceGradeLevelId !== v.targetGradeLevelId, {
+    message: 'Source and target grade levels must be different.',
+    path: ['targetGradeLevelId'],
+  });
+
+export const cloneGradeTermSchema = z
+  .object({
+    campusId: z.string().uuid(),
+    sourceAcademicTermId: z.string().uuid(),
+    targetAcademicTermId: z.string().uuid(),
+    gradeLevelId: z.string().uuid(),
+    percentageAdjustment: z.number().finite().min(-100).max(500).default(0),
+    overwriteExistingDrafts: z.boolean().default(true),
+  })
+  .refine((v) => v.sourceAcademicTermId !== v.targetAcademicTermId, {
+    message: 'Source and target academic terms must be different.',
+    path: ['targetAcademicTermId'],
+  });
+
+export const publishByGradeSchema = z.object({
+  campusId: z.string().uuid(),
+  academicTermId: z.string().uuid(),
+  gradeLevelId: z.string().uuid(),
+  boardingTypes: z
+    .array(z.enum(['day', 'boarding']))
+    .min(1, 'Select at least one track to publish.')
+    .default(['day', 'boarding']),
+});
+
+export const parentChildFeeStructureQuerySchema = z.object({
+  academicTermId: z.string().uuid().optional(),
 });
 
 export const bulkGenerateInvoicesSchema = z.object({
@@ -210,7 +321,7 @@ export const reversePaymentSchema = z.object({
 export const listAdjustmentsQuerySchema = z.object({
   campusId: z.string().uuid().optional(),
   status: z.enum(['pending_approval', 'approved', 'rejected']).optional(),
-  type: z.enum(['bursary', 'scholarship', 'sibling_discount', 'waiver', 'credit_note', 'carry_forward']).optional(),
+  type: z.enum(['bursary', 'scholarship', 'sibling_discount', 'waiver', 'credit_note', 'carry_forward', 'payment_reversal']).optional(),
   studentId: z.string().uuid().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),

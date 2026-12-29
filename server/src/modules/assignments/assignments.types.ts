@@ -173,6 +173,7 @@ export interface AssignmentWithRelations extends AssignmentRecord {
   createdByTeacherName: string | null;
   coveredByTeacherName: string | null;
   attachmentCount: number;
+  attachments?: AssignmentAttachmentRecord[];
   submissionCounts: {
     total: number;
     pending: number;

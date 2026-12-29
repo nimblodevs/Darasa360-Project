@@ -6,6 +6,8 @@ import {
   assertCampusScope,
   assertParentGuardianLink,
   resolveFinanceActor,
+  resolveParentFinanceActor,
+  resolveStudentIdForUser,
 } from '../finance.policy.ts';
 import type { FinanceRepository } from '../finance.repository.ts';
 import { fromCents, subtractMoney, toCents } from '../finance.types.ts';
@@ -19,56 +21,158 @@ function escapePdfText(raw: string): string {
     .replace(/\)/g, '\\)');
 }
 
+function schoolInitials(name: string): string {
+  const letters = name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? '')
+    .join('');
+  return letters || 'D3';
+}
+
 /**
- * Generates a standards-compliant, single-page PDF 1.4 buffer using built-in Helvetica fonts.
+ * Generates a compact deterministic matrix stamp (vector rectangles) from the HMAC verification
+ * signature so printed receipts carry a tamper-evident visual verification block alongside the hash.
+ */
+function renderVerificationStampCommands(hash: string, x: number, y: number): string[] {
+  const cmds: string[] = [];
+  const digest = crypto.createHash('sha256').update(hash).digest();
+  const cols = 12;
+  const rows = 6;
+  const cell = 3.2;
+  const pad = 3;
+  const w = cols * cell + pad * 2;
+  const h = rows * cell + pad * 2;
+
+  // Frame
+  cmds.push('0.97 0.98 0.99 rg');
+  cmds.push(`${x} ${y} ${w.toFixed(1)} ${h.toFixed(1)} re f`);
+  cmds.push('0.13 0.55 0.13 RG 0.6 w');
+  cmds.push(`${x} ${y} ${w.toFixed(1)} ${h.toFixed(1)} re S`);
+
+  cmds.push('0.12 0.16 0.21 rg');
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const bitIndex = r * cols + c;
+      const byte = digest[Math.floor(bitIndex / 8) % digest.length] ?? 0;
+      const on = ((byte >> (bitIndex % 8)) & 1) === 1;
+      if (on) {
+        const cx = x + pad + c * cell;
+        const cy = y + pad + (rows - 1 - r) * cell;
+        cmds.push(`${cx.toFixed(1)} ${cy.toFixed(1)} ${(cell - 0.3).toFixed(1)} ${(cell - 0.3).toFixed(1)} re f`);
+      }
+    }
+  }
+  return cmds;
+}
+
+/**
+ * Generates a standards-compliant, multi-page PDF 1.4 buffer using built-in Helvetica fonts.
  * Zero external native dependencies and zero HTML/XSS rendering risk.
  */
-function buildSimplePdf(title: string, subtitle: string, lines: string[], footerLine: string): Buffer {
-  const cmds: string[] = [];
-  // Header accent bar
-  cmds.push('0.13 0.55 0.13 rg');
-  cmds.push('36 742 540 50 re f');
-  cmds.push('1 1 1 rg');
-  cmds.push('BT /F2 16 Tf 50 770 Td (' + escapePdfText(title) + ') Tj ET');
-  cmds.push('BT /F1 10 Tf 50 753 Td (' + escapePdfText(subtitle) + ') Tj ET');
+function buildMultiPagePdf(
+  title: string,
+  subtitle: string,
+  lines: string[],
+  footerLine: string,
+  verificationHash?: string
+): Buffer {
+  const badge = schoolInitials(title);
+  const pageChunks: string[][] = [];
+  const linesPerPage = 42;
 
-  // Body text lines
-  cmds.push('0.12 0.16 0.21 rg');
-  let y = 716;
-  const maxLines = 44;
-  for (const line of lines.slice(0, maxLines)) {
-    const isHeading = line.startsWith('## ');
-    const isDivider = line.startsWith('---');
-    if (isDivider) {
-      cmds.push('0.82 0.85 0.89 RG 0.7 w');
-      cmds.push(`36 ${y + 4} m 576 ${y + 4} l S`);
-      y -= 12;
-      continue;
+  if (lines.length === 0) {
+    pageChunks.push([]);
+  } else {
+    for (let i = 0; i < lines.length; i += linesPerPage) {
+      pageChunks.push(lines.slice(i, i + linesPerPage));
     }
-    if (isHeading) {
-      cmds.push('BT /F2 11 Tf 42 ' + y + ' Td (' + escapePdfText(line.slice(3)) + ') Tj ET');
-      y -= 16;
-    } else {
-      cmds.push('BT /F1 9.5 Tf 42 ' + y + ' Td (' + escapePdfText(line) + ') Tj ET');
-      y -= 13.5;
-    }
-    if (y < 62) break;
   }
 
-  // Footer
-  cmds.push('0.82 0.85 0.89 RG 0.5 w 36 48 m 576 48 l S');
-  cmds.push('0.39 0.45 0.55 rg');
-  cmds.push('BT /F1 8 Tf 42 34 Td (' + escapePdfText(footerLine) + ') Tj ET');
+  const totalPages = pageChunks.length;
+  const pageStreams: string[] = pageChunks.map((chunk, pageIndex) => {
+    const cmds: string[] = [];
 
-  const streamContent = cmds.join('\n');
-  const objects: string[] = [
-    '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
-    '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
-    '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >> endobj',
-    '4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj',
-    '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >> endobj',
-    `6 0 obj << /Length ${Buffer.byteLength(streamContent, 'utf8')} >> stream\n${streamContent}\nendstream endobj`,
-  ];
+    // Header accent bar
+    cmds.push('0.13 0.55 0.13 rg');
+    cmds.push('36 742 540 50 re f');
+
+    // School initials badge box
+    cmds.push('1 1 1 rg');
+    cmds.push('46 751 32 32 re f');
+    cmds.push('0.11 0.43 0.11 rg');
+    cmds.push(`BT /F2 12 Tf 52 763 Td (${escapePdfText(badge)}) Tj ET`);
+
+    // Title & subtitle
+    cmds.push('1 1 1 rg');
+    cmds.push(`BT /F2 15 Tf 88 770 Td (${escapePdfText(title)}) Tj ET`);
+    cmds.push(`BT /F1 9.5 Tf 88 753 Td (${escapePdfText(subtitle)}) Tj ET`);
+
+    // Body content
+    cmds.push('0.12 0.16 0.21 rg');
+    let y = 716;
+    for (const line of chunk) {
+      const isHeading = line.startsWith('## ');
+      const isDivider = line.startsWith('---');
+      if (isDivider) {
+        cmds.push('0.82 0.85 0.89 RG 0.7 w');
+        cmds.push(`36 ${y + 4} m 576 ${y + 4} l S`);
+        y -= 12;
+        continue;
+      }
+      if (isHeading) {
+        cmds.push(`BT /F2 10.5 Tf 42 ${y} Td (${escapePdfText(line.slice(3))}) Tj ET`);
+        y -= 15.5;
+      } else {
+        cmds.push(`BT /F1 9 Tf 42 ${y} Td (${escapePdfText(line)}) Tj ET`);
+        y -= 13;
+      }
+      if (y < 86) break;
+    }
+
+    // Verification visual stamp on final page when signed
+    if (verificationHash && pageIndex === totalPages - 1) {
+      cmds.push(...renderVerificationStampCommands(verificationHash, 526, 54));
+      cmds.push('0.39 0.45 0.55 rg');
+      cmds.push(`BT /F1 7 Tf 42 66 Td (${escapePdfText('Scan/check hash online at /api/v1/verify/receipt/<receiptNo>?sig=' + verificationHash)}) Tj ET`);
+    }
+
+    // Footer divider & text
+    cmds.push('0.82 0.85 0.89 RG 0.5 w 36 46 m 576 46 l S');
+    cmds.push('0.39 0.45 0.55 rg');
+    cmds.push(`BT /F1 8 Tf 42 32 Td (${escapePdfText(footerLine)}) Tj ET`);
+    cmds.push(`BT /F1 8 Tf 522 32 Td (${escapePdfText(`Page ${pageIndex + 1} of ${totalPages}`)}) Tj ET`);
+
+    return cmds.join('\n');
+  });
+
+  // Object layout:
+  // 1: Catalog, 2: Pages, 3: Font F1, 4: Font F2, then pairs of (Page, ContentStream)
+  const objects: string[] = [];
+  const pageObjNums: number[] = [];
+  for (let i = 0; i < totalPages; i++) {
+    pageObjNums.push(5 + i * 2);
+  }
+
+  objects.push('1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj');
+  objects.push(
+    `2 0 obj << /Type /Pages /Kids [${pageObjNums.map((n) => `${n} 0 R`).join(' ')}] /Count ${totalPages} >> endobj`
+  );
+  objects.push('3 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj');
+  objects.push('4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >> endobj');
+
+  for (let i = 0; i < totalPages; i++) {
+    const pageObj = 5 + i * 2;
+    const contentObj = pageObj + 1;
+    const stream = pageStreams[i];
+    objects.push(
+      `${pageObj} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentObj} 0 R >> endobj`
+    );
+    objects.push(
+      `${contentObj} 0 obj << /Length ${Buffer.byteLength(stream, 'utf8')} >> stream\n${stream}\nendstream endobj`
+    );
+  }
 
   let body = '%PDF-1.4\n';
   const offsets: number[] = [0];
@@ -144,8 +248,20 @@ export class FinancePdfService {
     };
   }
 
-  public generateReceiptPdf(ctx: AuthzContext, paymentId: string): { buffer: Buffer; filename: string; verificationHash: string } {
-    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'parent']);
+  public generateReceiptPdf(
+    ctx: AuthzContext,
+    paymentId: string
+  ): { buffer: Buffer; filename: string; verificationHash: string } {
+    let actor;
+    try {
+      actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'parent', 'student']);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'FINANCE_FORBIDDEN') {
+        actor = resolveParentFinanceActor(ctx, this.repo.getDb());
+      } else {
+        throw err;
+      }
+    }
     const payment = this.repo.findPaymentById(actor.schoolId, paymentId);
     if (!payment) throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment not found.');
 
@@ -154,6 +270,19 @@ export class FinancePdfService {
         throw new ApiError(403, 'CHILD_ACCESS_FORBIDDEN', 'Receipt is not linked to your child.');
       }
       assertParentGuardianLink(this.repo.getDb(), actor, payment.studentId);
+    } else if (actor.roleCategory === 'student') {
+      const settings = this.repo.getSettings(actor.schoolId, actor.organizationId);
+      if (!settings.allowStudentView) {
+        throw new ApiError(
+          403,
+          'STUDENT_FINANCE_VIEW_DISABLED',
+          'Student fee receipt viewing is currently disabled by school settings.'
+        );
+      }
+      const ownStudentId = resolveStudentIdForUser(this.repo.getDb(), actor);
+      if (!payment.studentId || payment.studentId !== ownStudentId) {
+        throw new ApiError(403, 'CHILD_ACCESS_FORBIDDEN', 'You can only download your own fee receipts.');
+      }
     } else if (actor.roleCategory === 'campus_admin') {
       assertCampusScope(actor, payment.campusId);
     }
@@ -211,19 +340,32 @@ export class FinancePdfService {
     lines.push(`Verification Hash: ${verificationHash}`);
     lines.push(`Verify URL: /api/v1/verify/receipt/${receiptNo}?sig=${verificationHash}`);
 
-    const buffer = buildSimplePdf(
+    const buffer = buildMultiPagePdf(
       school?.name ?? 'Darasa360 School',
       `${campus?.name ?? 'Finance Office'} | Official Fee Receipt`,
       lines,
-      `Issued by Darasa360 Finance | Tamper-Evident HMAC-SHA256: ${verificationHash}`
+      `Issued by Darasa360 Finance | Tamper-Evident HMAC-SHA256: ${verificationHash}`,
+      verificationHash
     );
 
     return { buffer, filename: `receipt-${receiptNo}.pdf`, verificationHash };
   }
 
-  public generateStatementPdf(ctx: AuthzContext, studentId: string): { buffer: Buffer; filename: string } {
-    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'parent']);
+  public generateStatementPdf(
+    ctx: AuthzContext,
+    studentId: string
+  ): { buffer: Buffer; filename: string } {
     const db = this.repo.getDb();
+    let actor;
+    try {
+      actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'parent', 'student']);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'FINANCE_FORBIDDEN') {
+        actor = resolveParentFinanceActor(ctx, db);
+      } else {
+        throw err;
+      }
+    }
     const student = db.tables.students.find(
       (s) => s.id === studentId && s.schoolId === actor.schoolId && s.deletedAt === null
     );
@@ -231,6 +373,19 @@ export class FinancePdfService {
 
     if (actor.roleCategory === 'parent') {
       assertParentGuardianLink(db, actor, studentId);
+    } else if (actor.roleCategory === 'student') {
+      const settings = this.repo.getSettings(actor.schoolId, actor.organizationId);
+      if (!settings.allowStudentView) {
+        throw new ApiError(
+          403,
+          'STUDENT_FINANCE_VIEW_DISABLED',
+          'Student fee statement viewing is currently disabled by school settings.'
+        );
+      }
+      const ownStudentId = resolveStudentIdForUser(db, actor);
+      if (ownStudentId !== studentId) {
+        throw new ApiError(403, 'CHILD_ACCESS_FORBIDDEN', 'You can only download your own fee statement.');
+      }
     } else if (actor.roleCategory === 'campus_admin') {
       assertCampusScope(actor, student.campusId);
     }
@@ -295,7 +450,7 @@ export class FinancePdfService {
 
     if (adjustments.length > 0) {
       lines.push('---');
-      lines.push('## Approved Bursaries, Waivers & Credit Notes');
+      lines.push('## Approved Bursaries, Waivers & Reversals');
       for (const a of adjustments) {
         lines.push(
           `${a.createdAt.slice(0, 10)} | ${a.type.toUpperCase()} | ${a.referenceNo ?? '-'} | ${currency} ${a.amount.toFixed(2)}`
@@ -303,7 +458,7 @@ export class FinancePdfService {
       }
     }
 
-    const buffer = buildSimplePdf(
+    const buffer = buildMultiPagePdf(
       school?.name ?? 'Darasa360 School',
       `Official Fee Statement - ${student.admissionNumber}`,
       lines,

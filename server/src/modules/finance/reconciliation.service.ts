@@ -7,6 +7,7 @@ import {
   assertParentGuardianLink,
   canSeeCampus,
   resolveFinanceActor,
+  resolveParentFinanceActor,
 } from './finance.policy.ts';
 import type { FinanceRepository } from './finance.repository.ts';
 import {
@@ -514,7 +515,7 @@ export class FinanceReconciliationService {
     studentId: string,
     input: { amount: number; phone: string; channelId?: string }
   ) {
-    const actor = resolveFinanceActor(ctx, ['parent']);
+    const actor = resolveParentFinanceActor(ctx, this.repo.getDb());
     assertParentGuardianLink(this.repo.getDb(), actor, studentId);
     const student = this.repo.getDb().tables.students.find(
       (s) => s.id === studentId && s.schoolId === actor.schoolId && s.deletedAt === null
@@ -549,7 +550,7 @@ export class FinanceReconciliationService {
       accountReference?: string;
     }
   ): Promise<MpesaStandingOrderRecord> {
-    const actor = resolveFinanceActor(ctx, ['parent']);
+    const actor = resolveParentFinanceActor(ctx, this.repo.getDb());
     assertParentGuardianLink(this.repo.getDb(), actor, studentId);
     const student = this.repo.getDb().tables.students.find(
       (s) => s.id === studentId && s.schoolId === actor.schoolId && s.deletedAt === null
@@ -614,7 +615,7 @@ export class FinanceReconciliationService {
   }
 
   public listParentStandingOrders(ctx: AuthzContext, studentId: string): MpesaStandingOrderRecord[] {
-    const actor = resolveFinanceActor(ctx, ['parent']);
+    const actor = resolveParentFinanceActor(ctx, this.repo.getDb());
     assertParentGuardianLink(this.repo.getDb(), actor, studentId);
     return this.repo.store.mpesaStandingOrders
       .filter((so) => so.schoolId === actor.schoolId && so.studentId === studentId)

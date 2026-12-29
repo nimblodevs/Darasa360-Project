@@ -49,6 +49,9 @@ import { AddStaffPage } from './pages/AddStaffPage.tsx';
 import { AddRolePage } from './pages/AddRolePage.tsx';
 import { FinancePage } from './pages/FinancePage.tsx';
 import { FinanceModulePage } from './pages/FinanceModulePage.tsx';
+import { MyFeesPage } from './pages/MyFeesPage.tsx';
+import { AssignmentsHubPage } from './pages/AssignmentsHubPage.tsx';
+import { MyAssignmentsPage } from './pages/MyAssignmentsPage.tsx';
 
 function AppRoutes() {
   const { user, activeContext, activeRoleKey, contexts, contextsLoaded, hasPermission } = useAuth();
@@ -191,6 +194,25 @@ function AppRoutes() {
         );
       case '/app/my-profile':
         return Boolean(isSelfStudent || hasPermission('student.self.read'));
+      case '/app/my-fees':
+        return Boolean(
+          isSelfParent ||
+            isSelfStudent ||
+            activeContext?.roleKeys?.includes('parent') ||
+            hasPermission('finance.self.read') ||
+            hasPermission('finance.read') ||
+            hasPermission('finance.manage') ||
+            activeContext?.schoolId
+        );
+      case '/app/my-assignments':
+        return Boolean(
+          isSelfParent ||
+            isSelfStudent ||
+            activeContext?.roleKeys?.includes('parent') ||
+            hasPermission('student.self.read') ||
+            hasPermission('student.guardian.self.read') ||
+            activeContext?.schoolId
+        );
       case '/app/profile':
         return true;
       case '/app/isolation':
@@ -250,6 +272,24 @@ function AppRoutes() {
       case '/app/students':
       case '/app/students/list':
         return Boolean(activeContext && hasPermission('student.read'));
+      case '/app/assignments':
+      case '/app/assignments/analytics':
+      case '/app/assignments/settings':
+        return Boolean(
+          activeContext &&
+            !isSelfUser &&
+            !isSelfStudent &&
+            !isSelfParent &&
+            (isPlatformAdmin ||
+              activeContext.roleKeys?.some((r) =>
+                ['platform_admin', 'organization_admin', 'school_admin', 'academic_head', 'campus_admin', 'teacher'].includes(
+                  r.toLowerCase()
+                )
+              ) ||
+              hasPermission('academic.manage') ||
+              hasPermission('academic.coursework.manage') ||
+              hasPermission('academic.read'))
+        );
       case '/app/students/assignments':
         return Boolean(
           activeContext && (hasPermission('academic.read') || hasPermission('student.read'))
@@ -287,6 +327,8 @@ function AppRoutes() {
         '/app/apply',
         '/app/my-applications',
         '/app/my-profile',
+        '/app/my-fees',
+        '/app/my-assignments',
         '/app/organizations/new',
         '/app/profile',
         '/app/account',
@@ -475,6 +517,16 @@ function AppRoutes() {
       return <MyApplicationsPage />;
     case '/app/my-profile':
       return <MyStudentProfilePage />;
+    case '/app/my-fees':
+      return <MyFeesPage />;
+    case '/app/my-assignments':
+      return <MyAssignmentsPage />;
+    case '/app/assignments':
+      return <AssignmentsHubPage section="coursework" />;
+    case '/app/assignments/analytics':
+      return <AssignmentsHubPage section="analytics" />;
+    case '/app/assignments/settings':
+      return <AssignmentsHubPage section="settings" />;
     case '/app/organization':
       return <OrganizationOverviewPage />;
     case '/app/organization/list':

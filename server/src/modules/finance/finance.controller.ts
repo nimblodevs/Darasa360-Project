@@ -9,6 +9,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   Res,
@@ -23,30 +24,37 @@ import { ApiError } from '../../core/errors.ts';
 import type { FinanceAdjustmentsService } from './adjustments.service.ts';
 import type { FinanceChannelsService } from './channels.service.ts';
 import type { FinanceExportService } from './export.service.ts';
-import { resolveFinanceActor } from './finance.policy.ts';
+import { resolveFinanceActor, resolveParentFinanceActor } from './finance.policy.ts';
 import type { FinanceRepository } from './finance.repository.ts';
 import {
   allocateSuspensePaymentSchema,
   bulkBursarySchema,
   bulkGenerateInvoicesSchema,
+  cloneGradeTermSchema,
+  copyFromGradeSchema,
   createAdjustmentSchema,
   createChannelSchema,
   createFeeStructureSchema,
   createStandingOrderSchema,
   createVoteheadSchema,
   financeReportsQuerySchema,
+  gradeWorkspaceQuerySchema,
   listAdjustmentsQuerySchema,
   listFeeStructuresQuerySchema,
   listFinanceAuditLogsQuerySchema,
   listInvoicesQuerySchema,
   listPaymentsQuerySchema,
   optionalVoteheadSubscriptionSchema,
+  parentChildFeeStructureQuerySchema,
+  publishByGradeSchema,
   recordManualPaymentSchema,
   rejectAdjustmentSchema,
   reversePaymentSchema,
+  saveByGradeFeeStructuresSchema,
   sendRemindersSchema,
   stkPushRequestSchema,
   updateFinanceSettingsSchema,
+  updateVoteheadSchema,
 } from './finance.validation.ts';
 import type { FinanceInvoicingService } from './invoicing.service.ts';
 import type { FinancePdfService } from './pdf/finance-pdf.service.ts';
@@ -129,6 +137,17 @@ export class FinanceController {
     return { voteheads: this.invoicing.listVoteheads(ctx, includeInactive === 'true') };
   }
 
+  @Patch('finance/voteheads/:id')
+  updateVotehead(
+    @Param('id') id: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const body = updateVoteheadSchema.parse(rawBody);
+    return { votehead: this.invoicing.updateVotehead(ctx, parseUuidParam(id, 'votehead'), body) };
+  }
+
   @Post('finance/fee-structures')
   @HttpCode(201)
   createFeeStructure(@Body() rawBody: unknown, @Req() req: AuthFastifyRequest) {
@@ -142,6 +161,46 @@ export class FinanceController {
     const ctx = getAuthContext(req);
     const query = listFeeStructuresQuerySchema.parse(rawQuery ?? {});
     return { feeStructures: this.invoicing.listFeeStructures(ctx, query) };
+  }
+
+  // Static per-grade builder routes MUST stay declared before dynamic finance/fee-structures/:id routes
+  @Get('finance/fee-structures/grade-workspace')
+  getGradeWorkspace(@Query() rawQuery: unknown, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const query = gradeWorkspaceQuerySchema.parse(rawQuery ?? {});
+    return this.invoicing.getGradeWorkspace(ctx, query);
+  }
+
+  @Put('finance/fee-structures/by-grade')
+  @HttpCode(200)
+  saveByGradeFeeStructures(@Body() rawBody: unknown, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const body = saveByGradeFeeStructuresSchema.parse(rawBody);
+    return this.invoicing.saveByGradeFeeStructures(ctx, body);
+  }
+
+  @Post('finance/fee-structures/copy-from-grade')
+  @HttpCode(200)
+  copyFromGrade(@Body() rawBody: unknown, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const body = copyFromGradeSchema.parse(rawBody);
+    return this.invoicing.copyFeeStructuresFromGrade(ctx, body);
+  }
+
+  @Post('finance/fee-structures/clone-grade-term')
+  @HttpCode(200)
+  cloneGradeTerm(@Body() rawBody: unknown, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const body = cloneGradeTermSchema.parse(rawBody);
+    return this.invoicing.cloneGradeFromPreviousTerm(ctx, body);
+  }
+
+  @Post('finance/fee-structures/by-grade/publish')
+  @HttpCode(200)
+  publishByGradeFeeStructures(@Body() rawBody: unknown, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const body = publishByGradeSchema.parse(rawBody);
+    return this.invoicing.publishByGradeFeeStructures(ctx, body);
   }
 
   @Post('finance/fee-structures/:id/publish')
@@ -212,16 +271,87 @@ export class FinanceController {
   }
 
   // ---- Parent & Student Read-Only Summaries ----
+  @Get('parent/children')
+  listParentChildren(@Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const db = this.repo.getDb();
+    const actor = resolveParentFinanceActor(ctx, db);
+    const guardianIds = db.tables.guardians
+      .filter(
+        (g) =>
+          g.schoolId === actor.schoolId &&
+          g.organizationId === actor.organizationId &&
+          g.deletedAt === null &&
+          g.userId === actor.userId
+      )
+      .map((g) => g.id);
+
+    const linkedStudentIds = Array.from(
+      new Set(
+        db.tables.studentGuardians
+          .filter(
+            (sg) =>
+              sg.schoolId === actor.schoolId &&
+              sg.organizationId === actor.organizationId &&
+              sg.deletedAt === null &&
+              guardianIds.includes(sg.guardianId)
+          )
+          .map((sg) => sg.studentId)
+      )
+    );
+
+    const children = linkedStudentIds
+      .map((id) =>
+        db.tables.students.find(
+          (s) => s.id === id && s.schoolId === actor.schoolId && s.deletedAt === null
+        )
+      )
+      .filter((s): s is NonNullable<typeof s> => Boolean(s))
+      .map((s) => ({
+        id: s.id,
+        fullName: [s.firstName, s.middleName, s.lastName].filter(Boolean).join(' '),
+        admissionNumber: s.admissionNumber,
+        gradeLevel: s.gradeLevel,
+        stream: s.stream,
+        campusId: s.campusId,
+        boardingPreference: s.boardingPreference,
+      }));
+
+    return { children };
+  }
+
   @Get('parent/children/:studentId/finance/summary')
   getParentChildSummary(@Param('studentId') studentId: string, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
     return this.invoicing.getParentChildFinanceSummary(ctx, parseUuidParam(studentId, 'student'));
   }
 
+  @Get('parent/children/:studentId/fee-structure')
+  getParentChildFeeStructure(
+    @Param('studentId') studentId: string,
+    @Query() rawQuery: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const query = parentChildFeeStructureQuerySchema.parse(rawQuery ?? {});
+    return this.invoicing.getParentChildPublishedFeeStructure(
+      ctx,
+      parseUuidParam(studentId, 'student'),
+      query.academicTermId
+    );
+  }
+
   @Get('student/finance/summary')
   getStudentSummary(@Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
     return this.invoicing.getStudentFinanceSummary(ctx);
+  }
+
+  @Get('student/fee-structure')
+  getStudentFeeStructure(@Query() rawQuery: unknown, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const query = parentChildFeeStructureQuerySchema.parse(rawQuery ?? {});
+    return this.invoicing.getStudentPublishedFeeStructure(ctx, query.academicTermId);
   }
 
   // ---- Phase 2: Payment Channels, Manual Payments, Suspense & Deferred M-Pesa ----
@@ -438,7 +568,7 @@ export class FinanceController {
   getEndOfDaySummary(@Query() rawQuery: unknown, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
     const query = financeReportsQuerySchema.parse(rawQuery ?? {});
-    return this.reporting.getEndOfDaySummary(ctx, query.date);
+    return this.reporting.getEndOfDaySummary(ctx, query.date, query.campusId);
   }
 
   @Post('finance/reminders/send')

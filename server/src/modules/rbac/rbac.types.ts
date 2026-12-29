@@ -82,8 +82,10 @@ export const SYSTEM_PERMISSIONS: Array<{
   { key: 'staff.read', resource: 'staff', action: 'read', description: 'View staff directory and teacher assignments' },
   { key: 'staff.manage', resource: 'staff', action: 'manage', description: 'Create, update, archive, and manage staff profiles' },
   { key: 'staff.assignment.manage', resource: 'staff', action: 'assignment.manage', description: 'Assign teachers to branches, classes, and subjects' },
-  { key: 'finance.read', resource: 'finance', action: 'read', description: 'Read finance & fee records (Phase 5 enforcement)' },
-  { key: 'finance.manage', resource: 'finance', action: 'manage', description: 'Configure fee schedules, record payments, issue credit notes, and manage student balances' },
+  { key: 'finance.read', resource: 'finance', action: 'read', description: 'View fee structures, invoices, payments, reports, and finance audit logs' },
+  { key: 'finance.manage', resource: 'finance', action: 'manage', description: 'Configure fee schedules, record payments, resolve suspense items, and request adjustments' },
+  { key: 'finance.approve', resource: 'finance', action: 'approve', description: 'Approve or reject Maker-Checker waivers, discounts, and payment reversals' },
+  { key: 'finance.self.read', resource: 'finance', action: 'self.read', description: 'View own or linked children fee schedules, invoices, balances, and PDF receipts' },
 ];
 
 export const SYSTEM_ROLES: Array<{
@@ -146,6 +148,7 @@ export const SYSTEM_ROLES: Array<{
       'staff.assignment.manage',
       'finance.read',
       'finance.manage',
+      'finance.approve',
     ],
   },
   {
@@ -199,6 +202,7 @@ export const SYSTEM_ROLES: Array<{
       'staff.assignment.manage',
       'finance.read',
       'finance.manage',
+      'finance.approve',
     ],
   },
   {
@@ -249,6 +253,7 @@ export const SYSTEM_ROLES: Array<{
       'staff.assignment.manage',
       'finance.read',
       'finance.manage',
+      'finance.approve',
     ],
   },
   {
@@ -284,6 +289,9 @@ export const SYSTEM_ROLES: Array<{
       'staff.read',
       'staff.manage',
       'staff.assignment.manage',
+      'finance.read',
+      'finance.manage',
+      'settings.finance.read',
     ],
   },
   {
@@ -415,7 +423,12 @@ export const SYSTEM_ROLES: Array<{
     key: 'parent',
     name: 'Parent / Guardian',
     scopeDefault: 'SCHOOL',
-    permissionKeys: ['student.guardian.self.read', 'application.self.read', 'application.self.submit'],
+    permissionKeys: [
+      'student.guardian.self.read',
+      'application.self.read',
+      'application.self.submit',
+      'finance.self.read',
+    ],
   },
   {
     key: 'user',
@@ -427,7 +440,7 @@ export const SYSTEM_ROLES: Array<{
     key: 'student',
     name: 'Student',
     scopeDefault: 'SCHOOL',
-    permissionKeys: ['student.self.read'],
+    permissionKeys: ['student.self.read', 'finance.self.read'],
   },
 ];
 

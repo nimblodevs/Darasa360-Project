@@ -113,7 +113,7 @@ export async function createDarasaNestApp(): Promise<NestFastifyApplication> {
   // Explicit origin allowlist only — never wildcard on authenticated APIs.
   app.enableCors({
     origin: cfg.corsOrigins.length > 0 ? cfg.corsOrigins : false,
-    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: [
       'Authorization',
       'Content-Type',

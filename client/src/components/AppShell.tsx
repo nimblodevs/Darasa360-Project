@@ -5,6 +5,7 @@ import {
   BarChart3,
   BookMarked,
   BookOpen,
+  BookOpenCheck,
   Briefcase,
   Building2,
   Calendar,
@@ -70,6 +71,7 @@ interface NavItem {
   icon: React.ComponentType<{ className?: string }>;
   section: NavSection;
   permission?: string;
+  anyPermissions?: string[];
   platformAdminOnly?: boolean;
   detailKind?: DetailNavKind;
   indent?: boolean;
@@ -137,6 +139,8 @@ function isNavItemActive(item: NavItem, path: string): boolean {
 const NAV_ITEMS: NavItem[] = [
   { label: 'Overview', path: '/app/dashboard', icon: LayoutDashboard, section: 'primary' },
   { label: 'My Student Profile', path: '/app/my-profile', icon: GraduationCap, section: 'primary' },
+  { label: 'My Fees', path: '/app/my-fees', icon: Receipt, section: 'primary' },
+  { label: 'My Assignments', path: '/app/my-assignments', icon: BookOpenCheck, section: 'primary' },
   { label: 'My Applications', path: '/app/my-applications', icon: ClipboardCheck, section: 'primary' },
   {
     label: 'Academics',
@@ -146,18 +150,40 @@ const NAV_ITEMS: NavItem[] = [
     permission: 'academic.read',
   },
   {
+    label: 'Coursework',
+    path: '/app/assignments',
+    icon: BookOpenCheck,
+    section: 'operations',
+  },
+  {
+    label: 'Analytics & Workload',
+    path: '/app/assignments/analytics',
+    icon: BarChart3,
+    section: 'operations',
+    indent: true,
+    parentPath: '/app/assignments',
+  },
+  {
+    label: 'Assignment Settings',
+    path: '/app/assignments/settings',
+    icon: SlidersHorizontal,
+    section: 'operations',
+    indent: true,
+    parentPath: '/app/assignments',
+  },
+  {
     label: 'Finance & Fees',
     path: '/app/finance',
     icon: Banknote,
     section: 'operations',
-    permission: 'finance.read',
+    anyPermissions: ['finance.read', 'finance.manage'],
   },
   {
     label: 'Voteheads',
     path: '/app/finance/voteheads',
     icon: ListChecks,
     section: 'operations',
-    permission: 'finance.read',
+    anyPermissions: ['finance.read', 'finance.manage'],
     indent: true,
     parentPath: '/app/finance',
   },
@@ -166,7 +192,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/finance/fee-structures',
     icon: Layers,
     section: 'operations',
-    permission: 'finance.read',
+    anyPermissions: ['finance.read', 'finance.manage'],
     indent: true,
     parentPath: '/app/finance',
   },
@@ -175,7 +201,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/finance/invoices',
     icon: FileText,
     section: 'operations',
-    permission: 'finance.read',
+    anyPermissions: ['finance.read', 'finance.manage'],
     indent: true,
     parentPath: '/app/finance',
   },
@@ -184,7 +210,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/finance/payments',
     icon: Receipt,
     section: 'operations',
-    permission: 'finance.read',
+    anyPermissions: ['finance.read', 'finance.manage'],
     indent: true,
     parentPath: '/app/finance',
   },
@@ -193,7 +219,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/finance/suspense',
     icon: AlertTriangle,
     section: 'operations',
-    permission: 'finance.read',
+    anyPermissions: ['finance.read', 'finance.manage'],
     indent: true,
     parentPath: '/app/finance',
   },
@@ -202,7 +228,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/finance/adjustments',
     icon: HandCoins,
     section: 'operations',
-    permission: 'finance.read',
+    anyPermissions: ['finance.read', 'finance.manage'],
     indent: true,
     parentPath: '/app/finance',
   },
@@ -211,7 +237,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/finance/credit-notes',
     icon: DollarSign,
     section: 'operations',
-    permission: 'finance.read',
+    anyPermissions: ['finance.read', 'finance.manage'],
     indent: true,
     parentPath: '/app/finance',
   },
@@ -220,7 +246,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/finance/fee-schedules',
     icon: Wallet,
     section: 'operations',
-    permission: 'finance.read',
+    anyPermissions: ['finance.read', 'finance.manage'],
     indent: true,
     parentPath: '/app/finance',
   },
@@ -229,7 +255,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/finance/wallets',
     icon: CreditCard,
     section: 'operations',
-    permission: 'finance.read',
+    anyPermissions: ['finance.read', 'finance.manage'],
     indent: true,
     parentPath: '/app/finance',
   },
@@ -238,7 +264,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/finance/channels',
     icon: Landmark,
     section: 'operations',
-    permission: 'finance.read',
+    anyPermissions: ['finance.read', 'finance.manage'],
     indent: true,
     parentPath: '/app/finance',
   },
@@ -247,7 +273,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/finance/reports',
     icon: BarChart3,
     section: 'operations',
-    permission: 'finance.read',
+    anyPermissions: ['finance.read', 'finance.manage'],
     indent: true,
     parentPath: '/app/finance',
   },
@@ -256,7 +282,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/finance/audit-logs',
     icon: ScrollText,
     section: 'operations',
-    permission: 'finance.read',
+    anyPermissions: ['finance.read', 'finance.manage'],
     indent: true,
     parentPath: '/app/finance',
   },
@@ -265,7 +291,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/finance/settings',
     icon: SlidersHorizontal,
     section: 'operations',
-    permission: 'finance.read',
+    anyPermissions: ['finance.read', 'finance.manage'],
     indent: true,
     parentPath: '/app/finance',
   },
@@ -1027,6 +1053,31 @@ export function AppShell({
   const isSelfStudent = !user?.isPlatformAdmin && effectiveRoleKey === 'student';
   const isSelfParent = !user?.isPlatformAdmin && effectiveRoleKey === 'parent';
   const isSelfUser = !user?.isPlatformAdmin && (!activeContext || effectiveRoleKey === 'user');
+  const hasParentRoleInContext = Boolean(activeContext?.roleKeys?.includes('parent'));
+  const activeSchoolId = activeContext?.schoolId ?? null;
+  const [hasLinkedChildren, setHasLinkedChildren] = useState(false);
+
+  useEffect(() => {
+    if (!user?.id || !activeSchoolId || isSelfParent || isSelfStudent || user.isPlatformAdmin) {
+      setHasLinkedChildren(false);
+      return;
+    }
+    let cancelled = false;
+    apiFetch<{ children?: unknown[] }>('/v1/parent/children')
+      .then((res) => {
+        if (!cancelled) {
+          setHasLinkedChildren(Array.isArray(res?.children) && res.children.length > 0);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setHasLinkedChildren(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, activeSchoolId, isSelfParent, isSelfStudent, user?.isPlatformAdmin]);
 
   const visibleNav = NAV_ITEMS.filter((item) => {
     if (item.platformAdminOnly) return Boolean(user?.isPlatformAdmin);
@@ -1048,6 +1099,47 @@ export function AppShell({
     }
     if (item.path === '/app/my-profile') {
       return isSelfStudent || Boolean(activeContext && hasPermission('student.self.read'));
+    }
+    if (item.path === '/app/my-fees') {
+      return (
+        isSelfParent ||
+        isSelfStudent ||
+        hasParentRoleInContext ||
+        hasLinkedChildren ||
+        (!user?.isPlatformAdmin && Boolean(activeContext && hasPermission('finance.self.read')))
+      );
+    }
+    if (item.path === '/app/my-assignments') {
+      return (
+        isSelfParent ||
+        isSelfStudent ||
+        hasParentRoleInContext ||
+        hasLinkedChildren ||
+        (!user?.isPlatformAdmin &&
+          Boolean(
+            activeContext &&
+              (hasPermission('student.self.read') || hasPermission('student.guardian.self.read'))
+          ))
+      );
+    }
+    if (
+      item.path === '/app/assignments' ||
+      item.path === '/app/assignments/analytics' ||
+      item.path === '/app/assignments/settings'
+    ) {
+      if (user?.isPlatformAdmin) return true;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent) return false;
+      const hasStaffAssignmentRole = activeContext.roleKeys?.some((r) =>
+        ['platform_admin', 'organization_admin', 'school_admin', 'academic_head', 'campus_admin', 'teacher'].includes(
+          r.toLowerCase()
+        )
+      );
+      return Boolean(
+        hasStaffAssignmentRole ||
+          hasPermission('academic.manage') ||
+          hasPermission('academic.coursework.manage') ||
+          hasPermission('academic.read')
+      );
     }
     if (item.path === '/app/dashboard') {
       return !isSelfUser && !isSelfStudent && !isSelfParent;
@@ -1098,6 +1190,11 @@ export function AppShell({
             (hasPermission('academic.read') || hasPermission('student.read'))
         )
       );
+    }
+    if (item.anyPermissions && item.anyPermissions.length > 0) {
+      if (user?.isPlatformAdmin) return true;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent) return false;
+      return item.anyPermissions.some((perm) => hasPermission(perm));
     }
     if (!item.permission) return true;
     if (user?.isPlatformAdmin) return true;

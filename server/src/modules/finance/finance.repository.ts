@@ -109,20 +109,67 @@ export class FinanceRepository {
     return row;
   }
 
+  public updateVotehead(
+    schoolId: string,
+    id: string,
+    patch: Partial<Pick<FeeVoteheadRecord, 'name' | 'code' | 'allocationPriority' | 'isActive'>>
+  ): FeeVoteheadRecord | null {
+    const idx = this.store.voteheads.findIndex((v) => v.schoolId === schoolId && v.id === id);
+    if (idx === -1) return null;
+    if (patch.code) {
+      const conflict = this.store.voteheads.find(
+        (v) =>
+          v.schoolId === schoolId &&
+          v.id !== id &&
+          v.code.toUpperCase() === patch.code!.trim().toUpperCase()
+      );
+      if (conflict) {
+        throw new ApiError(409, 'VOTEHEAD_CODE_EXISTS', `Votehead code "${patch.code}" already exists in this school.`);
+      }
+    }
+    this.store.voteheads[idx] = {
+      ...this.store.voteheads[idx],
+      ...patch,
+      ...(patch.code ? { code: patch.code.trim().toUpperCase() } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    this.persist();
+    return this.store.voteheads[idx];
+  }
+
   // ---- Fee Structures ----
+  public findActiveFeeStructureByScope(
+    schoolId: string,
+    campusId: string,
+    academicTermId: string,
+    gradeLevelId: string,
+    boardingType: 'day' | 'boarding'
+  ): FeeStructureRecord | null {
+    return (
+      this.store.feeStructures.find(
+        (fs) =>
+          fs.schoolId === schoolId &&
+          fs.campusId === campusId &&
+          fs.academicTermId === academicTermId &&
+          fs.gradeLevelId === gradeLevelId &&
+          fs.boardingType === boardingType &&
+          fs.status !== 'archived'
+      ) ?? null
+    );
+  }
+
   public insertFeeStructure(
     header: FeeStructureRecord,
     items: FeeStructureItemRecord[]
   ): FeeStructureRecord {
-    const duplicate = this.store.feeStructures.some(
-      (fs) =>
-        fs.schoolId === header.schoolId &&
-        fs.campusId === header.campusId &&
-        fs.academicTermId === header.academicTermId &&
-        fs.gradeLevelId === header.gradeLevelId &&
-        fs.boardingType === header.boardingType
+    const duplicate = this.findActiveFeeStructureByScope(
+      header.schoolId,
+      header.campusId,
+      header.academicTermId,
+      header.gradeLevelId,
+      header.boardingType
     );
-    if (duplicate) {
+    if (duplicate && header.status !== 'archived') {
       throw new ApiError(
         409,
         'FEE_STRUCTURE_EXISTS',
@@ -133,6 +180,38 @@ export class FinanceRepository {
     this.store.feeStructureItems.push(...items);
     this.persist();
     return header;
+  }
+
+  public replaceFeeStructureItems(
+    schoolId: string,
+    feeStructureId: string,
+    items: FeeStructureItemRecord[]
+  ): void {
+    this.store.feeStructureItems = this.store.feeStructureItems.filter(
+      (i) => !(i.schoolId === schoolId && i.feeStructureId === feeStructureId)
+    );
+    this.store.feeStructureItems.push(...items);
+    this.persist();
+  }
+
+  public deleteFeeStructureDraft(schoolId: string, feeStructureId: string): boolean {
+    const existing = this.findFeeStructureById(schoolId, feeStructureId);
+    if (!existing) return false;
+    if (existing.status === 'published') {
+      throw new ApiError(
+        409,
+        'FEE_STRUCTURE_PUBLISHED_LOCKED',
+        'Published fee structure cannot be modified or deleted.'
+      );
+    }
+    this.store.feeStructureItems = this.store.feeStructureItems.filter(
+      (i) => !(i.schoolId === schoolId && i.feeStructureId === feeStructureId)
+    );
+    this.store.feeStructures = this.store.feeStructures.filter(
+      (fs) => !(fs.schoolId === schoolId && fs.id === feeStructureId)
+    );
+    this.persist();
+    return true;
   }
 
   public findFeeStructureById(schoolId: string, id: string): FeeStructureRecord | null {
@@ -173,6 +252,30 @@ export class FinanceRepository {
     };
     this.persist();
     return this.store.feeStructures[idx];
+  }
+
+  public hasPriorInvoiceWithVotehead(
+    schoolId: string,
+    studentId: string,
+    voteheadId: string
+  ): boolean {
+    const nonVoidedInvoiceIds = new Set(
+      this.store.studentInvoices
+        .filter(
+          (inv) =>
+            inv.schoolId === schoolId &&
+            inv.studentId === studentId &&
+            inv.status !== 'voided'
+        )
+        .map((inv) => inv.id)
+    );
+    if (nonVoidedInvoiceIds.size === 0) return false;
+    return this.store.studentInvoiceItems.some(
+      (it) =>
+        it.schoolId === schoolId &&
+        it.voteheadId === voteheadId &&
+        nonVoidedInvoiceIds.has(it.invoiceId)
+    );
   }
 
   // ---- Optional Votehead Opt-Ins ----

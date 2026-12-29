@@ -378,7 +378,43 @@ export class SubmissionsService {
         }
       } else {
         const { isTeacherAssigned } = this.ensureTeacherAccess(scope, assignment);
-        assertCanReadAssignment({ scope, assignment, isTeacherAssigned });
+        try {
+          assertCanReadAssignment({ scope, assignment, isTeacherAssigned });
+        } catch (err) {
+          const hasLinkedChildInClass =
+            (assignment.status === 'published' || assignment.status === 'closed') &&
+            this.db.tables.students.some((s) => {
+              if (s.schoolId !== scope.schoolId || s.deletedAt !== null) return false;
+              if (
+                !this.assignmentsRepo.isParentLinkedToStudent({
+                  schoolId: scope.schoolId,
+                  organizationId: scope.organizationId,
+                  parentUserId: scope.userId,
+                  studentId: s.id,
+                })
+              ) {
+                return false;
+              }
+              const classes = this.assignmentsRepo.getActiveClassIdsForStudent({
+                schoolId: scope.schoolId,
+                organizationId: scope.organizationId,
+                studentId: s.id,
+                academicTermId: assignment.academicTermId,
+              });
+              return (
+                classes.has(assignment.classSectionId) ||
+                Boolean(
+                  this.submissionsRepo.findSubmissionByAssignmentAndStudent(
+                    scope.schoolId,
+                    scope.organizationId,
+                    assignment.id,
+                    s.id
+                  )
+                )
+              );
+            });
+          if (!hasLinkedChildInClass) throw err;
+        }
       }
 
       const signed = createPresignedDownloadUrl({
@@ -440,7 +476,17 @@ export class SubmissionsService {
       }
     } else {
       const { isTeacherAssigned } = this.ensureTeacherAccess(scope, assignment);
-      assertCanReadAssignment({ scope, assignment, isTeacherAssigned });
+      try {
+        assertCanReadAssignment({ scope, assignment, isTeacherAssigned });
+      } catch (err) {
+        const linked = this.assignmentsRepo.isParentLinkedToStudent({
+          schoolId: scope.schoolId,
+          organizationId: scope.organizationId,
+          parentUserId: scope.userId,
+          studentId: submission.studentId,
+        });
+        if (!linked) throw err;
+      }
     }
 
     const signed = createPresignedDownloadUrl({

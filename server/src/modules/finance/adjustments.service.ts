@@ -320,6 +320,45 @@ export class FinanceAdjustmentsService {
 
     return this.repo.transaction(() => {
       const now = new Date().toISOString();
+      if (existing.type === 'payment_reversal') {
+        if (!existing.paymentId) {
+          throw new ApiError(400, 'REVERSAL_PAYMENT_MISSING', 'Reversal request is missing target paymentId.');
+        }
+        const reversalResult = this.executePaymentReversalTx(
+          actor,
+          existing.paymentId,
+          existing.reason,
+          existing.requestedBy
+        );
+        const updated = this.repo.updateAdjustment(actor.schoolId, id, {
+          status: 'approved',
+          approvedBy: actor.userId,
+          approvedAt: now,
+        })!;
+        this.repo.appendAuditLog({
+          organizationId: actor.organizationId,
+          schoolId: actor.schoolId,
+          campusId: updated.campusId,
+          actorUserId: actor.userId,
+          actorRole: actor.roleKey,
+          action: 'adjustment_approved',
+          entityType: 'fee_adjustment',
+          entityId: updated.id,
+          metadataJson: {
+            type: updated.type,
+            paymentId: existing.paymentId,
+            amount: updated.amount,
+            requestedBy: updated.requestedBy,
+          },
+        });
+        return {
+          adjustment: updated,
+          appliedTotal: 0,
+          surplusCredited: 0,
+          reversal: reversalResult,
+        };
+      }
+
       const updated = this.repo.updateAdjustment(actor.schoolId, id, {
         status: 'approved',
         approvedBy: actor.userId,
@@ -391,13 +430,12 @@ export class FinanceAdjustmentsService {
     return updated;
   }
 
-  /**
-   * Reverses a reconciled payment (e.g., bounced cheque RD or Safaricom reversal).
-   * Atomically unwinds every linked payment_allocation back into invoice items & invoices,
-   * voids any surplus credit created by that payment, and logs an immutable audit entry.
-   */
-  public reversePayment(ctx: AuthzContext, paymentId: string, reason: string) {
-    const actor = resolveFinanceActor(ctx, ['school_admin']);
+  private executePaymentReversalTx(
+    actor: ReturnType<typeof resolveFinanceActor>,
+    paymentId: string,
+    reason: string,
+    requestedBy?: string
+  ) {
     const payment = this.repo.findPaymentById(actor.schoolId, paymentId);
     if (!payment) throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment not found.');
     if (payment.status !== 'reconciled') {
@@ -408,49 +446,148 @@ export class FinanceAdjustmentsService {
       );
     }
 
-    return this.repo.transaction(() => {
-      const allocations = this.repo.listAllocationsByPayment(actor.schoolId, paymentId);
-      const invoiceDeltas = new Map<string, number>();
+    const allocations = this.repo.listAllocationsByPayment(actor.schoolId, paymentId);
+    const invoiceDeltas = new Map<string, number>();
 
-      for (const alloc of allocations) {
-        const item = this.repo.store.studentInvoiceItems.find(
-          (i) => i.schoolId === actor.schoolId && i.id === alloc.invoiceItemId
-        );
-        if (item) {
-          const nextPaid = Math.max(0, toCents(subtractMoney(item.amountPaid, alloc.amountAllocated)));
-          this.repo.updateInvoiceItemPaid(actor.schoolId, item.id, fromCents(nextPaid));
-        }
-        invoiceDeltas.set(
-          alloc.invoiceId,
-          (invoiceDeltas.get(alloc.invoiceId) ?? 0) + toCents(alloc.amountAllocated)
-        );
+    for (const alloc of allocations) {
+      const item = this.repo.store.studentInvoiceItems.find(
+        (i) => i.schoolId === actor.schoolId && i.id === alloc.invoiceItemId
+      );
+      if (item) {
+        const nextPaid = Math.max(0, toCents(subtractMoney(item.amountPaid, alloc.amountAllocated)));
+        this.repo.updateInvoiceItemPaid(actor.schoolId, item.id, fromCents(nextPaid));
       }
+      invoiceDeltas.set(
+        alloc.invoiceId,
+        (invoiceDeltas.get(alloc.invoiceId) ?? 0) + toCents(alloc.amountAllocated)
+      );
+    }
 
-      const affectedInvoices: Array<{ invoiceId: string; status: string; amountPaid: number }> = [];
-      for (const [invoiceId, unwoundCents] of invoiceDeltas.entries()) {
-        const inv = this.repo.findInvoiceById(actor.schoolId, invoiceId);
-        if (!inv) continue;
-        const nextPaidCents = Math.max(0, toCents(inv.amountPaid) - unwoundCents);
-        this.repo.updateInvoice(actor.schoolId, invoiceId, {
-          amountPaid: fromCents(nextPaidCents),
+    const affectedInvoices: Array<{ invoiceId: string; status: string; amountPaid: number }> = [];
+    for (const [invoiceId, unwoundCents] of invoiceDeltas.entries()) {
+      const inv = this.repo.findInvoiceById(actor.schoolId, invoiceId);
+      if (!inv) continue;
+      const nextPaidCents = Math.max(0, toCents(inv.amountPaid) - unwoundCents);
+      this.repo.updateInvoice(actor.schoolId, invoiceId, {
+        amountPaid: fromCents(nextPaidCents),
+      });
+      const updatedInv = this.repo.recomputeStudentInvoiceStatus(actor.schoolId, invoiceId);
+      if (updatedInv) {
+        affectedInvoices.push({
+          invoiceId: updatedInv.id,
+          status: updatedInv.status,
+          amountPaid: updatedInv.amountPaid,
         });
-        const updatedInv = this.repo.recomputeStudentInvoiceStatus(actor.schoolId, invoiceId);
-        if (updatedInv) {
-          affectedInvoices.push({
-            invoiceId: updatedInv.id,
-            status: updatedInv.status,
-            amountPaid: updatedInv.amountPaid,
-          });
-        }
+      }
+    }
+
+    const voidedSurplus = this.repo.voidCreditBalanceByPayment(actor.schoolId, paymentId);
+    const updatedPayment = this.repo.updatePayment(actor.schoolId, paymentId, {
+      status: 'reversed',
+      reversalReason: reason,
+      reversedAt: new Date().toISOString(),
+      reversedBy: actor.userId,
+    })!;
+
+    this.repo.appendAuditLog({
+      organizationId: actor.organizationId,
+      schoolId: actor.schoolId,
+      campusId: payment.campusId,
+      actorUserId: actor.userId,
+      actorRole: actor.roleKey,
+      action: 'payment_reversed',
+      entityType: 'fee_payment',
+      entityId: paymentId,
+      metadataJson: {
+        reason,
+        requestedBy: requestedBy ?? actor.userId,
+        amount: payment.amount,
+        receiptNumber: payment.receiptNumber,
+        unwoundAllocationsCount: allocations.length,
+        voidedSurplus,
+        affectedInvoices,
+      },
+    });
+
+    return {
+      payment: updatedPayment,
+      unwoundAllocationsCount: allocations.length,
+      voidedSurplus,
+      affectedInvoices,
+    };
+  }
+
+  /**
+   * Reverses a reconciled payment (e.g., bounced cheque RD or Safaricom reversal).
+   * - If called by campus_admin or bursar, queues a Maker-Checker `pending_approval`
+   *   `payment_reversal` request requiring approval by a separate school_admin.
+   * - If called by school_admin, executes atomically immediately.
+   */
+  public reversePayment(ctx: AuthzContext, paymentId: string, reason: string) {
+    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin']);
+    const payment = this.repo.findPaymentById(actor.schoolId, paymentId);
+    if (!payment) throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment not found.');
+    assertCampusScope(actor, payment.campusId);
+
+    if (payment.status !== 'reconciled') {
+      throw new ApiError(
+        400,
+        'PAYMENT_NOT_REVERSIBLE',
+        `Only reconciled payments can be reversed (current status: "${payment.status}").`
+      );
+    }
+
+    if (actor.roleCategory !== 'school_admin') {
+      const existingPending = this.repo.store.feeAdjustments.find(
+        (a) =>
+          a.schoolId === actor.schoolId &&
+          a.type === 'payment_reversal' &&
+          a.paymentId === paymentId &&
+          a.status === 'pending_approval'
+      );
+      if (existingPending) {
+        throw new ApiError(
+          409,
+          'REVERSAL_ALREADY_PENDING',
+          'A reversal request for this payment is already awaiting School Admin approval.'
+        );
+      }
+      if (!payment.studentId || !payment.campusId) {
+        throw new ApiError(
+          400,
+          'PAYMENT_NOT_REVERSIBLE',
+          'Only student-linked reconciled payments can be queued for reversal.'
+        );
       }
 
-      const voidedSurplus = this.repo.voidCreditBalanceByPayment(actor.schoolId, paymentId);
-      const updatedPayment = this.repo.updatePayment(actor.schoolId, paymentId, {
-        status: 'reversed',
-        reversalReason: reason,
-        reversedAt: new Date().toISOString(),
-        reversedBy: actor.userId,
-      })!;
+      const activeTerm =
+        this.repo
+          .getDb()
+          .tables.terms.find(
+            (t) => t.schoolId === actor.schoolId && t.deletedAt === null && t.isCurrent
+          ) ??
+        this.repo.getDb().tables.terms.find((t) => t.schoolId === actor.schoolId && t.deletedAt === null);
+
+      const adj = this.repo.insertAdjustment({
+        id: generateUuid(),
+        organizationId: actor.organizationId,
+        schoolId: actor.schoolId,
+        campusId: payment.campusId,
+        academicTermId: activeTerm?.id ?? payment.campusId,
+        studentId: payment.studentId,
+        invoiceId: null,
+        paymentId: payment.id,
+        type: 'payment_reversal',
+        amount: payment.amount,
+        referenceNo: payment.receiptNumber,
+        reason,
+        status: 'pending_approval',
+        requestedBy: actor.userId,
+        approvedBy: null,
+        approvedAt: null,
+        rejectionReason: null,
+        createdAt: new Date().toISOString(),
+      });
 
       this.repo.appendAuditLog({
         organizationId: actor.organizationId,
@@ -458,26 +595,31 @@ export class FinanceAdjustmentsService {
         campusId: payment.campusId,
         actorUserId: actor.userId,
         actorRole: actor.roleKey,
-        action: 'payment_reversed',
-        entityType: 'fee_payment',
-        entityId: paymentId,
+        action: 'payment_reversal_requested',
+        entityType: 'fee_adjustment',
+        entityId: adj.id,
         metadataJson: {
-          reason,
-          amount: payment.amount,
+          paymentId: payment.id,
           receiptNumber: payment.receiptNumber,
-          unwoundAllocationsCount: allocations.length,
-          voidedSurplus,
-          affectedInvoices,
+          amount: payment.amount,
+          reason,
         },
       });
 
       return {
-        payment: updatedPayment,
-        unwoundAllocationsCount: allocations.length,
-        voidedSurplus,
-        affectedInvoices,
+        status: 'pending_approval' as const,
+        adjustment: adj,
+        payment,
+        unwoundAllocationsCount: 0,
+        voidedSurplus: 0,
+        affectedInvoices: [] as Array<{ invoiceId: string; status: string; amountPaid: number }>,
       };
-    });
+    }
+
+    return this.repo.transaction(() => ({
+      status: 'reversed' as const,
+      ...this.executePaymentReversalTx(actor, paymentId, reason),
+    }));
   }
 
   public listAdjustments(

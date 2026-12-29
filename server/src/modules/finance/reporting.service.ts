@@ -180,6 +180,15 @@ export class FinanceReportingService {
     if (query.campusId) assertCampusScope(actor, query.campusId);
 
     const studentsMap = this.repo.getStudentNameMap(actor.schoolId);
+    const targetGradeName = query.gradeLevelId
+      ? this.repo
+          .getDb()
+          .tables.gradeLevels.find(
+            (g) => g.schoolId === actor.schoolId && g.id === query.gradeLevelId && g.deletedAt === null
+          )
+          ?.name?.trim()
+          .toLowerCase() ?? '__missing__'
+      : null;
     const nowMs = Date.now();
     const minCents = query.minBalance !== undefined ? toCents(query.minBalance) : 1;
 
@@ -239,6 +248,7 @@ export class FinanceReportingService {
       .filter((row) => {
         if (toCents(row.outstandingBalance) < minCents) return false;
         if (query.agingBucket && row.agingBucket !== query.agingBucket) return false;
+        if (targetGradeName && row.gradeLevel.trim().toLowerCase() !== targetGradeName) return false;
         return true;
       })
       .sort((a, b) => b.outstandingBalance - a.outstandingBalance);
@@ -253,8 +263,9 @@ export class FinanceReportingService {
     };
   }
 
-  public getEndOfDaySummary(ctx: AuthzContext, date?: string) {
+  public getEndOfDaySummary(ctx: AuthzContext, date?: string, campusId?: string) {
     const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin']);
+    if (campusId) assertCampusScope(actor, campusId);
     const targetDate = date ?? new Date().toISOString().slice(0, 10);
 
     const groups = new Map<
@@ -265,6 +276,7 @@ export class FinanceReportingService {
     for (const p of this.repo.store.feePayments) {
       if (p.schoolId !== actor.schoolId) continue;
       if (!canSeeCampus(actor, p.campusId)) continue;
+      if (campusId && p.campusId !== campusId) continue;
       if (p.paidAt.slice(0, 10) !== targetDate) continue;
       const key = `${p.campusId ?? 'school'}|${p.paymentMethod}|${p.status}`;
       const cur = groups.get(key) ?? {

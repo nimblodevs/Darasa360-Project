@@ -547,7 +547,8 @@ export class DarasaDatabase {
     const permByKey = new Map(this.state.permissions.map((p) => [p.key, p]));
 
     for (const def of SYSTEM_PERMISSIONS) {
-      if (!permByKey.has(def.key)) {
+      const existing = permByKey.get(def.key);
+      if (!existing) {
         const row: PermissionRecord = {
           id: generateUuid(),
           key: def.key,
@@ -557,6 +558,8 @@ export class DarasaDatabase {
         };
         this.state.permissions.push(row);
         permByKey.set(row.key, row);
+      } else if (existing.description !== def.description) {
+        existing.description = def.description;
       }
     }
 

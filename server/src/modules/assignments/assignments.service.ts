@@ -6,12 +6,12 @@ import type { AuditService } from '../audit/index.ts';
 import {
   assertCanAccessCampus,
   assertCanManageAssignments,
-  assertCanParentRead,
   assertCanReadAssignment,
   assertCanReassignAssignment,
   assertCanStudentRead,
   assertCanWriteAssignmentPair,
   requireSchoolTenantContext,
+  resolveParentAssignmentScope,
 } from './assignments.policy.ts';
 import { AssignmentsRepository } from './assignments.repository.ts';
 import {
@@ -318,7 +318,13 @@ export class AssignmentsService {
         : false;
 
     assertCanReadAssignment({ scope, assignment, isTeacherAssigned });
-    return this.repo.hydrate(assignment);
+    const hydrated = this.repo.hydrate(assignment);
+    const attachments = this.repo.listAssignmentAttachments(
+      scope.schoolId,
+      scope.organizationId,
+      assignment.id
+    );
+    return { ...hydrated, attachments };
   }
 
   public updateAssignment(
@@ -904,10 +910,9 @@ export class AssignmentsService {
     studentId: string,
     query: StudentAssignmentsQueryInput
   ): PaginatedAssignmentsResult<StudentAssignmentViewItem> {
-    const scope = requireSchoolTenantContext(ctx);
-    assertCanParentRead(scope);
+    const { scope, enforceChildLink } = resolveParentAssignmentScope(ctx, this.db);
 
-    if (scope.roleTier === 'parent') {
+    if (enforceChildLink) {
       const linked = this.repo.isParentLinkedToStudent({
         schoolId: scope.schoolId,
         organizationId: scope.organizationId,
@@ -945,10 +950,9 @@ export class AssignmentsService {
     studentId: string,
     query: StudentAssignmentsQueryInput
   ): PaginatedAssignmentsResult<StudentAssignmentViewItem> {
-    const scope = requireSchoolTenantContext(ctx);
-    assertCanParentRead(scope);
+    const { scope, enforceChildLink } = resolveParentAssignmentScope(ctx, this.db);
 
-    if (scope.roleTier === 'parent') {
+    if (enforceChildLink) {
       const linked = this.repo.isParentLinkedToStudent({
         schoolId: scope.schoolId,
         organizationId: scope.organizationId,

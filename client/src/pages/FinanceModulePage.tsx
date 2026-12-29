@@ -28,6 +28,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell.tsx';
+import { GradeFeeStructureBuilder } from '../components/finance/GradeFeeStructureBuilder.tsx';
 import { PAGE_HEADER_PRIMARY_BTN, PAGE_HEADER_SECONDARY_BTN, PageHeader } from '../components/PageHeader.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
@@ -104,8 +105,9 @@ interface FeeStructureRow {
   gradeLevelId: string;
   boardingType: 'day' | 'boarding';
   name: string;
-  status: 'draft' | 'published';
+  status: 'draft' | 'published' | 'archived';
   totalMandatory: number;
+  totalNewAdmissions?: number;
   totalOptional: number;
   items: Array<{
     id: string;
@@ -113,6 +115,8 @@ interface FeeStructureRow {
     voteheadCode: string;
     amount: number;
     isOptional: boolean;
+    applicability?: 'mandatory_all' | 'optional_opt_in' | 'new_admissions_only';
+    notes?: string | null;
   }>;
 }
 
@@ -329,12 +333,22 @@ const SECTION_META: Record<
 };
 
 export function FinanceModulePage({ section }: { section: FinanceSection }) {
-  const { activeContext, user, hasPermission } = useAuth();
+  const { activeContext, activeRoleKey, serverContext, user, hasPermission } = useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
   const schoolId = activeContext?.schoolId ?? null;
   const canManage = Boolean(user?.isPlatformAdmin) || hasPermission('finance.manage');
+  const canManageVoteheads =
+    Boolean(user?.isPlatformAdmin) ||
+    activeRoleKey === 'school_admin' ||
+    activeRoleKey === 'organization_admin' ||
+    (serverContext?.roleKeys ?? []).some(
+      (k) => k === 'school_admin' || k === 'organization_admin'
+    );
+  const canApproveAdjustments = canManageVoteheads || hasPermission('finance.approve');
+  const isDirectReversalAdmin = canManageVoteheads;
 
+  const [feeStructureView, setFeeStructureView] = useState<'builder' | 'table'>('builder');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [currency, setCurrency] = useState('KES');
@@ -352,16 +366,31 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
   const [invoices, setInvoices] = useState<FinanceInvoiceRow[]>([]);
   const [invoiceSearch, setInvoiceSearch] = useState('');
   const [payments, setPayments] = useState<FinancePaymentRow[]>([]);
+  const [payCampusFilter, setPayCampusFilter] = useState('');
+  const [payChannelFilter, setPayChannelFilter] = useState('');
+  const [payMethodFilter, setPayMethodFilter] = useState('');
+  const [payStatusFilter, setPayStatusFilter] = useState('');
+  const [payFromDate, setPayFromDate] = useState('');
+  const [payToDate, setPayToDate] = useState('');
+  const [payOffset, setPayOffset] = useState(0);
+  const [payTotal, setPayTotal] = useState(0);
   const [suspensePayments, setSuspensePayments] = useState<FinancePaymentRow[]>([]);
   const [adjustments, setAdjustments] = useState<AdjustmentRow[]>([]);
   const [channels, setChannels] = useState<PaymentChannelRow[]>([]);
   const [voteheadCollections, setVoteheadCollections] = useState<VoteheadCollectionItem[]>([]);
   const [arrearsRows, setArrearsRows] = useState<ArrearsRow[]>([]);
   const [arrearsBucketFilter, setArrearsBucketFilter] = useState<string>('');
+  const [repCampusFilter, setRepCampusFilter] = useState('');
+  const [arrearsGradeFilter, setArrearsGradeFilter] = useState('');
+  const [arrearsMinBalance, setArrearsMinBalance] = useState('');
+  const [eodDate, setEodDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [eodGroups, setEodGroups] = useState<EodGroup[]>([]);
   const [reportTab, setReportTab] = useState<'voteheads' | 'arrears' | 'eod'>('voteheads');
   const [auditLogs, setAuditLogs] = useState<FinanceAuditLogRow[]>([]);
   const [auditActionFilter, setAuditActionFilter] = useState('');
+  const [auditCampusFilter, setAuditCampusFilter] = useState('');
+  const [auditOffset, setAuditOffset] = useState(0);
+  const [auditTotal, setAuditTotal] = useState(0);
   const [settings, setSettings] = useState<FinanceSettingsRow>({
     allowStudentView: true,
     minReminderThreshold: 500,
@@ -384,6 +413,7 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
     | 'bulk-bursary'
     | 'channel'
     | 'reject-adjustment'
+    | 'send-reminders'
   >(null);
   const [targetPayment, setTargetPayment] = useState<FinancePaymentRow | null>(null);
   const [targetAdjustment, setTargetAdjustment] = useState<AdjustmentRow | null>(null);
@@ -407,6 +437,7 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
   const [biCarryForward, setBiCarryForward] = useState(true);
 
   const [mpStudentId, setMpStudentId] = useState('');
+  const [mpChannelId, setMpChannelId] = useState('');
   const [mpMethod, setMpMethod] = useState<'cash' | 'bank_slip' | 'cheque'>('bank_slip');
   const [mpAmount, setMpAmount] = useState('');
   const [mpRef, setMpRef] = useState('');
@@ -437,6 +468,14 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
   const [chType, setChType] = useState<'cash' | 'bank_account' | 'mpesa_paybill' | 'mpesa_till' | 'mpesa_ratiba'>('bank_account');
   const [chName, setChName] = useState('');
   const [chAccount, setChAccount] = useState('');
+  const [chConsumerKey, setChConsumerKey] = useState('');
+  const [chConsumerSecret, setChConsumerSecret] = useState('');
+  const [chPasskey, setChPasskey] = useState('');
+  const [chEnvironment, setChEnvironment] = useState<'sandbox' | 'production'>('sandbox');
+
+  const [remCampusId, setRemCampusId] = useState('');
+  const [remGradeId, setRemGradeId] = useState('');
+  const [remMinBalance, setRemMinBalance] = useState('');
 
   const loadLookups = useCallback(async () => {
     if (!schoolId) return;
@@ -517,8 +556,20 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
           break;
         }
         case 'payments': {
-          const res = await apiFetch<{ items: FinancePaymentRow[] }>('/v1/finance/payments?limit=100');
+          const params = new URLSearchParams({ limit: '25', offset: String(payOffset) });
+          if (payCampusFilter) params.set('campusId', payCampusFilter);
+          if (payChannelFilter) params.set('channelId', payChannelFilter);
+          if (payMethodFilter) params.set('method', payMethodFilter);
+          if (payStatusFilter) params.set('status', payStatusFilter);
+          if (payFromDate) params.set('fromDate', payFromDate);
+          if (payToDate) params.set('toDate', payToDate);
+          const [res, chRes] = await Promise.all([
+            apiFetch<{ items: FinancePaymentRow[]; total?: number }>(`/v1/finance/payments?${params.toString()}`),
+            apiFetch<{ channels: PaymentChannelRow[] }>('/v1/finance/channels'),
+          ]);
           setPayments(res.items ?? []);
+          setPayTotal(res.total ?? res.items?.length ?? 0);
+          setChannels(chRes.channels ?? []);
           break;
         }
         case 'suspense': {
@@ -537,11 +588,31 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
           break;
         }
         case 'reports': {
-          const bucketQ = arrearsBucketFilter ? `&agingBucket=${encodeURIComponent(arrearsBucketFilter)}` : '';
+          const vhParams = new URLSearchParams();
+          if (repCampusFilter) vhParams.set('campusId', repCampusFilter);
+
+          const arrParams = new URLSearchParams({ limit: '100' });
+          if (repCampusFilter) arrParams.set('campusId', repCampusFilter);
+          if (arrearsBucketFilter) arrParams.set('agingBucket', arrearsBucketFilter);
+          if (arrearsGradeFilter) arrParams.set('gradeLevelId', arrearsGradeFilter);
+          if (arrearsMinBalance.trim() && Number(arrearsMinBalance) >= 0) {
+            arrParams.set('minBalance', arrearsMinBalance.trim());
+          }
+
+          const eodParams = new URLSearchParams();
+          if (repCampusFilter) eodParams.set('campusId', repCampusFilter);
+          if (eodDate) eodParams.set('date', eodDate);
+
           const [vhRes, arrRes, eodRes] = await Promise.all([
-            apiFetch<{ currency: string; items: VoteheadCollectionItem[] }>('/v1/finance/reports/votehead-collections'),
-            apiFetch<{ currency: string; items: ArrearsRow[] }>(`/v1/finance/reports/arrears?limit=100${bucketQ}`),
-            apiFetch<{ currency: string; groups: EodGroup[] }>('/v1/finance/reports/eod'),
+            apiFetch<{ currency: string; items: VoteheadCollectionItem[] }>(
+              `/v1/finance/reports/votehead-collections${vhParams.toString() ? `?${vhParams.toString()}` : ''}`
+            ),
+            apiFetch<{ currency: string; items: ArrearsRow[] }>(
+              `/v1/finance/reports/arrears?${arrParams.toString()}`
+            ),
+            apiFetch<{ currency: string; groups: EodGroup[] }>(
+              `/v1/finance/reports/eod${eodParams.toString() ? `?${eodParams.toString()}` : ''}`
+            ),
           ]);
           setCurrency(vhRes.currency || 'KES');
           setVoteheadCollections(vhRes.items ?? []);
@@ -550,9 +621,14 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
           break;
         }
         case 'audit-logs': {
-          const actionQ = auditActionFilter.trim() ? `&action=${encodeURIComponent(auditActionFilter.trim())}` : '';
-          const res = await apiFetch<{ items: FinanceAuditLogRow[] }>(`/v1/finance/audit-logs?limit=100${actionQ}`);
+          const params = new URLSearchParams({ limit: '25', offset: String(auditOffset) });
+          if (auditActionFilter.trim()) params.set('action', auditActionFilter.trim());
+          if (auditCampusFilter) params.set('campusId', auditCampusFilter);
+          const res = await apiFetch<{ items: FinanceAuditLogRow[]; total?: number }>(
+            `/v1/finance/audit-logs?${params.toString()}`
+          );
           setAuditLogs(res.items ?? []);
+          setAuditTotal(res.total ?? res.items?.length ?? 0);
           break;
         }
         case 'settings': {
@@ -569,7 +645,27 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
     } finally {
       setLoading(false);
     }
-  }, [schoolId, section, invoiceSearch, arrearsBucketFilter, auditActionFilter, notify]);
+  }, [
+    schoolId,
+    section,
+    invoiceSearch,
+    payCampusFilter,
+    payChannelFilter,
+    payMethodFilter,
+    payStatusFilter,
+    payFromDate,
+    payToDate,
+    payOffset,
+    repCampusFilter,
+    arrearsBucketFilter,
+    arrearsGradeFilter,
+    arrearsMinBalance,
+    eodDate,
+    auditActionFilter,
+    auditCampusFilter,
+    auditOffset,
+    notify,
+  ]);
 
   useEffect(() => {
     void loadLookups();
@@ -715,6 +811,7 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
         method: 'POST',
         body: JSON.stringify({
           studentId: mpStudentId,
+          channelId: mpChannelId || undefined,
           paymentMethod: mpMethod,
           amount: Number(mpAmount),
           providerTxRef: mpRef.trim() || undefined,
@@ -724,6 +821,7 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
       });
       notify('success', `Payment recorded (${res.payment.receiptNumber ?? 'Receipt issued'}).`);
       setModal(null);
+      setMpChannelId('');
       setMpAmount('');
       setMpRef('');
       setMpPayerName('');
@@ -761,11 +859,18 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
     if (!targetPayment) return;
     setBusy(true);
     try {
-      await apiFetch(`/v1/finance/payments/${targetPayment.id}/reverse`, {
-        method: 'POST',
-        body: JSON.stringify({ reason: reverseReason }),
-      });
-      notify('success', 'Payment reversed and allocations unwound.');
+      const res = await apiFetch<{ status?: 'reversed' | 'pending_approval' }>(
+        `/v1/finance/payments/${targetPayment.id}/reverse`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ reason: reverseReason }),
+        }
+      );
+      if (res?.status === 'pending_approval') {
+        notify('success', 'Reversal request submitted for school admin Maker-Checker approval.');
+      } else {
+        notify('success', 'Payment reversed and allocations unwound.');
+      }
       setModal(null);
       setTargetPayment(null);
       setReverseReason('');
@@ -876,6 +981,21 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
     e.preventDefault();
     setBusy(true);
     try {
+      const isMpesa = chType.startsWith('mpesa_');
+      const hasAnyCred =
+        chConsumerKey.trim().length > 0 ||
+        chConsumerSecret.trim().length > 0 ||
+        chPasskey.trim().length > 0;
+      const credentials =
+        isMpesa && hasAnyCred
+          ? {
+              consumerKey: chConsumerKey.trim() || undefined,
+              consumerSecret: chConsumerSecret.trim() || undefined,
+              passkey: chPasskey.trim() || undefined,
+              environment: chEnvironment,
+            }
+          : undefined;
+
       await apiFetch('/v1/finance/channels', {
         method: 'POST',
         body: JSON.stringify({
@@ -883,12 +1003,17 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
           displayName: chName,
           accountNumber: chAccount,
           isActive: true,
+          credentials,
         }),
       });
       notify('success', 'Payment channel added.');
       setModal(null);
       setChName('');
       setChAccount('');
+      setChConsumerKey('');
+      setChConsumerSecret('');
+      setChPasskey('');
+      setChEnvironment('sandbox');
       void loadSectionData();
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to create channel.');
@@ -897,18 +1022,34 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
     }
   };
 
-  const handleSendReminders = async () => {
+  const handleSendReminders = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     setBusy(true);
     try {
+      const payload: { campusId?: string; gradeLevelId?: string; minBalance?: number } = {};
+      if (remCampusId) payload.campusId = remCampusId;
+      if (remGradeId) payload.gradeLevelId = remGradeId;
+      if (remMinBalance.trim() && Number(remMinBalance) >= 0) {
+        payload.minBalance = Number(remMinBalance);
+      }
       const res = await apiFetch<{
         queuedCount: number;
         skippedRatibaCount: number;
+        skippedBelowThresholdCount?: number;
         deferredForQuietHours: boolean;
-      }>('/v1/finance/reminders/send', { method: 'POST', body: JSON.stringify({}) });
+      }>('/v1/finance/reminders/send', { method: 'POST', body: JSON.stringify(payload) });
+      const thresholdPart =
+        typeof res.skippedBelowThresholdCount === 'number'
+          ? `, ${res.skippedBelowThresholdCount} below threshold`
+          : '';
       notify(
         'success',
-        `Queued ${res.queuedCount} consolidated reminder(s) (skipped ${res.skippedRatibaCount} active Ratiba)${res.deferredForQuietHours ? ' · deferred for quiet hours' : ''}.`
+        `Queued ${res.queuedCount} consolidated reminder(s) (skipped ${res.skippedRatibaCount} active Ratiba${thresholdPart})${res.deferredForQuietHours ? ' · deferred for quiet hours' : ''}.`
       );
+      setModal(null);
+      setRemCampusId('');
+      setRemGradeId('');
+      setRemMinBalance('');
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to queue reminders.');
     } finally {
@@ -979,7 +1120,7 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
           <Plus className="w-4 h-4" />
         </button>
       )}
-      {section === 'fee-structures' && canManage && (
+      {section === 'fee-structures' && canManage && feeStructureView === 'table' && (
         <button
           type="button"
           onClick={() => {
@@ -1054,7 +1195,14 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
         <>
           <button
             type="button"
-            onClick={() => void handleExportCsv('/v1/finance/exports/ledger.csv', 'finance-ledger.csv')}
+            onClick={() => {
+              const p = new URLSearchParams();
+              if (repCampusFilter) p.set('campusId', repCampusFilter);
+              void handleExportCsv(
+                `/v1/finance/exports/ledger.csv${p.toString() ? `?${p.toString()}` : ''}`,
+                'finance-ledger.csv'
+              );
+            }}
             title="Export ledger CSV"
             aria-label="Export ledger CSV"
             className={PAGE_HEADER_SECONDARY_BTN}
@@ -1063,7 +1211,17 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
           </button>
           <button
             type="button"
-            onClick={() => void handleExportCsv('/v1/finance/exports/arrears.csv', 'finance-arrears.csv')}
+            onClick={() => {
+              const p = new URLSearchParams();
+              if (repCampusFilter) p.set('campusId', repCampusFilter);
+              if (arrearsMinBalance.trim() && Number(arrearsMinBalance) >= 0) {
+                p.set('minBalance', arrearsMinBalance.trim());
+              }
+              void handleExportCsv(
+                `/v1/finance/exports/arrears.csv${p.toString() ? `?${p.toString()}` : ''}`,
+                'finance-arrears.csv'
+              );
+            }}
             title="Export arrears CSV"
             aria-label="Export arrears CSV"
             className={PAGE_HEADER_SECONDARY_BTN}
@@ -1073,7 +1231,12 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
           {canManage && (
             <button
               type="button"
-              onClick={() => void handleSendReminders()}
+              onClick={() => {
+                setRemCampusId(repCampusFilter);
+                setRemGradeId(arrearsGradeFilter);
+                setRemMinBalance(arrearsMinBalance);
+                setModal('send-reminders');
+              }}
               disabled={busy}
               title="Send consolidated fee reminders"
               aria-label="Send consolidated fee reminders"
@@ -1223,54 +1386,96 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
             </table>
           </div>
         ) : section === 'fee-structures' ? (
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
-            <table className="w-full min-w-[780px] divide-y divide-slate-200 dark:divide-slate-800">
-              <thead className="bg-slate-50 dark:bg-slate-800/50">
-                <tr>
-                  <th className={thClass}>Structure</th>
-                  <th className={thClass}>Campus / Term</th>
-                  <th className={thClass}>Track</th>
-                  <th className={thClass}>Mandatory</th>
-                  <th className={thClass}>Optional</th>
-                  <th className={thClass}>Status</th>
-                  <th className={thClass}>Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {feeStructures.length === 0 ? (
-                  <tr><td colSpan={7} className="px-4 py-8 text-center text-sm text-slate-500">No fee structures found.</td></tr>
-                ) : feeStructures.map((fs) => (
-                  <tr key={fs.id}>
-                    <td className={`${tdClass} font-medium text-slate-900 dark:text-slate-100`}>
-                      <div>{fs.name}</div>
-                      <div className="text-[11px] text-slate-500">{gradeNameMap.get(fs.gradeLevelId) ?? 'Grade'}</div>
-                    </td>
-                    <td className={tdClass}>
-                      <div>{campusNameMap.get(fs.campusId) ?? 'Campus'}</div>
-                      <div className="text-[11px] text-slate-500">{termNameMap.get(fs.academicTermId) ?? 'Term'}</div>
-                    </td>
-                    <td className={`${tdClass} capitalize`}>{fs.boardingType}</td>
-                    <td className={`${tdClass} font-mono`}>{money(currency, fs.totalMandatory)}</td>
-                    <td className={`${tdClass} font-mono`}>{money(currency, fs.totalOptional)}</td>
-                    <td className={tdClass}><StatusLabel status={fs.status} /></td>
-                    <td className={tdClass}>
-                      {fs.status === 'draft' && canManage ? (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handlePublishStructure(fs.id)}
-                          className="px-2.5 py-1 rounded-md bg-[#228B22] hover:bg-[#1B6E1B] text-white text-xs font-medium"
-                        >
-                          Publish
-                        </button>
-                      ) : (
-                        <span className="text-xs text-slate-400">Locked</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1">
+                <button
+                  type="button"
+                  onClick={() => setFeeStructureView('builder')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                    feeStructureView === 'builder'
+                      ? 'bg-[#228B22] text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  Grade Builder
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFeeStructureView('table')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                    feeStructureView === 'table'
+                      ? 'bg-[#228B22] text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  All Structures ({feeStructures.length})
+                </button>
+              </div>
+            </div>
+
+            {feeStructureView === 'builder' ? (
+              <GradeFeeStructureBuilder
+                campuses={campuses}
+                terms={terms}
+                canManage={canManage}
+                canManageVoteheads={canManageVoteheads}
+                currencyFallback={currency}
+                onStructureChanged={() => void loadSectionData()}
+              />
+            ) : (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
+                <table className="w-full min-w-[860px] divide-y divide-slate-200 dark:divide-slate-800">
+                  <thead className="bg-slate-50 dark:bg-slate-800/50">
+                    <tr>
+                      <th className={thClass}>Structure</th>
+                      <th className={thClass}>Campus / Term</th>
+                      <th className={thClass}>Track</th>
+                      <th className={thClass}>Mandatory</th>
+                      <th className={thClass}>New Admits</th>
+                      <th className={thClass}>Optional</th>
+                      <th className={thClass}>Status</th>
+                      <th className={thClass}>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {feeStructures.length === 0 ? (
+                      <tr><td colSpan={8} className="px-4 py-8 text-center text-sm text-slate-500">No fee structures found.</td></tr>
+                    ) : feeStructures.map((fs) => (
+                      <tr key={fs.id}>
+                        <td className={`${tdClass} font-medium text-slate-900 dark:text-slate-100`}>
+                          <div>{fs.name}</div>
+                          <div className="text-[11px] text-slate-500">{gradeNameMap.get(fs.gradeLevelId) ?? 'Grade'}</div>
+                        </td>
+                        <td className={tdClass}>
+                          <div>{campusNameMap.get(fs.campusId) ?? 'Campus'}</div>
+                          <div className="text-[11px] text-slate-500">{termNameMap.get(fs.academicTermId) ?? 'Term'}</div>
+                        </td>
+                        <td className={`${tdClass} capitalize`}>{fs.boardingType}</td>
+                        <td className={`${tdClass} font-mono`}>{money(currency, fs.totalMandatory)}</td>
+                        <td className={`${tdClass} font-mono text-sky-700 dark:text-sky-400`}>{money(currency, fs.totalNewAdmissions ?? 0)}</td>
+                        <td className={`${tdClass} font-mono`}>{money(currency, fs.totalOptional)}</td>
+                        <td className={tdClass}><StatusLabel status={fs.status} /></td>
+                        <td className={tdClass}>
+                          {fs.status === 'draft' && canManage ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handlePublishStructure(fs.id)}
+                              className="px-2.5 py-1 rounded-md bg-[#228B22] hover:bg-[#1B6E1B] text-white text-xs font-medium"
+                            >
+                              Publish
+                            </button>
+                          ) : (
+                            <span className="text-xs text-slate-400">Locked</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         ) : section === 'invoices' ? (
           <div className="space-y-4">
@@ -1348,69 +1553,168 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
             </div>
           </div>
         ) : section === 'payments' ? (
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
-            <table className="w-full min-w-[820px] divide-y divide-slate-200 dark:divide-slate-800">
-              <thead className="bg-slate-50 dark:bg-slate-800/50">
-                <tr>
-                  <th className={thClass}>Receipt #</th>
-                  <th className={thClass}>Student</th>
-                  <th className={thClass}>Method</th>
-                  <th className={thClass}>Reference</th>
-                  <th className={thClass}>Amount</th>
-                  <th className={thClass}>Date</th>
-                  <th className={thClass}>Status</th>
-                  <th className={thClass}>Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {payments.length === 0 ? (
-                  <tr><td colSpan={8} className="px-4 py-8 text-center text-sm text-slate-500">No payments recorded yet.</td></tr>
-                ) : payments.map((p) => (
-                  <tr key={p.id}>
-                    <td className={`${tdClass} font-mono font-medium`}>{p.receiptNumber ?? '—'}</td>
-                    <td className={tdClass}>
-                      <div className="font-medium text-slate-900 dark:text-slate-100">{p.studentName ?? 'Unallocated'}</div>
-                      <div className="text-[11px] text-slate-500">{p.admissionNumber ?? p.accountRefEntered}</div>
-                    </td>
-                    <td className={`${tdClass} uppercase text-xs`}>{p.paymentMethod.replace(/_/g, ' ')}</td>
-                    <td className={`${tdClass} font-mono text-xs`}>{p.providerTxRef ?? '—'}</td>
-                    <td className={`${tdClass} font-mono font-semibold`}>{money(currency, p.amount)}</td>
-                    <td className={`${tdClass} text-xs`}>{p.paidAt.slice(0, 10)}</td>
-                    <td className={tdClass}><StatusLabel status={p.status} /></td>
-                    <td className={tdClass}>
-                      <div className="flex items-center gap-1.5">
-                        {p.receiptNumber && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleDownloadPdf(
-                                `/v1/finance/payments/${p.id}/receipt.pdf`,
-                                `receipt-${p.receiptNumber}.pdf`
-                              )
-                            }
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium"
-                          >
-                            <Download className="w-3.5 h-3.5" /> PDF
-                          </button>
-                        )}
-                        {p.status === 'reconciled' && canManage && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setTargetPayment(p);
-                              setModal('reverse-payment');
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-medium"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" /> Reverse
-                          </button>
-                        )}
-                      </div>
-                    </td>
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={payCampusFilter}
+                onChange={(e) => { setPayCampusFilter(e.target.value); setPayOffset(0); }}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs"
+              >
+                <option value="">All campuses</option>
+                {campuses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+              <select
+                value={payChannelFilter}
+                onChange={(e) => { setPayChannelFilter(e.target.value); setPayOffset(0); }}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs"
+              >
+                <option value="">All channels</option>
+                {channels.map((ch) => <option key={ch.id} value={ch.id}>{ch.displayName}</option>)}
+              </select>
+              <select
+                value={payMethodFilter}
+                onChange={(e) => { setPayMethodFilter(e.target.value); setPayOffset(0); }}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs"
+              >
+                <option value="">All methods</option>
+                <option value="cash">Cash</option>
+                <option value="bank_slip">Bank Slip</option>
+                <option value="cheque">Cheque</option>
+                <option value="mpesa_stk">M-Pesa STK</option>
+                <option value="mpesa_c2b">M-Pesa C2B</option>
+                <option value="mpesa_ratiba">M-Pesa Ratiba</option>
+              </select>
+              <select
+                value={payStatusFilter}
+                onChange={(e) => { setPayStatusFilter(e.target.value); setPayOffset(0); }}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs"
+              >
+                <option value="">All statuses</option>
+                <option value="reconciled">Reconciled</option>
+                <option value="unallocated">Unallocated</option>
+                <option value="pending_stk">Pending STK</option>
+                <option value="reversed">Reversed</option>
+                <option value="failed">Failed</option>
+              </select>
+              <input
+                type="date"
+                value={payFromDate}
+                onChange={(e) => { setPayFromDate(e.target.value); setPayOffset(0); }}
+                aria-label="From date"
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs"
+              />
+              <input
+                type="date"
+                value={payToDate}
+                onChange={(e) => { setPayToDate(e.target.value); setPayOffset(0); }}
+                aria-label="To date"
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs"
+              />
+              {(payCampusFilter || payChannelFilter || payMethodFilter || payStatusFilter || payFromDate || payToDate) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPayCampusFilter('');
+                    setPayChannelFilter('');
+                    setPayMethodFilter('');
+                    setPayStatusFilter('');
+                    setPayFromDate('');
+                    setPayToDate('');
+                    setPayOffset(0);
+                  }}
+                  className="text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 px-2 py-1"
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
+              <table className="w-full min-w-[820px] divide-y divide-slate-200 dark:divide-slate-800">
+                <thead className="bg-slate-50 dark:bg-slate-800/50">
+                  <tr>
+                    <th className={thClass}>Receipt #</th>
+                    <th className={thClass}>Student</th>
+                    <th className={thClass}>Method</th>
+                    <th className={thClass}>Reference</th>
+                    <th className={thClass}>Amount</th>
+                    <th className={thClass}>Date</th>
+                    <th className={thClass}>Status</th>
+                    <th className={thClass}>Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {payments.length === 0 ? (
+                    <tr><td colSpan={8} className="px-4 py-8 text-center text-sm text-slate-500">No payments match the selected filters.</td></tr>
+                  ) : payments.map((p) => (
+                    <tr key={p.id}>
+                      <td className={`${tdClass} font-mono font-medium`}>{p.receiptNumber ?? '—'}</td>
+                      <td className={tdClass}>
+                        <div className="font-medium text-slate-900 dark:text-slate-100">{p.studentName ?? 'Unallocated'}</div>
+                        <div className="text-[11px] text-slate-500">{p.admissionNumber ?? p.accountRefEntered}</div>
+                      </td>
+                      <td className={`${tdClass} uppercase text-xs`}>{p.paymentMethod.replace(/_/g, ' ')}</td>
+                      <td className={`${tdClass} font-mono text-xs`}>{p.providerTxRef ?? '—'}</td>
+                      <td className={`${tdClass} font-mono font-semibold`}>{money(currency, p.amount)}</td>
+                      <td className={`${tdClass} text-xs`}>{p.paidAt.slice(0, 10)}</td>
+                      <td className={tdClass}><StatusLabel status={p.status} /></td>
+                      <td className={tdClass}>
+                        <div className="flex items-center gap-1.5">
+                          {p.receiptNumber && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleDownloadPdf(
+                                  `/v1/finance/payments/${p.id}/receipt.pdf`,
+                                  `receipt-${p.receiptNumber}.pdf`
+                                )
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium"
+                            >
+                              <Download className="w-3.5 h-3.5" /> PDF
+                            </button>
+                          )}
+                          {p.status === 'reconciled' && canManage && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTargetPayment(p);
+                                setModal('reverse-payment');
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-medium"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" /> {isDirectReversalAdmin ? 'Reverse' : 'Request Reversal'}
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>
+                Showing {payTotal === 0 ? 0 : payOffset + 1}–{Math.min(payOffset + payments.length, payTotal)} of {payTotal}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={payOffset === 0}
+                  onClick={() => setPayOffset((v) => Math.max(0, v - 25))}
+                  className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 disabled:opacity-40"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={payOffset + 25 >= payTotal}
+                  onClick={() => setPayOffset((v) => v + 25)}
+                  className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
           </div>
         ) : section === 'suspense' ? (
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
@@ -1488,30 +1792,47 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
                     <td className={tdClass}><StatusLabel status={a.status} /></td>
                     <td className={tdClass}>
                       {a.status === 'pending_approval' && canManage ? (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleApproveAdjustment(a.id)}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" /> Approve
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => {
-                              setTargetAdjustment(a);
-                              setModal('reject-adjustment');
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-medium"
-                          >
-                            <XCircle className="w-3.5 h-3.5" /> Reject
-                          </button>
-                        </div>
+                        (() => {
+                          const isSelf = a.requestedBy === user?.id;
+                          const disabledReason = isSelf
+                            ? 'Awaiting another admin'
+                            : !canApproveAdjustments
+                              ? 'School admin required'
+                              : null;
+                          if (disabledReason) {
+                            return (
+                              <span className="inline-flex items-center gap-1 text-xs text-amber-700 dark:text-amber-300">
+                                <Lock className="w-3 h-3" /> {disabledReason}
+                              </span>
+                            );
+                          }
+                          return (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleApproveAdjustment(a.id)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" /> Approve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  setTargetAdjustment(a);
+                                  setModal('reject-adjustment');
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-medium"
+                              >
+                                <XCircle className="w-3.5 h-3.5" /> Reject
+                              </button>
+                            </div>
+                          );
+                        })()
                       ) : (
                         <span className="text-xs text-slate-400">
-                          {a.status === 'rejected' && a.rejectionReason ? a.rejectionReason : 'Completed'}
+                          {a.status === 'rejected' && a.rejectionReason ? a.rejectionReason : a.status === 'pending_approval' ? 'Pending approval' : 'Completed'}
                         </span>
                       )}
                     </td>
@@ -1575,18 +1896,56 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
                   </button>
                 ))}
               </div>
-              {reportTab === 'arrears' && (
+              <div className="flex flex-wrap items-center gap-2">
                 <select
-                  value={arrearsBucketFilter}
-                  onChange={(e) => setArrearsBucketFilter(e.target.value)}
+                  value={repCampusFilter}
+                  onChange={(e) => setRepCampusFilter(e.target.value)}
                   className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs"
                 >
-                  <option value="">All aging buckets</option>
-                  <option value="0-30d">0–30 days</option>
-                  <option value="31-60d">31–60 days</option>
-                  <option value="60d+">60+ days</option>
+                  <option value="">All campuses</option>
+                  {campuses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
-              )}
+                {reportTab === 'arrears' && (
+                  <>
+                    <select
+                      value={arrearsGradeFilter}
+                      onChange={(e) => setArrearsGradeFilter(e.target.value)}
+                      className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs"
+                    >
+                      <option value="">All grades</option>
+                      {grades.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                    </select>
+                    <select
+                      value={arrearsBucketFilter}
+                      onChange={(e) => setArrearsBucketFilter(e.target.value)}
+                      className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs"
+                    >
+                      <option value="">All aging buckets</option>
+                      <option value="0-30d">0–30 days</option>
+                      <option value="31-60d">31–60 days</option>
+                      <option value="60d+">60+ days</option>
+                    </select>
+                    <input
+                      type="number"
+                      min={0}
+                      step="1"
+                      value={arrearsMinBalance}
+                      onChange={(e) => setArrearsMinBalance(e.target.value)}
+                      placeholder="Min balance"
+                      className="w-28 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs"
+                    />
+                  </>
+                )}
+                {reportTab === 'eod' && (
+                  <input
+                    type="date"
+                    value={eodDate}
+                    onChange={(e) => setEodDate(e.target.value)}
+                    aria-label="End of day date"
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs"
+                  />
+                )}
+              </div>
             </div>
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
@@ -1648,9 +2007,10 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
                   </tbody>
                 </table>
               ) : (
-                <table className="w-full min-w-[600px] divide-y divide-slate-200 dark:divide-slate-800">
+                <table className="w-full min-w-[680px] divide-y divide-slate-200 dark:divide-slate-800">
                   <thead className="bg-slate-50 dark:bg-slate-800/50">
                     <tr>
+                      <th className={thClass}>Campus</th>
                       <th className={thClass}>Method</th>
                       <th className={thClass}>Status</th>
                       <th className={thClass}>Count</th>
@@ -1659,9 +2019,10 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                     {eodGroups.length === 0 ? (
-                      <tr><td colSpan={4} className="px-4 py-8 text-center text-sm text-slate-500">No payments posted today.</td></tr>
+                      <tr><td colSpan={5} className="px-4 py-8 text-center text-sm text-slate-500">No payments posted for {eodDate}.</td></tr>
                     ) : eodGroups.map((g, i) => (
-                      <tr key={`${g.method}-${g.status}-${i}`}>
+                      <tr key={`${g.campusId ?? 'all'}-${g.method}-${g.status}-${i}`}>
+                        <td className={tdClass}>{g.campusId ? (campusNameMap.get(g.campusId) ?? 'Campus') : 'Unassigned'}</td>
                         <td className={`${tdClass} uppercase text-xs font-medium`}>{g.method.replace(/_/g, ' ')}</td>
                         <td className={tdClass}><StatusLabel status={g.status} /></td>
                         <td className={tdClass}>{g.count}</td>
@@ -1675,14 +2036,24 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
           </div>
         ) : section === 'audit-logs' ? (
           <div className="space-y-4">
-            <div className="max-w-sm">
-              <input
-                type="text"
-                value={auditActionFilter}
-                onChange={(e) => setAuditActionFilter(e.target.value)}
-                placeholder="Filter by action (e.g. payment_reversed)…"
-                className={inputClass}
-              />
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={auditCampusFilter}
+                onChange={(e) => { setAuditCampusFilter(e.target.value); setAuditOffset(0); }}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+              >
+                <option value="">All campuses</option>
+                {campuses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+              <div className="flex-1 max-w-sm">
+                <input
+                  type="text"
+                  value={auditActionFilter}
+                  onChange={(e) => { setAuditActionFilter(e.target.value); setAuditOffset(0); }}
+                  placeholder="Filter by action (e.g. payment_reversed)…"
+                  className={inputClass}
+                />
+              </div>
             </div>
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
               <table className="w-full min-w-[760px] divide-y divide-slate-200 dark:divide-slate-800">
@@ -1709,6 +2080,29 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
                   ))}
                 </tbody>
               </table>
+            </div>
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>
+                Showing {auditTotal === 0 ? 0 : auditOffset + 1}–{Math.min(auditOffset + auditLogs.length, auditTotal)} of {auditTotal}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={auditOffset === 0}
+                  onClick={() => setAuditOffset((v) => Math.max(0, v - 25))}
+                  className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 disabled:opacity-40"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={auditOffset + 25 >= auditTotal}
+                  onClick={() => setAuditOffset((v) => v + 25)}
+                  className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
             </div>
           </div>
         ) : section === 'settings' ? (
@@ -1827,7 +2221,19 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
                   <div><label className={labelClass}>Method</label><select className={inputClass} value={mpMethod} onChange={(e) => setMpMethod(e.target.value as 'cash' | 'bank_slip' | 'cheque')}><option value="bank_slip">Bank Slip</option><option value="cheque">Cheque</option><option value="cash">Cash</option></select></div>
                   <div><label className={labelClass}>Amount</label><input required type="number" step="0.01" min="0.01" className={inputClass} value={mpAmount} onChange={(e) => setMpAmount(e.target.value)} /></div>
                 </div>
-                <div><label className={labelClass}>Reference (optional)</label><input className={inputClass} value={mpRef} onChange={(e) => setMpRef(e.target.value)} /></div>
+                <div>
+                  <label className={labelClass}>Collection Channel (optional)</label>
+                  <select className={inputClass} value={mpChannelId} onChange={(e) => setMpChannelId(e.target.value)}>
+                    <option value="">Default / Unassigned</option>
+                    {channels.filter((ch) => ch.isActive).map((ch) => (
+                      <option key={ch.id} value={ch.id}>{ch.displayName} ({ch.accountNumber})</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className={labelClass}>Reference {mpMethod === 'bank_slip' || mpMethod === 'cheque' ? '(recommended for Bank Slip / Cheque)' : '(optional)'}</label>
+                  <input className={inputClass} value={mpRef} onChange={(e) => setMpRef(e.target.value)} placeholder={mpMethod === 'cheque' ? 'e.g. CHQ-004192' : mpMethod === 'bank_slip' ? 'e.g. DEP-881204' : 'Optional receipt note'} />
+                </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div><label className={labelClass}>Payer Name</label><input className={inputClass} value={mpPayerName} onChange={(e) => setMpPayerName(e.target.value)} /></div>
                   <div><label className={labelClass}>Payer Phone</label><input className={inputClass} value={mpPayerPhone} onChange={(e) => setMpPayerPhone(e.target.value)} placeholder="07..." /></div>
@@ -1905,7 +2311,92 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
                 <div><label className={labelClass}>Channel Type</label><select className={inputClass} value={chType} onChange={(e) => setChType(e.target.value as typeof chType)}><option value="bank_account">Bank Account</option><option value="cash">Cash Desk</option><option value="mpesa_paybill">M-Pesa Paybill (Deferred)</option><option value="mpesa_till">M-Pesa Till (Deferred)</option><option value="mpesa_ratiba">M-Pesa Ratiba (Deferred)</option></select></div>
                 <div><label className={labelClass}>Display Name</label><input required className={inputClass} value={chName} onChange={(e) => setChName(e.target.value)} /></div>
                 <div><label className={labelClass}>Account / Shortcode Number</label><input required className={inputClass} value={chAccount} onChange={(e) => setChAccount(e.target.value)} /></div>
-                <div className="flex justify-end gap-2"><button type="button" onClick={() => setModal(null)} className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700">Cancel</button><button type="submit" disabled={busy} className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] text-white">Add Channel</button></div>
+                {chType.startsWith('mpesa_') && (
+                  <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 space-y-3">
+                    <div className="flex items-start gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                      <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                      <span>Optional Daraja credentials. Encrypted with AES-256-GCM; never returned after save.</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className={labelClass}>Environment</label>
+                        <select className={inputClass} value={chEnvironment} onChange={(e) => setChEnvironment(e.target.value as 'sandbox' | 'production')}>
+                          <option value="sandbox">Sandbox</option>
+                          <option value="production">Production</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className={labelClass}>Passkey</label>
+                        <input type="password" autoComplete="new-password" className={inputClass} value={chPasskey} onChange={(e) => setChPasskey(e.target.value)} placeholder="Write-only" />
+                      </div>
+                    </div>
+                    <div>
+                      <label className={labelClass}>Consumer Key</label>
+                      <input type="password" autoComplete="new-password" className={inputClass} value={chConsumerKey} onChange={(e) => setChConsumerKey(e.target.value)} placeholder="Write-only" />
+                    </div>
+                    <div>
+                      <label className={labelClass}>Consumer Secret</label>
+                      <input type="password" autoComplete="new-password" className={inputClass} value={chConsumerSecret} onChange={(e) => setChConsumerSecret(e.target.value)} placeholder="Write-only" />
+                    </div>
+                  </div>
+                )}
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChConsumerKey('');
+                      setChConsumerSecret('');
+                      setChPasskey('');
+                      setModal(null);
+                    }}
+                    className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700"
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" disabled={busy} className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] text-white">Add Channel</button>
+                </div>
+              </form>
+            )}
+
+            {modal === 'send-reminders' && (
+              <form onSubmit={(e) => void handleSendReminders(e)} className="p-5 space-y-4">
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Queues one consolidated balance reminder per guardian with a direct <span className="font-mono">/app/my-fees</span> link. Active M-Pesa Ratiba plans and balances below threshold are skipped automatically.
+                </p>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className={labelClass}>Campus (optional)</label>
+                    <select className={inputClass} value={remCampusId} onChange={(e) => setRemCampusId(e.target.value)}>
+                      <option value="">All accessible campuses</option>
+                      {campuses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={labelClass}>Grade (optional)</label>
+                    <select className={inputClass} value={remGradeId} onChange={(e) => setRemGradeId(e.target.value)}>
+                      <option value="">All grades</option>
+                      {grades.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className={labelClass}>Minimum Balance Override (optional)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    className={inputClass}
+                    value={remMinBalance}
+                    onChange={(e) => setRemMinBalance(e.target.value)}
+                    placeholder={`Default: ${settings.minReminderThreshold}`}
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button type="button" onClick={() => setModal(null)} className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700">Cancel</button>
+                  <button type="submit" disabled={busy} className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] text-white">
+                    <Bell className="w-3.5 h-3.5" /> Queue Reminders
+                  </button>
+                </div>
               </form>
             )}
           </div>

@@ -5,6 +5,7 @@ import {
   FileImage,
   FileText,
   GraduationCap,
+  Receipt,
 } from 'lucide-react';
 import type { StudentWithGuardians } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
@@ -128,6 +129,15 @@ export function MyStudentProfilePage() {
             student.campusName,
             <span key="st" className="font-medium text-white">Active Student</span>,
           ]}
+          actions={
+            <button
+              type="button"
+              onClick={() => navigate('/app/my-fees')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-semibold transition-colors"
+            >
+              <Receipt className="w-3.5 h-3.5" /> View My Fees &amp; Receipts
+            </button>
+          }
           footer={
             <dl className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-y divide-slate-200 dark:divide-slate-800 text-xs">
               <div className="px-5 py-3.5">

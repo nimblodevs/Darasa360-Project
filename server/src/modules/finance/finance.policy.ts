@@ -84,6 +84,70 @@ export function resolveFinanceActor(
   };
 }
 
+/**
+ * Returns true if the user has an active guardian profile linked to at least one
+ * non-deleted student inside the given organization and school.
+ */
+export function hasActiveGuardianLink(
+  db: DarasaDatabase,
+  userId: string,
+  organizationId: string,
+  schoolId: string
+): boolean {
+  const guardianIds = db.tables.guardians
+    .filter(
+      (g) =>
+        g.schoolId === schoolId &&
+        g.organizationId === organizationId &&
+        g.deletedAt === null &&
+        g.userId === userId
+    )
+    .map((g) => g.id);
+  if (guardianIds.length === 0) return false;
+  return db.tables.studentGuardians.some(
+    (sg) =>
+      sg.schoolId === schoolId &&
+      sg.organizationId === organizationId &&
+      sg.deletedAt === null &&
+      guardianIds.includes(sg.guardianId)
+  );
+}
+
+/**
+ * Resolves a finance actor for parent/guardian self-service endpoints.
+ * Permits users with the parent role, finance.self.read permission, OR staff/admin
+ * accounts that hold an active guardian link inside the active school.
+ * Non-parent staff without a guardian link remain strictly blocked (403 FINANCE_FORBIDDEN).
+ * Child-level ownership is always enforced downstream by assertParentGuardianLink.
+ */
+export function resolveParentFinanceActor(
+  ctx: AuthzContext,
+  db: DarasaDatabase
+): FinanceActor {
+  const { organizationId, schoolId } = assertSchoolContext(ctx);
+  const isParentRole = ctx.roleKeys.includes('parent');
+  const hasSelfRead = ctx.permissions.includes('finance.self.read');
+  const isLinkedGuardian = hasActiveGuardianLink(db, ctx.userId, organizationId, schoolId);
+
+  if (!isParentRole && !hasSelfRead && !isLinkedGuardian) {
+    throw new ApiError(
+      403,
+      'FINANCE_FORBIDDEN',
+      'You do not have permission to access parent fee records.'
+    );
+  }
+
+  return {
+    userId: ctx.userId,
+    organizationId,
+    schoolId,
+    roleCategory: 'parent',
+    roleKey: isParentRole ? 'parent' : ctx.roleKeys[0] ?? 'parent',
+    isSchoolWide: false,
+    allowedCampusIds: [],
+  };
+}
+
 export function assertCampusScope(actor: FinanceActor, campusId: string | null | undefined): void {
   if (actor.isSchoolWide || actor.allowedCampusIds === null) return;
   if (!campusId || !actor.allowedCampusIds.includes(campusId)) {
