@@ -5,6 +5,7 @@ export {
   type UpdateStudentInput,
   type LinkGuardianInput,
   type StudentActionMeta,
+  type TransitionStudentStatusInput,
 } from './students.service.ts';
 export type {
   Gender,

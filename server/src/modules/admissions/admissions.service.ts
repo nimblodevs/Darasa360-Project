@@ -2341,6 +2341,180 @@ export class AdmissionsService {
         }
       }
 
+      this.db.insertStatusAuditLog({
+        id: generateUuid(),
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId,
+        entityType: 'STUDENT',
+        entityId: student.id,
+        fromStatus: null,
+        toStatus: 'ACTIVE',
+        reason: `Enrolled from application ${existing.applicationNumber}`,
+        changedBy: input.actorUserId,
+        metadata: {
+          admissionNumber: student.admissionNumber,
+          sourceApplicationId: existing.id,
+        },
+        changedAt: now,
+      });
+
+      const schoolYears = this.db.tables.academicYears.filter(
+        (y) =>
+          y.organizationId === input.organizationId &&
+          y.schoolId === input.schoolId &&
+          y.deletedAt === null
+      );
+      const matchingYear =
+        (existing.intakeYear
+          ? schoolYears.find(
+              (y) =>
+                y.status !== 'CLOSED' &&
+                (y.code.includes(existing.intakeYear!) || y.name.includes(existing.intakeYear!))
+            )
+          : undefined) ??
+        schoolYears.find((y) => y.isCurrent && y.status !== 'CLOSED') ??
+        schoolYears.find((y) => y.status === 'ACTIVE');
+
+      if (matchingYear) {
+        const gradeMatch = this.db.tables.gradeLevels.find(
+          (g) =>
+            g.organizationId === input.organizationId &&
+            g.schoolId === input.schoolId &&
+            g.deletedAt === null &&
+            g.name.trim().toLowerCase() === student.gradeLevel.trim().toLowerCase()
+        );
+        const classMatch = gradeMatch
+          ? this.db.tables.classes.find(
+              (c) =>
+                c.organizationId === input.organizationId &&
+                c.schoolId === input.schoolId &&
+                c.campusId === campusId &&
+                c.gradeLevelId === gradeMatch.id &&
+                c.deletedAt === null &&
+                (!student.stream ||
+                  (c.streamName ?? '').trim().toLowerCase() === student.stream.trim().toLowerCase())
+            ) ??
+            this.db.tables.classes.find(
+              (c) =>
+                c.organizationId === input.organizationId &&
+                c.schoolId === input.schoolId &&
+                c.campusId === campusId &&
+                c.gradeLevelId === gradeMatch.id &&
+                c.deletedAt === null
+            )
+          : undefined;
+
+        const boardingType = existing.boardingPreference === 'BOARDING' ? 'BOARDING' : 'DAY';
+        const placement = this.db.insertPlacement({
+          id: generateUuid(),
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId,
+          studentId: student.id,
+          academicYearId: matchingYear.id,
+          gradeLevelId: gradeMatch?.id ?? null,
+          classId: classMatch?.id ?? null,
+          boardingType,
+          status: 'ASSIGNED',
+          effectiveFrom: now,
+          endedAt: null,
+          notes: `Initial placement from application ${existing.applicationNumber}`,
+          createdBy: input.actorUserId,
+          createdAt: now,
+          updatedAt: now,
+        });
+
+        this.db.insertStatusAuditLog({
+          id: generateUuid(),
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId,
+          entityType: 'PLACEMENT',
+          entityId: placement.id,
+          fromStatus: null,
+          toStatus: 'ASSIGNED',
+          reason: `Initial placement from application ${existing.applicationNumber}`,
+          changedBy: input.actorUserId,
+          metadata: { studentId: student.id, academicYearId: matchingYear.id },
+          changedAt: now,
+        });
+
+        if (classMatch) {
+          this.db.insertStudentEnrollment({
+            id: generateUuid(),
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            campusId,
+            studentId: student.id,
+            academicYearId: matchingYear.id,
+            classId: classMatch.id,
+            status: 'ENROLLED',
+            enrolledAt: now,
+            endedAt: null,
+            notes: `Enrolled from application ${existing.applicationNumber}`,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+
+        const yearTerms = this.db.tables.terms.filter(
+          (t) =>
+            t.organizationId === input.organizationId &&
+            t.schoolId === input.schoolId &&
+            t.academicYearId === matchingYear.id &&
+            t.deletedAt === null &&
+            t.status !== 'CLOSED'
+        );
+        const intakeTermSeq =
+          existing.intakeTerm === 'TERM_1'
+            ? 1
+            : existing.intakeTerm === 'TERM_2'
+              ? 2
+              : existing.intakeTerm === 'TERM_3'
+                ? 3
+                : null;
+        const matchingTerm =
+          (intakeTermSeq !== null
+            ? yearTerms.find((t) => t.sequenceOrder === intakeTermSeq)
+            : undefined) ??
+          yearTerms.find((t) => t.isCurrent) ??
+          yearTerms.sort((a, b) => a.sequenceOrder - b.sequenceOrder)[0];
+
+        if (matchingTerm) {
+          const termEnrollment = this.db.insertTermEnrollment({
+            id: generateUuid(),
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            campusId,
+            studentId: student.id,
+            placementId: placement.id,
+            termId: matchingTerm.id,
+            status: 'PENDING_FEES',
+            enrolledAt: null,
+            droppedAt: null,
+            notes: `Initial term enrollment from application ${existing.applicationNumber}`,
+            createdAt: now,
+            updatedAt: now,
+          });
+
+          this.db.insertStatusAuditLog({
+            id: generateUuid(),
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            campusId,
+            entityType: 'TERM_ENROLLMENT',
+            entityId: termEnrollment.id,
+            fromStatus: null,
+            toStatus: 'PENDING_FEES',
+            reason: `Initial term enrollment from application ${existing.applicationNumber}`,
+            changedBy: input.actorUserId,
+            metadata: { studentId: student.id, termId: matchingTerm.id },
+            changedAt: now,
+          });
+        }
+      }
+
       this.audit.record({
         organizationId: input.organizationId,
         schoolId: input.schoolId,

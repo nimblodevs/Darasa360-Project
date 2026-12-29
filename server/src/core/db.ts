@@ -10,13 +10,16 @@ import type {
   AcademicYearRecord,
   CampusCurriculumRecord,
   ClassRecord,
+  CourseEnrollmentRecord,
   GradeLevelRecord,
   GradingScaleBandRecord,
+  PlacementRecord,
   SchoolCurriculumRecord,
   StudentAssignmentRecord,
   StudentAssignmentSubmissionRecord,
   StudentEnrollmentRecord,
   SubjectRecord,
+  TermEnrollmentRecord,
   TermRecord,
 } from '../modules/academics/index.ts';
 import type { AuditLogRecord } from '../modules/audit/index.ts';
@@ -41,10 +44,19 @@ import type {
   ApplicantWorkflowEvent,
 } from '../modules/admissions/index.ts';
 import type {
+  CreditNoteRecord,
+  FeeScheduleRecord,
+  InvoicePaymentRecord,
+  InvoiceRecord,
+  InvoiceType,
+  StudentCreditBalanceRecord,
+} from '../modules/billing/index.ts';
+import type {
   MedicalHistoryEntry,
   MedicalLeaveRecord,
   RecordStatus,
   ScopeLevel,
+  StatusAuditLogRecord,
 } from '../common/types/domain.ts';
 import { generateUuid, hashPassword } from './crypto.ts';
 import {
@@ -175,6 +187,10 @@ export interface DarasaSchemaState {
   classes: ClassRecord[];
   subjects: SubjectRecord[];
   studentEnrollments: StudentEnrollmentRecord[];
+  placements: PlacementRecord[];
+  termEnrollments: TermEnrollmentRecord[];
+  courseEnrollments: CourseEnrollmentRecord[];
+  statusAuditLogs: StatusAuditLogRecord[];
   studentAssignments: StudentAssignmentRecord[];
   studentAssignmentSubmissions: StudentAssignmentSubmissionRecord[];
   staffProfiles: StaffProfileRecord[];
@@ -183,6 +199,11 @@ export interface DarasaSchemaState {
   medicalLeaveRecords: MedicalLeaveRecord[];
   applicants: ApplicantRecord[];
   applicantWorkflowEvents: ApplicantWorkflowEvent[];
+  feeSchedules: FeeScheduleRecord[];
+  invoices: InvoiceRecord[];
+  creditNotes: CreditNoteRecord[];
+  studentCreditBalances: StudentCreditBalanceRecord[];
+  invoicePayments: InvoicePaymentRecord[];
   settings?: DbSettingsStore;
 }
 
@@ -278,6 +299,10 @@ function createEmptyState(): DarasaSchemaState {
     classes: [],
     subjects: [],
     studentEnrollments: [],
+    placements: [],
+    termEnrollments: [],
+    courseEnrollments: [],
+    statusAuditLogs: [],
     studentAssignments: [],
     studentAssignmentSubmissions: [],
     staffProfiles: [],
@@ -286,6 +311,11 @@ function createEmptyState(): DarasaSchemaState {
     medicalLeaveRecords: [],
     applicants: [],
     applicantWorkflowEvents: [],
+    feeSchedules: [],
+    invoices: [],
+    creditNotes: [],
+    studentCreditBalances: [],
+    invoicePayments: [],
     settings: {
       userPreferences: {},
       organizations: {},
@@ -407,6 +437,10 @@ export class DarasaDatabase {
         base.classes = Array.isArray(base.classes) ? base.classes : [];
         base.subjects = Array.isArray(base.subjects) ? base.subjects : [];
         base.studentEnrollments = Array.isArray(base.studentEnrollments) ? base.studentEnrollments : [];
+        base.placements = Array.isArray(base.placements) ? base.placements : [];
+        base.termEnrollments = Array.isArray(base.termEnrollments) ? base.termEnrollments : [];
+        base.courseEnrollments = Array.isArray(base.courseEnrollments) ? base.courseEnrollments : [];
+        base.statusAuditLogs = Array.isArray(base.statusAuditLogs) ? base.statusAuditLogs : [];
         base.studentAssignments = Array.isArray(base.studentAssignments) ? base.studentAssignments : [];
         base.studentAssignmentSubmissions = Array.isArray(base.studentAssignmentSubmissions)
           ? base.studentAssignmentSubmissions
@@ -423,6 +457,13 @@ export class DarasaDatabase {
         base.applicantWorkflowEvents = Array.isArray(base.applicantWorkflowEvents)
           ? base.applicantWorkflowEvents
           : [];
+        base.feeSchedules = Array.isArray(base.feeSchedules) ? base.feeSchedules : [];
+        base.invoices = Array.isArray(base.invoices) ? base.invoices : [];
+        base.creditNotes = Array.isArray(base.creditNotes) ? base.creditNotes : [];
+        base.studentCreditBalances = Array.isArray(base.studentCreditBalances)
+          ? base.studentCreditBalances
+          : [];
+        base.invoicePayments = Array.isArray(base.invoicePayments) ? base.invoicePayments : [];
         const existingSettings = base.settings;
         base.settings = {
           platform: existingSettings?.platform,
@@ -1704,6 +1745,22 @@ export class DarasaDatabase {
     return this.state.studentEnrollments.filter((e) => this.organizationVisible(e.organizationId));
   }
 
+  public selectPlacements(): PlacementRecord[] {
+    return this.state.placements.filter((p) => this.organizationVisible(p.organizationId));
+  }
+
+  public selectTermEnrollments(): TermEnrollmentRecord[] {
+    return this.state.termEnrollments.filter((t) => this.organizationVisible(t.organizationId));
+  }
+
+  public selectCourseEnrollments(): CourseEnrollmentRecord[] {
+    return this.state.courseEnrollments.filter((c) => this.organizationVisible(c.organizationId));
+  }
+
+  public selectStatusAuditLogs(): StatusAuditLogRecord[] {
+    return this.state.statusAuditLogs.filter((l) => this.organizationVisible(l.organizationId));
+  }
+
   public selectStaffProfiles(includeArchived = false): StaffProfileRecord[] {
     return this.state.staffProfiles.filter(
       (s) => (includeArchived || s.deletedAt === null) && this.organizationVisible(s.organizationId)
@@ -2326,6 +2383,291 @@ export class DarasaDatabase {
     return this.state.studentEnrollments[idx];
   }
 
+  // ---- Decoupled Placement, Term Enrollment, Course Enrollment & Status Audit Writes ----
+  public insertPlacement(row: PlacementRecord): PlacementRecord {
+    if (
+      !this.state.campuses.some(
+        (c) =>
+          c.id === row.campusId &&
+          c.schoolId === row.schoolId &&
+          c.organizationId === row.organizationId &&
+          c.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_placements_campus_scope', 'Composite FK violation: campus mismatch.');
+    }
+    if (
+      !this.state.students.some(
+        (s) =>
+          s.id === row.studentId &&
+          s.schoolId === row.schoolId &&
+          s.organizationId === row.organizationId &&
+          s.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_placements_student_scope', 'Composite FK violation: student mismatch.');
+    }
+    if (
+      !this.state.academicYears.some(
+        (y) =>
+          y.id === row.academicYearId &&
+          y.schoolId === row.schoolId &&
+          y.organizationId === row.organizationId &&
+          y.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_placements_year_scope', 'Composite FK violation: academic year mismatch.');
+    }
+    if (
+      row.gradeLevelId &&
+      !this.state.gradeLevels.some(
+        (g) =>
+          g.id === row.gradeLevelId &&
+          g.schoolId === row.schoolId &&
+          g.organizationId === row.organizationId &&
+          g.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_placements_grade_scope', 'Composite FK violation: grade level mismatch.');
+    }
+    if (
+      row.classId &&
+      !this.state.classes.some(
+        (c) =>
+          c.id === row.classId &&
+          c.schoolId === row.schoolId &&
+          c.organizationId === row.organizationId &&
+          c.campusId === row.campusId &&
+          c.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError(
+        'fk_placements_class_scope',
+        'Composite FK violation: class does not match campus/school/organization.'
+      );
+    }
+    if (
+      row.status === 'ASSIGNED' &&
+      row.endedAt === null &&
+      this.state.placements.some(
+        (p) =>
+          p.schoolId === row.schoolId &&
+          p.studentId === row.studentId &&
+          p.academicYearId === row.academicYearId &&
+          p.status === 'ASSIGNED' &&
+          p.endedAt === null
+      )
+    ) {
+      throw new DbConstraintError(
+        'uq_placements_one_assigned_per_year',
+        'Student already has an active ASSIGNED placement in this academic year.'
+      );
+    }
+    this.state.placements.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public updatePlacement(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    patch: Partial<PlacementRecord>
+  ): PlacementRecord | null {
+    const idx = this.state.placements.findIndex(
+      (p) => p.id === id && p.schoolId === schoolId && p.organizationId === organizationId
+    );
+    if (idx === -1) return null;
+    const current = this.state.placements[idx];
+    const nextStatus = patch.status ?? current.status;
+    const nextEndedAt = patch.endedAt !== undefined ? patch.endedAt : current.endedAt;
+    if (
+      nextStatus === 'ASSIGNED' &&
+      nextEndedAt === null &&
+      this.state.placements.some(
+        (p) =>
+          p.id !== id &&
+          p.schoolId === schoolId &&
+          p.studentId === current.studentId &&
+          p.academicYearId === current.academicYearId &&
+          p.status === 'ASSIGNED' &&
+          p.endedAt === null
+      )
+    ) {
+      throw new DbConstraintError(
+        'uq_placements_one_assigned_per_year',
+        'Student already has an active ASSIGNED placement in this academic year.'
+      );
+    }
+    this.state.placements[idx] = {
+      ...current,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.placements[idx];
+  }
+
+  public insertTermEnrollment(row: TermEnrollmentRecord): TermEnrollmentRecord {
+    if (
+      !this.state.campuses.some(
+        (c) =>
+          c.id === row.campusId &&
+          c.schoolId === row.schoolId &&
+          c.organizationId === row.organizationId &&
+          c.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_term_enroll_campus_scope', 'Composite FK violation: campus mismatch.');
+    }
+    if (
+      !this.state.students.some(
+        (s) =>
+          s.id === row.studentId &&
+          s.schoolId === row.schoolId &&
+          s.organizationId === row.organizationId &&
+          s.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_term_enroll_student_scope', 'Composite FK violation: student mismatch.');
+    }
+    if (
+      !this.state.placements.some(
+        (p) =>
+          p.id === row.placementId &&
+          p.schoolId === row.schoolId &&
+          p.organizationId === row.organizationId &&
+          p.studentId === row.studentId
+      )
+    ) {
+      throw new DbConstraintError('fk_term_enroll_placement_scope', 'Composite FK violation: placement mismatch.');
+    }
+    if (
+      !this.state.terms.some(
+        (t) =>
+          t.id === row.termId &&
+          t.schoolId === row.schoolId &&
+          t.organizationId === row.organizationId &&
+          t.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_term_enroll_term_scope', 'Composite FK violation: term mismatch.');
+    }
+    if (
+      this.state.termEnrollments.some(
+        (t) =>
+          t.schoolId === row.schoolId &&
+          t.studentId === row.studentId &&
+          t.termId === row.termId
+      )
+    ) {
+      throw new DbConstraintError(
+        'uq_term_enrollments_student_term',
+        'Student already has an enrollment record for this term.'
+      );
+    }
+    this.state.termEnrollments.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public updateTermEnrollment(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    patch: Partial<TermEnrollmentRecord>
+  ): TermEnrollmentRecord | null {
+    const idx = this.state.termEnrollments.findIndex(
+      (t) => t.id === id && t.schoolId === schoolId && t.organizationId === organizationId
+    );
+    if (idx === -1) return null;
+    this.state.termEnrollments[idx] = {
+      ...this.state.termEnrollments[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.termEnrollments[idx];
+  }
+
+  public insertCourseEnrollment(row: CourseEnrollmentRecord): CourseEnrollmentRecord {
+    if (
+      !this.state.students.some(
+        (s) =>
+          s.id === row.studentId &&
+          s.schoolId === row.schoolId &&
+          s.organizationId === row.organizationId &&
+          s.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_course_enroll_student_scope', 'Composite FK violation: student mismatch.');
+    }
+    if (
+      !this.state.termEnrollments.some(
+        (t) =>
+          t.id === row.termEnrollmentId &&
+          t.schoolId === row.schoolId &&
+          t.organizationId === row.organizationId &&
+          t.studentId === row.studentId
+      )
+    ) {
+      throw new DbConstraintError('fk_course_enroll_term_scope', 'Composite FK violation: term enrollment mismatch.');
+    }
+    if (
+      !this.state.subjects.some(
+        (sub) =>
+          sub.id === row.subjectId &&
+          sub.schoolId === row.schoolId &&
+          sub.organizationId === row.organizationId &&
+          sub.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_course_enroll_subject_scope', 'Composite FK violation: subject mismatch.');
+    }
+    if (
+      this.state.courseEnrollments.some(
+        (c) =>
+          c.schoolId === row.schoolId &&
+          c.termEnrollmentId === row.termEnrollmentId &&
+          c.subjectId === row.subjectId
+      )
+    ) {
+      throw new DbConstraintError(
+        'uq_course_enrollments_term_subject',
+        'Student is already enrolled in this subject for the selected term.'
+      );
+    }
+    this.state.courseEnrollments.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public updateCourseEnrollment(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    patch: Partial<CourseEnrollmentRecord>
+  ): CourseEnrollmentRecord | null {
+    const idx = this.state.courseEnrollments.findIndex(
+      (c) => c.id === id && c.schoolId === schoolId && c.organizationId === organizationId
+    );
+    if (idx === -1) return null;
+    this.state.courseEnrollments[idx] = {
+      ...this.state.courseEnrollments[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.courseEnrollments[idx];
+  }
+
+  public insertStatusAuditLog(row: StatusAuditLogRecord): StatusAuditLogRecord {
+    const frozen = Object.freeze({ ...row }) as StatusAuditLogRecord;
+    this.state.statusAuditLogs.push(frozen);
+    this.flushIfNeeded();
+    return row;
+  }
+
   public insertStudentAssignment(row: StudentAssignmentRecord): StudentAssignmentRecord {
     if (
       !this.state.campuses.some(
@@ -2881,6 +3223,288 @@ export class DarasaDatabase {
       );
     }
     this.state.applicantWorkflowEvents.push(Object.freeze({ ...row }) as ApplicantWorkflowEvent);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  // ---- Billing RLS Reads, Sequences & Constraint-Enforced Writes ----
+  public selectFeeSchedules(): FeeScheduleRecord[] {
+    return this.state.feeSchedules.filter(
+      (f) => f.deletedAt === null && this.organizationVisible(f.organizationId)
+    );
+  }
+
+  public insertFeeSchedule(row: FeeScheduleRecord): FeeScheduleRecord {
+    if (
+      !this.state.academicYears.some(
+        (y) =>
+          y.id === row.academicYearId &&
+          y.schoolId === row.schoolId &&
+          y.organizationId === row.organizationId &&
+          y.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_fee_schedule_year_scope', 'Academic year mismatch.');
+    }
+    this.state.feeSchedules.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public updateFeeSchedule(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    patch: Partial<FeeScheduleRecord>
+  ): FeeScheduleRecord | null {
+    const idx = this.state.feeSchedules.findIndex(
+      (f) =>
+        f.id === id &&
+        f.schoolId === schoolId &&
+        f.organizationId === organizationId &&
+        f.deletedAt === null
+    );
+    if (idx === -1) return null;
+    this.state.feeSchedules[idx] = {
+      ...this.state.feeSchedules[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.feeSchedules[idx];
+  }
+
+  public softDeleteFeeSchedule(id: string, schoolId: string, organizationId: string): boolean {
+    const row = this.state.feeSchedules.find(
+      (f) =>
+        f.id === id &&
+        f.schoolId === schoolId &&
+        f.organizationId === organizationId &&
+        f.deletedAt === null
+    );
+    if (!row) return false;
+    const now = new Date().toISOString();
+    row.deletedAt = now;
+    row.updatedAt = now;
+    this.flushIfNeeded();
+    return true;
+  }
+
+  public generateNextInvoiceNumber(schoolId: string, invoiceType: InvoiceType): string {
+    const year = new Date().getFullYear();
+    const prefix = invoiceType === 'SUPPLEMENTAL_TRANSFER' ? `INV-SUP-${year}-` : `INV-${year}-`;
+    let maxSeq = 0;
+    const existing = new Set<string>();
+    for (const inv of this.state.invoices) {
+      if (inv.schoolId !== schoolId) continue;
+      const num = inv.invoiceNumber.toUpperCase();
+      existing.add(num);
+      if (!num.startsWith(prefix)) continue;
+      const parsed = Number.parseInt(num.slice(prefix.length), 10);
+      if (Number.isFinite(parsed) && parsed > maxSeq) maxSeq = parsed;
+    }
+    let next = maxSeq + 1;
+    let candidate = `${prefix}${String(next).padStart(4, '0')}`;
+    while (existing.has(candidate)) {
+      next += 1;
+      candidate = `${prefix}${String(next).padStart(4, '0')}`;
+    }
+    return candidate;
+  }
+
+  public generateNextCreditNoteNumber(schoolId: string): string {
+    const year = new Date().getFullYear();
+    const prefix = `CN-${year}-`;
+    let maxSeq = 0;
+    const existing = new Set<string>();
+    for (const cn of this.state.creditNotes) {
+      if (cn.schoolId !== schoolId) continue;
+      const num = cn.creditNoteNumber.toUpperCase();
+      existing.add(num);
+      if (!num.startsWith(prefix)) continue;
+      const parsed = Number.parseInt(num.slice(prefix.length), 10);
+      if (Number.isFinite(parsed) && parsed > maxSeq) maxSeq = parsed;
+    }
+    let next = maxSeq + 1;
+    let candidate = `${prefix}${String(next).padStart(4, '0')}`;
+    while (existing.has(candidate)) {
+      next += 1;
+      candidate = `${prefix}${String(next).padStart(4, '0')}`;
+    }
+    return candidate;
+  }
+
+  public generateNextReceiptNumber(schoolId: string): string {
+    const year = new Date().getFullYear();
+    const prefix = `RCT-${year}-`;
+    let maxSeq = 0;
+    const existing = new Set<string>();
+    for (const p of this.state.invoicePayments) {
+      if (p.schoolId !== schoolId) continue;
+      const num = p.receiptNumber.toUpperCase();
+      existing.add(num);
+      if (!num.startsWith(prefix)) continue;
+      const parsed = Number.parseInt(num.slice(prefix.length), 10);
+      if (Number.isFinite(parsed) && parsed > maxSeq) maxSeq = parsed;
+    }
+    let next = maxSeq + 1;
+    let candidate = `${prefix}${String(next).padStart(4, '0')}`;
+    while (existing.has(candidate)) {
+      next += 1;
+      candidate = `${prefix}${String(next).padStart(4, '0')}`;
+    }
+    return candidate;
+  }
+
+  public selectInvoices(): InvoiceRecord[] {
+    return this.state.invoices.filter((i) => this.organizationVisible(i.organizationId));
+  }
+
+  public insertInvoice(row: InvoiceRecord): InvoiceRecord {
+    if (
+      !this.state.termEnrollments.some(
+        (te) =>
+          te.id === row.termEnrollmentId &&
+          te.schoolId === row.schoolId &&
+          te.organizationId === row.organizationId
+      )
+    ) {
+      throw new DbConstraintError('fk_invoice_term_enrollment', 'Term enrollment mismatch.');
+    }
+    if (
+      this.state.invoices.some(
+        (i) =>
+          i.schoolId === row.schoolId &&
+          i.invoiceNumber.toUpperCase() === row.invoiceNumber.toUpperCase()
+      )
+    ) {
+      throw new DbConstraintError('uq_invoices_school_number', 'Invoice number already exists.');
+    }
+    if (
+      this.state.invoices.some(
+        (i) => i.schoolId === row.schoolId && i.idempotencyKey === row.idempotencyKey
+      )
+    ) {
+      throw new DbConstraintError('uq_invoices_idempotency', 'Duplicate invoice idempotency key.');
+    }
+    this.state.invoices.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public updateInvoice(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    patch: Partial<InvoiceRecord>
+  ): InvoiceRecord | null {
+    const idx = this.state.invoices.findIndex(
+      (i) => i.id === id && i.schoolId === schoolId && i.organizationId === organizationId
+    );
+    if (idx === -1) return null;
+    this.state.invoices[idx] = {
+      ...this.state.invoices[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.invoices[idx];
+  }
+
+  public selectCreditNotes(): CreditNoteRecord[] {
+    return this.state.creditNotes.filter((c) => this.organizationVisible(c.organizationId));
+  }
+
+  public insertCreditNote(row: CreditNoteRecord): CreditNoteRecord {
+    if (
+      !this.state.invoices.some(
+        (i) =>
+          i.id === row.invoiceId &&
+          i.schoolId === row.schoolId &&
+          i.organizationId === row.organizationId
+      )
+    ) {
+      throw new DbConstraintError('fk_credit_note_invoice', 'Referenced invoice mismatch.');
+    }
+    if (
+      this.state.creditNotes.some(
+        (c) =>
+          c.schoolId === row.schoolId &&
+          c.creditNoteNumber.toUpperCase() === row.creditNoteNumber.toUpperCase()
+      )
+    ) {
+      throw new DbConstraintError('uq_credit_notes_school_number', 'Credit note number already exists.');
+    }
+    if (
+      this.state.creditNotes.some(
+        (c) => c.schoolId === row.schoolId && c.idempotencyKey === row.idempotencyKey
+      )
+    ) {
+      throw new DbConstraintError('uq_credit_notes_idempotency', 'Duplicate credit note idempotency key.');
+    }
+    const frozen = Object.freeze({ ...row }) as CreditNoteRecord;
+    this.state.creditNotes.push(frozen);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public selectStudentCreditBalances(): StudentCreditBalanceRecord[] {
+    return this.state.studentCreditBalances.filter((b) =>
+      this.organizationVisible(b.organizationId)
+    );
+  }
+
+  public insertStudentCreditBalance(row: StudentCreditBalanceRecord): StudentCreditBalanceRecord {
+    this.state.studentCreditBalances.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public updateStudentCreditBalance(
+    id: string,
+    schoolId: string,
+    organizationId: string,
+    patch: Partial<StudentCreditBalanceRecord>
+  ): StudentCreditBalanceRecord | null {
+    const idx = this.state.studentCreditBalances.findIndex(
+      (b) => b.id === id && b.schoolId === schoolId && b.organizationId === organizationId
+    );
+    if (idx === -1) return null;
+    this.state.studentCreditBalances[idx] = {
+      ...this.state.studentCreditBalances[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.studentCreditBalances[idx];
+  }
+
+  public selectInvoicePayments(): InvoicePaymentRecord[] {
+    return this.state.invoicePayments.filter((p) => this.organizationVisible(p.organizationId));
+  }
+
+  public insertInvoicePayment(row: InvoicePaymentRecord): InvoicePaymentRecord {
+    if (
+      !this.state.invoices.some(
+        (i) =>
+          i.id === row.invoiceId &&
+          i.schoolId === row.schoolId &&
+          i.organizationId === row.organizationId
+      )
+    ) {
+      throw new DbConstraintError('fk_payment_invoice', 'Referenced invoice mismatch.');
+    }
+    if (
+      this.state.invoicePayments.some(
+        (p) =>
+          p.schoolId === row.schoolId &&
+          p.receiptNumber.toUpperCase() === row.receiptNumber.toUpperCase()
+      )
+    ) {
+      throw new DbConstraintError('uq_invoice_payments_receipt', 'Receipt number already exists.');
+    }
+    const frozen = Object.freeze({ ...row }) as InvoicePaymentRecord;
+    this.state.invoicePayments.push(frozen);
     this.flushIfNeeded();
     return row;
   }

@@ -2,12 +2,17 @@ import type {
   AcademicStatus,
   AcademicYearRecord,
   AssignmentSubmissionStatus,
+  BoardingType,
   CampusCurriculumRecord,
   ClassRecord,
+  CourseEnrollmentRecord,
+  CourseEnrollmentStatus,
   CurriculumCode,
   EnrollmentStatus,
   GradeLevelRecord,
   GradingScaleBandRecord,
+  PlacementRecord,
+  PlacementStatus,
   SchoolCurriculumRecord,
   StudentAssignmentRecord,
   StudentAssignmentStatus,
@@ -21,6 +26,8 @@ import type {
   StudentEnrollmentRecord,
   SubjectCurriculumScope,
   SubjectRecord,
+  TermEnrollmentRecord,
+  TermEnrollmentStatus,
   TermRecord,
 } from './academics.types.ts';
 import { generateUuid } from '../../core/crypto.ts';
@@ -29,6 +36,13 @@ import { ApiError } from '../../core/errors.ts';
 import type { DomainEventBus } from '../../core/eventBus.ts';
 import type { AuditService } from '../audit/index.ts';
 import type { OrganizationsService } from '../organizations/index.ts';
+import {
+  assertValidTransition,
+  COURSE_ENROLLMENT_TRANSITIONS,
+  PLACEMENT_TRANSITIONS,
+  STUDENT_TRANSITIONS,
+  TERM_ENROLLMENT_TRANSITIONS,
+} from '../../common/utils/state-machine.ts';
 
 export interface AcademicsActorMeta {
   actorUserId: string;
@@ -47,6 +61,9 @@ export interface AcademicsOverview {
   classes: ClassRecord[];
   subjects: SubjectRecord[];
   enrollments: StudentEnrollmentRecord[];
+  placements: PlacementRecord[];
+  termEnrollments: TermEnrollmentRecord[];
+  courseEnrollments: CourseEnrollmentRecord[];
 }
 
 export interface GradingScalePresetBand {
@@ -426,6 +443,87 @@ export interface BulkRecordSubmissionsInput extends AcademicsActorMeta {
   }>;
 }
 
+export interface CreatePlacementInput extends AcademicsActorMeta {
+  organizationId: string;
+  schoolId: string;
+  allowedCampusIds: string[] | null;
+  studentId: string;
+  academicYearId: string;
+  campusId?: string;
+  gradeLevelId?: string | null;
+  classId?: string | null;
+  boardingType?: BoardingType;
+  status?: 'PROVISIONAL' | 'ASSIGNED';
+  notes?: string | null;
+}
+
+export interface ConfirmPlacementInput extends AcademicsActorMeta {
+  organizationId: string;
+  schoolId: string;
+  allowedCampusIds: string[] | null;
+  placementId: string;
+  campusId?: string;
+  gradeLevelId?: string | null;
+  classId?: string | null;
+  boardingType?: BoardingType;
+  notes?: string | null;
+}
+
+export interface ReassignPlacementInput extends AcademicsActorMeta {
+  organizationId: string;
+  schoolId: string;
+  allowedCampusIds: string[] | null;
+  placementId: string;
+  campusId?: string;
+  gradeLevelId?: string | null;
+  classId?: string | null;
+  boardingType?: BoardingType;
+  reason?: string | null;
+  notes?: string | null;
+}
+
+export interface CreateTermEnrollmentInput extends AcademicsActorMeta {
+  organizationId: string;
+  schoolId: string;
+  allowedCampusIds: string[] | null;
+  studentId: string;
+  termId: string;
+  placementId?: string;
+  status?: 'PENDING_FEES' | 'ENROLLED';
+  subjectIds?: string[];
+  notes?: string | null;
+}
+
+export interface TransitionTermEnrollmentInput extends AcademicsActorMeta {
+  organizationId: string;
+  schoolId: string;
+  allowedCampusIds: string[] | null;
+  termEnrollmentId: string;
+  status: Exclude<TermEnrollmentStatus, 'PENDING_FEES'>;
+  reason?: string | null;
+  notes?: string | null;
+}
+
+export interface RolloverAcademicYearInput extends AcademicsActorMeta {
+  organizationId: string;
+  schoolId: string;
+  fromAcademicYearId: string;
+  toAcademicYearId: string;
+  graduationGradeLevelIds?: string[];
+  nextYearGradeMap?: Record<string, string>;
+  closeFromYear?: boolean;
+  reason?: string | null;
+}
+
+export interface RolloverAcademicYearResult {
+  fromAcademicYearId: string;
+  toAcademicYearId: string;
+  completedTermEnrollments: number;
+  completedPlacements: number;
+  graduatedStudents: number;
+  provisionalPlacementsCreated: number;
+}
+
 export class AcademicsService {
   constructor(
     private readonly db: DarasaDatabase,
@@ -645,6 +743,96 @@ export class AcademicsService {
           return b.maxPercentage - a.maxPercentage;
         });
 
+      const rawPlacements = this.db
+        .selectPlacements()
+        .filter(
+          (p) =>
+            p.schoolId === schoolId &&
+            (allowedCampusIds === null || allowedCampusIds.includes(p.campusId))
+        );
+
+      const rawTermEnrollments = this.db
+        .selectTermEnrollments()
+        .filter(
+          (te) =>
+            te.schoolId === schoolId &&
+            (allowedCampusIds === null || allowedCampusIds.includes(te.campusId))
+        );
+
+      const termMap = new Map(terms.map((t) => [t.id, t]));
+      const visibleTermEnrollmentIds = new Set(rawTermEnrollments.map((te) => te.id));
+      const rawCourseEnrollments = this.db
+        .selectCourseEnrollments()
+        .filter(
+          (ce) =>
+            ce.schoolId === schoolId &&
+            (allowedCampusIds === null || visibleTermEnrollmentIds.has(ce.termEnrollmentId))
+        );
+      const subjectMap = new Map(subjects.map((s) => [s.id, s]));
+
+      const placements: PlacementRecord[] = rawPlacements
+        .map((p) => {
+          const student = studentMap.get(p.studentId);
+          const grade = p.gradeLevelId ? gradeMap.get(p.gradeLevelId) : undefined;
+          const cls = p.classId ? classMap.get(p.classId) : undefined;
+          return {
+            ...p,
+            campusName: campusMap.get(p.campusId),
+            studentName: student
+              ? [student.firstName, student.middleName, student.lastName].filter(Boolean).join(' ')
+              : 'Unknown Learner',
+            admissionNumber: student?.admissionNumber,
+            academicYearName: yearMap.get(p.academicYearId),
+            gradeLevelName: grade?.name ?? null,
+            className: cls?.name ?? null,
+            curriculumCode: grade?.curriculumCode,
+          };
+        })
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+      const placementMap = new Map(placements.map((p) => [p.id, p]));
+      const termEnrollments: TermEnrollmentRecord[] = rawTermEnrollments
+        .map((te) => {
+          const student = studentMap.get(te.studentId);
+          const placement = placementMap.get(te.placementId);
+          const term = termMap.get(te.termId);
+          return {
+            ...te,
+            campusName: campusMap.get(te.campusId),
+            studentName: student
+              ? [student.firstName, student.middleName, student.lastName].filter(Boolean).join(' ')
+              : 'Unknown Learner',
+            admissionNumber: student?.admissionNumber,
+            termName: term?.name,
+            termCode: term?.code,
+            academicYearId: term?.academicYearId,
+            academicYearName: term ? yearMap.get(term.academicYearId) : undefined,
+            gradeLevelName: placement?.gradeLevelName ?? null,
+            className: placement?.className ?? null,
+          };
+        })
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+      const teMap = new Map(termEnrollments.map((te) => [te.id, te]));
+      const courseEnrollments: CourseEnrollmentRecord[] = rawCourseEnrollments
+        .map((ce) => {
+          const student = studentMap.get(ce.studentId);
+          const te = teMap.get(ce.termEnrollmentId);
+          const subject = subjectMap.get(ce.subjectId);
+          return {
+            ...ce,
+            studentName: student
+              ? [student.firstName, student.middleName, student.lastName].filter(Boolean).join(' ')
+              : 'Unknown Learner',
+            admissionNumber: student?.admissionNumber,
+            termId: te?.termId,
+            termName: te?.termName,
+            subjectName: subject?.name,
+            subjectCode: subject?.code,
+          };
+        })
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
       return {
         schoolCurricula,
         campusCurricula,
@@ -655,6 +843,9 @@ export class AcademicsService {
         classes,
         subjects,
         enrollments,
+        placements,
+        termEnrollments,
+        courseEnrollments,
       };
     });
   }
@@ -2216,6 +2407,50 @@ export class AcademicsService {
         updatedAt: now,
       });
 
+      const alreadyHasPlacement = this.db.tables.placements.some(
+        (p) =>
+          p.studentId === student.id &&
+          p.academicYearId === year.id &&
+          p.schoolId === input.schoolId &&
+          p.status === 'ASSIGNED' &&
+          p.endedAt === null
+      );
+      if (!alreadyHasPlacement) {
+        const boardingType = student.boardingPreference === 'BOARDING' ? 'BOARDING' : 'DAY';
+        const placement = this.db.insertPlacement({
+          id: generateUuid(),
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: cls.campusId,
+          studentId: student.id,
+          academicYearId: year.id,
+          gradeLevelId: cls.gradeLevelId,
+          classId: cls.id,
+          boardingType,
+          status: 'ASSIGNED',
+          effectiveFrom: now,
+          endedAt: null,
+          notes: input.notes?.trim() || null,
+          createdBy: input.actorUserId,
+          createdAt: now,
+          updatedAt: now,
+        });
+        this.db.insertStatusAuditLog({
+          id: generateUuid(),
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: cls.campusId,
+          entityType: 'PLACEMENT',
+          entityId: placement.id,
+          fromStatus: null,
+          toStatus: 'ASSIGNED',
+          reason: 'Student placed in class',
+          changedBy: input.actorUserId,
+          metadata: { studentId: student.id, classId: cls.id, academicYearId: year.id },
+          changedAt: now,
+        });
+      }
+
       if (grade) {
         this.db.updateStudent(student.id, input.schoolId, input.organizationId, {
           gradeLevel: grade.name,
@@ -2664,6 +2899,91 @@ export class AcademicsService {
           createdAt: now,
           updatedAt: now,
         });
+        const hasPlacement = this.db.tables.placements.some(
+          (p) =>
+            p.studentId === st.id &&
+            p.academicYearId === year2026!.id &&
+            p.schoolId === input.schoolId &&
+            p.status === 'ASSIGNED' &&
+            p.endedAt === null
+        );
+        if (!hasPlacement) {
+          const placement = this.db.insertPlacement({
+            id: generateUuid(),
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            campusId: matchingClass.campusId,
+            studentId: st.id,
+            academicYearId: year2026!.id,
+            gradeLevelId: matchingClass.gradeLevelId,
+            classId: matchingClass.id,
+            boardingType: st.boardingPreference === 'BOARDING' ? 'BOARDING' : 'DAY',
+            status: 'ASSIGNED',
+            effectiveFrom: now,
+            endedAt: null,
+            notes: 'Auto-placed during academic setup',
+            createdBy: input.actorUserId,
+            createdAt: now,
+            updatedAt: now,
+          });
+          this.db.insertStatusAuditLog({
+            id: generateUuid(),
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            campusId: matchingClass.campusId,
+            entityType: 'PLACEMENT',
+            entityId: placement.id,
+            fromStatus: null,
+            toStatus: 'ASSIGNED',
+            reason: 'Auto-placed during academic setup',
+            changedBy: input.actorUserId,
+            metadata: { studentId: st.id, classId: matchingClass.id, academicYearId: year2026!.id },
+            changedAt: now,
+          });
+          const activeTerm = this.db.tables.terms.find(
+            (t) =>
+              t.academicYearId === year2026!.id &&
+              t.schoolId === input.schoolId &&
+              t.isCurrent &&
+              t.deletedAt === null
+          );
+          if (
+            activeTerm &&
+            !this.db.tables.termEnrollments.some(
+              (te) => te.schoolId === input.schoolId && te.studentId === st.id && te.termId === activeTerm.id
+            )
+          ) {
+            const te = this.db.insertTermEnrollment({
+              id: generateUuid(),
+              organizationId: input.organizationId,
+              schoolId: input.schoolId,
+              campusId: matchingClass.campusId,
+              studentId: st.id,
+              placementId: placement.id,
+              termId: activeTerm.id,
+              status: 'PENDING_FEES',
+              enrolledAt: null,
+              droppedAt: null,
+              notes: 'Auto-created during academic setup',
+              createdAt: now,
+              updatedAt: now,
+            });
+            this.db.insertStatusAuditLog({
+              id: generateUuid(),
+              organizationId: input.organizationId,
+              schoolId: input.schoolId,
+              campusId: matchingClass.campusId,
+              entityType: 'TERM_ENROLLMENT',
+              entityId: te.id,
+              fromStatus: null,
+              toStatus: 'PENDING_FEES',
+              reason: 'Auto-created during academic setup',
+              changedBy: input.actorUserId,
+              metadata: { studentId: st.id, termId: activeTerm.id },
+              changedAt: now,
+            });
+          }
+        }
       });
       studentsPlaced += 1;
     }
@@ -3512,6 +3832,1688 @@ export class AcademicsService {
     return {
       ...detail,
       updatedCount: input.entries.length,
+    };
+  }
+
+  // ---- Step 2: Decoupled Placement, Term Enrollment, Course Enrollment & Rollover Lifecycle ----
+  public getPlacementById(placementId: string): PlacementRecord | null {
+    return this.db.tables.placements.find((p) => p.id === placementId) ?? null;
+  }
+
+  public getTermEnrollmentById(termEnrollmentId: string): TermEnrollmentRecord | null {
+    return this.db.tables.termEnrollments.find((te) => te.id === termEnrollmentId) ?? null;
+  }
+
+  public getCourseEnrollmentById(courseEnrollmentId: string): CourseEnrollmentRecord | null {
+    return this.db.tables.courseEnrollments.find((ce) => ce.id === courseEnrollmentId) ?? null;
+  }
+
+  private assertClassCapacityAvailable(
+    schoolId: string,
+    organizationId: string,
+    classId: string,
+    academicYearId: string,
+    excludePlacementId?: string
+  ): void {
+    const cls = this.db.tables.classes.find(
+      (c) =>
+        c.id === classId &&
+        c.schoolId === schoolId &&
+        c.organizationId === organizationId &&
+        c.deletedAt === null
+    );
+    if (!cls) {
+      throw new ApiError(404, 'CLASS_NOT_FOUND', 'Class not found in this school.');
+    }
+    if (cls.capacity === null || cls.capacity === undefined) return;
+    const assignedCount = this.db.tables.placements.filter(
+      (p) =>
+        p.id !== excludePlacementId &&
+        p.schoolId === schoolId &&
+        p.academicYearId === academicYearId &&
+        p.classId === classId &&
+        p.status === 'ASSIGNED' &&
+        p.endedAt === null
+    ).length;
+    if (assignedCount >= cls.capacity) {
+      throw new ApiError(
+        409,
+        'CLASS_CAPACITY_EXCEEDED',
+        `Class "${cls.name}" has reached its maximum capacity of ${cls.capacity} students.`
+      );
+    }
+  }
+
+  private enrichPlacementRows(
+    organizationId: string,
+    schoolId: string,
+    rows: PlacementRecord[]
+  ): PlacementRecord[] {
+    const campuses = this.organizations.listCampusesBySchool(organizationId, schoolId);
+    const campusMap = new Map(campuses.map((c) => [c.id, c.name]));
+    const years = this.db.tables.academicYears.filter(
+      (y) => y.organizationId === organizationId && y.schoolId === schoolId && y.deletedAt === null
+    );
+    const yearMap = new Map(years.map((y) => [y.id, y.name]));
+    const grades = this.db.tables.gradeLevels.filter(
+      (g) => g.organizationId === organizationId && g.schoolId === schoolId && g.deletedAt === null
+    );
+    const gradeMap = new Map(grades.map((g) => [g.id, g]));
+    const classes = this.db.tables.classes.filter(
+      (c) => c.organizationId === organizationId && c.schoolId === schoolId && c.deletedAt === null
+    );
+    const classMap = new Map(classes.map((c) => [c.id, c]));
+    const students = this.db.tables.students.filter(
+      (s) => s.organizationId === organizationId && s.schoolId === schoolId && s.deletedAt === null
+    );
+    const studentMap = new Map(students.map((s) => [s.id, s]));
+
+    return rows.map((p) => {
+      const student = studentMap.get(p.studentId);
+      const grade = p.gradeLevelId ? gradeMap.get(p.gradeLevelId) : undefined;
+      const cls = p.classId ? classMap.get(p.classId) : undefined;
+      return {
+        ...p,
+        campusName: campusMap.get(p.campusId),
+        studentName: student
+          ? [student.firstName, student.middleName, student.lastName].filter(Boolean).join(' ')
+          : 'Unknown Learner',
+        admissionNumber: student?.admissionNumber,
+        academicYearName: yearMap.get(p.academicYearId),
+        gradeLevelName: grade?.name ?? null,
+        className: cls?.name ?? null,
+        curriculumCode: grade?.curriculumCode,
+      };
+    });
+  }
+
+  public listPlacements(input: {
+    organizationId: string;
+    schoolId: string;
+    allowedCampusIds: string[] | null;
+    academicYearId?: string;
+    campusId?: string;
+    status?: PlacementStatus;
+    studentId?: string;
+  }): PlacementRecord[] {
+    return this.db.withRls({ currentOrganizationId: input.organizationId, currentUserId: null }, () => {
+      const rows = this.db.selectPlacements().filter((p) => {
+        if (p.schoolId !== input.schoolId) return false;
+        if (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(p.campusId)) return false;
+        if (input.academicYearId && p.academicYearId !== input.academicYearId) return false;
+        if (input.campusId && p.campusId !== input.campusId) return false;
+        if (input.status && p.status !== input.status) return false;
+        if (input.studentId && p.studentId !== input.studentId) return false;
+        return true;
+      });
+      return this.enrichPlacementRows(input.organizationId, input.schoolId, rows).sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      );
+    });
+  }
+
+  public createPlacement(input: CreatePlacementInput): PlacementRecord {
+    const year = this.getAcademicYearById(input.academicYearId);
+    if (!year || year.schoolId !== input.schoolId || year.organizationId !== input.organizationId) {
+      throw new ApiError(404, 'ACADEMIC_YEAR_NOT_FOUND', 'Academic year not found in this school.');
+    }
+    if (year.status === 'CLOSED') {
+      throw new ApiError(409, 'YEAR_CLOSED', 'Cannot create placements in a closed academic year.');
+    }
+
+    const student = this.db.tables.students.find(
+      (s) =>
+        s.id === input.studentId &&
+        s.schoolId === input.schoolId &&
+        s.organizationId === input.organizationId &&
+        s.deletedAt === null
+    );
+    if (!student) {
+      throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found in this school.');
+    }
+    if (student.status !== 'ACTIVE' && student.status !== 'PENDING') {
+      throw new ApiError(
+        409,
+        'STUDENT_NOT_PLACEABLE',
+        `Cannot create placement for student with status ${student.status}.`
+      );
+    }
+
+    const status: PlacementStatus = input.status ?? 'ASSIGNED';
+    let resolvedGradeId = input.gradeLevelId ?? null;
+    const resolvedClassId = input.classId ?? null;
+    let resolvedCampusId = input.campusId ?? student.campusId;
+
+    if (resolvedClassId) {
+      const cls = this.getClassById(resolvedClassId);
+      if (!cls || cls.schoolId !== input.schoolId || cls.organizationId !== input.organizationId) {
+        throw new ApiError(404, 'CLASS_NOT_FOUND', 'Class not found in this school.');
+      }
+      if (input.campusId && input.campusId !== cls.campusId) {
+        throw new ApiError(400, 'CAMPUS_MISMATCH', 'Class does not belong to the selected campus.');
+      }
+      resolvedCampusId = cls.campusId;
+      resolvedGradeId = resolvedGradeId ?? cls.gradeLevelId;
+      if (status === 'ASSIGNED') {
+        this.assertClassCapacityAvailable(input.schoolId, input.organizationId, cls.id, year.id);
+      }
+    } else {
+      resolvedCampusId = this.resolveTargetCampusId(
+        input.organizationId,
+        input.schoolId,
+        resolvedCampusId,
+        input.allowedCampusIds
+      );
+    }
+
+    if (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(resolvedCampusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for target campus scope.');
+    }
+
+    const grade = resolvedGradeId ? this.getGradeLevelById(resolvedGradeId) : null;
+    if (resolvedGradeId && (!grade || grade.schoolId !== input.schoolId)) {
+      throw new ApiError(404, 'GRADE_NOT_FOUND', 'Grade level not found in this school.');
+    }
+    const cls = resolvedClassId ? this.getClassById(resolvedClassId) : null;
+    const now = new Date().toISOString();
+
+    let created: PlacementRecord;
+    try {
+      created = this.db.transaction(() => {
+        const row = this.db.insertPlacement({
+          id: generateUuid(),
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: resolvedCampusId,
+          studentId: student.id,
+          academicYearId: year.id,
+          gradeLevelId: resolvedGradeId,
+          classId: resolvedClassId,
+          boardingType: input.boardingType ?? 'DAY',
+          status,
+          effectiveFrom: now,
+          endedAt: null,
+          notes: input.notes?.trim() || null,
+          createdBy: input.actorUserId,
+          createdAt: now,
+          updatedAt: now,
+        });
+
+        this.db.insertStatusAuditLog({
+          id: generateUuid(),
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: resolvedCampusId,
+          entityType: 'PLACEMENT',
+          entityId: row.id,
+          fromStatus: null,
+          toStatus: status,
+          reason: input.notes?.trim() || `Placement created (${status})`,
+          changedBy: input.actorUserId,
+          metadata: { studentId: student.id, academicYearId: year.id, classId: resolvedClassId },
+          changedAt: now,
+        });
+
+        if (status === 'ASSIGNED') {
+          this.db.updateStudent(student.id, input.schoolId, input.organizationId, {
+            campusId: resolvedCampusId,
+            ...(grade ? { gradeLevel: grade.name } : {}),
+            ...(cls ? { stream: cls.streamName } : {}),
+          });
+          if (
+            cls &&
+            !this.db.tables.studentEnrollments.some(
+              (e) =>
+                e.studentId === student.id &&
+                e.academicYearId === year.id &&
+                e.status === 'ENROLLED' &&
+                e.endedAt === null
+            )
+          ) {
+            this.db.insertStudentEnrollment({
+              id: generateUuid(),
+              organizationId: input.organizationId,
+              schoolId: input.schoolId,
+              campusId: resolvedCampusId,
+              studentId: student.id,
+              academicYearId: year.id,
+              classId: cls.id,
+              status: 'ENROLLED',
+              enrolledAt: now,
+              endedAt: null,
+              notes: input.notes?.trim() || null,
+              createdAt: now,
+              updatedAt: now,
+            });
+          }
+        }
+
+        this.audit.record({
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: resolvedCampusId,
+          actorUserId: input.actorUserId,
+          action: 'placement.created',
+          entityType: 'placement',
+          entityId: row.id,
+          metadata: {
+            studentId: student.id,
+            academicYearId: year.id,
+            status,
+            classId: resolvedClassId,
+            gradeLevelId: resolvedGradeId,
+            boardingType: row.boardingType,
+          },
+          requestId: input.requestId,
+          ip: input.ip,
+          userAgent: input.userAgent,
+        });
+
+        return row;
+      });
+    } catch (err) {
+      if (err instanceof DbConstraintError) {
+        throw new ApiError(409, err.constraint.toUpperCase(), err.message);
+      }
+      throw err;
+    }
+
+    this.events.emit({
+      name: 'PlacementCreated',
+      occurredAt: now,
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      organizationId: input.organizationId,
+      schoolId: input.schoolId,
+      campusId: resolvedCampusId,
+      payload: { placementId: created.id, studentId: student.id, status, academicYearId: year.id },
+    });
+
+    return this.enrichPlacementRows(input.organizationId, input.schoolId, [created])[0];
+  }
+
+  public confirmPlacement(input: ConfirmPlacementInput): PlacementRecord {
+    const existing = this.getPlacementById(input.placementId);
+    if (!existing || existing.schoolId !== input.schoolId || existing.organizationId !== input.organizationId) {
+      throw new ApiError(404, 'PLACEMENT_NOT_FOUND', 'Placement not found in this school.');
+    }
+    if (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(existing.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this placement campus scope.');
+    }
+
+    assertValidTransition('placement', PLACEMENT_TRANSITIONS, existing.status, 'ASSIGNED');
+
+    const student = this.db.tables.students.find(
+      (s) => s.id === existing.studentId && s.schoolId === input.schoolId && s.deletedAt === null
+    );
+    if (!student || (student.status !== 'ACTIVE' && student.status !== 'PENDING')) {
+      throw new ApiError(
+        409,
+        'STUDENT_NOT_PLACEABLE',
+        `Cannot confirm placement while student status is ${student?.status ?? 'unavailable'}.`
+      );
+    }
+
+    const nextClassId = input.classId !== undefined ? input.classId : existing.classId;
+    let nextCampusId = input.campusId ?? existing.campusId;
+    let nextGradeId = input.gradeLevelId !== undefined ? input.gradeLevelId : existing.gradeLevelId;
+
+    if (nextClassId) {
+      const cls = this.getClassById(nextClassId);
+      if (!cls || cls.schoolId !== input.schoolId || cls.organizationId !== input.organizationId) {
+        throw new ApiError(404, 'CLASS_NOT_FOUND', 'Target class not found.');
+      }
+      if (input.campusId && input.campusId !== cls.campusId) {
+        throw new ApiError(400, 'CAMPUS_MISMATCH', 'Target class does not belong to selected campus.');
+      }
+      nextCampusId = cls.campusId;
+      nextGradeId = nextGradeId ?? cls.gradeLevelId;
+      this.assertClassCapacityAvailable(
+        input.schoolId,
+        input.organizationId,
+        cls.id,
+        existing.academicYearId,
+        existing.id
+      );
+    }
+    if (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(nextCampusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for target campus scope.');
+    }
+
+    const grade = nextGradeId ? this.getGradeLevelById(nextGradeId) : null;
+    const cls = nextClassId ? this.getClassById(nextClassId) : null;
+    const now = new Date().toISOString();
+
+    let updated: PlacementRecord;
+    try {
+      updated = this.db.transaction(() => {
+        const row = this.db.updatePlacement(existing.id, input.schoolId, input.organizationId, {
+          campusId: nextCampusId,
+          gradeLevelId: nextGradeId,
+          classId: nextClassId,
+          boardingType: input.boardingType ?? existing.boardingType,
+          status: 'ASSIGNED',
+          effectiveFrom: now,
+          notes: input.notes !== undefined ? input.notes?.trim() || null : existing.notes,
+        })!;
+
+        this.db.insertStatusAuditLog({
+          id: generateUuid(),
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: nextCampusId,
+          entityType: 'PLACEMENT',
+          entityId: row.id,
+          fromStatus: existing.status,
+          toStatus: 'ASSIGNED',
+          reason: input.notes?.trim() || 'Placement confirmed',
+          changedBy: input.actorUserId,
+          metadata: { studentId: existing.studentId, classId: nextClassId, gradeLevelId: nextGradeId },
+          changedAt: now,
+        });
+
+        this.db.updateStudent(student.id, input.schoolId, input.organizationId, {
+          campusId: nextCampusId,
+          ...(grade ? { gradeLevel: grade.name } : {}),
+          ...(cls ? { stream: cls.streamName } : {}),
+        });
+
+        if (
+          cls &&
+          !this.db.tables.studentEnrollments.some(
+            (e) =>
+              e.studentId === student.id &&
+              e.academicYearId === existing.academicYearId &&
+              e.status === 'ENROLLED' &&
+              e.endedAt === null
+          )
+        ) {
+          this.db.insertStudentEnrollment({
+            id: generateUuid(),
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            campusId: nextCampusId,
+            studentId: student.id,
+            academicYearId: existing.academicYearId,
+            classId: cls.id,
+            status: 'ENROLLED',
+            enrolledAt: now,
+            endedAt: null,
+            notes: row.notes,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+
+        this.audit.record({
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: nextCampusId,
+          actorUserId: input.actorUserId,
+          action: 'placement.confirmed',
+          entityType: 'placement',
+          entityId: row.id,
+          metadata: { studentId: student.id, classId: nextClassId, gradeLevelId: nextGradeId },
+          requestId: input.requestId,
+          ip: input.ip,
+          userAgent: input.userAgent,
+        });
+
+        return row;
+      });
+    } catch (err) {
+      if (err instanceof DbConstraintError) {
+        throw new ApiError(409, err.constraint.toUpperCase(), err.message);
+      }
+      throw err;
+    }
+
+    this.events.emit({
+      name: 'PlacementConfirmed',
+      occurredAt: now,
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      organizationId: input.organizationId,
+      schoolId: input.schoolId,
+      campusId: nextCampusId,
+      payload: { placementId: updated.id, studentId: updated.studentId, classId: updated.classId },
+    });
+
+    return this.enrichPlacementRows(input.organizationId, input.schoolId, [updated])[0];
+  }
+
+  public reassignStudentPlacement(
+    input: ReassignPlacementInput
+  ): { previous: PlacementRecord; next: PlacementRecord } {
+    const existing = this.getPlacementById(input.placementId);
+    if (!existing || existing.schoolId !== input.schoolId || existing.organizationId !== input.organizationId) {
+      throw new ApiError(404, 'PLACEMENT_NOT_FOUND', 'Placement not found in this school.');
+    }
+    if (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(existing.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this placement campus scope.');
+    }
+
+    assertValidTransition('placement', PLACEMENT_TRANSITIONS, existing.status, 'REASSIGNED');
+
+    const year = this.getAcademicYearById(existing.academicYearId);
+    if (year && year.status === 'CLOSED') {
+      throw new ApiError(409, 'YEAR_CLOSED', 'Cannot reassign placements in a closed academic year.');
+    }
+
+    const nextClassId = input.classId !== undefined ? input.classId : existing.classId;
+    let nextCampusId = input.campusId ?? existing.campusId;
+    let nextGradeId = input.gradeLevelId !== undefined ? input.gradeLevelId : existing.gradeLevelId;
+
+    if (nextClassId) {
+      const cls = this.getClassById(nextClassId);
+      if (!cls || cls.schoolId !== input.schoolId || cls.organizationId !== input.organizationId) {
+        throw new ApiError(404, 'CLASS_NOT_FOUND', 'Target class not found.');
+      }
+      if (input.campusId && input.campusId !== cls.campusId) {
+        throw new ApiError(400, 'CAMPUS_MISMATCH', 'Target class does not belong to selected campus.');
+      }
+      nextCampusId = cls.campusId;
+      nextGradeId = nextGradeId ?? cls.gradeLevelId;
+      this.assertClassCapacityAvailable(
+        input.schoolId,
+        input.organizationId,
+        cls.id,
+        existing.academicYearId,
+        existing.id
+      );
+    }
+    if (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(nextCampusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for target campus scope.');
+    }
+
+    const grade = nextGradeId ? this.getGradeLevelById(nextGradeId) : null;
+    const cls = nextClassId ? this.getClassById(nextClassId) : null;
+    const now = new Date().toISOString();
+    const cleanReason = input.reason?.trim() || 'Mid-year placement reassignment';
+
+    const out = this.db.transaction(() => {
+      const closedPrev = this.db.updatePlacement(existing.id, input.schoolId, input.organizationId, {
+        status: 'REASSIGNED',
+        endedAt: now,
+      })!;
+
+      this.db.insertStatusAuditLog({
+        id: generateUuid(),
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: existing.campusId,
+        entityType: 'PLACEMENT',
+        entityId: existing.id,
+        fromStatus: existing.status,
+        toStatus: 'REASSIGNED',
+        reason: cleanReason,
+        changedBy: input.actorUserId,
+        metadata: { studentId: existing.studentId },
+        changedAt: now,
+      });
+
+      const nextPlacement = this.db.insertPlacement({
+        id: generateUuid(),
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: nextCampusId,
+        studentId: existing.studentId,
+        academicYearId: existing.academicYearId,
+        gradeLevelId: nextGradeId,
+        classId: nextClassId,
+        boardingType: input.boardingType ?? existing.boardingType,
+        status: 'ASSIGNED',
+        effectiveFrom: now,
+        endedAt: null,
+        notes: input.notes !== undefined ? input.notes?.trim() || null : existing.notes,
+        createdBy: input.actorUserId,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      this.db.insertStatusAuditLog({
+        id: generateUuid(),
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: nextCampusId,
+        entityType: 'PLACEMENT',
+        entityId: nextPlacement.id,
+        fromStatus: null,
+        toStatus: 'ASSIGNED',
+        reason: cleanReason,
+        changedBy: input.actorUserId,
+        metadata: {
+          studentId: existing.studentId,
+          reassignedFromPlacementId: existing.id,
+          classId: nextClassId,
+        },
+        changedAt: now,
+      });
+
+      // Re-link active term enrollments from old placement to new placement
+      const activeTermEnrollments = this.db.tables.termEnrollments.filter(
+        (te) =>
+          te.placementId === existing.id &&
+          te.schoolId === input.schoolId &&
+          (te.status === 'PENDING_FEES' || te.status === 'ENROLLED' || te.status === 'DEFERRED')
+      );
+      for (const te of activeTermEnrollments) {
+        this.db.updateTermEnrollment(te.id, input.schoolId, input.organizationId, {
+          placementId: nextPlacement.id,
+          campusId: nextCampusId,
+        });
+      }
+
+      // Keep legacy studentEnrollments in sync
+      const activeLegacy = this.db.tables.studentEnrollments.filter(
+        (e) =>
+          e.studentId === existing.studentId &&
+          e.academicYearId === existing.academicYearId &&
+          e.schoolId === input.schoolId &&
+          e.status === 'ENROLLED' &&
+          e.endedAt === null
+      );
+      for (const le of activeLegacy) {
+        this.db.updateStudentEnrollment(le.id, input.schoolId, input.organizationId, {
+          status: 'TRANSFERRED',
+          endedAt: now,
+        });
+      }
+      if (cls) {
+        this.db.insertStudentEnrollment({
+          id: generateUuid(),
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: nextCampusId,
+          studentId: existing.studentId,
+          academicYearId: existing.academicYearId,
+          classId: cls.id,
+          status: 'ENROLLED',
+          enrolledAt: now,
+          endedAt: null,
+          notes: nextPlacement.notes,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+
+      this.db.updateStudent(existing.studentId, input.schoolId, input.organizationId, {
+        campusId: nextCampusId,
+        ...(grade ? { gradeLevel: grade.name } : {}),
+        ...(cls ? { stream: cls.streamName } : {}),
+      });
+
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: nextCampusId,
+        actorUserId: input.actorUserId,
+        action: 'placement.reassigned',
+        entityType: 'placement',
+        entityId: nextPlacement.id,
+        metadata: {
+          studentId: existing.studentId,
+          previousPlacementId: existing.id,
+          nextPlacementId: nextPlacement.id,
+          reason: cleanReason,
+        },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+
+      return { previous: closedPrev, next: nextPlacement };
+    });
+
+    this.events.emit({
+      name: 'PlacementReassigned',
+      occurredAt: now,
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      organizationId: input.organizationId,
+      schoolId: input.schoolId,
+      campusId: nextCampusId,
+      payload: {
+        previousPlacementId: out.previous.id,
+        nextPlacementId: out.next.id,
+        studentId: existing.studentId,
+        effectiveDate: now,
+      },
+    });
+
+    const [prevEnriched, nextEnriched] = this.enrichPlacementRows(
+      input.organizationId,
+      input.schoolId,
+      [out.previous, out.next]
+    );
+    return { previous: prevEnriched, next: nextEnriched };
+  }
+
+  public cancelPlacement(
+    input: AcademicsActorMeta & {
+      organizationId: string;
+      schoolId: string;
+      allowedCampusIds: string[] | null;
+      placementId: string;
+      reason?: string | null;
+    }
+  ): PlacementRecord {
+    const existing = this.getPlacementById(input.placementId);
+    if (!existing || existing.schoolId !== input.schoolId || existing.organizationId !== input.organizationId) {
+      throw new ApiError(404, 'PLACEMENT_NOT_FOUND', 'Placement not found in this school.');
+    }
+    if (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(existing.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this placement campus scope.');
+    }
+
+    assertValidTransition('placement', PLACEMENT_TRANSITIONS, existing.status, 'CANCELLED');
+
+    const now = new Date().toISOString();
+    const cleanReason = input.reason?.trim() || 'Placement cancelled';
+
+    const updated = this.db.transaction(() => {
+      const row = this.db.updatePlacement(existing.id, input.schoolId, input.organizationId, {
+        status: 'CANCELLED',
+        endedAt: now,
+      })!;
+
+      this.db.insertStatusAuditLog({
+        id: generateUuid(),
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: existing.campusId,
+        entityType: 'PLACEMENT',
+        entityId: row.id,
+        fromStatus: existing.status,
+        toStatus: 'CANCELLED',
+        reason: cleanReason,
+        changedBy: input.actorUserId,
+        metadata: { studentId: existing.studentId },
+        changedAt: now,
+      });
+
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: existing.campusId,
+        actorUserId: input.actorUserId,
+        action: 'placement.cancelled',
+        entityType: 'placement',
+        entityId: row.id,
+        metadata: { studentId: existing.studentId, reason: cleanReason },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+
+      return row;
+    });
+
+    this.events.emit({
+      name: 'PlacementCancelled',
+      occurredAt: now,
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      organizationId: input.organizationId,
+      schoolId: input.schoolId,
+      campusId: existing.campusId,
+      payload: { placementId: updated.id, studentId: updated.studentId },
+    });
+
+    return this.enrichPlacementRows(input.organizationId, input.schoolId, [updated])[0];
+  }
+
+  private enrichTermEnrollmentRows(
+    organizationId: string,
+    schoolId: string,
+    rows: TermEnrollmentRecord[]
+  ): TermEnrollmentRecord[] {
+    const campuses = this.organizations.listCampusesBySchool(organizationId, schoolId);
+    const campusMap = new Map(campuses.map((c) => [c.id, c.name]));
+    const years = this.db.tables.academicYears.filter(
+      (y) => y.organizationId === organizationId && y.schoolId === schoolId && y.deletedAt === null
+    );
+    const yearMap = new Map(years.map((y) => [y.id, y.name]));
+    const terms = this.db.tables.terms.filter(
+      (t) => t.organizationId === organizationId && t.schoolId === schoolId && t.deletedAt === null
+    );
+    const termMap = new Map(terms.map((t) => [t.id, t]));
+    const grades = this.db.tables.gradeLevels.filter(
+      (g) => g.organizationId === organizationId && g.schoolId === schoolId && g.deletedAt === null
+    );
+    const gradeMap = new Map(grades.map((g) => [g.id, g]));
+    const classes = this.db.tables.classes.filter(
+      (c) => c.organizationId === organizationId && c.schoolId === schoolId && c.deletedAt === null
+    );
+    const classMap = new Map(classes.map((c) => [c.id, c]));
+    const students = this.db.tables.students.filter(
+      (s) => s.organizationId === organizationId && s.schoolId === schoolId && s.deletedAt === null
+    );
+    const studentMap = new Map(students.map((s) => [s.id, s]));
+    const placementMap = new Map(
+      this.db.tables.placements
+        .filter((p) => p.organizationId === organizationId && p.schoolId === schoolId)
+        .map((p) => [p.id, p])
+    );
+
+    return rows.map((te) => {
+      const student = studentMap.get(te.studentId);
+      const term = termMap.get(te.termId);
+      const placement = placementMap.get(te.placementId);
+      const grade = placement?.gradeLevelId ? gradeMap.get(placement.gradeLevelId) : undefined;
+      const cls = placement?.classId ? classMap.get(placement.classId) : undefined;
+      return {
+        ...te,
+        campusName: campusMap.get(te.campusId),
+        studentName: student
+          ? [student.firstName, student.middleName, student.lastName].filter(Boolean).join(' ')
+          : 'Unknown Learner',
+        admissionNumber: student?.admissionNumber,
+        termName: term?.name,
+        termCode: term?.code,
+        academicYearId: term?.academicYearId,
+        academicYearName: term ? yearMap.get(term.academicYearId) : undefined,
+        gradeLevelName: grade?.name ?? null,
+        className: cls?.name ?? null,
+      };
+    });
+  }
+
+  public listTermEnrollments(input: {
+    organizationId: string;
+    schoolId: string;
+    allowedCampusIds: string[] | null;
+    termId?: string;
+    academicYearId?: string;
+    status?: TermEnrollmentStatus;
+    studentId?: string;
+  }): TermEnrollmentRecord[] {
+    return this.db.withRls({ currentOrganizationId: input.organizationId, currentUserId: null }, () => {
+      const termMap = new Map(
+        this.db.selectTerms().filter((t) => t.schoolId === input.schoolId).map((t) => [t.id, t])
+      );
+      const rows = this.db.selectTermEnrollments().filter((te) => {
+        if (te.schoolId !== input.schoolId) return false;
+        if (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(te.campusId)) return false;
+        if (input.termId && te.termId !== input.termId) return false;
+        if (input.academicYearId) {
+          const term = termMap.get(te.termId);
+          if (!term || term.academicYearId !== input.academicYearId) return false;
+        }
+        if (input.status && te.status !== input.status) return false;
+        if (input.studentId && te.studentId !== input.studentId) return false;
+        return true;
+      });
+      return this.enrichTermEnrollmentRows(input.organizationId, input.schoolId, rows).sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      );
+    });
+  }
+
+  public createTermEnrollment(input: CreateTermEnrollmentInput): TermEnrollmentRecord {
+    const student = this.db.tables.students.find(
+      (s) =>
+        s.id === input.studentId &&
+        s.schoolId === input.schoolId &&
+        s.organizationId === input.organizationId &&
+        s.deletedAt === null
+    );
+    if (!student) {
+      throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found in this school.');
+    }
+    if (student.status !== 'ACTIVE') {
+      throw new ApiError(
+        409,
+        'STUDENT_NOT_ACTIVE',
+        `Student must have ACTIVE status to enroll in a term (current status: ${student.status}).`
+      );
+    }
+
+    const term = this.getTermById(input.termId);
+    if (!term || term.schoolId !== input.schoolId || term.organizationId !== input.organizationId) {
+      throw new ApiError(404, 'TERM_NOT_FOUND', 'Term not found in this school.');
+    }
+    if (term.status === 'CLOSED') {
+      throw new ApiError(409, 'TERM_CLOSED', 'Cannot enroll students into a closed term.');
+    }
+
+    const placement = input.placementId
+      ? this.db.tables.placements.find(
+          (p) =>
+            p.id === input.placementId &&
+            p.schoolId === input.schoolId &&
+            p.studentId === student.id &&
+            p.academicYearId === term.academicYearId &&
+            p.status === 'ASSIGNED' &&
+            p.endedAt === null
+        )
+      : this.db.tables.placements.find(
+          (p) =>
+            p.schoolId === input.schoolId &&
+            p.studentId === student.id &&
+            p.academicYearId === term.academicYearId &&
+            p.status === 'ASSIGNED' &&
+            p.endedAt === null
+        );
+    if (!placement) {
+      throw new ApiError(
+        409,
+        'ACTIVE_PLACEMENT_REQUIRED',
+        'Student must have an active ASSIGNED placement for this term academic year before enrolling.'
+      );
+    }
+    if (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(placement.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for placement campus scope.');
+    }
+
+    const uniqueSubjectIds = Array.from(new Set(input.subjectIds ?? []));
+    for (const subjectId of uniqueSubjectIds) {
+      const subject = this.getSubjectById(subjectId);
+      if (!subject || subject.schoolId !== input.schoolId || subject.organizationId !== input.organizationId) {
+        throw new ApiError(404, 'SUBJECT_NOT_FOUND', 'One or more selected subjects were not found.');
+      }
+    }
+
+    const status = input.status ?? 'PENDING_FEES';
+    const now = new Date().toISOString();
+
+    let created: TermEnrollmentRecord;
+    try {
+      created = this.db.transaction(() => {
+        const te = this.db.insertTermEnrollment({
+          id: generateUuid(),
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: placement.campusId,
+          studentId: student.id,
+          placementId: placement.id,
+          termId: term.id,
+          status,
+          enrolledAt: status === 'ENROLLED' ? now : null,
+          droppedAt: null,
+          notes: input.notes?.trim() || null,
+          createdAt: now,
+          updatedAt: now,
+        });
+
+        this.db.insertStatusAuditLog({
+          id: generateUuid(),
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: placement.campusId,
+          entityType: 'TERM_ENROLLMENT',
+          entityId: te.id,
+          fromStatus: null,
+          toStatus: status,
+          reason: input.notes?.trim() || 'Term enrollment created',
+          changedBy: input.actorUserId,
+          metadata: { studentId: student.id, termId: term.id, placementId: placement.id },
+          changedAt: now,
+        });
+
+        for (const subjectId of uniqueSubjectIds) {
+          const ce = this.db.insertCourseEnrollment({
+            id: generateUuid(),
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            studentId: student.id,
+            termEnrollmentId: te.id,
+            subjectId,
+            status: 'ENROLLED',
+            grade: null,
+            createdAt: now,
+            updatedAt: now,
+          });
+          this.db.insertStatusAuditLog({
+            id: generateUuid(),
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            campusId: placement.campusId,
+            entityType: 'COURSE_ENROLLMENT',
+            entityId: ce.id,
+            fromStatus: null,
+            toStatus: 'ENROLLED',
+            reason: 'Initial subject registration',
+            changedBy: input.actorUserId,
+            metadata: { studentId: student.id, termEnrollmentId: te.id, subjectId },
+            changedAt: now,
+          });
+        }
+
+        this.audit.record({
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: placement.campusId,
+          actorUserId: input.actorUserId,
+          action: 'term_enrollment.created',
+          entityType: 'term_enrollment',
+          entityId: te.id,
+          metadata: {
+            studentId: student.id,
+            termId: term.id,
+            placementId: placement.id,
+            status,
+            subjectCount: uniqueSubjectIds.length,
+          },
+          requestId: input.requestId,
+          ip: input.ip,
+          userAgent: input.userAgent,
+        });
+
+        return te;
+      });
+    } catch (err) {
+      if (err instanceof DbConstraintError) {
+        throw new ApiError(409, err.constraint.toUpperCase(), err.message);
+      }
+      throw err;
+    }
+
+    this.events.emit({
+      name: 'TermEnrollmentCreated',
+      occurredAt: now,
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      organizationId: input.organizationId,
+      schoolId: input.schoolId,
+      campusId: placement.campusId,
+      payload: { termEnrollmentId: created.id, studentId: student.id, termId: term.id, status },
+    });
+
+    return this.enrichTermEnrollmentRows(input.organizationId, input.schoolId, [created])[0];
+  }
+
+  public transitionTermEnrollmentStatus(
+    input: TransitionTermEnrollmentInput
+  ): TermEnrollmentRecord {
+    const existing = this.getTermEnrollmentById(input.termEnrollmentId);
+    if (!existing || existing.schoolId !== input.schoolId || existing.organizationId !== input.organizationId) {
+      throw new ApiError(404, 'TERM_ENROLLMENT_NOT_FOUND', 'Term enrollment not found.');
+    }
+    if (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(existing.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this term enrollment campus scope.');
+    }
+
+    assertValidTransition('term enrollment', TERM_ENROLLMENT_TRANSITIONS, existing.status, input.status);
+
+    if (input.status === 'ENROLLED') {
+      const student = this.db.tables.students.find(
+        (s) => s.id === existing.studentId && s.schoolId === input.schoolId && s.deletedAt === null
+      );
+      if (!student || student.status !== 'ACTIVE') {
+        throw new ApiError(
+          409,
+          'STUDENT_NOT_ACTIVE',
+          `Cannot confirm term enrollment while student status is ${student?.status ?? 'unavailable'}.`
+        );
+      }
+      const placement = this.getPlacementById(existing.placementId);
+      if (!placement || placement.status !== 'ASSIGNED') {
+        throw new ApiError(
+          409,
+          'ACTIVE_PLACEMENT_REQUIRED',
+          'Cannot confirm term enrollment without an ASSIGNED academic placement.'
+        );
+      }
+    }
+
+    const now = new Date().toISOString();
+    const cleanReason = input.reason?.trim() || null;
+
+    const updated = this.db.transaction(() => {
+      const row = this.db.updateTermEnrollment(existing.id, input.schoolId, input.organizationId, {
+        status: input.status,
+        ...(input.status === 'ENROLLED' ? { enrolledAt: existing.enrolledAt ?? now } : {}),
+        ...(input.status === 'DROPPED' ? { droppedAt: now } : {}),
+        ...(input.notes !== undefined ? { notes: input.notes?.trim() || null } : {}),
+      })!;
+
+      this.db.insertStatusAuditLog({
+        id: generateUuid(),
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: existing.campusId,
+        entityType: 'TERM_ENROLLMENT',
+        entityId: row.id,
+        fromStatus: existing.status,
+        toStatus: input.status,
+        reason: cleanReason ?? `Term enrollment transitioned to ${input.status}`,
+        changedBy: input.actorUserId,
+        metadata: { studentId: existing.studentId, termId: existing.termId },
+        changedAt: now,
+      });
+
+      if (input.status === 'DROPPED') {
+        const activeCourses = this.db.tables.courseEnrollments.filter(
+          (ce) =>
+            ce.termEnrollmentId === row.id &&
+            ce.schoolId === input.schoolId &&
+            ce.status === 'ENROLLED'
+        );
+        for (const ce of activeCourses) {
+          this.db.updateCourseEnrollment(ce.id, input.schoolId, input.organizationId, {
+            status: 'DROPPED',
+          });
+          this.db.insertStatusAuditLog({
+            id: generateUuid(),
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            campusId: existing.campusId,
+            entityType: 'COURSE_ENROLLMENT',
+            entityId: ce.id,
+            fromStatus: 'ENROLLED',
+            toStatus: 'DROPPED',
+            reason: cleanReason ?? 'Term enrollment dropped',
+            changedBy: input.actorUserId,
+            metadata: { studentId: existing.studentId, termEnrollmentId: row.id },
+            changedAt: now,
+          });
+        }
+      }
+
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: existing.campusId,
+        actorUserId: input.actorUserId,
+        action: `term_enrollment.${input.status.toLowerCase()}`,
+        entityType: 'term_enrollment',
+        entityId: row.id,
+        metadata: {
+          studentId: existing.studentId,
+          termId: existing.termId,
+          fromStatus: existing.status,
+          toStatus: input.status,
+          ...(cleanReason ? { reason: cleanReason } : {}),
+        },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+
+      return row;
+    });
+
+    this.events.emit({
+      name: 'TermEnrollmentStatusChanged',
+      occurredAt: now,
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      organizationId: input.organizationId,
+      schoolId: input.schoolId,
+      campusId: existing.campusId,
+      payload: {
+        termEnrollmentId: updated.id,
+        studentId: updated.studentId,
+        fromStatus: existing.status,
+        toStatus: input.status,
+      },
+    });
+
+    return this.enrichTermEnrollmentRows(input.organizationId, input.schoolId, [updated])[0];
+  }
+
+  private enrichCourseEnrollmentRows(
+    organizationId: string,
+    schoolId: string,
+    rows: CourseEnrollmentRecord[]
+  ): CourseEnrollmentRecord[] {
+    const subjects = this.db.tables.subjects.filter(
+      (s) => s.organizationId === organizationId && s.schoolId === schoolId && s.deletedAt === null
+    );
+    const subjectMap = new Map(subjects.map((s) => [s.id, s]));
+    const students = this.db.tables.students.filter(
+      (s) => s.organizationId === organizationId && s.schoolId === schoolId && s.deletedAt === null
+    );
+    const studentMap = new Map(students.map((s) => [s.id, s]));
+    const terms = this.db.tables.terms.filter(
+      (t) => t.organizationId === organizationId && t.schoolId === schoolId && t.deletedAt === null
+    );
+    const termMap = new Map(terms.map((t) => [t.id, t]));
+    const teMap = new Map(
+      this.db.tables.termEnrollments
+        .filter((te) => te.organizationId === organizationId && te.schoolId === schoolId)
+        .map((te) => [te.id, te])
+    );
+
+    return rows.map((ce) => {
+      const student = studentMap.get(ce.studentId);
+      const te = teMap.get(ce.termEnrollmentId);
+      const term = te ? termMap.get(te.termId) : undefined;
+      const subject = subjectMap.get(ce.subjectId);
+      return {
+        ...ce,
+        studentName: student
+          ? [student.firstName, student.middleName, student.lastName].filter(Boolean).join(' ')
+          : 'Unknown Learner',
+        admissionNumber: student?.admissionNumber,
+        termId: te?.termId,
+        termName: term?.name,
+        subjectName: subject?.name,
+        subjectCode: subject?.code,
+      };
+    });
+  }
+
+  public listCourseEnrollments(input: {
+    organizationId: string;
+    schoolId: string;
+    allowedCampusIds: string[] | null;
+    termEnrollmentId: string;
+  }): CourseEnrollmentRecord[] {
+    const te = this.getTermEnrollmentById(input.termEnrollmentId);
+    if (!te || te.schoolId !== input.schoolId || te.organizationId !== input.organizationId) {
+      throw new ApiError(404, 'TERM_ENROLLMENT_NOT_FOUND', 'Term enrollment not found.');
+    }
+    if (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(te.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this term enrollment campus scope.');
+    }
+    return this.db.withRls({ currentOrganizationId: input.organizationId, currentUserId: null }, () => {
+      const rows = this.db
+        .selectCourseEnrollments()
+        .filter((ce) => ce.schoolId === input.schoolId && ce.termEnrollmentId === te.id);
+      return this.enrichCourseEnrollmentRows(input.organizationId, input.schoolId, rows);
+    });
+  }
+
+  public syncCourseEnrollments(
+    input: AcademicsActorMeta & {
+      organizationId: string;
+      schoolId: string;
+      allowedCampusIds: string[] | null;
+      termEnrollmentId: string;
+      subjectIds: string[];
+      reason?: string | null;
+    }
+  ): CourseEnrollmentRecord[] {
+    const te = this.getTermEnrollmentById(input.termEnrollmentId);
+    if (!te || te.schoolId !== input.schoolId || te.organizationId !== input.organizationId) {
+      throw new ApiError(404, 'TERM_ENROLLMENT_NOT_FOUND', 'Term enrollment not found.');
+    }
+    if (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(te.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this term enrollment campus scope.');
+    }
+    if (te.status === 'DROPPED' || te.status === 'COMPLETED') {
+      throw new ApiError(
+        409,
+        'TERM_ENROLLMENT_CLOSED',
+        `Cannot modify subjects when term enrollment status is ${te.status}.`
+      );
+    }
+
+    const desiredIds = Array.from(new Set(input.subjectIds));
+    for (const subjectId of desiredIds) {
+      const sub = this.getSubjectById(subjectId);
+      if (!sub || sub.schoolId !== input.schoolId || sub.organizationId !== input.organizationId) {
+        throw new ApiError(404, 'SUBJECT_NOT_FOUND', 'One or more selected subjects were not found.');
+      }
+    }
+
+    const now = new Date().toISOString();
+    const cleanReason = input.reason?.trim() || 'Subject registration updated';
+
+    const rows = this.db.transaction(() => {
+      const existing = this.db.tables.courseEnrollments.filter(
+        (ce) => ce.termEnrollmentId === te.id && ce.schoolId === input.schoolId
+      );
+      const existingBySubject = new Map(existing.map((ce) => [ce.subjectId, ce]));
+      const desiredSet = new Set(desiredIds);
+
+      for (const ce of existing) {
+        if (!desiredSet.has(ce.subjectId) && ce.status === 'ENROLLED') {
+          this.db.updateCourseEnrollment(ce.id, input.schoolId, input.organizationId, {
+            status: 'DROPPED',
+          });
+          this.db.insertStatusAuditLog({
+            id: generateUuid(),
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            campusId: te.campusId,
+            entityType: 'COURSE_ENROLLMENT',
+            entityId: ce.id,
+            fromStatus: 'ENROLLED',
+            toStatus: 'DROPPED',
+            reason: cleanReason,
+            changedBy: input.actorUserId,
+            metadata: { studentId: te.studentId, subjectId: ce.subjectId },
+            changedAt: now,
+          });
+        }
+      }
+
+      for (const subjectId of desiredIds) {
+        const current = existingBySubject.get(subjectId);
+        if (!current) {
+          const created = this.db.insertCourseEnrollment({
+            id: generateUuid(),
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            studentId: te.studentId,
+            termEnrollmentId: te.id,
+            subjectId,
+            status: 'ENROLLED',
+            grade: null,
+            createdAt: now,
+            updatedAt: now,
+          });
+          this.db.insertStatusAuditLog({
+            id: generateUuid(),
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            campusId: te.campusId,
+            entityType: 'COURSE_ENROLLMENT',
+            entityId: created.id,
+            fromStatus: null,
+            toStatus: 'ENROLLED',
+            reason: cleanReason,
+            changedBy: input.actorUserId,
+            metadata: { studentId: te.studentId, subjectId },
+            changedAt: now,
+          });
+        } else if (current.status === 'DROPPED') {
+          this.db.updateCourseEnrollment(current.id, input.schoolId, input.organizationId, {
+            status: 'ENROLLED',
+          });
+          this.db.insertStatusAuditLog({
+            id: generateUuid(),
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            campusId: te.campusId,
+            entityType: 'COURSE_ENROLLMENT',
+            entityId: current.id,
+            fromStatus: 'DROPPED',
+            toStatus: 'ENROLLED',
+            reason: cleanReason,
+            changedBy: input.actorUserId,
+            metadata: { studentId: te.studentId, subjectId },
+            changedAt: now,
+          });
+        }
+      }
+
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: te.campusId,
+        actorUserId: input.actorUserId,
+        action: 'course_enrollments.synced',
+        entityType: 'term_enrollment',
+        entityId: te.id,
+        metadata: { studentId: te.studentId, subjectIds: desiredIds },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+
+      return this.db.tables.courseEnrollments.filter(
+        (ce) => ce.termEnrollmentId === te.id && ce.schoolId === input.schoolId
+      );
+    });
+
+    this.events.emit({
+      name: 'CourseEnrollmentUpdated',
+      occurredAt: now,
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      organizationId: input.organizationId,
+      schoolId: input.schoolId,
+      campusId: te.campusId,
+      payload: { termEnrollmentId: te.id, studentId: te.studentId, subjectCount: desiredIds.length },
+    });
+
+    return this.enrichCourseEnrollmentRows(input.organizationId, input.schoolId, rows);
+  }
+
+  public updateCourseEnrollmentStatus(
+    input: AcademicsActorMeta & {
+      organizationId: string;
+      schoolId: string;
+      allowedCampusIds: string[] | null;
+      courseEnrollmentId: string;
+      status: CourseEnrollmentStatus;
+      grade?: string | null;
+      reason?: string | null;
+    }
+  ): CourseEnrollmentRecord {
+    const existing = this.getCourseEnrollmentById(input.courseEnrollmentId);
+    if (!existing || existing.schoolId !== input.schoolId || existing.organizationId !== input.organizationId) {
+      throw new ApiError(404, 'COURSE_ENROLLMENT_NOT_FOUND', 'Course enrollment not found.');
+    }
+    const te = this.getTermEnrollmentById(existing.termEnrollmentId);
+    if (!te) {
+      throw new ApiError(404, 'TERM_ENROLLMENT_NOT_FOUND', 'Parent term enrollment not found.');
+    }
+    if (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(te.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this course enrollment campus scope.');
+    }
+
+    if (input.status !== existing.status) {
+      assertValidTransition('course enrollment', COURSE_ENROLLMENT_TRANSITIONS, existing.status, input.status);
+    }
+
+    const now = new Date().toISOString();
+    const updated = this.db.transaction(() => {
+      const row = this.db.updateCourseEnrollment(existing.id, input.schoolId, input.organizationId, {
+        status: input.status,
+        ...(input.grade !== undefined ? { grade: input.grade?.trim() || null } : {}),
+      })!;
+
+      if (input.status !== existing.status) {
+        this.db.insertStatusAuditLog({
+          id: generateUuid(),
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: te.campusId,
+          entityType: 'COURSE_ENROLLMENT',
+          entityId: row.id,
+          fromStatus: existing.status,
+          toStatus: input.status,
+          reason: input.reason?.trim() || `Course status updated to ${input.status}`,
+          changedBy: input.actorUserId,
+          metadata: { studentId: existing.studentId, subjectId: existing.subjectId },
+          changedAt: now,
+        });
+      }
+
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: te.campusId,
+        actorUserId: input.actorUserId,
+        action: 'course_enrollment.updated',
+        entityType: 'course_enrollment',
+        entityId: row.id,
+        metadata: {
+          studentId: existing.studentId,
+          subjectId: existing.subjectId,
+          fromStatus: existing.status,
+          toStatus: input.status,
+          grade: row.grade,
+        },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+
+      return row;
+    });
+
+    this.events.emit({
+      name: 'CourseEnrollmentUpdated',
+      occurredAt: now,
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      organizationId: input.organizationId,
+      schoolId: input.schoolId,
+      campusId: te.campusId,
+      payload: {
+        courseEnrollmentId: updated.id,
+        termEnrollmentId: updated.termEnrollmentId,
+        studentId: updated.studentId,
+        status: updated.status,
+      },
+    });
+
+    return this.enrichCourseEnrollmentRows(input.organizationId, input.schoolId, [updated])[0];
+  }
+
+  public rolloverAcademicYear(input: RolloverAcademicYearInput): RolloverAcademicYearResult {
+    if (input.fromAcademicYearId === input.toAcademicYearId) {
+      throw new ApiError(400, 'INVALID_ROLLOVER_YEARS', 'Source and destination academic years must differ.');
+    }
+    const fromYear = this.getAcademicYearById(input.fromAcademicYearId);
+    if (!fromYear || fromYear.schoolId !== input.schoolId || fromYear.organizationId !== input.organizationId) {
+      throw new ApiError(404, 'ACADEMIC_YEAR_NOT_FOUND', 'Source academic year not found.');
+    }
+    const toYear = this.getAcademicYearById(input.toAcademicYearId);
+    if (!toYear || toYear.schoolId !== input.schoolId || toYear.organizationId !== input.organizationId) {
+      throw new ApiError(404, 'ACADEMIC_YEAR_NOT_FOUND', 'Destination academic year not found.');
+    }
+    if (toYear.status === 'CLOSED') {
+      throw new ApiError(409, 'YEAR_CLOSED', 'Cannot roll over students into a closed academic year.');
+    }
+
+    const now = new Date().toISOString();
+    const graduationSet = new Set(input.graduationGradeLevelIds ?? []);
+    const gradeMapInput = input.nextYearGradeMap ?? {};
+    const schoolGrades = this.db.tables.gradeLevels
+      .filter((g) => g.schoolId === input.schoolId && g.deletedAt === null)
+      .sort((a, b) => a.sequenceOrder - b.sequenceOrder);
+    const gradeById = new Map(schoolGrades.map((g) => [g.id, g]));
+    const cleanReason = input.reason?.trim() || `Academic year rollover ${fromYear.code} -> ${toYear.code}`;
+
+    let completedTermEnrollments = 0;
+    let completedPlacements = 0;
+    let graduatedStudents = 0;
+    let provisionalPlacementsCreated = 0;
+
+    this.db.transaction(() => {
+      const fromTermIds = new Set(
+        this.db.tables.terms
+          .filter((t) => t.schoolId === input.schoolId && t.academicYearId === fromYear.id && t.deletedAt === null)
+          .map((t) => t.id)
+      );
+
+      for (const te of this.db.tables.termEnrollments) {
+        if (te.schoolId !== input.schoolId || !fromTermIds.has(te.termId)) continue;
+        if (te.status === 'ENROLLED') {
+          this.db.updateTermEnrollment(te.id, input.schoolId, input.organizationId, {
+            status: 'COMPLETED',
+          });
+          this.db.insertStatusAuditLog({
+            id: generateUuid(),
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            campusId: te.campusId,
+            entityType: 'TERM_ENROLLMENT',
+            entityId: te.id,
+            fromStatus: 'ENROLLED',
+            toStatus: 'COMPLETED',
+            reason: cleanReason,
+            changedBy: input.actorUserId,
+            metadata: { studentId: te.studentId, fromAcademicYearId: fromYear.id },
+            changedAt: now,
+          });
+          completedTermEnrollments += 1;
+        } else if (te.status === 'PENDING_FEES' || te.status === 'DEFERRED') {
+          const prevStatus = te.status;
+          this.db.updateTermEnrollment(te.id, input.schoolId, input.organizationId, {
+            status: 'DROPPED',
+            droppedAt: now,
+          });
+          this.db.insertStatusAuditLog({
+            id: generateUuid(),
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            campusId: te.campusId,
+            entityType: 'TERM_ENROLLMENT',
+            entityId: te.id,
+            fromStatus: prevStatus,
+            toStatus: 'DROPPED',
+            reason: cleanReason,
+            changedBy: input.actorUserId,
+            metadata: { studentId: te.studentId, fromAcademicYearId: fromYear.id },
+            changedAt: now,
+          });
+          completedTermEnrollments += 1;
+        }
+      }
+
+      const assignedFromPlacements = this.db.tables.placements.filter(
+        (p) =>
+          p.schoolId === input.schoolId &&
+          p.academicYearId === fromYear.id &&
+          p.status === 'ASSIGNED' &&
+          p.endedAt === null
+      );
+
+      for (const oldPlacement of assignedFromPlacements) {
+        this.db.updatePlacement(oldPlacement.id, input.schoolId, input.organizationId, {
+          status: 'COMPLETED',
+          endedAt: now,
+        });
+        this.db.insertStatusAuditLog({
+          id: generateUuid(),
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: oldPlacement.campusId,
+          entityType: 'PLACEMENT',
+          entityId: oldPlacement.id,
+          fromStatus: 'ASSIGNED',
+          toStatus: 'COMPLETED',
+          reason: cleanReason,
+          changedBy: input.actorUserId,
+          metadata: { studentId: oldPlacement.studentId, fromAcademicYearId: fromYear.id },
+          changedAt: now,
+        });
+        completedPlacements += 1;
+
+        const student = this.db.tables.students.find(
+          (s) => s.id === oldPlacement.studentId && s.schoolId === input.schoolId && s.deletedAt === null
+        );
+        if (!student || student.status !== 'ACTIVE') continue;
+
+        if (oldPlacement.gradeLevelId && graduationSet.has(oldPlacement.gradeLevelId)) {
+          assertValidTransition('student', STUDENT_TRANSITIONS, student.status, 'GRADUATED');
+          this.db.updateStudent(student.id, input.schoolId, input.organizationId, {
+            status: 'GRADUATED',
+          });
+          this.db.insertStatusAuditLog({
+            id: generateUuid(),
+            organizationId: input.organizationId,
+            schoolId: input.schoolId,
+            campusId: student.campusId,
+            entityType: 'STUDENT',
+            entityId: student.id,
+            fromStatus: student.status,
+            toStatus: 'GRADUATED',
+            reason: cleanReason,
+            changedBy: input.actorUserId,
+            metadata: { fromAcademicYearId: fromYear.id },
+            changedAt: now,
+          });
+          graduatedStudents += 1;
+          continue;
+        }
+
+        const alreadyInTarget = this.db.tables.placements.some(
+          (p) =>
+            p.schoolId === input.schoolId &&
+            p.studentId === student.id &&
+            p.academicYearId === toYear.id &&
+            (p.status === 'PROVISIONAL' || p.status === 'ASSIGNED') &&
+            p.endedAt === null
+        );
+        if (alreadyInTarget) continue;
+
+        let nextGradeId: string | null = oldPlacement.gradeLevelId;
+        if (oldPlacement.gradeLevelId) {
+          if (gradeMapInput[oldPlacement.gradeLevelId]) {
+            nextGradeId = gradeMapInput[oldPlacement.gradeLevelId];
+          } else {
+            const oldGrade = gradeById.get(oldPlacement.gradeLevelId);
+            if (oldGrade) {
+              const nextGrade = schoolGrades.find(
+                (g) =>
+                  g.curriculumCode === oldGrade.curriculumCode &&
+                  g.sequenceOrder > oldGrade.sequenceOrder &&
+                  (g.status ?? 'ACTIVE') === 'ACTIVE'
+              );
+              if (nextGrade) {
+                nextGradeId = nextGrade.id;
+              }
+            }
+          }
+        }
+
+        const prov = this.db.insertPlacement({
+          id: generateUuid(),
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: oldPlacement.campusId,
+          studentId: student.id,
+          academicYearId: toYear.id,
+          gradeLevelId: nextGradeId,
+          classId: null,
+          boardingType: oldPlacement.boardingType,
+          status: 'PROVISIONAL',
+          effectiveFrom: now,
+          endedAt: null,
+          notes: `Rolled over from ${fromYear.name}`,
+          createdBy: input.actorUserId,
+          createdAt: now,
+          updatedAt: now,
+        });
+        this.db.insertStatusAuditLog({
+          id: generateUuid(),
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: oldPlacement.campusId,
+          entityType: 'PLACEMENT',
+          entityId: prov.id,
+          fromStatus: null,
+          toStatus: 'PROVISIONAL',
+          reason: cleanReason,
+          changedBy: input.actorUserId,
+          metadata: { studentId: student.id, toAcademicYearId: toYear.id, nextGradeLevelId: nextGradeId },
+          changedAt: now,
+        });
+        provisionalPlacementsCreated += 1;
+      }
+
+      if (input.closeFromYear) {
+        this.db.updateAcademicYear(fromYear.id, input.schoolId, input.organizationId, {
+          status: 'CLOSED',
+        });
+      }
+
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: null,
+        actorUserId: input.actorUserId,
+        action: 'academic_year.rolled_over',
+        entityType: 'academic_year',
+        entityId: toYear.id,
+        metadata: {
+          fromAcademicYearId: fromYear.id,
+          toAcademicYearId: toYear.id,
+          completedTermEnrollments,
+          completedPlacements,
+          graduatedStudents,
+          provisionalPlacementsCreated,
+        },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+    });
+
+    this.events.emit({
+      name: 'AcademicYearRolledOver',
+      occurredAt: now,
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      organizationId: input.organizationId,
+      schoolId: input.schoolId,
+      campusId: null,
+      payload: {
+        fromAcademicYearId: fromYear.id,
+        toAcademicYearId: toYear.id,
+        completedTermEnrollments,
+        completedPlacements,
+        graduatedStudents,
+        provisionalPlacementsCreated,
+      },
+    });
+
+    return {
+      fromAcademicYearId: fromYear.id,
+      toAcademicYearId: toYear.id,
+      completedTermEnrollments,
+      completedPlacements,
+      graduatedStudents,
+      provisionalPlacementsCreated,
     };
   }
 }

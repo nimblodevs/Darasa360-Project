@@ -32,7 +32,12 @@ import type {
   MedicalRecordCategory,
   MedicalRecordSeverity,
   MedicalSummaryResponse,
+  StatusAuditLogRecord,
 } from '../../common/types/domain.ts';
+import {
+  assertValidTransition,
+  STUDENT_TRANSITIONS,
+} from '../../common/utils/state-machine.ts';
 
 export interface ListStudentsInput {
   organizationId: string;
@@ -61,6 +66,7 @@ export interface EnrollStudentInput {
     gender: Gender;
     gradeLevel: string;
     stream: string;
+    initialStatus?: 'PENDING' | 'ACTIVE';
     nationalNemisUpi?: string | null;
     medicalNotes?: string | null;
     enrollmentSource?: 'WALK_IN' | 'TRANSFER' | 'ONLINE' | null;
@@ -167,6 +173,11 @@ export interface StudentActionMeta {
   requestId: string;
   ip?: string | null;
   userAgent?: string | null;
+}
+
+export interface TransitionStudentStatusInput extends StudentActionMeta {
+  status: StudentStatus;
+  reason?: string | null;
 }
 
 export class StudentsService {
@@ -289,6 +300,7 @@ export class StudentsService {
     const archivedCount = allScopedRows.length - activeScopedRows.length;
     const { campusNameById, guardiansByStudentId } = this.buildMaps(input.organizationId, input.schoolId);
 
+    let pending = 0;
     let active = 0;
     let graduated = 0;
     let transferred = 0;
@@ -297,7 +309,8 @@ export class StudentsService {
     let suspended = 0;
     let guardiansLinked = 0;
     for (const s of activeScopedRows) {
-      if (s.status === 'ACTIVE') active += 1;
+      if (s.status === 'PENDING') pending += 1;
+      else if (s.status === 'ACTIVE') active += 1;
       else if (s.status === 'GRADUATED') graduated += 1;
       else if (s.status === 'TRANSFERRED') transferred += 1;
       else if (s.status === 'WITHDRAWN') withdrawn += 1;
@@ -308,6 +321,7 @@ export class StudentsService {
 
     const stats: StudentSummaryStats = {
       total: activeScopedRows.length,
+      pending,
       active,
       graduated,
       transferred,
@@ -439,6 +453,7 @@ export class StudentsService {
       const resolvedAdmissionNumber =
         input.data.admissionNumber?.trim().toUpperCase() ||
         this.db.generateNextAdmissionNumber(input.schoolId);
+      const initialStatus: StudentStatus = input.data.initialStatus ?? 'ACTIVE';
       const created = this.db.insertStudent({
         id: generateUuid(),
         organizationId: input.organizationId,
@@ -453,7 +468,7 @@ export class StudentsService {
         gradeLevel: input.data.gradeLevel,
         stream,
         admissionDate: today,
-        status: 'ACTIVE',
+        status: initialStatus,
         nationalNemisUpi: input.data.nationalNemisUpi?.trim().toUpperCase() || null,
         medicalNotes: input.data.medicalNotes?.trim() || null,
         enrollmentSource: input.data.enrollmentSource ?? 'WALK_IN',
@@ -481,6 +496,25 @@ export class StudentsService {
         deletedAt: null,
       });
 
+      this.db.insertStatusAuditLog({
+        id: generateUuid(),
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId,
+        entityType: 'STUDENT',
+        entityId: created.id,
+        fromStatus: null,
+        toStatus: initialStatus,
+        reason: 'Direct student registration',
+        changedBy: input.actorUserId,
+        metadata: {
+          admissionNumber: created.admissionNumber,
+          gradeLevel: created.gradeLevel,
+          stream: created.stream,
+        },
+        changedAt: now,
+      });
+
       this.audit.record({
         organizationId: input.organizationId,
         schoolId: input.schoolId,
@@ -493,6 +527,7 @@ export class StudentsService {
           admissionNumber: created.admissionNumber,
           gradeLevel: created.gradeLevel,
           stream: created.stream,
+          status: initialStatus,
         },
         requestId: input.requestId,
         ip: input.ip,
@@ -543,9 +578,17 @@ export class StudentsService {
       throw new ApiError(400, 'VALIDATION_ERROR', 'Stream is required.');
     }
 
+    const nextStatus = input.patch.status;
+    const isStatusChanging = nextStatus !== undefined && nextStatus !== existing.status;
+    if (isStatusChanging) {
+      assertValidTransition('student', STUDENT_TRANSITIONS, existing.status, nextStatus);
+    }
+
     const updatedFields = Object.keys(input.patch).filter(
       (k) => input.patch[k as keyof typeof input.patch] !== undefined
     );
+    const now = new Date().toISOString();
+    const cascadedTermEvents: Array<{ termEnrollmentId: string; fromStatus: string; campusId: string }> = [];
 
     const updated = this.db.transaction(() => {
       const row = this.db.updateStudent(input.studentId, input.schoolId, input.organizationId, {
@@ -629,6 +672,20 @@ export class StudentsService {
         throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student record not found.');
       }
 
+      if (isStatusChanging && nextStatus) {
+        const events = this.applyStudentStatusSideEffects({
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          student: row,
+          fromStatus: existing.status,
+          toStatus: nextStatus,
+          reason: input.patch.reason ?? null,
+          actorUserId: input.actorUserId,
+          now,
+        });
+        cascadedTermEvents.push(...events);
+      }
+
       this.audit.record({
         organizationId: input.organizationId,
         schoolId: input.schoolId,
@@ -641,6 +698,7 @@ export class StudentsService {
           admissionNumber: row.admissionNumber,
           updatedFields,
           status: row.status,
+          ...(isStatusChanging ? { fromStatus: existing.status } : {}),
           ...(input.patch.reason ? { reason: input.patch.reason } : {}),
         },
         requestId: input.requestId,
@@ -662,8 +720,385 @@ export class StudentsService {
       payload: { studentId: updated.id, updatedFields },
     });
 
+    if (isStatusChanging && nextStatus) {
+      this.events.emit({
+        name: 'StudentStatusChanged',
+        occurredAt: now,
+        requestId: input.requestId,
+        actorUserId: input.actorUserId,
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: updated.campusId,
+        payload: {
+          studentId: updated.id,
+          fromStatus: existing.status,
+          toStatus: nextStatus,
+          reason: input.patch.reason ?? null,
+        },
+      });
+      for (const evt of cascadedTermEvents) {
+        this.events.emit({
+          name: 'TermEnrollmentStatusChanged',
+          occurredAt: now,
+          requestId: input.requestId,
+          actorUserId: input.actorUserId,
+          organizationId: input.organizationId,
+          schoolId: input.schoolId,
+          campusId: evt.campusId,
+          payload: {
+            termEnrollmentId: evt.termEnrollmentId,
+            studentId: updated.id,
+            fromStatus: evt.fromStatus,
+            toStatus: 'DROPPED',
+          },
+        });
+      }
+    }
+
     const { campusNameById, guardiansByStudentId } = this.buildMaps(input.organizationId, input.schoolId);
     return this.enrichStudent(updated, campusNameById, guardiansByStudentId);
+  }
+
+  private applyStudentStatusSideEffects(input: {
+    organizationId: string;
+    schoolId: string;
+    student: StudentRecord;
+    fromStatus: StudentStatus;
+    toStatus: StudentStatus;
+    reason: string | null;
+    actorUserId: string;
+    now: string;
+  }): Array<{ termEnrollmentId: string; fromStatus: string; campusId: string }> {
+    const { organizationId, schoolId, student, fromStatus, toStatus, reason, actorUserId, now } = input;
+    const cleanReason = reason?.trim() || null;
+    const cascadedTermEvents: Array<{ termEnrollmentId: string; fromStatus: string; campusId: string }> = [];
+
+    this.db.insertStatusAuditLog({
+      id: generateUuid(),
+      organizationId,
+      schoolId,
+      campusId: student.campusId,
+      entityType: 'STUDENT',
+      entityId: student.id,
+      fromStatus,
+      toStatus,
+      reason: cleanReason,
+      changedBy: actorUserId,
+      metadata: { admissionNumber: student.admissionNumber },
+      changedAt: now,
+    });
+
+    if (toStatus === 'WITHDRAWN' || toStatus === 'TRANSFERRED') {
+      const cascadeReason = cleanReason ?? `Student ${toStatus.toLowerCase()}`;
+      const activeTermEnrollments = this.db.tables.termEnrollments.filter(
+        (te) =>
+          te.studentId === student.id &&
+          te.schoolId === schoolId &&
+          te.organizationId === organizationId &&
+          (te.status === 'PENDING_FEES' || te.status === 'ENROLLED' || te.status === 'DEFERRED')
+      );
+      for (const te of activeTermEnrollments) {
+        const previousTeStatus = te.status;
+        this.db.updateTermEnrollment(te.id, schoolId, organizationId, {
+          status: 'DROPPED',
+          droppedAt: now,
+        });
+        this.db.insertStatusAuditLog({
+          id: generateUuid(),
+          organizationId,
+          schoolId,
+          campusId: te.campusId,
+          entityType: 'TERM_ENROLLMENT',
+          entityId: te.id,
+          fromStatus: previousTeStatus,
+          toStatus: 'DROPPED',
+          reason: cascadeReason,
+          changedBy: actorUserId,
+          metadata: { studentId: student.id, triggeredByStudentStatus: toStatus },
+          changedAt: now,
+        });
+        cascadedTermEvents.push({
+          termEnrollmentId: te.id,
+          fromStatus: previousTeStatus,
+          campusId: te.campusId,
+        });
+
+        const activeCourseEnrollments = this.db.tables.courseEnrollments.filter(
+          (ce) =>
+            ce.termEnrollmentId === te.id &&
+            ce.schoolId === schoolId &&
+            ce.organizationId === organizationId &&
+            ce.status === 'ENROLLED'
+        );
+        for (const ce of activeCourseEnrollments) {
+          this.db.updateCourseEnrollment(ce.id, schoolId, organizationId, {
+            status: 'DROPPED',
+          });
+          this.db.insertStatusAuditLog({
+            id: generateUuid(),
+            organizationId,
+            schoolId,
+            campusId: te.campusId,
+            entityType: 'COURSE_ENROLLMENT',
+            entityId: ce.id,
+            fromStatus: 'ENROLLED',
+            toStatus: 'DROPPED',
+            reason: cascadeReason,
+            changedBy: actorUserId,
+            metadata: { studentId: student.id, termEnrollmentId: te.id },
+            changedAt: now,
+          });
+        }
+      }
+
+      const activePlacements = this.db.tables.placements.filter(
+        (p) =>
+          p.studentId === student.id &&
+          p.schoolId === schoolId &&
+          p.organizationId === organizationId &&
+          (p.status === 'PROVISIONAL' || p.status === 'ASSIGNED')
+      );
+      for (const p of activePlacements) {
+        const previousPlacementStatus = p.status;
+        this.db.updatePlacement(p.id, schoolId, organizationId, {
+          status: 'CANCELLED',
+          endedAt: now,
+        });
+        this.db.insertStatusAuditLog({
+          id: generateUuid(),
+          organizationId,
+          schoolId,
+          campusId: p.campusId,
+          entityType: 'PLACEMENT',
+          entityId: p.id,
+          fromStatus: previousPlacementStatus,
+          toStatus: 'CANCELLED',
+          reason: cascadeReason,
+          changedBy: actorUserId,
+          metadata: { studentId: student.id, triggeredByStudentStatus: toStatus },
+          changedAt: now,
+        });
+      }
+
+      const legacyEnrollments = this.db.tables.studentEnrollments.filter(
+        (e) =>
+          e.studentId === student.id &&
+          e.schoolId === schoolId &&
+          e.organizationId === organizationId &&
+          e.status === 'ENROLLED' &&
+          e.endedAt === null
+      );
+      for (const le of legacyEnrollments) {
+        this.db.updateStudentEnrollment(le.id, schoolId, organizationId, {
+          status: toStatus,
+          endedAt: now,
+        });
+      }
+    }
+
+    if (student.userId) {
+      const memberships = this.db.tables.schoolMemberships.filter(
+        (m) =>
+          m.userId === student.userId &&
+          m.schoolId === schoolId &&
+          m.organizationId === organizationId &&
+          m.deletedAt === null
+      );
+      if (
+        toStatus === 'SUSPENDED' ||
+        toStatus === 'WITHDRAWN' ||
+        toStatus === 'TRANSFERRED' ||
+        toStatus === 'INACTIVE'
+      ) {
+        const targetStatus = toStatus === 'SUSPENDED' ? 'SUSPENDED' : 'INACTIVE';
+        for (const m of memberships) {
+          this.db.updateSchoolMembership(m.id, { status: targetStatus });
+        }
+        const remainingActive = this.db.tables.schoolMemberships.some(
+          (m) => m.userId === student.userId && m.deletedAt === null && m.status === 'ACTIVE'
+        );
+        if (!remainingActive) {
+          this.db.updateUser(student.userId, { status: targetStatus });
+          const activeSessions = this.db.tables.sessions.filter(
+            (s) => s.userId === student.userId && !s.revokedAt
+          );
+          for (const s of activeSessions) {
+            this.db.updateSession(s.id, { revokedAt: now });
+          }
+        }
+      } else if (toStatus === 'ACTIVE') {
+        for (const m of memberships) {
+          if (m.status !== 'ACTIVE') {
+            this.db.updateSchoolMembership(m.id, { status: 'ACTIVE' });
+          }
+        }
+        this.db.updateUser(student.userId, { status: 'ACTIVE' });
+      }
+    }
+
+    return cascadedTermEvents;
+  }
+
+  public transitionStudentStatus(input: TransitionStudentStatusInput): StudentWithGuardians {
+    const existing = this.getStudentScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      input.studentId
+    );
+    if (!existing) {
+      throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student record not found in your scope.');
+    }
+
+    assertValidTransition('student', STUDENT_TRANSITIONS, existing.status, input.status);
+
+    const now = new Date().toISOString();
+    const cleanReason = input.reason?.trim() || null;
+    const cascadedTermEvents: Array<{ termEnrollmentId: string; fromStatus: string; campusId: string }> = [];
+
+    const updated = this.db.transaction(() => {
+      const row = this.db.updateStudent(input.studentId, input.schoolId, input.organizationId, {
+        status: input.status,
+      });
+      if (!row) {
+        throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student record not found.');
+      }
+
+      const events = this.applyStudentStatusSideEffects({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        student: row,
+        fromStatus: existing.status,
+        toStatus: input.status,
+        reason: cleanReason,
+        actorUserId: input.actorUserId,
+        now,
+      });
+      cascadedTermEvents.push(...events);
+
+      this.audit.record({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: row.campusId,
+        actorUserId: input.actorUserId,
+        action: 'student.status_changed',
+        entityType: 'student',
+        entityId: row.id,
+        metadata: {
+          admissionNumber: row.admissionNumber,
+          fromStatus: existing.status,
+          toStatus: input.status,
+          ...(cleanReason ? { reason: cleanReason } : {}),
+        },
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+
+      return row;
+    });
+
+    this.events.emit({
+      name: 'StudentStatusChanged',
+      occurredAt: now,
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      organizationId: input.organizationId,
+      schoolId: input.schoolId,
+      campusId: updated.campusId,
+      payload: {
+        studentId: updated.id,
+        fromStatus: existing.status,
+        toStatus: input.status,
+        reason: cleanReason,
+      },
+    });
+    for (const evt of cascadedTermEvents) {
+      this.events.emit({
+        name: 'TermEnrollmentStatusChanged',
+        occurredAt: now,
+        requestId: input.requestId,
+        actorUserId: input.actorUserId,
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        campusId: evt.campusId,
+        payload: {
+          termEnrollmentId: evt.termEnrollmentId,
+          studentId: updated.id,
+          fromStatus: evt.fromStatus,
+          toStatus: 'DROPPED',
+        },
+      });
+    }
+
+    const { campusNameById, guardiansByStudentId } = this.buildMaps(input.organizationId, input.schoolId);
+    return this.enrichStudent(updated, campusNameById, guardiansByStudentId);
+  }
+
+  public listStatusAuditLogs(input: {
+    organizationId: string;
+    schoolId: string;
+    allowedCampusIds: string[] | null;
+    studentId: string;
+    includeArchived?: boolean;
+  }): StatusAuditLogRecord[] {
+    const existing = this.getStudentScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      input.studentId,
+      input.includeArchived
+    );
+    if (!existing) {
+      throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student record not found in your scope.');
+    }
+
+    return this.db.withRls(
+      { currentOrganizationId: input.organizationId, currentUserId: null },
+      () => {
+        const usersById = new Map(
+          this.db.tables.users.map((u) => [u.id, { fullName: u.fullName, email: u.email }])
+        );
+        const placementIds = new Set(
+          this.db
+            .selectPlacements()
+            .filter((p) => p.studentId === existing.id && p.schoolId === input.schoolId)
+            .map((p) => p.id)
+        );
+        const termEnrollmentIds = new Set(
+          this.db
+            .selectTermEnrollments()
+            .filter((te) => te.studentId === existing.id && te.schoolId === input.schoolId)
+            .map((te) => te.id)
+        );
+        const courseEnrollmentIds = new Set(
+          this.db
+            .selectCourseEnrollments()
+            .filter((ce) => ce.studentId === existing.id && ce.schoolId === input.schoolId)
+            .map((ce) => ce.id)
+        );
+
+        return this.db
+          .selectStatusAuditLogs()
+          .filter((log) => {
+            if (log.schoolId !== input.schoolId) return false;
+            if (log.entityType === 'STUDENT' && log.entityId === existing.id) return true;
+            if (log.entityType === 'PLACEMENT' && placementIds.has(log.entityId)) return true;
+            if (log.entityType === 'TERM_ENROLLMENT' && termEnrollmentIds.has(log.entityId)) return true;
+            if (log.entityType === 'COURSE_ENROLLMENT' && courseEnrollmentIds.has(log.entityId)) return true;
+            return false;
+          })
+          .sort((a, b) => b.changedAt.localeCompare(a.changedAt))
+          .map((log) => {
+            const actor = log.changedBy ? usersById.get(log.changedBy) : undefined;
+            return {
+              ...log,
+              changedByName: actor?.fullName ?? null,
+              changedByEmail: actor?.email ?? null,
+            };
+          });
+      }
+    );
   }
 
   public archiveStudent(input: StudentActionMeta & { reason?: string }): StudentRecord {

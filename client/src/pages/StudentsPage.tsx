@@ -12,14 +12,15 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type {
-  CampusRecord,
-  Gender,
-  GuardianRelationship,
-  SchoolRecord,
-  StudentStatus,
-  StudentSummaryStats,
-  StudentWithGuardians,
+import {
+  STUDENT_STATUS_TRANSITIONS,
+  type CampusRecord,
+  type Gender,
+  type GuardianRelationship,
+  type SchoolRecord,
+  type StudentStatus,
+  type StudentSummaryStats,
+  type StudentWithGuardians,
 } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
@@ -49,6 +50,7 @@ interface SchoolWithCount extends SchoolRecord {
 const STATUS_OPTIONS: Array<{ value: 'ALL' | StudentStatus; label: string }> = [
   { value: 'ALL', label: 'All statuses' },
   { value: 'ACTIVE', label: 'Active' },
+  { value: 'PENDING', label: 'Pending' },
   { value: 'SUSPENDED', label: 'Suspended' },
   { value: 'INACTIVE', label: 'Inactive' },
   { value: 'GRADUATED', label: 'Graduated' },
@@ -57,6 +59,7 @@ const STATUS_OPTIONS: Array<{ value: 'ALL' | StudentStatus; label: string }> = [
 ];
 
 const VALID_STATUS_VALUES = new Set<string>([
+  'PENDING',
   'ACTIVE',
   'SUSPENDED',
   'INACTIVE',
@@ -92,6 +95,7 @@ function readInitialFilters(): {
 }
 
 const STATUS_LABEL: Record<StudentStatus, string> = {
+  PENDING: 'Pending',
   ACTIVE: 'Active',
   SUSPENDED: 'Suspended',
   INACTIVE: 'Inactive',
@@ -129,14 +133,14 @@ function statusTextClass(status: StudentStatus): string {
   switch (status) {
     case 'ACTIVE':
       return 'text-[#228B22] dark:text-[#4ade80] font-medium';
+    case 'PENDING':
     case 'SUSPENDED':
+    case 'TRANSFERRED':
       return 'text-amber-700 dark:text-amber-400 font-medium';
     case 'INACTIVE':
       return 'text-slate-400 dark:text-slate-500 font-medium';
     case 'GRADUATED':
       return 'text-slate-700 dark:text-slate-300 font-medium';
-    case 'TRANSFERRED':
-      return 'text-amber-700 dark:text-amber-400 font-medium';
     case 'WITHDRAWN':
       return 'text-slate-500 dark:text-slate-400 font-medium';
   }
@@ -156,6 +160,7 @@ export function StudentsPage() {
   const [stats, setStats] = useState<StudentSummaryStats>({
     total: 0,
     active: 0,
+    pending: 0,
     graduated: 0,
     transferred: 0,
     withdrawn: 0,
@@ -746,13 +751,16 @@ export function StudentsPage() {
     setUpdatingStatus(true);
     try {
       const { student, nextStatus } = statusTarget;
-      const res = await apiFetch<{ student: StudentWithGuardians }>(`/students/${student.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          status: nextStatus,
-          ...(nextStatus !== 'ACTIVE' && reason ? { reason } : {}),
-        }),
-      });
+      const res = await apiFetch<{ student: StudentWithGuardians }>(
+        `/students/${student.id}/status`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            status: nextStatus,
+            ...(reason?.trim() ? { reason: reason.trim() } : {}),
+          }),
+        }
+      );
       setStatusTarget(null);
       if (selectedStudent?.id === student.id) {
         setSelectedStudent((prev) =>
@@ -1016,7 +1024,7 @@ export function StudentsPage() {
                   >
                     <Pencil className="w-[15px] h-[15px]" />
                   </IconActionButton>
-                  {(row.status === 'SUSPENDED' || row.status === 'INACTIVE') && (
+                  {(STUDENT_STATUS_TRANSITIONS[row.status] ?? []).includes('ACTIVE') && (
                     <IconActionButton
                       tooltip="Activate"
                       ariaLabel={`Activate ${name}`}
@@ -1026,7 +1034,7 @@ export function StudentsPage() {
                       <Power className="w-[15px] h-[15px]" />
                     </IconActionButton>
                   )}
-                  {row.status !== 'SUSPENDED' && (
+                  {(STUDENT_STATUS_TRANSITIONS[row.status] ?? []).includes('SUSPENDED') && (
                     <IconActionButton
                       tooltip="Suspend"
                       ariaLabel={`Suspend ${name}`}
@@ -1036,7 +1044,7 @@ export function StudentsPage() {
                       <PauseCircle className="w-[15px] h-[15px]" />
                     </IconActionButton>
                   )}
-                  {row.status !== 'INACTIVE' && (
+                  {(STUDENT_STATUS_TRANSITIONS[row.status] ?? []).includes('INACTIVE') && (
                     <IconActionButton
                       tooltip="Deactivate"
                       ariaLabel={`Deactivate ${name}`}
@@ -1135,6 +1143,7 @@ export function StudentsPage() {
 
   const statusCountByValue: Partial<Record<StudentStatus, number>> = {
     ACTIVE: stats.active,
+    PENDING: stats.pending ?? 0,
     SUSPENDED: stats.suspended ?? 0,
     INACTIVE: stats.inactive ?? 0,
     GRADUATED: stats.graduated,

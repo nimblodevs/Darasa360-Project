@@ -14,6 +14,7 @@ export interface StudentExportRow extends StudentWithGuardians {
 }
 
 const STUDENT_STATUS_LABELS: Record<StudentStatus, string> = {
+  PENDING: 'Pending',
   ACTIVE: 'Active',
   SUSPENDED: 'Suspended',
   INACTIVE: 'Inactive',

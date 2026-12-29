@@ -361,7 +361,6 @@ export function UserProfilePage() {
       setProfileFieldError('Full name must be at least 2 characters.');
       return;
     }
-    if (!profileDirty) return;
     setProfileFieldError(null);
     setSaving(true);
     try {
@@ -916,7 +915,7 @@ export function UserProfilePage() {
                   <div className="flex items-center gap-3 pt-1">
                     <button
                       type="submit"
-                      disabled={saving || !profileDirty}
+                      disabled={saving}
                       className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22]"
                     >
                       {saving ? 'Saving…' : 'Save changes'}

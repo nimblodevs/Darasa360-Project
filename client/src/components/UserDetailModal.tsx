@@ -804,7 +804,7 @@ export function UserDetailModal({
                         </span>
                         <button
                           type="submit"
-                          disabled={!profileDirty || savingProfile}
+                          disabled={savingProfile}
                           className="h-8 px-3.5 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
                         >
                           {savingProfile ? 'Saving…' : 'Save profile'}

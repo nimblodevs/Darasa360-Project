@@ -10,6 +10,7 @@ import type { AuditLogRecord } from '../modules/audit/index.ts';
 import type { CampusRecord, SchoolRecord, OrganizationRecord } from '../modules/organizations/index.ts';
 import type { GuardianRelationship, StudentRecord } from '../modules/students/index.ts';
 import type { StaffProfileRecord } from '../modules/staff/index.ts';
+import { buildDefaultFeeLineItems } from '../modules/billing/index.ts';
 import { generateUuid, hashPassword } from './crypto.ts';
 import type { DarasaDatabase } from './db.ts';
 
@@ -1744,6 +1745,385 @@ export function seedDemoApplicantsIfEmpty(db: DarasaDatabase): boolean {
           });
         }
       }
+    }
+  });
+
+  return true;
+}
+
+export function seedV2PlacementsAndBillingIfEmpty(db: DarasaDatabase): boolean {
+  if (db.tables.feeSchedules.length > 0 && db.tables.placements.length > 0) {
+    return false;
+  }
+  const schools = db.tables.schools.filter((s) => s.deletedAt === null);
+  if (schools.length === 0) return false;
+
+  const bursarOrAdmin =
+    db.tables.users.find((u) => u.deletedAt === null && u.email.includes('bursar')) ??
+    db.tables.users.find((u) => u.deletedAt === null && u.isPlatformAdmin) ??
+    db.tables.users.find((u) => u.deletedAt === null);
+
+  const now = new Date().toISOString();
+
+  db.transaction(() => {
+    for (const school of schools) {
+      const year =
+        db.tables.academicYears.find(
+          (y) => y.schoolId === school.id && y.isCurrent && y.deletedAt === null
+        ) ??
+        db.tables.academicYears.find((y) => y.schoolId === school.id && y.deletedAt === null);
+      if (!year) continue;
+
+      const terms = db.tables.terms.filter(
+        (t) => t.schoolId === school.id && t.academicYearId === year.id && t.deletedAt === null
+      );
+      const currentTerm = terms.find((t) => t.isCurrent) ?? terms[0] ?? null;
+
+      // Seed default Day & Boarding fee schedules if missing
+      const existingSchedules = db.tables.feeSchedules.filter(
+        (f) => f.schoolId === school.id && f.academicYearId === year.id && f.deletedAt === null
+      );
+      if (existingSchedules.length === 0) {
+        const dayLines = buildDefaultFeeLineItems('DAY');
+        const boardingLines = buildDefaultFeeLineItems('BOARDING');
+        db.insertFeeSchedule({
+          id: generateUuid(),
+          organizationId: school.organizationId,
+          schoolId: school.id,
+          academicYearId: year.id,
+          termId: currentTerm?.id ?? null,
+          gradeLevelId: null,
+          boardingType: 'DAY',
+          name: `${currentTerm?.name ?? year.name} Day Scholar Schedule`,
+          lineItems: dayLines,
+          isDefault: true,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        });
+        db.insertFeeSchedule({
+          id: generateUuid(),
+          organizationId: school.organizationId,
+          schoolId: school.id,
+          academicYearId: year.id,
+          termId: currentTerm?.id ?? null,
+          gradeLevelId: null,
+          boardingType: 'BOARDING',
+          name: `${currentTerm?.name ?? year.name} Full Boarding Schedule`,
+          lineItems: boardingLines,
+          isDefault: true,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        });
+      }
+
+      if (!currentTerm) continue;
+
+      const classes = db.tables.classes.filter(
+        (c) => c.schoolId === school.id && c.deletedAt === null
+      );
+      const classById = new Map(classes.map((c) => [c.id, c]));
+      const grades = db.tables.gradeLevels.filter(
+        (g) => g.schoolId === school.id && g.deletedAt === null
+      );
+      const coreSubjects = db.tables.subjects
+        .filter((s) => s.schoolId === school.id && s.deletedAt === null && s.status === 'ACTIVE' && !s.isElective)
+        .slice(0, 4);
+
+      const schoolStudents = db.tables.students.filter(
+        (s) => s.schoolId === school.id && s.deletedAt === null
+      );
+
+      schoolStudents.forEach((student, idx) => {
+        const hasPlacement = db.tables.placements.some(
+          (p) => p.schoolId === school.id && p.studentId === student.id && p.academicYearId === year.id
+        );
+        if (hasPlacement) return;
+        if (student.status !== 'ACTIVE' && student.status !== 'WITHDRAWN') return;
+
+        const legacyEnr = db.tables.studentEnrollments.find(
+          (e) => e.schoolId === school.id && e.studentId === student.id && e.academicYearId === year.id
+        );
+        const matchedGrade =
+          (legacyEnr ? classById.get(legacyEnr.classId)?.gradeLevelId : undefined) ??
+          grades.find((g) => g.name.toLowerCase() === student.gradeLevel.toLowerCase())?.id ??
+          grades[0]?.id ??
+          null;
+        const matchedClass =
+          legacyEnr?.classId ??
+          classes.find((c) => c.campusId === student.campusId && c.gradeLevelId === matchedGrade)?.id ??
+          null;
+
+        const boardingType: 'DAY' | 'BOARDING' = idx % 3 === 1 ? 'BOARDING' : 'DAY';
+        const placementId = generateUuid();
+        const isWithdrawn = student.status === 'WITHDRAWN';
+
+        db.insertPlacement({
+          id: placementId,
+          organizationId: school.organizationId,
+          schoolId: school.id,
+          campusId: student.campusId,
+          studentId: student.id,
+          academicYearId: year.id,
+          gradeLevelId: matchedGrade,
+          classId: matchedClass,
+          boardingType,
+          status: isWithdrawn ? 'CANCELLED' : 'ASSIGNED',
+          effectiveFrom: daysAgoIso(35),
+          endedAt: isWithdrawn ? daysAgoIso(10) : null,
+          notes: isWithdrawn ? 'Cancelled upon student withdrawal' : 'Initial term placement',
+          createdBy: bursarOrAdmin?.id ?? null,
+          createdAt: daysAgoIso(35),
+          updatedAt: daysAgoIso(isWithdrawn ? 10 : 35),
+        });
+
+        db.insertStatusAuditLog({
+          id: generateUuid(),
+          organizationId: school.organizationId,
+          schoolId: school.id,
+          campusId: student.campusId,
+          entityType: 'PLACEMENT',
+          entityId: placementId,
+          fromStatus: null,
+          toStatus: 'ASSIGNED',
+          reason: 'Academic year placement established',
+          changedBy: bursarOrAdmin?.id ?? null,
+          metadata: { studentId: student.id, academicYearId: year.id, boardingType },
+          changedAt: daysAgoIso(35),
+        });
+
+        const hasTermEnr = db.tables.termEnrollments.some(
+          (t) => t.schoolId === school.id && t.studentId === student.id && t.termId === currentTerm.id
+        );
+        if (hasTermEnr) return;
+
+        // Mix of ENROLLED (fully paid), PENDING_FEES (partial or unpaid), and DROPPED (withdrawn)
+        const isPartialPending = !isWithdrawn && idx % 3 === 2;
+        const termStatus = isWithdrawn ? 'DROPPED' : isPartialPending ? 'PENDING_FEES' : 'ENROLLED';
+        const termEnrollmentId = generateUuid();
+        const enrolledAt = isWithdrawn ? daysAgoIso(30) : termStatus === 'ENROLLED' ? daysAgoIso(25) : null;
+        const droppedAt = isWithdrawn ? daysAgoIso(20) : null;
+
+        db.insertTermEnrollment({
+          id: termEnrollmentId,
+          organizationId: school.organizationId,
+          schoolId: school.id,
+          campusId: student.campusId,
+          studentId: student.id,
+          placementId,
+          termId: currentTerm.id,
+          status: termStatus,
+          enrolledAt,
+          droppedAt,
+          notes: isWithdrawn ? 'Student transferred out mid-term' : null,
+          createdAt: daysAgoIso(30),
+          updatedAt: daysAgoIso(isWithdrawn ? 20 : 25),
+        });
+
+        db.insertStatusAuditLog({
+          id: generateUuid(),
+          organizationId: school.organizationId,
+          schoolId: school.id,
+          campusId: student.campusId,
+          entityType: 'TERM_ENROLLMENT',
+          entityId: termEnrollmentId,
+          fromStatus: null,
+          toStatus: termStatus,
+          reason: isWithdrawn
+            ? 'Student withdrawn during grace window'
+            : termStatus === 'ENROLLED'
+              ? 'Term fee clearance completed'
+              : 'Awaiting remaining term fee balance',
+          changedBy: bursarOrAdmin?.id ?? null,
+          metadata: { studentId: student.id, termId: currentTerm.id },
+          changedAt: daysAgoIso(isWithdrawn ? 20 : 25),
+        });
+
+        for (const subj of coreSubjects) {
+          db.insertCourseEnrollment({
+            id: generateUuid(),
+            organizationId: school.organizationId,
+            schoolId: school.id,
+            studentId: student.id,
+            termEnrollmentId,
+            subjectId: subj.id,
+            status: isWithdrawn ? 'DROPPED' : 'ENROLLED',
+            grade: null,
+            createdAt: daysAgoIso(30),
+            updatedAt: daysAgoIso(isWithdrawn ? 20 : 25),
+          });
+        }
+
+        // Seed corresponding invoice + payments / withdrawal credit note
+        const lineItems = buildDefaultFeeLineItems(boardingType);
+        const originalAmount = lineItems.reduce((sum, l) => sum + l.amount, 0);
+        const invoiceId = generateUuid();
+        const invNumber = db.generateNextInvoiceNumber(school.id, 'TERM_STANDARD');
+
+        if (termStatus === 'ENROLLED') {
+          const rct = db.generateNextReceiptNumber(school.id);
+          db.insertInvoice({
+            id: invoiceId,
+            organizationId: school.organizationId,
+            schoolId: school.id,
+            campusId: student.campusId,
+            studentId: student.id,
+            termEnrollmentId,
+            termId: currentTerm.id,
+            invoiceNumber: invNumber,
+            invoiceType: 'TERM_STANDARD',
+            status: 'PAID',
+            originalAmount,
+            creditedAmount: 0,
+            paidAmount: originalAmount,
+            netPayable: originalAmount,
+            outstandingBalance: 0,
+            lineItems,
+            idempotencyKey: `inv:term_enrollment:${termEnrollmentId}:standard`,
+            notes: `${currentTerm.name} standard fee invoice (${boardingType.toLowerCase()})`,
+            createdAt: daysAgoIso(30),
+            updatedAt: daysAgoIso(25),
+          });
+          db.insertInvoicePayment({
+            id: generateUuid(),
+            organizationId: school.organizationId,
+            schoolId: school.id,
+            campusId: student.campusId,
+            studentId: student.id,
+            invoiceId,
+            receiptNumber: rct,
+            amount: originalAmount,
+            method: idx % 2 === 0 ? 'MPESA' : 'BANK_TRANSFER',
+            reference: idx % 2 === 0 ? `UBA8K${100 + idx}XY` : `EQB-${202600 + idx}`,
+            paidAt: daysAgoIso(25),
+            recordedBy: bursarOrAdmin?.id ?? null,
+            notes: 'Full term fee settlement',
+            createdAt: daysAgoIso(25),
+          });
+        } else if (termStatus === 'PENDING_FEES') {
+          const deposit = 20000;
+          const rct = db.generateNextReceiptNumber(school.id);
+          db.insertInvoice({
+            id: invoiceId,
+            organizationId: school.organizationId,
+            schoolId: school.id,
+            campusId: student.campusId,
+            studentId: student.id,
+            termEnrollmentId,
+            termId: currentTerm.id,
+            invoiceNumber: invNumber,
+            invoiceType: 'TERM_STANDARD',
+            status: 'PARTIALLY_PAID',
+            originalAmount,
+            creditedAmount: 0,
+            paidAmount: deposit,
+            netPayable: originalAmount,
+            outstandingBalance: originalAmount - deposit,
+            lineItems,
+            idempotencyKey: `inv:term_enrollment:${termEnrollmentId}:standard`,
+            notes: `${currentTerm.name} standard fee invoice (${boardingType.toLowerCase()})`,
+            createdAt: daysAgoIso(28),
+            updatedAt: daysAgoIso(22),
+          });
+          db.insertInvoicePayment({
+            id: generateUuid(),
+            organizationId: school.organizationId,
+            schoolId: school.id,
+            campusId: student.campusId,
+            studentId: student.id,
+            invoiceId,
+            receiptNumber: rct,
+            amount: deposit,
+            method: 'MPESA',
+            reference: `UCD4M${200 + idx}PQ`,
+            paidAt: daysAgoIso(22),
+            recordedBy: bursarOrAdmin?.id ?? null,
+            notes: 'Initial term deposit installment',
+            createdAt: daysAgoIso(22),
+          });
+        } else if (isWithdrawn) {
+          // 80% credit on pro-ratable + track_specific lines; parent paid full before withdrawal
+          const adjLines = lineItems
+            .filter((l) => l.behavior !== 'NON_REFUNDABLE')
+            .map((l) => ({
+              voteHeadId: l.voteHeadId,
+              name: l.name,
+              creditAmount: Math.round(l.amount * 0.8),
+            }));
+          const creditedAmount = adjLines.reduce((s, a) => s + a.creditAmount, 0);
+          const netPayable = originalAmount - creditedAmount;
+          const cnId = generateUuid();
+          const cnNumber = db.generateNextCreditNoteNumber(school.id);
+          const rct = db.generateNextReceiptNumber(school.id);
+
+          db.insertInvoice({
+            id: invoiceId,
+            organizationId: school.organizationId,
+            schoolId: school.id,
+            campusId: student.campusId,
+            studentId: student.id,
+            termEnrollmentId,
+            termId: currentTerm.id,
+            invoiceNumber: invNumber,
+            invoiceType: 'TERM_STANDARD',
+            status: 'PAID',
+            originalAmount,
+            creditedAmount,
+            paidAmount: originalAmount,
+            netPayable,
+            outstandingBalance: 0,
+            lineItems,
+            idempotencyKey: `inv:term_enrollment:${termEnrollmentId}:standard`,
+            notes: `${currentTerm.name} standard fee invoice (${boardingType.toLowerCase()})`,
+            createdAt: daysAgoIso(30),
+            updatedAt: daysAgoIso(20),
+          });
+          db.insertInvoicePayment({
+            id: generateUuid(),
+            organizationId: school.organizationId,
+            schoolId: school.id,
+            campusId: student.campusId,
+            studentId: student.id,
+            invoiceId,
+            receiptNumber: rct,
+            amount: originalAmount,
+            method: 'BANK_TRANSFER',
+            reference: `KCB-${8801 + idx}`,
+            paidAt: daysAgoIso(29),
+            recordedBy: bursarOrAdmin?.id ?? null,
+            notes: 'Advance term settlement',
+            createdAt: daysAgoIso(29),
+          });
+          db.insertCreditNote({
+            id: cnId,
+            organizationId: school.organizationId,
+            schoolId: school.id,
+            studentId: student.id,
+            invoiceId,
+            creditNoteNumber: cnNumber,
+            triggerEvent: 'WITHDRAWAL',
+            amount: creditedAmount,
+            lineAdjustments: adjLines,
+            reason: 'Term withdrawal credit (80% tier at week 2)',
+            idempotencyKey: `adj:term_enrollment:${termEnrollmentId}:dropped`,
+            approvedBy: bursarOrAdmin?.id ?? null,
+            createdAt: daysAgoIso(20),
+          });
+          db.insertStudentCreditBalance({
+            id: generateUuid(),
+            organizationId: school.organizationId,
+            schoolId: school.id,
+            studentId: student.id,
+            sourceCreditNoteId: cnId,
+            availableBalance: creditedAmount,
+            disposition: 'REFUND_PENDING',
+            notes: `Surplus from withdrawal credit note ${cnNumber}`,
+            createdAt: daysAgoIso(20),
+            updatedAt: daysAgoIso(20),
+          });
+        }
+      });
     }
   });
 

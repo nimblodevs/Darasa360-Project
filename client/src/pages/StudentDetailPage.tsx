@@ -2,10 +2,13 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   ArrowLeft,
+  ArrowRightLeft,
   BookOpen,
   Check,
   Copy,
+  GraduationCap,
   HeartPulse,
+  LogOut,
   Mail,
   PauseCircle,
   Pencil,
@@ -17,18 +20,26 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import type {
-  AcademicYearRecord,
-  ClassRecord,
-  Gender,
-  GuardianAccountSummary,
-  GuardianRelationship,
-  MedicalSummaryResponse,
-  StudentEnrollmentRecord,
-  StudentStatus,
-  StudentWithGuardians,
-  SubjectRecord,
-  TermRecord,
+import {
+  STUDENT_STATUS_TRANSITIONS,
+  type AcademicYearRecord,
+  type CampusRecord,
+  type ClassRecord,
+  type CourseEnrollmentRecord,
+  type Gender,
+  type GradeLevelRecord,
+  type GuardianAccountSummary,
+  type GuardianRelationship,
+  type MedicalSummaryResponse,
+  type PlacementRecord,
+  type StatusAuditLogRecord,
+  type StudentBillingSummary,
+  type StudentEnrollmentRecord,
+  type StudentStatus,
+  type StudentWithGuardians,
+  type SubjectRecord,
+  type TermEnrollmentRecord,
+  type TermRecord,
 } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
@@ -128,6 +139,7 @@ function readInitialTab(): StudentDetailTab {
 }
 
 const STATUS_LABEL: Record<StudentStatus, string> = {
+  PENDING: 'Pending',
   ACTIVE: 'Active',
   SUSPENDED: 'Suspended',
   INACTIVE: 'Inactive',
@@ -154,6 +166,7 @@ function statusTextClass(status: StudentStatus): string {
   switch (status) {
     case 'ACTIVE':
       return 'text-[#228B22] dark:text-[#4ade80] font-medium';
+    case 'PENDING':
     case 'SUSPENDED':
     case 'TRANSFERRED':
       return 'text-amber-700 dark:text-amber-400 font-medium';
@@ -243,9 +256,14 @@ function CopyButton({
 const EMPTY_ACADEMIC: StudentAcademicContext = {
   academicYears: [],
   terms: [],
+  gradeLevels: [],
+  campuses: [],
   classes: [],
   subjects: [],
   enrollments: [],
+  placements: [],
+  termEnrollments: [],
+  courseEnrollments: [],
 };
 
 const EMPTY_MEDICAL: MedicalSummaryResponse = {
@@ -255,15 +273,18 @@ const EMPTY_MEDICAL: MedicalSummaryResponse = {
 };
 
 export function StudentDetailPage({ studentId }: { studentId: string }) {
-  const { user, activeContext, activeRoleKey, serverContext, contexts, hasPermission } = useAuth();
+  const { user, activeContext, serverContext, contexts, hasPermission } = useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
 
   const [student, setStudent] = useState<StudentDetailRecord | null>(null);
   const [academic, setAcademic] = useState<StudentAcademicContext>(EMPTY_ACADEMIC);
+  const [billing, setBilling] = useState<StudentBillingSummary | null>(null);
+  const [billingLoading, setBillingLoading] = useState(false);
   const [medical, setMedical] = useState<MedicalSummaryResponse>(EMPTY_MEDICAL);
   const [medicalLoading, setMedicalLoading] = useState(false);
   const [activity, setActivity] = useState<StudentActivityItem[]>([]);
+  const [statusHistory, setStatusHistory] = useState<StatusAuditLogRecord[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -284,7 +305,7 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
     isEmergencyContact: true,
   });
 
-  const [statusTarget, setStatusTarget] = useState<'ACTIVE' | 'SUSPENDED' | 'INACTIVE' | null>(null);
+  const [statusTarget, setStatusTarget] = useState<StudentStatus | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [previewDoc, setPreviewDoc] = useState<DocumentPreviewItem | null>(null);
@@ -321,6 +342,21 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
     isPlatformAdmin || Boolean(activeContext && hasPermission('student.medical.manage'));
   const canViewUserDetails =
     isPlatformAdmin || Boolean(activeContext && hasPermission('membership.read'));
+  const canManagePlacements =
+    isPlatformAdmin ||
+    !activeContext ||
+    hasPermission('placement.manage') ||
+    hasPermission('academic.manage');
+  const canManageEnrollments =
+    isPlatformAdmin ||
+    !activeContext ||
+    hasPermission('enrollment.manage') ||
+    hasPermission('academic.manage');
+  const canManageFinance =
+    isPlatformAdmin ||
+    !activeContext ||
+    hasPermission('finance.manage') ||
+    hasPermission('settings.finance.manage');
 
   const canRestore = useMemo(() => {
     if (isPlatformAdmin) return true;
@@ -369,10 +405,12 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
   const loadActivity = useCallback(async (id: string) => {
     setActivityLoading(true);
     try {
-      const res = await apiFetch<{ items: StudentActivityItem[] }>(`/students/${id}/activity`);
-      setActivity(res.items ?? []);
-    } catch {
-      setActivity([]);
+      const [activityRes, historyRes] = await Promise.allSettled([
+        apiFetch<{ items: StudentActivityItem[] }>(`/students/${id}/activity`),
+        apiFetch<{ items: StatusAuditLogRecord[] }>(`/students/${id}/status-history`),
+      ]);
+      setActivity(activityRes.status === 'fulfilled' ? (activityRes.value.items ?? []) : []);
+      setStatusHistory(historyRes.status === 'fulfilled' ? (historyRes.value.items ?? []) : []);
     } finally {
       setActivityLoading(false);
     }
@@ -398,6 +436,18 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
     }
   }, []);
 
+  const loadBilling = useCallback(async (id: string) => {
+    setBillingLoading(true);
+    try {
+      const res = await apiFetch<StudentBillingSummary>(`/students/${encodeURIComponent(id)}/billing`);
+      setBilling(res);
+    } catch {
+      setBilling(null);
+    } finally {
+      setBillingLoading(false);
+    }
+  }, []);
+
   const loadStudent = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -405,29 +455,54 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
       const res = await apiFetch<{ student: StudentDetailRecord }>(`/students/${studentId}`);
       setStudent(res.student);
       recordRecentStudent(res.student);
-      const acadRes = await apiFetch<{
-        academicYears: AcademicYearRecord[];
-        terms: TermRecord[];
-        classes: ClassRecord[];
-        subjects: SubjectRecord[];
-        enrollments: StudentEnrollmentRecord[];
-      }>(`/schools/${res.student.schoolId}/academics`).catch(() => ({
-        academicYears: [] as AcademicYearRecord[],
-        terms: [] as TermRecord[],
-        classes: [] as ClassRecord[],
-        subjects: [] as SubjectRecord[],
-        enrollments: [] as StudentEnrollmentRecord[],
-      }));
+      const [acadRes, campusRes] = await Promise.all([
+        apiFetch<{
+          academicYears: AcademicYearRecord[];
+          terms: TermRecord[];
+          gradeLevels?: GradeLevelRecord[];
+          classes: ClassRecord[];
+          subjects: SubjectRecord[];
+          enrollments: StudentEnrollmentRecord[];
+          placements?: PlacementRecord[];
+          termEnrollments?: TermEnrollmentRecord[];
+          courseEnrollments?: CourseEnrollmentRecord[];
+        }>(`/schools/${res.student.schoolId}/academics`).catch(() => ({
+          academicYears: [] as AcademicYearRecord[],
+          terms: [] as TermRecord[],
+          gradeLevels: [] as GradeLevelRecord[],
+          classes: [] as ClassRecord[],
+          subjects: [] as SubjectRecord[],
+          enrollments: [] as StudentEnrollmentRecord[],
+          placements: [] as PlacementRecord[],
+          termEnrollments: [] as TermEnrollmentRecord[],
+          courseEnrollments: [] as CourseEnrollmentRecord[],
+        })),
+        apiFetch<{ campuses: CampusRecord[] }>(`/schools/${res.student.schoolId}/campuses`).catch(
+          () => ({ campuses: [] as CampusRecord[] })
+        ),
+      ]);
       setAcademic({
         academicYears: acadRes.academicYears ?? [],
         terms: acadRes.terms ?? [],
+        gradeLevels: acadRes.gradeLevels ?? [],
+        campuses: (campusRes.campuses ?? []).filter((c) => c.status === 'ACTIVE'),
         classes: acadRes.classes ?? [],
         subjects: acadRes.subjects ?? [],
         enrollments: (acadRes.enrollments ?? [])
           .filter((e) => e.studentId === res.student.id)
           .sort((a, b) => (b.enrolledAt ?? '').localeCompare(a.enrolledAt ?? '')),
+        placements: (acadRes.placements ?? [])
+          .filter((p) => p.studentId === res.student.id)
+          .sort((a, b) => (b.effectiveFrom ?? '').localeCompare(a.effectiveFrom ?? '')),
+        termEnrollments: (acadRes.termEnrollments ?? [])
+          .filter((t) => t.studentId === res.student.id)
+          .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? '')),
+        courseEnrollments: (acadRes.courseEnrollments ?? [])
+          .filter((c) => c.studentId === res.student.id)
+          .sort((a, b) => (a.subjectName ?? '').localeCompare(b.subjectName ?? '')),
       });
       void loadActivity(res.student.id);
+      void loadBilling(res.student.id);
       if (canViewMedical) {
         void loadMedical(res.student.id, res.student.medicalNotes ?? null);
       } else {
@@ -439,7 +514,7 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
     } finally {
       setLoading(false);
     }
-  }, [studentId, loadActivity, loadMedical, canViewMedical]);
+  }, [studentId, loadActivity, loadBilling, loadMedical, canViewMedical]);
 
   useEffect(() => {
     void loadStudent();
@@ -462,6 +537,9 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
   const effectiveCanUpdate = canUpdate && !isArchived;
   const effectiveCanManageGuardians = canManageGuardians && !isArchived;
   const effectiveCanManageMedical = canManageMedical && !isArchived;
+  const effectiveCanManagePlacements = canManagePlacements && !isArchived;
+  const effectiveCanManageEnrollments = canManageEnrollments && !isArchived;
+  const effectiveCanManageFinance = canManageFinance && !isArchived;
 
   const handleLinkGuardian = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -551,30 +629,29 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
     if (!student || !statusTarget) return;
     setUpdatingStatus(true);
     try {
-      const res = await apiFetch<{ student: StudentDetailRecord }>(`/students/${student.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          status: statusTarget,
-          ...(statusTarget !== 'ACTIVE' && reason ? { reason } : {}),
-        }),
-      });
+      const res = await apiFetch<{ student: StudentDetailRecord }>(
+        `/students/${student.id}/status`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            status: statusTarget,
+            ...(reason?.trim() ? { reason: reason.trim() } : {}),
+          }),
+        }
+      );
       const updated = {
         ...res.student,
         schoolName: student.schoolName,
         organizationName: student.organizationName,
       };
       setStudent(updated);
-      void loadActivity(student.id);
       const name = formatFullName(student);
       notify(
         'success',
-        statusTarget === 'SUSPENDED'
-          ? `${name} suspended.`
-          : statusTarget === 'INACTIVE'
-            ? `${name} deactivated.`
-            : `${name} activated.`
+        `${name} marked as ${STATUS_LABEL[statusTarget] ?? statusTarget}.`
       );
       setStatusTarget(null);
+      await loadStudent();
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to update student status.');
     } finally {
@@ -629,8 +706,13 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
   const primaryGuardian = student
     ? (student.guardians.find((g) => g.isPrimary) ?? student.guardians[0] ?? null)
     : null;
+  const activePlacement =
+    academic.placements.find((p) => p.status === 'ASSIGNED' || p.status === 'PROVISIONAL') ??
+    academic.placements[0] ??
+    null;
   const activeEnrollment =
     academic.enrollments.find((e) => e.status === 'ENROLLED') ?? academic.enrollments[0] ?? null;
+  const placementCount = academic.placements.length || academic.enrollments.length;
 
   const medicalSummary = useMemo(() => summarizeMedical(medical), [medical]);
 
@@ -729,7 +811,7 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
   const tabs: Array<{ id: StudentDetailTab; label: string; count?: number }> = [
     { id: 'overview', label: 'Overview' },
     { id: 'guardians', label: 'Parent/Guardian', count: student?.guardians.length ?? 0 },
-    { id: 'academic', label: 'Academic', count: academic.enrollments.length },
+    { id: 'academic', label: 'Academic', count: placementCount },
     ...(canViewMedical
       ? [
           { id: 'medical' as const, label: 'Medical', count: medical.history.length },
@@ -738,7 +820,14 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
       : []),
     { id: 'cocurricular', label: 'Co-curricular' },
     { id: 'transport', label: 'Transport' },
-    { id: 'fees', label: 'Fees' },
+    {
+      id: 'fees',
+      label: 'Fees',
+      count:
+        billing && billing.outstandingBalance > 0
+          ? billing.invoices.filter((i) => i.outstandingBalance > 0).length
+          : undefined,
+    },
     { id: 'documents', label: 'Documents', count: studentDocuments.length },
     { id: 'account', label: 'Portal account' },
     { id: 'activity', label: 'Activity', count: activity.length },
@@ -831,7 +920,7 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                     </button>
                   )}
                   {effectiveCanUpdate &&
-                    (student.status === 'SUSPENDED' || student.status === 'INACTIVE') && (
+                    (STUDENT_STATUS_TRANSITIONS[student.status] ?? []).includes('ACTIVE') && (
                       <button
                         type="button"
                         onClick={() => setStatusTarget('ACTIVE')}
@@ -841,26 +930,61 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                         <span>Activate</span>
                       </button>
                     )}
-                  {effectiveCanUpdate && student.status !== 'SUSPENDED' && (
-                    <button
-                      type="button"
-                      onClick={() => setStatusTarget('SUSPENDED')}
-                      className={PAGE_HEADER_SECONDARY_BTN}
-                    >
-                      <PauseCircle className="w-3.5 h-3.5" />
-                      <span>Suspend</span>
-                    </button>
-                  )}
-                  {effectiveCanUpdate && student.status !== 'INACTIVE' && (
-                    <button
-                      type="button"
-                      onClick={() => setStatusTarget('INACTIVE')}
-                      className={PAGE_HEADER_SECONDARY_BTN}
-                    >
-                      <PowerOff className="w-3.5 h-3.5" />
-                      <span>Deactivate</span>
-                    </button>
-                  )}
+                  {effectiveCanUpdate &&
+                    (STUDENT_STATUS_TRANSITIONS[student.status] ?? []).includes('SUSPENDED') && (
+                      <button
+                        type="button"
+                        onClick={() => setStatusTarget('SUSPENDED')}
+                        className={PAGE_HEADER_SECONDARY_BTN}
+                      >
+                        <PauseCircle className="w-3.5 h-3.5" />
+                        <span>Suspend</span>
+                      </button>
+                    )}
+                  {effectiveCanUpdate &&
+                    (STUDENT_STATUS_TRANSITIONS[student.status] ?? []).includes('INACTIVE') && (
+                      <button
+                        type="button"
+                        onClick={() => setStatusTarget('INACTIVE')}
+                        className={PAGE_HEADER_SECONDARY_BTN}
+                      >
+                        <PowerOff className="w-3.5 h-3.5" />
+                        <span>Deactivate</span>
+                      </button>
+                    )}
+                  {effectiveCanUpdate &&
+                    (STUDENT_STATUS_TRANSITIONS[student.status] ?? []).includes('TRANSFERRED') && (
+                      <button
+                        type="button"
+                        onClick={() => setStatusTarget('TRANSFERRED')}
+                        className={PAGE_HEADER_SECONDARY_BTN}
+                      >
+                        <ArrowRightLeft className="w-3.5 h-3.5" />
+                        <span>Transfer out</span>
+                      </button>
+                    )}
+                  {effectiveCanUpdate &&
+                    (STUDENT_STATUS_TRANSITIONS[student.status] ?? []).includes('GRADUATED') && (
+                      <button
+                        type="button"
+                        onClick={() => setStatusTarget('GRADUATED')}
+                        className={PAGE_HEADER_SECONDARY_BTN}
+                      >
+                        <GraduationCap className="w-3.5 h-3.5" />
+                        <span>Graduate</span>
+                      </button>
+                    )}
+                  {effectiveCanUpdate &&
+                    (STUDENT_STATUS_TRANSITIONS[student.status] ?? []).includes('WITHDRAWN') && (
+                      <button
+                        type="button"
+                        onClick={() => setStatusTarget('WITHDRAWN')}
+                        className={PAGE_HEADER_SECONDARY_BTN}
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>Withdraw</span>
+                      </button>
+                    )}
                   {canDelete && (
                     <button
                       type="button"
@@ -1070,11 +1194,11 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                         Class placements
                       </p>
                       <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                        {academic.enrollments.length}
+                        {placementCount}
                       </p>
                       <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
-                        {activeEnrollment?.className
-                          ? `Current: ${activeEnrollment.className}`
+                        {activePlacement?.className || activeEnrollment?.className
+                          ? `Current: ${activePlacement?.className ?? activeEnrollment?.className}`
                           : 'No formal class placement yet'}
                       </p>
                     </button>
@@ -1616,7 +1740,10 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
               <AcademicTabPanel
                 student={student}
                 academic={academic}
+                canManagePlacements={effectiveCanManagePlacements}
+                canManageEnrollments={effectiveCanManageEnrollments}
                 onOpenAcademics={() => navigate('/app/academics')}
+                onMutated={() => loadStudent()}
               />
             )}
 
@@ -1668,7 +1795,15 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
             )}
 
             {activeTab === 'fees' && (
-              <FeesTabPanel student={student} onOpenGuardians={() => setActiveTab('guardians')} />
+              <FeesTabPanel
+                student={student}
+                billing={billing}
+                billingLoading={billingLoading}
+                canManageFinance={effectiveCanManageFinance}
+                onOpenGuardians={() => setActiveTab('guardians')}
+                onRefreshBilling={() => loadBilling(student.id)}
+                onAfterBillingMutation={() => loadStudent()}
+              />
             )}
 
             {activeTab === 'documents' && (
@@ -1707,7 +1842,12 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
             )}
 
             {activeTab === 'activity' && (
-              <ActivityTabPanel items={activity} loading={activityLoading} variant="student" />
+              <ActivityTabPanel
+                items={activity}
+                statusHistory={statusHistory}
+                loading={activityLoading}
+                variant="student"
+              />
             )}
           </div>
         </div>
@@ -1744,32 +1884,36 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
             ? `Suspend ${fullName}?`
             : statusTarget === 'INACTIVE'
               ? `Deactivate ${fullName}?`
-              : `Activate ${fullName}?`
+              : statusTarget === 'WITHDRAWN'
+                ? `Withdraw ${fullName}?`
+                : statusTarget === 'TRANSFERRED'
+                  ? `Transfer ${fullName} out?`
+                  : statusTarget === 'GRADUATED'
+                    ? `Graduate ${fullName}?`
+                    : `Activate ${fullName}?`
         }
         description={
           statusTarget === 'SUSPENDED'
             ? 'Historical records and guardian links remain intact.'
             : statusTarget === 'INACTIVE'
               ? 'The student will remain visible in rosters as Inactive and can be reactivated later.'
-              : 'The student status will return to Active.'
+              : statusTarget === 'WITHDRAWN' || statusTarget === 'TRANSFERRED'
+                ? 'Active placements and term enrollments will automatically close and any eligible withdrawal fee voids or credit notes will be generated.'
+                : statusTarget === 'GRADUATED'
+                  ? 'Active placements and term enrollments will be marked Completed.'
+                  : 'The student status will return to Active.'
         }
         confirmLabel={
-          statusTarget === 'SUSPENDED'
-            ? 'Suspend'
-            : statusTarget === 'INACTIVE'
-              ? 'Deactivate'
-              : 'Activate'
+          statusTarget ? (STATUS_LABEL[statusTarget] ?? statusTarget) : 'Confirm'
         }
-        destructive={statusTarget === 'INACTIVE'}
-        showReason={statusTarget === 'SUSPENDED' || statusTarget === 'INACTIVE'}
-        reasonLabel={
-          statusTarget === 'SUSPENDED' ? 'Reason for suspension' : 'Reason for deactivation'
+        destructive={
+          statusTarget === 'INACTIVE' ||
+          statusTarget === 'WITHDRAWN' ||
+          statusTarget === 'TRANSFERRED'
         }
-        reasonPlaceholder={
-          statusTarget === 'SUSPENDED'
-            ? 'Provide the reason for suspending this student...'
-            : 'Provide the reason for deactivating this student...'
-        }
+        showReason={statusTarget !== 'ACTIVE'}
+        reasonLabel="Reason for status change"
+        reasonPlaceholder="Provide context for the audit log..."
         busy={updatingStatus}
         onConfirm={handleConfirmStatus}
         onCancel={() => setStatusTarget(null)}

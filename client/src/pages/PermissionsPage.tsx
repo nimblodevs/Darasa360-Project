@@ -184,7 +184,7 @@ export function PermissionsPage() {
   };
 
   const handleSavePermissions = async () => {
-    if (!selectedRole || !diff.dirty) return;
+    if (!selectedRole) return;
     setSaving(true);
     try {
       const endpoint = isPlatformAdmin
@@ -370,7 +370,7 @@ export function PermissionsPage() {
                     {roleCanBeEdited && (
                       <button
                         type="button"
-                        disabled={!diff.dirty || saving}
+                        disabled={saving}
                         onClick={handleSavePermissions}
                         className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors disabled:opacity-45 whitespace-nowrap"
                       >

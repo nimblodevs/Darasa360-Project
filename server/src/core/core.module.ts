@@ -19,10 +19,15 @@ import { StaffService, STAFF_CONTRACT } from '../modules/staff/index.ts';
 import { StudentsService, STUDENTS_CONTRACT } from '../modules/students/index.ts';
 import { AdmissionsService, ADMISSIONS_CONTRACT } from '../modules/admissions/index.ts';
 import { OrganizationsService, ORGANIZATIONS_CONTRACT } from '../modules/organizations/index.ts';
+import { BillingService, BILLING_CONTRACT } from '../modules/billing/index.ts';
 import { MailService, MAIL_CONTRACT } from '../modules/mail/index.ts';
 import { DarasaDatabase } from './db.ts';
 import { SlidingWindowRateLimiter } from './rateLimiter.ts';
-import { seedDemoApplicantsIfEmpty, seedDemoDataIfEmpty } from './seed.ts';
+import {
+  seedDemoApplicantsIfEmpty,
+  seedDemoDataIfEmpty,
+  seedV2PlacementsAndBillingIfEmpty,
+} from './seed.ts';
 import { PostgresClient } from '../database/postgres.client.ts';
 
 const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -42,6 +47,7 @@ export interface DarasaRuntime {
   students: StudentsService;
   admissions: AdmissionsService;
   academics: AcademicsService;
+  billing: BillingService;
   staff: StaffService;
   mail: MailService;
   authIpLimiter: SlidingWindowRateLimiter;
@@ -58,6 +64,7 @@ export function createDarasaRuntime(): DarasaRuntime {
   if (cfg.nodeEnv !== 'production') {
     seedDemoDataIfEmpty(db);
     seedDemoApplicantsIfEmpty(db);
+    seedV2PlacementsAndBillingIfEmpty(db);
   }
   const postgres = cfg.databaseUrl ? new PostgresClient(cfg.databaseUrl) : null;
   const events = new DomainEventBus();
@@ -72,6 +79,8 @@ export function createDarasaRuntime(): DarasaRuntime {
   const students = new StudentsService(db, organizations, audit, events);
   const admissions = new AdmissionsService(db, organizations, audit, events);
   const academics = new AcademicsService(db, organizations, audit, events);
+  const billing = new BillingService(db, organizations, academics, audit, events);
+  billing.registerEventHandlers();
   const staff = new StaffService(db, organizations, audit, events);
 
   const authIpLimiter = new SlidingWindowRateLimiter(60_000, 30);
@@ -109,6 +118,7 @@ export function createDarasaRuntime(): DarasaRuntime {
     students,
     admissions,
     academics,
+    billing,
     staff,
     mail,
     authIpLimiter,
@@ -135,6 +145,7 @@ export class CoreModule {
       { provide: TOKENS.STUDENTS, useValue: runtime.students },
       { provide: TOKENS.ADMISSIONS, useValue: runtime.admissions },
       { provide: TOKENS.ACADEMICS, useValue: runtime.academics },
+      { provide: TOKENS.BILLING, useValue: runtime.billing },
       { provide: TOKENS.STAFF, useValue: runtime.staff },
       { provide: TOKENS.MAIL, useValue: runtime.mail },
       { provide: TOKENS.AUTH_IP_LIMITER, useValue: runtime.authIpLimiter },
@@ -150,6 +161,7 @@ export class CoreModule {
       { provide: STUDENTS_CONTRACT, useValue: runtime.students },
       { provide: ADMISSIONS_CONTRACT, useValue: runtime.admissions },
       { provide: ACADEMICS_CONTRACT, useValue: runtime.academics },
+      { provide: BILLING_CONTRACT, useValue: runtime.billing },
       { provide: STAFF_CONTRACT, useValue: runtime.staff },
       { provide: MAIL_CONTRACT, useValue: runtime.mail },
     ];
@@ -171,6 +183,7 @@ export class CoreModule {
         TOKENS.STUDENTS,
         TOKENS.ADMISSIONS,
         TOKENS.ACADEMICS,
+        TOKENS.BILLING,
         TOKENS.STAFF,
         TOKENS.MAIL,
         TOKENS.AUTH_IP_LIMITER,
@@ -186,6 +199,7 @@ export class CoreModule {
         STUDENTS_CONTRACT,
         ADMISSIONS_CONTRACT,
         ACADEMICS_CONTRACT,
+        BILLING_CONTRACT,
         STAFF_CONTRACT,
         MAIL_CONTRACT,
       ],

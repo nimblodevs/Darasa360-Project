@@ -5,14 +5,17 @@ import type {
   CampusCurriculumRecord,
   CampusRecord,
   ClassRecord,
+  CourseEnrollmentRecord,
   GradeLevelRecord,
   GradingScaleBandRecord,
+  PlacementRecord,
   SchoolCurriculumRecord,
   SchoolRecord,
   StudentEnrollmentRecord,
   StudentWithGuardians,
   SubjectCurriculumScope,
   SubjectRecord,
+  TermEnrollmentRecord,
   TermRecord,
 } from '@shared/types.ts';
 import { FormFieldLabel } from '../FormFieldLabel.tsx';
@@ -40,6 +43,9 @@ export interface AcademicsOverviewResponse {
   classes: ClassRecord[];
   subjects: SubjectRecord[];
   enrollments: StudentEnrollmentRecord[];
+  placements?: PlacementRecord[];
+  termEnrollments?: TermEnrollmentRecord[];
+  courseEnrollments?: CourseEnrollmentRecord[];
 }
 
 export const ACADEMICS_PAGE_META: Record<
@@ -100,6 +106,9 @@ const EMPTY_OVERVIEW: AcademicsOverviewResponse = {
   classes: [],
   subjects: [],
   enrollments: [],
+  placements: [],
+  termEnrollments: [],
+  courseEnrollments: [],
 };
 
 export function curriculumTextClass(code: SubjectCurriculumScope | undefined): string {
@@ -109,13 +118,33 @@ export function curriculumTextClass(code: SubjectCurriculumScope | undefined): s
 }
 
 export function statusTextClass(status: string): string {
-  if (status === 'ACTIVE' || status === 'ENROLLED') {
+  if (
+    status === 'ACTIVE' ||
+    status === 'ENROLLED' ||
+    status === 'ASSIGNED' ||
+    status === 'COMPLETED'
+  ) {
     return 'text-[#228B22] dark:text-[#4ade80] font-medium';
   }
-  if (status === 'CLOSED' || status === 'WITHDRAWN' || status === 'INACTIVE') {
+  if (
+    status === 'CLOSED' ||
+    status === 'WITHDRAWN' ||
+    status === 'INACTIVE' ||
+    status === 'CANCELLED' ||
+    status === 'DROPPED' ||
+    status === 'REASSIGNED'
+  ) {
     return 'text-slate-500 dark:text-slate-400 font-medium';
   }
-  if (status === 'TRANSFERRED') {
+  if (
+    status === 'PENDING' ||
+    status === 'PROVISIONAL' ||
+    status === 'PENDING_FEES' ||
+    status === 'DEFERRED'
+  ) {
+    return 'text-amber-700 dark:text-amber-400 font-medium';
+  }
+  if (status === 'TRANSFERRED' || status === 'FAILED') {
     return 'text-[#FF6347] dark:text-[#FF8A75] font-medium';
   }
   return 'text-slate-700 dark:text-slate-300 font-medium';

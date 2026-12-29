@@ -375,12 +375,23 @@ export interface IsolationSuiteReport {
 }
 
 export type StudentStatus =
+  | 'PENDING'
   | 'ACTIVE'
   | 'SUSPENDED'
   | 'INACTIVE'
   | 'GRADUATED'
   | 'TRANSFERRED'
   | 'WITHDRAWN';
+
+export const STUDENT_STATUS_TRANSITIONS: Record<StudentStatus, readonly StudentStatus[]> = {
+  PENDING: ['ACTIVE', 'WITHDRAWN'],
+  ACTIVE: ['SUSPENDED', 'INACTIVE', 'GRADUATED', 'TRANSFERRED', 'WITHDRAWN'],
+  SUSPENDED: ['ACTIVE', 'INACTIVE', 'WITHDRAWN', 'TRANSFERRED'],
+  INACTIVE: ['ACTIVE', 'WITHDRAWN', 'TRANSFERRED'],
+  GRADUATED: [],
+  TRANSFERRED: [],
+  WITHDRAWN: [],
+};
 export type Gender = 'FEMALE' | 'MALE' | 'OTHER';
 export type GuardianRelationship = 'MOTHER' | 'FATHER' | 'GUARDIAN' | 'SPONSOR' | 'OTHER';
 
@@ -474,6 +485,7 @@ export interface StudentWithGuardians extends StudentRecord {
 export interface StudentSummaryStats {
   total: number;
   active: number;
+  pending?: number;
   graduated: number;
   transferred: number;
   withdrawn: number;
@@ -952,6 +964,117 @@ export interface StudentEnrollmentRecord {
   updatedAt: string;
 }
 
+export type BoardingType = 'DAY' | 'BOARDING';
+
+export type PlacementStatus =
+  | 'PROVISIONAL'
+  | 'ASSIGNED'
+  | 'REASSIGNED'
+  | 'COMPLETED'
+  | 'CANCELLED';
+
+export interface PlacementRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string;
+  campusName?: string;
+  studentId: string;
+  studentName?: string;
+  admissionNumber?: string;
+  academicYearId: string;
+  academicYearName?: string;
+  gradeLevelId: string | null;
+  gradeLevelName?: string | null;
+  classId: string | null;
+  className?: string | null;
+  curriculumCode?: SubjectCurriculumScope;
+  boardingType: BoardingType;
+  status: PlacementStatus;
+  effectiveFrom: string;
+  endedAt: string | null;
+  notes: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type TermEnrollmentStatus =
+  | 'PENDING_FEES'
+  | 'ENROLLED'
+  | 'DEFERRED'
+  | 'COMPLETED'
+  | 'DROPPED';
+
+export interface TermEnrollmentRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string;
+  campusName?: string;
+  studentId: string;
+  studentName?: string;
+  admissionNumber?: string;
+  placementId: string;
+  termId: string;
+  termName?: string;
+  termCode?: string;
+  academicYearId?: string;
+  academicYearName?: string;
+  gradeLevelName?: string | null;
+  className?: string | null;
+  status: TermEnrollmentStatus;
+  enrolledAt: string | null;
+  droppedAt: string | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CourseEnrollmentStatus = 'ENROLLED' | 'DROPPED' | 'COMPLETED' | 'FAILED';
+
+export interface CourseEnrollmentRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  studentId: string;
+  studentName?: string;
+  admissionNumber?: string;
+  termEnrollmentId: string;
+  termId?: string;
+  termName?: string;
+  subjectId: string;
+  subjectName?: string;
+  subjectCode?: string;
+  status: CourseEnrollmentStatus;
+  grade: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type StatusAuditEntityType =
+  | 'STUDENT'
+  | 'PLACEMENT'
+  | 'TERM_ENROLLMENT'
+  | 'COURSE_ENROLLMENT';
+
+export interface StatusAuditLogRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string | null;
+  entityType: StatusAuditEntityType;
+  entityId: string;
+  fromStatus: string | null;
+  toStatus: string;
+  reason: string | null;
+  changedBy: string | null;
+  changedByName?: string | null;
+  changedByEmail?: string | null;
+  metadata: Record<string, unknown>;
+  changedAt: string;
+}
+
 export type StaffDocumentType =
   | 'NATIONAL_ID'
   | 'EMPLOYMENT_CONTRACT'
@@ -1171,11 +1294,14 @@ export const SYSTEM_PERMISSIONS: Array<{
   { key: 'application.self.submit', resource: 'application', action: 'self.submit', description: 'Submit own student application through the Application Form' },
   { key: 'academic.read', resource: 'academic', action: 'read', description: 'View academic years, terms, curricula, classes, subjects, and assignments' },
   { key: 'academic.manage', resource: 'academic', action: 'manage', description: 'Configure academic years, terms, curricula, classes, subjects, and enrollments' },
+  { key: 'placement.manage', resource: 'placement', action: 'manage', description: 'Create, confirm, reassign, and roll over student class and boarding placements' },
+  { key: 'enrollment.manage', resource: 'enrollment', action: 'manage', description: 'Manage student term enrollments, deferrals, and subject course registrations' },
   { key: 'academic.coursework.manage', resource: 'academic', action: 'coursework.manage', description: 'Create, edit, and grade homework and coursework assignments' },
   { key: 'staff.read', resource: 'staff', action: 'read', description: 'View staff directory and teacher assignments' },
   { key: 'staff.manage', resource: 'staff', action: 'manage', description: 'Create, update, archive, and manage staff profiles' },
   { key: 'staff.assignment.manage', resource: 'staff', action: 'assignment.manage', description: 'Assign teachers to branches, classes, and subjects' },
-  { key: 'finance.read', resource: 'finance', action: 'read', description: 'Read finance & fee records (Phase 5 enforcement)' },
+  { key: 'finance.read', resource: 'finance', action: 'read', description: 'Read finance & fee records, student invoices, and payment receipts' },
+  { key: 'finance.manage', resource: 'finance', action: 'manage', description: 'Configure fee schedules, record payments, issue credit notes, and manage student credit balances' },
 ];
 
 export const SYSTEM_ROLES: Array<{
@@ -1230,11 +1356,14 @@ export const SYSTEM_ROLES: Array<{
       'application.enroll',
       'academic.read',
       'academic.manage',
+      'placement.manage',
+      'enrollment.manage',
       'academic.coursework.manage',
       'staff.read',
       'staff.manage',
       'staff.assignment.manage',
       'finance.read',
+      'finance.manage',
     ],
   },
   {
@@ -1280,11 +1409,14 @@ export const SYSTEM_ROLES: Array<{
       'application.enroll',
       'academic.read',
       'academic.manage',
+      'placement.manage',
+      'enrollment.manage',
       'academic.coursework.manage',
       'staff.read',
       'staff.manage',
       'staff.assignment.manage',
       'finance.read',
+      'finance.manage',
     ],
   },
   {
@@ -1327,11 +1459,14 @@ export const SYSTEM_ROLES: Array<{
       'application.enroll',
       'academic.read',
       'academic.manage',
+      'placement.manage',
+      'enrollment.manage',
       'academic.coursework.manage',
       'staff.read',
       'staff.manage',
       'staff.assignment.manage',
       'finance.read',
+      'finance.manage',
     ],
   },
   {
@@ -1361,6 +1496,8 @@ export const SYSTEM_ROLES: Array<{
       'application.enroll',
       'academic.read',
       'academic.manage',
+      'placement.manage',
+      'enrollment.manage',
       'academic.coursework.manage',
       'staff.read',
       'staff.manage',
@@ -1376,6 +1513,8 @@ export const SYSTEM_ROLES: Array<{
       'campus.read',
       'academic.read',
       'academic.manage',
+      'placement.manage',
+      'enrollment.manage',
       'academic.coursework.manage',
       'student.read',
       'guardian.read',
@@ -1399,6 +1538,7 @@ export const SYSTEM_ROLES: Array<{
       'student.read',
       'student.create',
       'student.update',
+      'placement.manage',
       'guardian.read',
       'guardian.manage',
     ],
@@ -1442,6 +1582,7 @@ export const SYSTEM_ROLES: Array<{
       'student.read',
       'guardian.read',
       'finance.read',
+      'finance.manage',
       'settings.finance.read',
       'settings.finance.manage',
     ],
@@ -1842,5 +1983,147 @@ export interface GuardianPersonLookupOption {
   linkedStudentCount: number;
   userId: string | null;
 }
+
+export type FeeBehavior = 'NON_REFUNDABLE' | 'PRO_RATABLE' | 'TRACK_SPECIFIC';
+
+export type InvoiceType = 'TERM_STANDARD' | 'SUPPLEMENTAL_TRANSFER';
+
+export type InvoiceStatus = 'DRAFT' | 'ISSUED' | 'PARTIALLY_PAID' | 'PAID' | 'VOID';
+
+export type CreditNoteTrigger =
+  | 'MID_TERM_TRANSFER'
+  | 'WITHDRAWAL'
+  | 'BURSARY_ADJUSTMENT'
+  | 'BILLING_CORRECTION';
+
+export type CreditBalanceDisposition = 'CARRY_FORWARD' | 'REFUND_PENDING' | 'REFUNDED';
+
+export type PaymentMethod = 'MPESA' | 'BANK_TRANSFER' | 'CASH' | 'BURSARY' | 'CREDIT_BALANCE';
+
+export interface FeeLineItem {
+  voteHeadId: string;
+  name: string;
+  behavior: FeeBehavior;
+  amount: number;
+}
+
+export interface FeeScheduleRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  academicYearId: string;
+  termId: string | null;
+  gradeLevelId: string | null;
+  boardingType: 'DAY' | 'BOARDING' | 'ALL';
+  name: string;
+  lineItems: FeeLineItem[];
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface InvoiceRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string;
+  studentId: string;
+  studentName?: string;
+  admissionNumber?: string;
+  termEnrollmentId: string;
+  termId: string;
+  termName?: string;
+  academicYearId?: string;
+  academicYearName?: string;
+  invoiceNumber: string;
+  invoiceType: InvoiceType;
+  status: InvoiceStatus;
+  originalAmount: number;
+  creditedAmount: number;
+  paidAmount: number;
+  netPayable: number;
+  outstandingBalance: number;
+  lineItems: FeeLineItem[];
+  idempotencyKey: string;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreditNoteLineAdjustment {
+  voteHeadId: string;
+  name: string;
+  creditAmount: number;
+}
+
+export interface CreditNoteRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  studentId: string;
+  studentName?: string;
+  admissionNumber?: string;
+  invoiceId: string;
+  invoiceNumber?: string;
+  creditNoteNumber: string;
+  triggerEvent: CreditNoteTrigger;
+  amount: number;
+  lineAdjustments: CreditNoteLineAdjustment[];
+  reason: string;
+  idempotencyKey: string;
+  approvedBy: string | null;
+  approvedByName?: string | null;
+  createdAt: string;
+}
+
+export interface StudentCreditBalanceRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  studentId: string;
+  studentName?: string;
+  admissionNumber?: string;
+  sourceCreditNoteId: string | null;
+  sourceCreditNoteNumber?: string | null;
+  availableBalance: number;
+  disposition: CreditBalanceDisposition;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InvoicePaymentRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string;
+  studentId: string;
+  invoiceId: string;
+  invoiceNumber?: string;
+  receiptNumber: string;
+  amount: number;
+  method: PaymentMethod;
+  reference: string | null;
+  paidAt: string;
+  recordedBy: string | null;
+  recordedByName?: string | null;
+  notes: string | null;
+  createdAt: string;
+}
+
+export interface StudentBillingSummary {
+  currency: string;
+  totalBilled: number;
+  totalCredited: number;
+  totalPaid: number;
+  outstandingBalance: number;
+  availableCreditBalance: number;
+  invoices: InvoiceRecord[];
+  creditNotes: CreditNoteRecord[];
+  creditBalances: StudentCreditBalanceRecord[];
+  payments: InvoicePaymentRecord[];
+}
+
 
 

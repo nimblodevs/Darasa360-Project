@@ -17,20 +17,31 @@ import {
   bulkCreateGradeLevelsSchema,
   bulkCreateSubjectsSchema,
   bulkRecordSubmissionsSchema,
+  cancelPlacementSchema,
+  confirmPlacementSchema,
   createAcademicYearSchema,
   createClassSchema,
   createGradeLevelSchema,
   createGradingScaleBandSchema,
+  createPlacementSchema,
   createStudentAssignmentSchema,
   createSubjectSchema,
+  createTermEnrollmentSchema,
   createTermSchema,
   placeStudentSchema,
+  placementQuerySchema,
+  reassignPlacementSchema,
   resetGradingScaleSchema,
+  rolloverAcademicYearSchema,
   setCurriculumSchema,
   studentAssignmentQuerySchema,
+  syncCourseEnrollmentsSchema,
+  termEnrollmentQuerySchema,
   transitionEnrollmentSchema,
+  transitionTermEnrollmentSchema,
   updateAcademicYearSchema,
   updateClassSchema,
+  updateCourseEnrollmentSchema,
   updateCurriculumSchema,
   updateEnrollmentSchema,
   updateGradeLevelSchema,
@@ -982,6 +993,359 @@ export class AcademicsController {
       allowedCampusIds,
       assignmentId: raw.id,
       entries: body.entries,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+  }
+
+  @Get('schools/:schoolId/placements')
+  listPlacements(
+    @Param('schoolId') schoolId: string,
+    @Query() rawQuery: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      ['academic.read', 'placement.manage'],
+      this.authz,
+      this.memberships
+    );
+    const query = placementQuerySchema.parse(rawQuery);
+    return {
+      placements: this.academics.listPlacements({
+        organizationId,
+        schoolId,
+        allowedCampusIds,
+        ...query,
+      }),
+    };
+  }
+
+  @Post('schools/:schoolId/placements')
+  @HttpCode(201)
+  createPlacement(
+    @Param('schoolId') schoolId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      ['academic.manage', 'placement.manage'],
+      this.authz,
+      this.memberships
+    );
+    const body = createPlacementSchema.parse(rawBody);
+    const placement = this.academics.createPlacement({
+      organizationId,
+      schoolId,
+      allowedCampusIds,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { placement };
+  }
+
+  @Post('placements/:placementId/confirm')
+  @HttpCode(200)
+  confirmPlacement(
+    @Param('placementId') placementId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.academics.getPlacementById(placementId);
+    if (!raw) throw new ApiError(404, 'PLACEMENT_NOT_FOUND', 'Placement not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      ['academic.manage', 'placement.manage'],
+      this.authz,
+      this.memberships
+    );
+    const body = confirmPlacementSchema.parse(rawBody ?? {});
+    const placement = this.academics.confirmPlacement({
+      organizationId,
+      schoolId: raw.schoolId,
+      allowedCampusIds,
+      placementId: raw.id,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { placement };
+  }
+
+  @Post('placements/:placementId/reassign')
+  @HttpCode(200)
+  reassignPlacement(
+    @Param('placementId') placementId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.academics.getPlacementById(placementId);
+    if (!raw) throw new ApiError(404, 'PLACEMENT_NOT_FOUND', 'Placement not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      ['academic.manage', 'placement.manage'],
+      this.authz,
+      this.memberships
+    );
+    const body = reassignPlacementSchema.parse(rawBody);
+    return this.academics.reassignStudentPlacement({
+      organizationId,
+      schoolId: raw.schoolId,
+      allowedCampusIds,
+      placementId: raw.id,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+  }
+
+  @Post('placements/:placementId/cancel')
+  @HttpCode(200)
+  cancelPlacement(
+    @Param('placementId') placementId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.academics.getPlacementById(placementId);
+    if (!raw) throw new ApiError(404, 'PLACEMENT_NOT_FOUND', 'Placement not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      ['academic.manage', 'placement.manage'],
+      this.authz,
+      this.memberships
+    );
+    const body = cancelPlacementSchema.parse(rawBody ?? {});
+    const placement = this.academics.cancelPlacement({
+      organizationId,
+      schoolId: raw.schoolId,
+      allowedCampusIds,
+      placementId: raw.id,
+      reason: body.reason,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { placement };
+  }
+
+  @Get('schools/:schoolId/term-enrollments')
+  listTermEnrollments(
+    @Param('schoolId') schoolId: string,
+    @Query() rawQuery: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      ['academic.read', 'enrollment.manage'],
+      this.authz,
+      this.memberships
+    );
+    const query = termEnrollmentQuerySchema.parse(rawQuery);
+    return {
+      termEnrollments: this.academics.listTermEnrollments({
+        organizationId,
+        schoolId,
+        allowedCampusIds,
+        ...query,
+      }),
+    };
+  }
+
+  @Post('schools/:schoolId/term-enrollments')
+  @HttpCode(201)
+  createTermEnrollment(
+    @Param('schoolId') schoolId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      ['academic.manage', 'enrollment.manage'],
+      this.authz,
+      this.memberships
+    );
+    const body = createTermEnrollmentSchema.parse(rawBody);
+    const termEnrollment = this.academics.createTermEnrollment({
+      organizationId,
+      schoolId,
+      allowedCampusIds,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { termEnrollment };
+  }
+
+  @Patch('term-enrollments/:termEnrollmentId/status')
+  transitionTermEnrollmentStatus(
+    @Param('termEnrollmentId') termEnrollmentId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.academics.getTermEnrollmentById(termEnrollmentId);
+    if (!raw) throw new ApiError(404, 'TERM_ENROLLMENT_NOT_FOUND', 'Term enrollment not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      ['academic.manage', 'enrollment.manage'],
+      this.authz,
+      this.memberships
+    );
+    const body = transitionTermEnrollmentSchema.parse(rawBody);
+    const termEnrollment = this.academics.transitionTermEnrollmentStatus({
+      organizationId,
+      schoolId: raw.schoolId,
+      allowedCampusIds,
+      termEnrollmentId: raw.id,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { termEnrollment };
+  }
+
+  @Get('term-enrollments/:termEnrollmentId/courses')
+  listCourseEnrollments(
+    @Param('termEnrollmentId') termEnrollmentId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.academics.getTermEnrollmentById(termEnrollmentId);
+    if (!raw) throw new ApiError(404, 'TERM_ENROLLMENT_NOT_FOUND', 'Term enrollment not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      ['academic.read', 'enrollment.manage'],
+      this.authz,
+      this.memberships
+    );
+    return {
+      courseEnrollments: this.academics.listCourseEnrollments({
+        organizationId,
+        schoolId: raw.schoolId,
+        allowedCampusIds,
+        termEnrollmentId: raw.id,
+      }),
+    };
+  }
+
+  @Post('term-enrollments/:termEnrollmentId/courses/sync')
+  @HttpCode(200)
+  syncCourseEnrollments(
+    @Param('termEnrollmentId') termEnrollmentId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.academics.getTermEnrollmentById(termEnrollmentId);
+    if (!raw) throw new ApiError(404, 'TERM_ENROLLMENT_NOT_FOUND', 'Term enrollment not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      ['academic.manage', 'enrollment.manage'],
+      this.authz,
+      this.memberships
+    );
+    const body = syncCourseEnrollmentsSchema.parse(rawBody);
+    return {
+      courseEnrollments: this.academics.syncCourseEnrollments({
+        organizationId,
+        schoolId: raw.schoolId,
+        allowedCampusIds,
+        termEnrollmentId: raw.id,
+        ...body,
+        actorUserId: ctx.userId,
+        requestId: req.requestId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      }),
+    };
+  }
+
+  @Patch('course-enrollments/:courseEnrollmentId')
+  updateCourseEnrollment(
+    @Param('courseEnrollmentId') courseEnrollmentId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.academics.getCourseEnrollmentById(courseEnrollmentId);
+    if (!raw) throw new ApiError(404, 'COURSE_ENROLLMENT_NOT_FOUND', 'Course enrollment not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      ['academic.manage', 'enrollment.manage'],
+      this.authz,
+      this.memberships
+    );
+    const body = updateCourseEnrollmentSchema.parse(rawBody);
+    const courseEnrollment = this.academics.updateCourseEnrollmentStatus({
+      organizationId,
+      schoolId: raw.schoolId,
+      allowedCampusIds,
+      courseEnrollmentId: raw.id,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { courseEnrollment };
+  }
+
+  @Post('schools/:schoolId/academic-years/rollover')
+  @HttpCode(200)
+  rolloverAcademicYear(
+    @Param('schoolId') schoolId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'academic.manage',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Only school-wide or organization admins can roll over academic years.');
+    }
+    const body = rolloverAcademicYearSchema.parse(rawBody);
+    return this.academics.rolloverAcademicYear({
+      organizationId,
+      schoolId,
+      ...body,
       actorUserId: ctx.userId,
       requestId: req.requestId,
       ip: ctx.ip,

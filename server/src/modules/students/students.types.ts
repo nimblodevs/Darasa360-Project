@@ -1,4 +1,5 @@
 export type StudentStatus =
+  | 'PENDING'
   | 'ACTIVE'
   | 'SUSPENDED'
   | 'INACTIVE'
@@ -99,6 +100,7 @@ export interface StudentWithGuardians extends StudentRecord {
 
 export interface StudentSummaryStats {
   total: number;
+  pending?: number;
   active: number;
   graduated: number;
   transferred: number;

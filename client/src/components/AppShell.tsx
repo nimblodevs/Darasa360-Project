@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Banknote,
   BookMarked,
   BookOpen,
   Briefcase,
@@ -11,6 +12,8 @@ import {
   ChevronRight,
   ClipboardCheck,
   ClipboardList,
+  CreditCard,
+  DollarSign,
   FileCode2,
   FilePlus2,
   FileText,
@@ -27,6 +30,7 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  Receipt,
   ScrollText,
   Search,
   Settings,
@@ -39,6 +43,7 @@ import {
   UserPlus,
   UserRound,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { getSchoolsBranchAccess, useAuth } from '../lib/authContext.tsx';
@@ -117,6 +122,9 @@ function isNavItemActive(item: NavItem, path: string): boolean {
   if (item.path === '/app/applicants') {
     return path === '/app/applicants' || path === '/app/students/applicants';
   }
+  if (item.path === '/app/finance') {
+    return path === '/app/finance' || path.startsWith('/app/finance/');
+  }
   return (
     path === item.path ||
     (item.path === '/app/schools' && path === '/app/organizations')
@@ -133,6 +141,58 @@ const NAV_ITEMS: NavItem[] = [
     icon: BookOpen,
     section: 'operations',
     permission: 'academic.read',
+  },
+  {
+    label: 'Finance & Fees',
+    path: '/app/finance',
+    icon: Banknote,
+    section: 'operations',
+    permission: 'finance.read',
+  },
+  {
+    label: 'Invoices',
+    path: '/app/finance/invoices',
+    icon: FileText,
+    section: 'operations',
+    permission: 'finance.read',
+    indent: true,
+    parentPath: '/app/finance',
+  },
+  {
+    label: 'Payments',
+    path: '/app/finance/payments',
+    icon: Receipt,
+    section: 'operations',
+    permission: 'finance.read',
+    indent: true,
+    parentPath: '/app/finance',
+  },
+  {
+    label: 'Credit Notes',
+    path: '/app/finance/credit-notes',
+    icon: DollarSign,
+    section: 'operations',
+    permission: 'finance.read',
+    indent: true,
+    parentPath: '/app/finance',
+  },
+  {
+    label: 'Fee Schedules',
+    path: '/app/finance/fee-schedules',
+    icon: Wallet,
+    section: 'operations',
+    permission: 'finance.read',
+    indent: true,
+    parentPath: '/app/finance',
+  },
+  {
+    label: 'Surplus Wallets',
+    path: '/app/finance/wallets',
+    icon: CreditCard,
+    section: 'operations',
+    permission: 'finance.read',
+    indent: true,
+    parentPath: '/app/finance',
   },
   {
     label: 'Academic Years',

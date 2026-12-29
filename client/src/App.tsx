@@ -47,6 +47,7 @@ import { AddUserPage } from './pages/AddUserPage.tsx';
 import { AddStudentPage } from './pages/AddStudentPage.tsx';
 import { AddStaffPage } from './pages/AddStaffPage.tsx';
 import { AddRolePage } from './pages/AddRolePage.tsx';
+import { FinancePage } from './pages/FinancePage.tsx';
 
 function AppRoutes() {
   const { user, activeContext, activeRoleKey, contexts, contextsLoaded, hasPermission } = useAuth();
@@ -229,7 +230,13 @@ function AppRoutes() {
       case '/app/academics/classes':
       case '/app/academics/streams':
       case '/app/academics/subjects':
-        return Boolean(activeContext && hasPermission('academic.read'));
+      case '/app/finance':
+      case '/app/finance/invoices':
+      case '/app/finance/payments':
+      case '/app/finance/credit-notes':
+      case '/app/finance/fee-schedules':
+      case '/app/finance/wallets':
+        return Boolean(activeContext && (hasPermission('academic.read') || hasPermission('finance.read') || hasPermission('finance.manage')));
       case '/app/students':
       case '/app/students/list':
         return Boolean(activeContext && hasPermission('student.read'));
@@ -484,6 +491,13 @@ function AppRoutes() {
       return <PermissionsPage />;
     case '/app/academics':
       return <AcademicsPage section="overview" />;
+    case '/app/finance':
+    case '/app/finance/invoices':
+    case '/app/finance/payments':
+    case '/app/finance/credit-notes':
+    case '/app/finance/fee-schedules':
+    case '/app/finance/wallets':
+      return <FinancePage />;
     case '/app/academics/years':
       return <AcademicsPage section="years" />;
     case '/app/academics/terms':

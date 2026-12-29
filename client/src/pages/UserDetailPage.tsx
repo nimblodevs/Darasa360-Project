@@ -405,10 +405,6 @@ export function UserDetailPage({ userId }: { userId: string }) {
     [roles, editSchoolObj, editScope, callerScope]
   );
 
-  const profileDirty = Boolean(
-    targetUser && (fullName.trim() !== targetUser.fullName || accountStatus !== targetUser.status)
-  );
-
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!targetUser) return;
@@ -954,7 +950,7 @@ export function UserDetailPage({ userId }: { userId: string }) {
                         <div className="flex flex-wrap items-center gap-2 pt-1">
                           <button
                             type="submit"
-                            disabled={!profileDirty || savingProfile}
+                            disabled={savingProfile}
                             className="h-9 px-4 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
                           >
                             {savingProfile && (

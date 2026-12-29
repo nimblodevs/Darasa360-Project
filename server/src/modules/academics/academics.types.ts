@@ -167,6 +167,94 @@ export interface StudentEnrollmentRecord {
   updatedAt: string;
 }
 
+export type BoardingType = 'DAY' | 'BOARDING';
+
+export type PlacementStatus =
+  | 'PROVISIONAL'
+  | 'ASSIGNED'
+  | 'REASSIGNED'
+  | 'COMPLETED'
+  | 'CANCELLED';
+
+export interface PlacementRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string;
+  campusName?: string;
+  studentId: string;
+  studentName?: string;
+  admissionNumber?: string;
+  academicYearId: string;
+  academicYearName?: string;
+  gradeLevelId: string | null;
+  gradeLevelName?: string | null;
+  classId: string | null;
+  className?: string | null;
+  curriculumCode?: SubjectCurriculumScope;
+  boardingType: BoardingType;
+  status: PlacementStatus;
+  effectiveFrom: string;
+  endedAt: string | null;
+  notes: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type TermEnrollmentStatus =
+  | 'PENDING_FEES'
+  | 'ENROLLED'
+  | 'DEFERRED'
+  | 'COMPLETED'
+  | 'DROPPED';
+
+export interface TermEnrollmentRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string;
+  campusName?: string;
+  studentId: string;
+  studentName?: string;
+  admissionNumber?: string;
+  placementId: string;
+  termId: string;
+  termName?: string;
+  termCode?: string;
+  academicYearId?: string;
+  academicYearName?: string;
+  gradeLevelName?: string | null;
+  className?: string | null;
+  status: TermEnrollmentStatus;
+  enrolledAt: string | null;
+  droppedAt: string | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CourseEnrollmentStatus = 'ENROLLED' | 'DROPPED' | 'COMPLETED' | 'FAILED';
+
+export interface CourseEnrollmentRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  studentId: string;
+  studentName?: string;
+  admissionNumber?: string;
+  termEnrollmentId: string;
+  termId?: string;
+  termName?: string;
+  subjectId: string;
+  subjectName?: string;
+  subjectCode?: string;
+  status: CourseEnrollmentStatus;
+  grade: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type StudentAssignmentType =
   | 'HOMEWORK'
   | 'CLASSWORK'

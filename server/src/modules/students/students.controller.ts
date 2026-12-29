@@ -25,6 +25,7 @@ import {
   linkStudentToGuardianSchema,
   studentDocumentSchema,
   studentQuerySchema,
+  transitionStudentStatusSchema,
   updateGuardianSchema,
   updateStudentSchema,
 } from './students.schema.ts';
@@ -405,6 +406,7 @@ export class StudentsController {
     const format = rawQuery.format === 'csv' ? 'csv' : 'xlsx';
     const search = typeof rawQuery.search === 'string' && rawQuery.search.trim() ? rawQuery.search.trim() : undefined;
     const status =
+      rawQuery.status === 'PENDING' ||
       rawQuery.status === 'ACTIVE' ||
       rawQuery.status === 'SUSPENDED' ||
       rawQuery.status === 'INACTIVE' ||
@@ -641,6 +643,18 @@ export class StudentsController {
             ) {
               return true;
             }
+            if (
+              (log.entityType === 'placement' ||
+                log.entityType === 'term_enrollment' ||
+                log.entityType === 'course_enrollment' ||
+                log.entityType === 'invoice' ||
+                log.entityType === 'credit_note' ||
+                log.entityType === 'payment' ||
+                log.entityType === 'credit_balance') &&
+              log.metadata?.studentId === raw.id
+            ) {
+              return true;
+            }
             return false;
           })
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -696,6 +710,70 @@ export class StudentsController {
       userAgent: ctx.userAgent,
     });
     return { student };
+  }
+
+  @Patch('students/:studentId/status')
+  transitionStudentStatus(
+    @Param('studentId') studentId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const raw = this.students.getStudentById(studentId);
+    if (!raw) throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'student.update',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this student campus scope.');
+    }
+    const body = transitionStudentStatusSchema.parse(rawBody);
+    const student = this.students.transitionStudentStatus({
+      organizationId,
+      schoolId: raw.schoolId,
+      studentId: raw.id,
+      allowedCampusIds,
+      status: body.status,
+      reason: body.reason ?? null,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { student };
+  }
+
+  @Get('students/:studentId/status-history')
+  getStudentStatusHistory(@Param('studentId') studentId: string, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const raw = this.students.getStudentById(studentId, true);
+    if (!raw) throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      raw.schoolId,
+      'student.read',
+      this.authz,
+      this.memberships
+    );
+    if (allowedCampusIds !== null && !allowedCampusIds.includes(raw.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this student campus scope.');
+    }
+    const allowArchived = canViewArchivedRecords(ctx, organizationId, this.memberships);
+    if (raw.deletedAt !== null && !allowArchived) {
+      throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
+    }
+    const items = this.students.listStatusAuditLogs({
+      organizationId,
+      schoolId: raw.schoolId,
+      allowedCampusIds,
+      studentId: raw.id,
+      includeArchived: allowArchived,
+    });
+    return { items };
   }
 
   @Delete('students/:studentId')

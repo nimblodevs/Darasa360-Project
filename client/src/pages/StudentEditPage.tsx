@@ -9,11 +9,12 @@ import {
   Save,
   Users,
 } from 'lucide-react';
-import type {
-  CampusRecord,
-  Gender,
-  StudentStatus,
-  StudentWithGuardians,
+import {
+  STUDENT_STATUS_TRANSITIONS,
+  type CampusRecord,
+  type Gender,
+  type StudentStatus,
+  type StudentWithGuardians,
 } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { DatePicker } from '../components/DatePicker.tsx';
@@ -53,6 +54,7 @@ interface StudentEditFormState {
 }
 
 const STATUS_LABEL: Record<StudentStatus, string> = {
+  PENDING: 'Pending',
   ACTIVE: 'Active',
   SUSPENDED: 'Suspended',
   INACTIVE: 'Inactive',
@@ -513,14 +515,20 @@ export function StudentEditPage({ studentId }: { studentId: string }) {
                       <FormFieldLabel htmlFor="se-status" label="Status" required />
                       <select
                         id="se-status"
-                        disabled={readOnly}
+                        disabled={
+                          readOnly ||
+                          (STUDENT_STATUS_TRANSITIONS[student.status] ?? []).length === 0
+                        }
                         value={form.status}
                         onChange={(e) =>
                           setForm((f) => ({ ...f, status: e.target.value as StudentStatus }))
                         }
                         className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                       >
-                        {(Object.keys(STATUS_LABEL) as StudentStatus[]).map((key) => (
+                        {[
+                          student.status,
+                          ...(STUDENT_STATUS_TRANSITIONS[student.status] ?? []),
+                        ].map((key) => (
                           <option key={key} value={key}>
                             {STATUS_LABEL[key]}
                           </option>
@@ -652,7 +660,7 @@ export function StudentEditPage({ studentId }: { studentId: string }) {
                   {!readOnly && (
                     <button
                       type="submit"
-                      disabled={saving || !isDirty}
+                      disabled={saving}
                       className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
                     >
                       <Save className="w-3.5 h-3.5" />

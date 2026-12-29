@@ -19,6 +19,7 @@ export const createStudentSchema = z.object({
   gender: z.enum(['FEMALE', 'MALE', 'OTHER']),
   gradeLevel: z.string().trim().min(1, 'Grade level is required').max(40),
   stream: z.string().trim().min(1, 'Stream is required').max(40),
+  initialStatus: z.enum(['PENDING', 'ACTIVE']).optional().default('ACTIVE'),
   nationalNemisUpi: z.string().trim().max(32).optional().nullable(),
   medicalNotes: z.string().trim().max(500).optional().nullable(),
   enrollmentSource: z.enum(['WALK_IN', 'TRANSFER', 'ONLINE']).optional().nullable(),
@@ -52,7 +53,7 @@ export const updateStudentSchema = z.object({
   gender: z.enum(['FEMALE', 'MALE', 'OTHER']).optional(),
   gradeLevel: z.string().trim().min(1).max(40).optional(),
   stream: z.string().trim().min(1, 'Stream is required').max(40).optional(),
-  status: z.enum(['ACTIVE', 'SUSPENDED', 'INACTIVE', 'GRADUATED', 'TRANSFERRED', 'WITHDRAWN']).optional(),
+  status: z.enum(['PENDING', 'ACTIVE', 'SUSPENDED', 'INACTIVE', 'GRADUATED', 'TRANSFERRED', 'WITHDRAWN']).optional(),
   reason: z.string().trim().max(500, 'Reason must be 500 characters or fewer').optional(),
   nationalNemisUpi: z.string().trim().max(32).optional().nullable(),
   medicalNotes: z.string().trim().max(500).optional().nullable(),
@@ -82,6 +83,11 @@ export const archiveStudentSchema = z.object({
   reason: z.string().trim().max(500, 'Reason must be 500 characters or fewer').optional(),
 });
 
+export const transitionStudentStatusSchema = z.object({
+  status: z.enum(['PENDING', 'ACTIVE', 'SUSPENDED', 'INACTIVE', 'GRADUATED', 'TRANSFERRED', 'WITHDRAWN']),
+  reason: z.string().trim().max(500, 'Reason must be 500 characters or fewer').optional().nullable(),
+});
+
 export const linkGuardianSchema = z.object({
   fullName: z.string().trim().min(2, 'Guardian name is required').max(120),
   phone: z.string().trim().min(7, 'Phone number is required').max(30),
@@ -97,7 +103,7 @@ export const linkGuardianSchema = z.object({
 
 export const studentQuerySchema = z.object({
   search: z.string().trim().max(120).optional(),
-  status: z.enum(['ACTIVE', 'SUSPENDED', 'INACTIVE', 'GRADUATED', 'TRANSFERRED', 'WITHDRAWN']).optional(),
+  status: z.enum(['PENDING', 'ACTIVE', 'SUSPENDED', 'INACTIVE', 'GRADUATED', 'TRANSFERRED', 'WITHDRAWN']).optional(),
   campusId: z.string().uuid().optional(),
   archiveScope: z.enum(['active', 'archived', 'all']).optional().default('active'),
   limit: z.coerce.number().int().min(1).max(200).default(50),

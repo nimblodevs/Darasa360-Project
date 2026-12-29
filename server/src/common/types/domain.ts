@@ -82,3 +82,25 @@ export interface MedicalSummaryResponse {
   leaves: MedicalLeaveRecord[];
 }
 
+export type StatusAuditEntityType =
+  | 'STUDENT'
+  | 'PLACEMENT'
+  | 'TERM_ENROLLMENT'
+  | 'COURSE_ENROLLMENT';
+
+export interface StatusAuditLogRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string | null;
+  entityType: StatusAuditEntityType;
+  entityId: string;
+  fromStatus: string | null;
+  toStatus: string;
+  reason: string | null;
+  changedBy: string | null;
+  changedByName?: string | null;
+  changedByEmail?: string | null;
+  metadata: Record<string, unknown>;
+  changedAt: string;
+}

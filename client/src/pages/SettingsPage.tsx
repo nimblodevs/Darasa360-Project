@@ -330,7 +330,7 @@ function SaveBar({
         </button>
         <button
           type="button"
-          disabled={!dirty || saving}
+          disabled={saving}
           onClick={onSave}
           className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-45 disabled:cursor-not-allowed transition-colors inline-flex items-center gap-1.5"
         >

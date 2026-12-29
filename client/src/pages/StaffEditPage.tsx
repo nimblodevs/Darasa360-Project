@@ -695,7 +695,7 @@ export function StaffEditPage({ staffId }: { staffId: string }) {
                   {!readOnly && (
                     <button
                       type="submit"
-                      disabled={saving || !isDirty || phoneRequiresOtp}
+                      disabled={saving || phoneRequiresOtp}
                       className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
                     >
                       <Save className="w-3.5 h-3.5" />

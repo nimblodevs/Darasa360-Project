@@ -152,7 +152,14 @@ export function AssignmentSubmissionsModal({
   };
 
   const handleSave = async () => {
-    if (!activeAssignment || dirtyIds.size === 0) return;
+    if (!activeAssignment) return;
+    const targetIds =
+      dirtyIds.size > 0 ? Array.from(dirtyIds) : rows.slice(0, 250).map((r) => r.studentId);
+    if (targetIds.length === 0) {
+      notify('success', 'No student records to save.');
+      onClose();
+      return;
+    }
     const entries: Array<{
       studentId: string;
       status: AssignmentSubmissionStatus;
@@ -160,7 +167,7 @@ export function AssignmentSubmissionsModal({
       feedback: string | null;
     }> = [];
 
-    for (const studentId of dirtyIds) {
+    for (const studentId of targetIds) {
       const d = drafts[studentId];
       if (!d) continue;
       let numericScore: number | null = null;
@@ -462,7 +469,7 @@ export function AssignmentSubmissionsModal({
             {canManage && (
               <button
                 type="button"
-                disabled={saving || dirtyIds.size === 0}
+                disabled={saving}
                 onClick={() => void handleSave()}
                 className="h-9 px-4 inline-flex items-center gap-1.5 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-50 transition-colors"
               >

@@ -12,12 +12,13 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import type {
-  CampusRecord,
-  Gender,
-  GuardianRelationship,
-  StudentStatus,
-  StudentWithGuardians,
+import {
+  STUDENT_STATUS_TRANSITIONS,
+  type CampusRecord,
+  type Gender,
+  type GuardianRelationship,
+  type StudentStatus,
+  type StudentWithGuardians,
 } from '@shared/types.ts';
 import { DatePicker } from './DatePicker.tsx';
 import { FormFieldLabel } from './FormFieldLabel.tsx';
@@ -36,6 +37,7 @@ export type StudentDetailRecord = StudentWithGuardians & {
 };
 
 const STATUS_LABEL: Record<StudentStatus, string> = {
+  PENDING: 'Pending',
   ACTIVE: 'Active',
   SUSPENDED: 'Suspended',
   INACTIVE: 'Inactive',
@@ -62,14 +64,14 @@ function statusTextClass(status: StudentStatus): string {
   switch (status) {
     case 'ACTIVE':
       return 'text-[#228B22] dark:text-[#4ade80] font-medium';
+    case 'PENDING':
     case 'SUSPENDED':
+    case 'TRANSFERRED':
       return 'text-amber-700 dark:text-amber-400 font-medium';
     case 'INACTIVE':
       return 'text-slate-400 dark:text-slate-500 font-medium';
     case 'GRADUATED':
       return 'text-slate-700 dark:text-slate-300 font-medium';
-    case 'TRANSFERRED':
-      return 'text-amber-700 dark:text-amber-400 font-medium';
     case 'WITHDRAWN':
       return 'text-slate-500 dark:text-slate-400 font-medium';
   }
@@ -456,18 +458,21 @@ export function StudentDetailModal({
                       id="edit-status"
                       required
                       aria-required="true"
+                      disabled={(STUDENT_STATUS_TRANSITIONS[student.status] ?? []).length === 0}
                       value={editForm.status}
                       onChange={(e) =>
                         setEditForm((p) => ({ ...p, status: e.target.value as StudentStatus }))
                       }
-                      className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                      className="w-full h-9.5 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]"
                     >
-                      <option value="ACTIVE">Active</option>
-                      <option value="SUSPENDED">Suspended</option>
-                      <option value="INACTIVE">Inactive</option>
-                      <option value="GRADUATED">Graduated</option>
-                      <option value="TRANSFERRED">Transferred</option>
-                      <option value="WITHDRAWN">Withdrawn</option>
+                      {[
+                        student.status,
+                        ...(STUDENT_STATUS_TRANSITIONS[student.status] ?? []),
+                      ].map((key) => (
+                        <option key={key} value={key}>
+                          {STATUS_LABEL[key]}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </div>

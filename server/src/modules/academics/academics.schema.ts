@@ -332,3 +332,85 @@ export const bulkRecordSubmissionsSchema = z.object({
     .min(1, 'Provide at least one student submission update')
     .max(250, 'Maximum of 250 updates per batch'),
 });
+
+export const placementQuerySchema = z.object({
+  academicYearId: z.string().uuid().optional(),
+  campusId: z.string().uuid().optional(),
+  status: z.enum(['PROVISIONAL', 'ASSIGNED', 'REASSIGNED', 'COMPLETED', 'CANCELLED']).optional(),
+  studentId: z.string().uuid().optional(),
+});
+
+export const createPlacementSchema = z.object({
+  studentId: z.string().uuid(),
+  academicYearId: z.string().uuid(),
+  campusId: z.string().uuid().optional(),
+  gradeLevelId: z.string().uuid().optional().nullable(),
+  classId: z.string().uuid().optional().nullable(),
+  boardingType: z.enum(['DAY', 'BOARDING']).optional().default('DAY'),
+  status: z.enum(['PROVISIONAL', 'ASSIGNED']).optional().default('ASSIGNED'),
+  notes: z.string().trim().max(300).optional().nullable(),
+});
+
+export const confirmPlacementSchema = z.object({
+  campusId: z.string().uuid().optional(),
+  gradeLevelId: z.string().uuid().optional().nullable(),
+  classId: z.string().uuid().optional().nullable(),
+  boardingType: z.enum(['DAY', 'BOARDING']).optional(),
+  notes: z.string().trim().max(300).optional().nullable(),
+});
+
+export const reassignPlacementSchema = z.object({
+  campusId: z.string().uuid().optional(),
+  gradeLevelId: z.string().uuid().optional().nullable(),
+  classId: z.string().uuid().optional().nullable(),
+  boardingType: z.enum(['DAY', 'BOARDING']).optional(),
+  reason: z.string().trim().max(500).optional().nullable(),
+  notes: z.string().trim().max(300).optional().nullable(),
+});
+
+export const cancelPlacementSchema = z.object({
+  reason: z.string().trim().max(500).optional().nullable(),
+});
+
+export const termEnrollmentQuerySchema = z.object({
+  termId: z.string().uuid().optional(),
+  academicYearId: z.string().uuid().optional(),
+  status: z.enum(['PENDING_FEES', 'ENROLLED', 'DEFERRED', 'COMPLETED', 'DROPPED']).optional(),
+  studentId: z.string().uuid().optional(),
+});
+
+export const createTermEnrollmentSchema = z.object({
+  studentId: z.string().uuid(),
+  termId: z.string().uuid(),
+  placementId: z.string().uuid().optional(),
+  status: z.enum(['PENDING_FEES', 'ENROLLED']).optional().default('PENDING_FEES'),
+  subjectIds: z.array(z.string().uuid()).max(30).optional().default([]),
+  notes: z.string().trim().max(300).optional().nullable(),
+});
+
+export const transitionTermEnrollmentSchema = z.object({
+  status: z.enum(['ENROLLED', 'DEFERRED', 'COMPLETED', 'DROPPED']),
+  reason: z.string().trim().max(500).optional().nullable(),
+  notes: z.string().trim().max(300).optional().nullable(),
+});
+
+export const syncCourseEnrollmentsSchema = z.object({
+  subjectIds: z.array(z.string().uuid()).max(30),
+  reason: z.string().trim().max(500).optional().nullable(),
+});
+
+export const updateCourseEnrollmentSchema = z.object({
+  status: z.enum(['ENROLLED', 'DROPPED', 'COMPLETED', 'FAILED']),
+  grade: z.string().trim().max(24).optional().nullable(),
+  reason: z.string().trim().max(500).optional().nullable(),
+});
+
+export const rolloverAcademicYearSchema = z.object({
+  fromAcademicYearId: z.string().uuid(),
+  toAcademicYearId: z.string().uuid(),
+  graduationGradeLevelIds: z.array(z.string().uuid()).optional().default([]),
+  nextYearGradeMap: z.record(z.string().uuid(), z.string().uuid()).optional().default({}),
+  closeFromYear: z.boolean().optional().default(false),
+  reason: z.string().trim().max(500).optional().nullable(),
+});
+

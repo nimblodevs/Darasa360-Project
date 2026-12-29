@@ -27,6 +27,7 @@ const LAST_STUDENT_ID_KEY = 'darasa360:lastStudentId';
 const EMPTY_STUDENT_STATS: StudentSummaryStats = {
   total: 0,
   active: 0,
+  pending: 0,
   graduated: 0,
   transferred: 0,
   withdrawn: 0,
@@ -302,7 +303,7 @@ export function StudentsOverviewPage() {
       metricLabel: `student${stats.total === 1 ? '' : 's'}`,
       status:
         stats.total > 0
-          ? `${stats.active} active · ${stats.suspended ?? 0} suspended`
+          ? `${stats.active} active${(stats.pending ?? 0) > 0 ? ` · ${stats.pending} pending` : ''} · ${stats.suspended ?? 0} suspended`
           : 'No students enrolled yet',
       description:
         'Browse the full learner directory, filter by status or campus, enroll new students, and export rosters.',

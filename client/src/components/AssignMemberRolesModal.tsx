@@ -163,7 +163,12 @@ export function AssignMemberRolesModal({
   };
 
   const handleSave = async () => {
-    if (!membership || !canManageRoles || !hasChanges) return;
+    if (!membership || !canManageRoles) return;
+    if (!hasChanges) {
+      notify('success', `Roles for ${membership.userFullName} are up to date.`);
+      onClose();
+      return;
+    }
     setSaving(true);
     try {
       for (const roleId of toAdd) {
@@ -506,7 +511,7 @@ export function AssignMemberRolesModal({
             {canManageRoles && (
               <button
                 type="button"
-                disabled={!hasChanges || saving}
+                disabled={saving}
                 onClick={() => void handleSave()}
                 className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
               >
