@@ -8,6 +8,8 @@ export const LOCKED_ORGANIZATION_ADMIN_PERMISSIONS = [
   'organization.read',
   'membership.read',
   'membership.role.assign',
+  'rbac.read',
+  'rbac.manage',
   'audit.read',
 ] as const;
 
@@ -18,6 +20,8 @@ export const LOCKED_PLATFORM_ADMIN_PERMISSIONS = [
   'organization.read',
   'membership.read',
   'membership.role.assign',
+  'rbac.read',
+  'rbac.manage',
   'audit.read',
 ] as const;
 

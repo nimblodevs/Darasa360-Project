@@ -54,12 +54,14 @@ export class AdmissionsController {
   @Get('admissions/my-applications')
   listMyApplications(@Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
+    this.authz.assertAnyPermission(ctx, ['application.self.read', 'application.read']);
     return { items: this.admissions.listMyApplications(ctx.userId) };
   }
 
   @Get('admissions/my-applications/:applicantId')
   getMyApplication(@Param('applicantId') applicantId: string, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
+    this.authz.assertAnyPermission(ctx, ['application.self.read', 'application.read']);
     return this.admissions.getMyApplication(ctx.userId, applicantId);
   }
 
@@ -67,6 +69,7 @@ export class AdmissionsController {
   @HttpCode(201)
   submitSelfApplication(@Body() body: unknown, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
+    this.authz.assertAnyPermission(ctx, ['application.self.submit', 'application.create']);
     const data = selfCreateApplicantSchema.parse(body);
     const applicant = this.admissions.createSelfApplication({
       schoolId: data.schoolId,
@@ -87,6 +90,7 @@ export class AdmissionsController {
     @Req() req: AuthFastifyRequest
   ) {
     const ctx = getAuthContext(req);
+    this.authz.assertAnyPermission(ctx, ['application.self.read', 'application.self.submit', 'application.update', 'application.review']);
     const document = applicantDocumentSchema.parse(body);
     const applicant = this.admissions.addMyDocument({
       applicantId,
@@ -106,6 +110,7 @@ export class AdmissionsController {
     @Req() req: AuthFastifyRequest
   ) {
     const ctx = getAuthContext(req);
+    this.authz.assertAnyPermission(ctx, ['application.self.read', 'application.self.submit', 'application.update', 'application.review']);
     const applicant = this.admissions.removeMyDocument({
       applicantId,
       documentId,

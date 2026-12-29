@@ -10,12 +10,10 @@ import {
   Mail,
   Pencil,
   Phone,
-  Search,
   ShieldCheck,
   Trash2,
   UserPlus,
   Users,
-  X,
 } from 'lucide-react';
 import type {
   GuardianDetail,
@@ -33,6 +31,7 @@ import {
   PAGE_HEADER_PRIMARY_BTN,
   PAGE_HEADER_SECONDARY_BTN,
 } from '../components/PageHeader.tsx';
+import { SearchField } from '../components/SearchField.tsx';
 import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
@@ -84,10 +83,16 @@ export function GuardianDetailPage({ guardianId }: { guardianId: string }) {
   const { navigate } = useRouter();
   const { notify } = useToast();
 
-  const canUpdate = Boolean(user?.isPlatformAdmin || (activeContext && hasPermission('student.update')));
-  const canCreateUser = Boolean(
-    user?.isPlatformAdmin || (activeContext && hasPermission('membership.create'))
-  );
+  const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
+  const canUpdate = isPlatformAdmin || Boolean(activeContext && hasPermission('guardian.manage'));
+  const canCreateUser =
+    isPlatformAdmin || Boolean(activeContext && hasPermission('membership.create'));
+  const canViewStudentDetails =
+    isPlatformAdmin || Boolean(activeContext && hasPermission('student.read'));
+  const canViewStaffDetails =
+    isPlatformAdmin || Boolean(activeContext && hasPermission('staff.read'));
+  const canViewUserDetails =
+    isPlatformAdmin || Boolean(activeContext && hasPermission('membership.read'));
 
   const [guardian, setGuardian] = useState<GuardianDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -107,6 +112,7 @@ export function GuardianDetailPage({ guardianId }: { guardianId: string }) {
 
   // Link student panel (search-first, always shown under Linked students tab)
   const [studentQuery, setStudentQuery] = useState('');
+  const [debouncedStudentQuery, setDebouncedStudentQuery] = useState('');
   const [studentResults, setStudentResults] = useState<LinkableStudentOption[]>([]);
   const [searchingStudents, setSearchingStudents] = useState(false);
   const [hasSearchedStudents, setHasSearchedStudents] = useState(false);
@@ -146,8 +152,8 @@ export function GuardianDetailPage({ guardianId }: { guardianId: string }) {
   }, [loadGuardian]);
 
   useEffect(() => {
-    if (tab !== 'students') return;
-    const trimmed = studentQuery.trim();
+    if (tab !== 'students' || !canViewStudentDetails) return;
+    const trimmed = debouncedStudentQuery.trim();
     if (!trimmed) {
       setStudentResults([]);
       setSearchingStudents(false);
@@ -155,7 +161,7 @@ export function GuardianDetailPage({ guardianId }: { guardianId: string }) {
       return;
     }
     let cancelled = false;
-    const timer = window.setTimeout(async () => {
+    (async () => {
       setSearchingStudents(true);
       try {
         const params = new URLSearchParams();
@@ -177,12 +183,11 @@ export function GuardianDetailPage({ guardianId }: { guardianId: string }) {
       } finally {
         if (!cancelled) setSearchingStudents(false);
       }
-    }, 200);
+    })();
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
     };
-  }, [tab, studentQuery, guardianId]);
+  }, [tab, canViewStudentDetails, debouncedStudentQuery, guardianId]);
 
   useEffect(() => {
     if (tab === 'students' && !selectedStudent) {
@@ -272,6 +277,7 @@ export function GuardianDetailPage({ guardianId }: { guardianId: string }) {
       setGuardian(res.guardian);
       setSelectedStudent(null);
       setStudentQuery('');
+      setDebouncedStudentQuery('');
       setStudentResults([]);
       setHasSearchedStudents(false);
       notify(
@@ -437,9 +443,21 @@ export function GuardianDetailPage({ guardianId }: { guardianId: string }) {
             </span>,
           ]}
           actions={
-            guardian.account || canUpdate ? (
+            (guardian.staffId && canViewStaffDetails) ||
+            (guardian.account && canViewUserDetails) ||
+            canUpdate ? (
               <>
-                {guardian.account && (
+                {guardian.staffId && canViewStaffDetails && (
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/app/staff/${encodeURIComponent(guardian.staffId!)}`)}
+                    className={PAGE_HEADER_SECONDARY_BTN}
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open staff profile</span>
+                  </button>
+                )}
+                {guardian.account && canViewUserDetails && (
                   <button
                     type="button"
                     onClick={() => navigate(`/app/users/${encodeURIComponent(guardian.account!.id)}`)}
@@ -875,13 +893,19 @@ export function GuardianDetailPage({ guardianId }: { guardianId: string }) {
                               {getInitials(stu.fullName)}
                             </div>
                             <div className="min-w-0">
-                              <button
-                                type="button"
-                                onClick={() => navigate(`/app/students/${encodeURIComponent(stu.studentId)}`)}
-                                className="text-sm font-semibold text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] transition-colors truncate block"
-                              >
-                                {stu.fullName}
-                              </button>
+                              {canViewStudentDetails ? (
+                                <button
+                                  type="button"
+                                  onClick={() => navigate(`/app/students/${encodeURIComponent(stu.studentId)}`)}
+                                  className="text-sm font-semibold text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] transition-colors truncate block text-left"
+                                >
+                                  {stu.fullName}
+                                </button>
+                              ) : (
+                                <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate block">
+                                  {stu.fullName}
+                                </span>
+                              )}
                               <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5 tabular-nums">
                                 <span className="font-mono">{stu.admissionNumber}</span>
                                 {' · '}
@@ -963,14 +987,16 @@ export function GuardianDetailPage({ guardianId }: { guardianId: string }) {
                           </p>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/app/users/${encodeURIComponent(guardian.account!.id)}`)}
-                        className="w-full h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 transition-colors"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>Open user account</span>
-                      </button>
+                      {canViewUserDetails && (
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/app/users/${encodeURIComponent(guardian.account!.id)}`)}
+                          className="w-full h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 transition-colors"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Open user account</span>
+                        </button>
+                      )}
                     </>
                   ) : (
                     <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
@@ -1079,7 +1105,13 @@ export function GuardianDetailPage({ guardianId }: { guardianId: string }) {
                 </p>
               </div>
 
-              {canUpdate && (
+              {canUpdate && !canViewStudentDetails && (
+                <div className="px-6 py-4 bg-slate-50/70 dark:bg-slate-950/40 border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+                  Searching and linking students requires permission to view student details.
+                </div>
+              )}
+
+              {canUpdate && canViewStudentDetails && (
                 <form
                   onSubmit={handleLinkStudent}
                   className="px-6 py-5 bg-slate-50/70 dark:bg-slate-950/40 border-b border-slate-200 dark:border-slate-800 space-y-4"
@@ -1162,119 +1194,110 @@ export function GuardianDetailPage({ guardianId }: { guardianId: string }) {
                       </div>
                     </div>
                   ) : (
-                    <div className="space-y-3">
-                      {/* Search field only until user enters a query */}
-                      <div className="relative w-full max-w-md">
-                        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          ref={searchInputRef}
-                          type="text"
-                          value={studentQuery}
-                          onChange={(e) => setStudentQuery(e.target.value)}
-                          placeholder="Search name, admission #, or grade…"
-                          className="w-full h-10 pl-9 pr-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25 transition-colors"
-                        />
-                        {searchingStudents ? (
-                          <Loader2 className="w-4 h-4 text-slate-400 animate-spin absolute right-3.5 top-1/2 -translate-y-1/2" />
-                        ) : studentQuery ? (
-                          <button
-                            type="button"
-                            aria-label="Clear search"
-                            onClick={() => {
-                              setStudentQuery('');
-                              setStudentResults([]);
-                              setHasSearchedStudents(false);
-                              searchInputRef.current?.focus();
-                            }}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        ) : null}
-                      </div>
-
-                      {studentQuery.trim().length > 0 && (hasSearchedStudents || searchingStudents) && (
-                        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden">
-                          {studentResults.length === 0 ? (
-                            <div className="px-4 py-8 text-center">
-                              <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                                {searchingStudents
-                                  ? 'Searching students…'
-                                  : `No students match “${studentQuery.trim()}”`}
-                              </p>
-                              {!searchingStudents && (
-                                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                                  Try searching by full name, admission number, or grade level.
-                                </p>
-                              )}
+                    <SearchField<LinkableStudentOption>
+                      inputRef={searchInputRef}
+                      value={studentQuery}
+                      onChange={setStudentQuery}
+                      onSearch={setDebouncedStudentQuery}
+                      onClear={() => {
+                        setDebouncedStudentQuery('');
+                        setStudentResults([]);
+                        setHasSearchedStudents(false);
+                      }}
+                      placeholder="Search name, admission #, or grade…"
+                      ariaLabel="Search students to link"
+                      loading={searchingStudents}
+                      hasSearched={hasSearchedStudents}
+                      inputWrapperClassName="relative w-full max-w-md"
+                      inputClassName="w-full h-10 pl-9 pr-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25 transition-colors"
+                      results={studentResults}
+                      getItemKey={(stu) => stu.id}
+                      isItemDisabled={(stu) => Boolean(stu.alreadyLinked)}
+                      onSelectItem={(stu) => setSelectedStudent(stu)}
+                      resultsClassName="border-slate-200 dark:border-slate-700"
+                      resultsHeader={
+                        studentResults.length > 0 ? (
+                          <div className="px-4 py-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                            <span>
+                              {studentResults.length}{' '}
+                              {studentResults.length === 1 ? 'matching student' : 'matching students'}
+                            </span>
+                            <span>Select a learner to link</span>
+                          </div>
+                        ) : undefined
+                      }
+                      loadingState={
+                        <div className="px-4 py-8 text-center">
+                          <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                            Searching students…
+                          </p>
+                        </div>
+                      }
+                      emptyState={
+                        <div className="px-4 py-8 text-center">
+                          <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                            No students match “{studentQuery.trim()}”
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                            Try searching by full name, admission number, or grade level.
+                          </p>
+                        </div>
+                      }
+                      renderItem={(stu, { isActive, select }) => (
+                        <div
+                          className={`px-4 py-3 flex items-center justify-between gap-4 transition-colors ${
+                            isActive
+                              ? 'bg-slate-50 dark:bg-slate-800/60'
+                              : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div
+                              className={`w-9 h-9 rounded-lg font-display font-bold text-xs flex items-center justify-center shrink-0 ${
+                                stu.isSameSchool
+                                  ? 'bg-[#228B22]/10 dark:bg-[#4ade80]/15 text-[#1B6E1B] dark:text-[#4ade80]'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {getInitials(stu.fullName)}
                             </div>
-                          ) : (
-                            <>
-                              <div className="px-4 py-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                                <span>
-                                  {studentResults.length}{' '}
-                                  {studentResults.length === 1 ? 'matching student' : 'matching students'}
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                  {stu.fullName}
                                 </span>
-                                <span>Select a learner to link</span>
+                                <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+                                  {stu.admissionNumber}
+                                </span>
+                                {!stu.isSameSchool && (
+                                  <span className="text-[11px] font-medium text-[#1B6E1B] dark:text-[#4ade80]">
+                                    · Cross-school
+                                  </span>
+                                )}
                               </div>
-                              <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-72 overflow-y-auto">
-                                {studentResults.map((stu) => (
-                                  <div
-                                    key={stu.id}
-                                    className="px-4 py-3 flex items-center justify-between gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
-                                  >
-                                    <div className="flex items-center gap-3 min-w-0">
-                                      <div
-                                        className={`w-9 h-9 rounded-lg font-display font-bold text-xs flex items-center justify-center shrink-0 ${
-                                          stu.isSameSchool
-                                            ? 'bg-[#228B22]/10 dark:bg-[#4ade80]/15 text-[#1B6E1B] dark:text-[#4ade80]'
-                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                                        }`}
-                                      >
-                                        {getInitials(stu.fullName)}
-                                      </div>
-                                      <div className="min-w-0">
-                                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                                          <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                                            {stu.fullName}
-                                          </span>
-                                          <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
-                                            {stu.admissionNumber}
-                                          </span>
-                                          {!stu.isSameSchool && (
-                                            <span className="text-[11px] font-medium text-[#1B6E1B] dark:text-[#4ade80]">
-                                              · Cross-school
-                                            </span>
-                                          )}
-                                        </div>
-                                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                                          {stu.gradeLevel}
-                                          {stu.stream ? ` ${stu.stream}` : ''} · {stu.campusName} · {stu.schoolName}
-                                        </p>
-                                      </div>
-                                    </div>
-                                    {stu.alreadyLinked ? (
-                                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] whitespace-nowrap shrink-0">
-                                        <CheckCircle2 className="w-3.5 h-3.5" />
-                                        <span>Linked</span>
-                                      </span>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        onClick={() => setSelectedStudent(stu)}
-                                        className="h-8 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-[#228B22] hover:text-[#1B6E1B] dark:hover:border-emerald-500 dark:hover:text-emerald-400 whitespace-nowrap shrink-0 transition-colors"
-                                      >
-                                        Select
-                                      </button>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
-                            </>
+                              <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                {stu.gradeLevel}
+                                {stu.stream ? ` ${stu.stream}` : ''} · {stu.campusName} · {stu.schoolName}
+                              </p>
+                            </div>
+                          </div>
+                          {stu.alreadyLinked ? (
+                            <span className="inline-flex items-center gap-1 text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] whitespace-nowrap shrink-0">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Linked</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={select}
+                              className="h-8 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-[#228B22] hover:text-[#1B6E1B] dark:hover:border-emerald-500 dark:hover:text-emerald-400 whitespace-nowrap shrink-0 transition-colors"
+                            >
+                              Select
+                            </button>
                           )}
                         </div>
                       )}
-                    </div>
+                    />
                   )}
                 </form>
               )}
@@ -1313,7 +1336,9 @@ export function GuardianDetailPage({ guardianId }: { guardianId: string }) {
                         <div className="col-span-2">Admission #</div>
                         <div className="col-span-2">Class &amp; branch</div>
                         <div className="col-span-2">Relationship</div>
-                        <div className="col-span-2 text-right">Actions</div>
+                        <div className="col-span-2 text-right">
+                          {canViewStudentDetails || canUpdate ? 'Actions' : ''}
+                        </div>
                       </div>
 
                       <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -1327,13 +1352,19 @@ export function GuardianDetailPage({ guardianId }: { guardianId: string }) {
                                 {getInitials(stu.fullName)}
                               </div>
                               <div className="min-w-0">
-                                <button
-                                  type="button"
-                                  onClick={() => navigate(`/app/students/${encodeURIComponent(stu.studentId)}`)}
-                                  className="text-sm font-semibold text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] transition-colors truncate block"
-                                >
-                                  {stu.fullName}
-                                </button>
+                                {canViewStudentDetails ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => navigate(`/app/students/${encodeURIComponent(stu.studentId)}`)}
+                                    className="text-sm font-semibold text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] transition-colors truncate block text-left"
+                                  >
+                                    {stu.fullName}
+                                  </button>
+                                ) : (
+                                  <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate block">
+                                    {stu.fullName}
+                                  </span>
+                                )}
                                 <p className="md:hidden text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5 tabular-nums">
                                   <span className="font-mono">{stu.admissionNumber}</span>
                                   {' · '}
@@ -1378,14 +1409,16 @@ export function GuardianDetailPage({ guardianId }: { guardianId: string }) {
                             </div>
 
                             <div className="md:col-span-2 flex items-center md:justify-end gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => navigate(`/app/students/${encodeURIComponent(stu.studentId)}`)}
-                                className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
-                              >
-                                <span>Open</span>
-                                <ExternalLink className="w-3 h-3" />
-                              </button>
+                              {canViewStudentDetails && (
+                                <button
+                                  type="button"
+                                  onClick={() => navigate(`/app/students/${encodeURIComponent(stu.studentId)}`)}
+                                  className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  <span>Open</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </button>
+                              )}
                               {canUpdate && (
                                 <button
                                   type="button"
@@ -1428,14 +1461,16 @@ export function GuardianDetailPage({ guardianId }: { guardianId: string }) {
                     Status: <span className="font-medium text-slate-800 dark:text-slate-200">{guardian.account.status}</span>
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => navigate(`/app/users/${encodeURIComponent(guardian.account!.id)}`)}
-                  className="h-9 px-4 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Open user profile</span>
-                </button>
+                {canViewUserDetails && (
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/app/users/${encodeURIComponent(guardian.account!.id)}`)}
+                    className="h-9 px-4 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open user profile</span>
+                  </button>
+                )}
               </div>
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-4">

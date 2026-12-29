@@ -125,7 +125,6 @@ export class RbacController {
     const activeMembershipIds = new Set(
       this.db.tables.schoolMemberships.filter((m) => m.deletedAt === null).map((m) => m.id)
     );
-    const permsById = new Map(this.db.tables.permissions.map((p) => [p.id, p.key]));
     const organizationsById = new Map(
       this.db.tables.organizations.filter((t) => t.deletedAt === null).map((t) => [t.id, t])
     );
@@ -136,15 +135,21 @@ export class RbacController {
         if (role.key === 'platform_admin') return false;
         if (role.organizationId && role.organizationId !== ctx.organizationId) return false;
         if (scope === 'SCHOOL') return role.key !== 'organization_admin';
-        if (scope === 'CAMPUS') return role.scopeDefault === 'CAMPUS';
+        if (scope === 'CAMPUS') {
+          return (
+            role.scopeDefault === 'CAMPUS' ||
+            role.key === 'student' ||
+            role.key === 'parent' ||
+            role.key === 'user'
+          );
+        }
         return true;
       })
       .map((role) => {
-        const permissions = this.db.tables.rolePermissions
-          .filter((rp) => rp.roleId === role.id)
-          .map((rp) => permsById.get(rp.permissionId))
-          .filter((k): k is string => Boolean(k))
-          .sort();
+        const { permissions, isCustomized } = this.rbac.getEffectivePermissionKeys(
+          role,
+          ctx.organizationId
+        );
         const assignedCount = this.db.tables.membershipRoles.filter(
           (mr) => mr.roleId === role.id && activeMembershipIds.has(mr.schoolMembershipId)
         ).length;
@@ -153,7 +158,7 @@ export class RbacController {
           ...role,
           organizationName: organization?.name ?? null,
           permissions,
-          isCustomized: false,
+          isCustomized,
           assignedCount,
         };
       })
@@ -379,7 +384,13 @@ export class RbacController {
         throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Select an organization context first.');
       }
       this.authz.assertOrganizationAccess(ctx, ctx.organizationId);
-      this.authz.assertPermission(ctx, 'membership.read');
+      this.authz.assertAnyPermission(ctx, [
+        'rbac.read',
+        'rbac.manage',
+        'membership.role.assign',
+        'membership.read',
+        'membership.create',
+      ]);
     }
     return {
       roles: this.rbac.listRoles(ctx.organizationId),
@@ -389,15 +400,26 @@ export class RbacController {
     };
   }
 
-  @Post('rbac/roles')
-  @HttpCode(201)
-  createRole(@Body() rawBody: unknown, @Req() req: AuthFastifyRequest) {
-    const ctx = getAuthContext(req);
+  private assertOrgRbacManageAccess(ctx: RequestAuthContext): void {
     if (!ctx.organizationId) {
       throw new ApiError(400, 'CONTEXT_REQUIRED', 'Select an organization context first.');
     }
     this.authz.assertOrganizationAccess(ctx, ctx.organizationId);
-    this.authz.assertPermission(ctx, 'membership.role.assign');
+    if (!ctx.isPlatformAdmin && ctx.scope !== 'ORGANIZATION') {
+      throw new ApiError(
+        403,
+        'FORBIDDEN_SCOPE',
+        'Only organization or platform administrators can manage custom roles and organization permission templates.'
+      );
+    }
+    this.authz.assertAnyPermission(ctx, ['rbac.manage', 'membership.role.assign']);
+  }
+
+  @Post('rbac/roles')
+  @HttpCode(201)
+  createRole(@Body() rawBody: unknown, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    this.assertOrgRbacManageAccess(ctx);
     const body = createRoleSchema.parse(rawBody);
     const role = this.db.transaction(() =>
       this.rbac.createCustomRole({
@@ -433,11 +455,7 @@ export class RbacController {
     @Req() req: AuthFastifyRequest
   ) {
     const ctx = getAuthContext(req);
-    if (!ctx.organizationId) {
-      throw new ApiError(400, 'CONTEXT_REQUIRED', 'Select an organization context first.');
-    }
-    this.authz.assertOrganizationAccess(ctx, ctx.organizationId);
-    this.authz.assertPermission(ctx, 'membership.role.assign');
+    this.assertOrgRbacManageAccess(ctx);
     const body = updateRoleSchema.parse(rawBody);
     const role = this.db.transaction(() =>
       this.rbac.updateCustomRole({
@@ -466,11 +484,7 @@ export class RbacController {
   @Delete('rbac/roles/:roleId')
   deleteRole(@Param('roleId') roleId: string, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
-    if (!ctx.organizationId) {
-      throw new ApiError(400, 'CONTEXT_REQUIRED', 'Select an organization context first.');
-    }
-    this.authz.assertOrganizationAccess(ctx, ctx.organizationId);
-    this.authz.assertPermission(ctx, 'membership.role.assign');
+    this.assertOrgRbacManageAccess(ctx);
     const result = this.db.transaction(() =>
       this.rbac.deleteCustomRole({
         organizationId: ctx.organizationId!,
@@ -501,11 +515,7 @@ export class RbacController {
     @Req() req: AuthFastifyRequest
   ) {
     const ctx = getAuthContext(req);
-    if (!ctx.organizationId) {
-      throw new ApiError(400, 'CONTEXT_REQUIRED', 'Select an organization context first.');
-    }
-    this.authz.assertOrganizationAccess(ctx, ctx.organizationId);
-    this.authz.assertPermission(ctx, 'membership.role.assign');
+    this.assertOrgRbacManageAccess(ctx);
     const body = updateRolePermissionsSchema.parse(rawBody);
     const role = this.db.transaction(() =>
       this.rbac.updateRolePermissions({
@@ -537,11 +547,7 @@ export class RbacController {
   @HttpCode(200)
   resetRolePermissions(@Param('roleId') roleId: string, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
-    if (!ctx.organizationId) {
-      throw new ApiError(400, 'CONTEXT_REQUIRED', 'Select an organization context first.');
-    }
-    this.authz.assertOrganizationAccess(ctx, ctx.organizationId);
-    this.authz.assertPermission(ctx, 'membership.role.assign');
+    this.assertOrgRbacManageAccess(ctx);
     const role = this.db.transaction(() =>
       this.rbac.resetRolePermissions({
         organizationId: ctx.organizationId!,
@@ -938,7 +944,7 @@ export class RbacController {
             organizationId: g.organizationId,
             organizationName: org?.name ?? 'Organization',
             subtitle: [childLabel, school?.name].filter(Boolean).join(' · '),
-            suggestedRoleKey: 'user',
+            suggestedRoleKey: 'parent',
             suggestedScope: callerScope === 'CAMPUS' ? 'CAMPUS' : 'SCHOOL',
             userId: linkedUser?.id ?? g.userId ?? null,
             alreadyHasAccount: Boolean(linkedUser),

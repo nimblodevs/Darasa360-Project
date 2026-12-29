@@ -311,31 +311,38 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
   const canDelete = isPlatformAdmin || !activeContext || hasPermission('student.delete');
   const canCreateUser =
     isPlatformAdmin || Boolean(activeContext && hasPermission('membership.create'));
+  const canViewGuardianDetails =
+    isPlatformAdmin || Boolean(activeContext && hasPermission('guardian.read'));
+  const canManageGuardians =
+    isPlatformAdmin || Boolean(activeContext && hasPermission('guardian.manage'));
+  const canViewMedical =
+    isPlatformAdmin || Boolean(activeContext && hasPermission('student.medical.read'));
+  const canManageMedical =
+    isPlatformAdmin || Boolean(activeContext && hasPermission('student.medical.manage'));
+  const canViewUserDetails =
+    isPlatformAdmin || Boolean(activeContext && hasPermission('membership.read'));
 
   const canRestore = useMemo(() => {
     if (isPlatformAdmin) return true;
+    const hasRestorePerm =
+      serverContext?.permissions?.includes('student.restore') ||
+      activeContext?.permissions?.includes('student.restore');
+    if (isDevRoleOverride) return Boolean(hasRestorePerm);
     const orgId = student?.organizationId ?? activeContext?.organizationId;
-    if (!orgId) return false;
-    if (isDevRoleOverride) {
-      return (
-        activeContext?.scope === 'ORGANIZATION' &&
-        (activeRoleKey === 'organization_admin' ||
-          activeContext.roleKeys.includes('organization_admin') ||
-          Boolean(serverContext?.roleKeys.includes('organization_admin')))
-      );
-    }
-    return contexts.some(
-      (c) =>
-        c.organizationId === orgId &&
-        c.scope === 'ORGANIZATION' &&
-        c.roleKeys.includes('organization_admin')
+    if (!orgId) return Boolean(hasRestorePerm);
+    return (
+      Boolean(hasRestorePerm) ||
+      contexts.some(
+        (c) =>
+          c.organizationId === orgId &&
+          c.permissions.includes('student.restore')
+      )
     );
   }, [
     isPlatformAdmin,
     isDevRoleOverride,
     student?.organizationId,
     activeContext,
-    activeRoleKey,
     serverContext,
     contexts,
   ]);
@@ -421,18 +428,28 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
           .sort((a, b) => (b.enrolledAt ?? '').localeCompare(a.enrolledAt ?? '')),
       });
       void loadActivity(res.student.id);
-      void loadMedical(res.student.id, res.student.medicalNotes ?? null);
+      if (canViewMedical) {
+        void loadMedical(res.student.id, res.student.medicalNotes ?? null);
+      } else {
+        setMedical(EMPTY_MEDICAL);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load student profile.');
       setStudent(null);
     } finally {
       setLoading(false);
     }
-  }, [studentId, loadActivity, loadMedical]);
+  }, [studentId, loadActivity, loadMedical, canViewMedical]);
 
   useEffect(() => {
     void loadStudent();
   }, [loadStudent]);
+
+  useEffect(() => {
+    if (!canViewMedical && (activeTab === 'medical' || activeTab === 'leave')) {
+      setActiveTab('overview');
+    }
+  }, [canViewMedical, activeTab, setActiveTab]);
 
   const handleCopy = (key: string, value: string) => {
     void navigator.clipboard?.writeText(value).then(() => {
@@ -443,6 +460,8 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
 
   const isArchived = Boolean(student?.deletedAt);
   const effectiveCanUpdate = canUpdate && !isArchived;
+  const effectiveCanManageGuardians = canManageGuardians && !isArchived;
+  const effectiveCanManageMedical = canManageMedical && !isArchived;
 
   const handleLinkGuardian = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -711,8 +730,12 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
     { id: 'overview', label: 'Overview' },
     { id: 'guardians', label: 'Parent/Guardian', count: student?.guardians.length ?? 0 },
     { id: 'academic', label: 'Academic', count: academic.enrollments.length },
-    { id: 'medical', label: 'Medical', count: medical.history.length },
-    { id: 'leave', label: 'Sick Off & Leave', count: medical.leaves.length },
+    ...(canViewMedical
+      ? [
+          { id: 'medical' as const, label: 'Medical', count: medical.history.length },
+          { id: 'leave' as const, label: 'Sick Off & Leave', count: medical.leaves.length },
+        ]
+      : []),
     { id: 'cocurricular', label: 'Co-curricular' },
     { id: 'transport', label: 'Transport' },
     { id: 'fees', label: 'Fees' },
@@ -1288,54 +1311,56 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
 
                     {/* Right Rail */}
                     <aside className="space-y-6">
-                      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-                        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <HeartPulse className="w-4 h-4 text-slate-400 shrink-0" />
-                            <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                              Health &amp; Wellbeing
-                            </h3>
+                      {canViewMedical && (
+                        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <HeartPulse className="w-4 h-4 text-slate-400 shrink-0" />
+                              <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                Health &amp; Wellbeing
+                              </h3>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('medical')}
+                              className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline whitespace-nowrap shrink-0"
+                            >
+                              Open medical
+                            </button>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => setActiveTab('medical')}
-                            className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline whitespace-nowrap shrink-0"
-                          >
-                            Open medical
-                          </button>
-                        </div>
-                        <div className="px-5 py-4 space-y-3">
-                          {student.medicalNotes ? (
-                            <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">
-                              {student.medicalNotes}
-                            </p>
-                          ) : (
-                            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                              No medical or support notes recorded for this student.
-                            </p>
-                          )}
-                          <dl className="pt-3 border-t border-slate-100 dark:border-slate-800/80 grid grid-cols-2 gap-3 text-xs">
-                            <div>
-                              <dt className="text-slate-500 dark:text-slate-400">History entries</dt>
-                              <dd className="mt-0.5 font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                                {medicalSummary.historyTotal}
-                              </dd>
-                            </div>
-                            <div>
-                              <dt className="text-slate-500 dark:text-slate-400">Active sick off</dt>
-                              <dd className="mt-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveTab('leave')}
-                                  className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80]"
-                                >
-                                  {medicalSummary.activeLeavesCount} / {medical.leaves.length}
-                                </button>
-                              </dd>
-                            </div>
-                          </dl>
-                        </div>
-                      </section>
+                          <div className="px-5 py-4 space-y-3">
+                            {student.medicalNotes ? (
+                              <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">
+                                {student.medicalNotes}
+                              </p>
+                            ) : (
+                              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                                No medical or support notes recorded for this student.
+                              </p>
+                            )}
+                            <dl className="pt-3 border-t border-slate-100 dark:border-slate-800/80 grid grid-cols-2 gap-3 text-xs">
+                              <div>
+                                <dt className="text-slate-500 dark:text-slate-400">History entries</dt>
+                                <dd className="mt-0.5 font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                                  {medicalSummary.historyTotal}
+                                </dd>
+                              </div>
+                              <div>
+                                <dt className="text-slate-500 dark:text-slate-400">Active sick off</dt>
+                                <dd className="mt-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveTab('leave')}
+                                    className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80]"
+                                  >
+                                    {medicalSummary.activeLeavesCount} / {medical.leaves.length}
+                                  </button>
+                                </dd>
+                              </div>
+                            </dl>
+                          </div>
+                        </section>
+                      )}
 
                       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
                         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
@@ -1466,7 +1491,7 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                         : `${student.guardians.length} linked contact${student.guardians.length === 1 ? '' : 's'}`}
                     </p>
                   </div>
-                  {effectiveCanUpdate && (
+                  {effectiveCanManageGuardians && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1495,13 +1520,19 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                       >
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-2 text-sm">
-                            <button
-                              type="button"
-                              onClick={() => navigate(`/app/guardians/${encodeURIComponent(g.guardianId)}`)}
-                              className="font-semibold text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] hover:underline transition-colors text-left"
-                            >
-                              {g.fullName}
-                            </button>
+                            {canViewGuardianDetails ? (
+                              <button
+                                type="button"
+                                onClick={() => navigate(`/app/guardians/${encodeURIComponent(g.guardianId)}`)}
+                                className="font-semibold text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] hover:underline transition-colors text-left"
+                              >
+                                {g.fullName}
+                              </button>
+                            ) : (
+                              <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                {g.fullName}
+                              </span>
+                            )}
                             <span className="text-xs text-slate-500 dark:text-slate-400">
                               · {RELATIONSHIP_LABEL[g.relationship]}
                               {g.isPrimary ? ' · Primary' : ''}
@@ -1560,7 +1591,7 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                           </div>
                         </div>
 
-                        {effectiveCanUpdate && (
+                        {effectiveCanManageGuardians && (
                           <button
                             type="button"
                             disabled={unlinkingGuardianId === g.guardianId}
@@ -1589,14 +1620,14 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
               />
             )}
 
-            {activeTab === 'medical' && (
+            {canViewMedical && activeTab === 'medical' && (
               <MedicalTabPanel
                 subjectType="STUDENT"
                 subjectId={student.id}
                 subjectName={fullName}
                 medical={medical}
                 loading={medicalLoading}
-                canEdit={effectiveCanUpdate}
+                canEdit={effectiveCanManageMedical}
                 sections="medical"
                 onMedicalChange={(next) => {
                   setMedical(next);
@@ -1608,14 +1639,14 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
               />
             )}
 
-            {activeTab === 'leave' && (
+            {canViewMedical && activeTab === 'leave' && (
               <MedicalTabPanel
                 subjectType="STUDENT"
                 subjectId={student.id}
                 subjectName={fullName}
                 medical={medical}
                 loading={medicalLoading}
-                canEdit={effectiveCanUpdate}
+                canEdit={effectiveCanManageMedical}
                 sections="leave"
                 onMedicalChange={(next) => {
                   setMedical(next);
@@ -1665,6 +1696,7 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                 entityName={fullName}
                 account={student.account}
                 canCreateUser={canCreateUser}
+                canOpenAccount={canViewUserDetails}
                 isArchived={isArchived}
                 description={`Create a sign-in account for ${fullName} so they can access student portal features. Their profile details and school placement will be pre-filled automatically.`}
                 onOpenAccount={(userId) => navigate(`/app/users/${encodeURIComponent(userId)}`)}

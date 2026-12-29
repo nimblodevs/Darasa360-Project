@@ -18,11 +18,15 @@ const RESOURCE_LABEL: Record<string, string> = {
   organization: 'Organization',
   school: 'Schools',
   campus: 'Campuses',
-  membership: 'Memberships & Roles',
-  student: 'Students & Guardians',
+  membership: 'Memberships & Users',
+  rbac: 'Roles & Permissions',
+  guardian: 'Parents & Guardians',
+  student: 'Students',
+  application: 'Admissions',
   academic: 'Academics',
   staff: 'Staff & Teachers',
   audit: 'Audit & Compliance',
+  settings: 'Settings & Policies',
   finance: 'Finance (Upcoming)',
 };
 
@@ -32,10 +36,14 @@ const RESOURCE_ORDER = [
   'school',
   'campus',
   'membership',
+  'rbac',
+  'guardian',
   'student',
+  'application',
   'academic',
   'staff',
   'audit',
+  'settings',
   'finance',
 ];
 
@@ -67,7 +75,9 @@ export function PermissionsPage() {
 
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
   const isOrganizationAdmin = isPlatformAdmin || (serverContext?.scope ?? activeContext?.scope) === 'ORGANIZATION';
-  const canEdit = isPlatformAdmin || hasPermission('membership.role.assign');
+  const canEdit =
+    isPlatformAdmin ||
+    (isOrganizationAdmin && (hasPermission('rbac.manage') || hasPermission('membership.role.assign')));
 
   const loadData = useCallback(async () => {
     setLoading(true);

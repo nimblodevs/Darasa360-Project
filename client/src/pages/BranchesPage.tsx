@@ -277,18 +277,10 @@ export function BranchesPage() {
     ? 'All organizations'
     : organizationDetails?.name ?? activeContext?.organizationName ?? 'Active organization';
 
-  const effectiveRoleKey = activeRoleKey ?? activeContext?.roleKeys[0] ?? null;
   const isSchoolScopedView =
     !isPlatformAllMode &&
-    effectiveRoleKey !== 'platform_admin' &&
-    effectiveRoleKey !== 'organization_admin' &&
-    (effectiveRoleKey === 'school_admin' ||
-      effectiveRoleKey === 'auditor' ||
-      effectiveRoleKey === 'campus_admin' ||
-      effectiveRoleKey === 'teacher' ||
-      effectiveRoleKey === 'bursar' ||
-      activeContext?.scope === 'SCHOOL' ||
-      activeContext?.scope === 'CAMPUS');
+    !user?.isPlatformAdmin &&
+    (activeContext?.scope === 'SCHOOL' || activeContext?.scope === 'CAMPUS');
 
   const activeSchool = useMemo(() => {
     if (!isSchoolScopedView) return null;

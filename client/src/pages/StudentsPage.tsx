@@ -306,22 +306,23 @@ export function StudentsPage() {
 
   const canViewArchived = useMemo(() => {
     if (isPlatformAdmin) return true;
-    if (isDevRoleOverride) {
-      return (
-        activeContext?.scope === 'ORGANIZATION' &&
-        (activeRoleKey === 'organization_admin' ||
-          activeContext.roleKeys.includes('organization_admin') ||
-          Boolean(serverContext?.roleKeys.includes('organization_admin')))
-      );
-    }
-    if (!activeOrganizationId) return false;
-    return contexts.some(
-      (c) =>
-        c.organizationId === activeOrganizationId &&
-        c.scope === 'ORGANIZATION' &&
-        c.roleKeys.includes('organization_admin')
+    const hasArchivePerm =
+      serverContext?.permissions?.includes('student.archive.read') ||
+      serverContext?.permissions?.includes('student.restore') ||
+      activeContext?.permissions?.includes('student.archive.read') ||
+      activeContext?.permissions?.includes('student.restore');
+    if (isDevRoleOverride) return Boolean(hasArchivePerm);
+    if (!activeOrganizationId) return Boolean(hasArchivePerm);
+    return (
+      Boolean(hasArchivePerm) ||
+      contexts.some(
+        (c) =>
+          c.organizationId === activeOrganizationId &&
+          (c.permissions.includes('student.archive.read') ||
+            c.permissions.includes('student.restore'))
+      )
     );
-  }, [isPlatformAdmin, isDevRoleOverride, activeContext, activeRoleKey, serverContext, activeOrganizationId, contexts]);
+  }, [isPlatformAdmin, isDevRoleOverride, activeContext, serverContext, activeOrganizationId, contexts]);
 
   useEffect(() => {
     if (!canViewArchived && archiveScope !== 'active') {
@@ -344,9 +345,18 @@ export function StudentsPage() {
     return perms;
   }, [contexts, activeOrganizationId, selectedSchoolId]);
 
-  const canCreate = isPlatformAdmin || schoolPermissions.has('student.create') || hasPermission('student.create');
-  const canUpdate = isPlatformAdmin || schoolPermissions.has('student.update') || hasPermission('student.update');
-  const canDelete = isPlatformAdmin || schoolPermissions.has('student.delete') || hasPermission('student.delete');
+  const canCreate =
+    isPlatformAdmin || hasPermission('student.create') || (!isDevRoleOverride && schoolPermissions.has('student.create'));
+  const canUpdate =
+    isPlatformAdmin || hasPermission('student.update') || (!isDevRoleOverride && schoolPermissions.has('student.update'));
+  const canDelete =
+    isPlatformAdmin || hasPermission('student.delete') || (!isDevRoleOverride && schoolPermissions.has('student.delete'));
+  const canRestore =
+    isPlatformAdmin || hasPermission('student.restore') || (!isDevRoleOverride && schoolPermissions.has('student.restore'));
+  const canManageGuardians =
+    isPlatformAdmin || hasPermission('guardian.manage') || (!isDevRoleOverride && schoolPermissions.has('guardian.manage'));
+  const canViewMedical =
+    isPlatformAdmin || hasPermission('student.medical.read') || (!isDevRoleOverride && schoolPermissions.has('student.medical.read'));
 
   const selectedSchool = useMemo(
     () => (selectedSchoolId === 'ALL' ? null : schools.find((s) => s.id === selectedSchoolId) ?? null),
@@ -1583,7 +1593,9 @@ export function StudentsPage() {
           campuses={campuses}
           canUpdate={canUpdate}
           canDelete={canDelete}
-          canRestore={canViewArchived}
+          canRestore={canRestore}
+          canManageGuardians={canManageGuardians}
+          canViewMedical={canViewMedical}
           suppressEscape={Boolean(archiveTarget || restoreTarget)}
           editForm={editForm}
           setEditForm={setEditForm}

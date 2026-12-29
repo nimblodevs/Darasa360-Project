@@ -485,6 +485,7 @@ export function AuditLogsPage() {
   const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(null);
 
   const canRead = !activeContext || hasPermission('audit.read');
+  const canExport = !activeContext || hasPermission('audit.export');
 
   const loadLogs = useCallback(
     async (mode: 'initial' | 'refresh' = 'refresh') => {
@@ -965,11 +966,15 @@ export function AuditLogsPage() {
             searchPlaceholder="Search action, actor, target, IP, or ID…"
             searchValue={search}
             onSearchChange={setSearch}
-            exportConfig={{
-              onExport: (format) => handleExportAuditLogs(format),
-              exporting,
-              exportingFormat,
-            }}
+            exportConfig={
+              canExport
+                ? {
+                    onExport: (format) => handleExportAuditLogs(format),
+                    exporting,
+                    exportingFormat,
+                  }
+                : undefined
+            }
             onRowClick={(r) => setSelectedId(r.id)}
             rowClassName={(r) =>
               r.id === selectedId

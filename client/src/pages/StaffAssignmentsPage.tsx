@@ -120,7 +120,11 @@ export function StaffAssignmentsPage() {
 
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
   const isPlatformAllMode = isPlatformAdmin && !activeContext?.organizationId;
-  const canManage = isPlatformAdmin || !activeContext || hasPermission('staff.manage');
+  const canManage =
+    isPlatformAdmin ||
+    !activeContext ||
+    hasPermission('staff.assignment.manage') ||
+    hasPermission('staff.manage');
 
   useEffect(() => {
     let cancelled = false;

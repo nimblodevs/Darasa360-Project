@@ -6,11 +6,9 @@ import {
   ExternalLink,
   Loader2,
   Plus,
-  Search,
   ShieldCheck,
   Trash2,
   Users,
-  X,
 } from 'lucide-react';
 import type {
   GuardianDetail,
@@ -22,6 +20,7 @@ import { AppShell } from '../components/AppShell.tsx';
 import { FieldError } from '../components/FieldError.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { PAGE_HEADER_SECONDARY_BTN, PageHeader } from '../components/PageHeader.tsx';
+import { SearchField } from '../components/SearchField.tsx';
 import {
   StepWizardFooter,
   StepWizardNav,
@@ -100,9 +99,17 @@ function ReviewRow({ label, value, mono = false }: { label: string; value: strin
 }
 
 export function AddGuardianPage() {
-  const { activeContext } = useAuth();
+  const { user, activeContext, hasPermission } = useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
+
+  const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
+  const canViewStudentDetails =
+    isPlatformAdmin || Boolean(activeContext && hasPermission('student.read'));
+  const canViewStaffDetails =
+    isPlatformAdmin || Boolean(activeContext && hasPermission('staff.read'));
+  const canViewGuardianDetails =
+    isPlatformAdmin || Boolean(activeContext && hasPermission('guardian.read'));
 
   const [step, setStep] = useState<GuardianStep>(1);
   const [maxReachedStep, setMaxReachedStep] = useState<GuardianStep>(1);
@@ -113,6 +120,7 @@ export function AddGuardianPage() {
 
   // Step 1: Optional existing Staff / Guardian lookup
   const [personQuery, setPersonQuery] = useState('');
+  const [debouncedPersonQuery, setDebouncedPersonQuery] = useState('');
   const [personResults, setPersonResults] = useState<GuardianPersonLookupOption[]>([]);
   const [searchingPeople, setSearchingPeople] = useState(false);
   const [hasSearchedPeople, setHasSearchedPeople] = useState(false);
@@ -127,6 +135,7 @@ export function AddGuardianPage() {
 
   // Step 2: Link Students (search-only — no default list rendered)
   const [studentQuery, setStudentQuery] = useState('');
+  const [debouncedStudentQuery, setDebouncedStudentQuery] = useState('');
   const [studentSchoolFilter, setStudentSchoolFilter] = useState<string>('ALL');
   const [studentResults, setStudentResults] = useState<LinkableStudentOption[]>([]);
   const [searchingStudents, setSearchingStudents] = useState(false);
@@ -165,7 +174,7 @@ export function AddGuardianPage() {
 
   useEffect(() => {
     if (selectedPerson) return;
-    const trimmed = personQuery.trim();
+    const trimmed = debouncedPersonQuery.trim();
     if (!trimmed) {
       setPersonResults([]);
       setSearchingPeople(false);
@@ -173,7 +182,7 @@ export function AddGuardianPage() {
       return;
     }
     let cancelled = false;
-    const timer = window.setTimeout(async () => {
+    (async () => {
       setSearchingPeople(true);
       try {
         const params = new URLSearchParams();
@@ -194,16 +203,16 @@ export function AddGuardianPage() {
       } finally {
         if (!cancelled) setSearchingPeople(false);
       }
-    }, 200);
+    })();
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
     };
-  }, [personQuery, selectedPerson]);
+  }, [debouncedPersonQuery, selectedPerson]);
 
   const handleSelectExistingPerson = (option: GuardianPersonLookupOption) => {
     setSelectedPerson(option);
     setPersonQuery('');
+    setDebouncedPersonQuery('');
     setPersonResults([]);
     setHasSearchedPeople(false);
     setFullName(option.fullName);
@@ -220,12 +229,26 @@ export function AddGuardianPage() {
   const handleClearSelectedPerson = () => {
     setSelectedPerson(null);
     setPersonQuery('');
+    setDebouncedPersonQuery('');
     setPersonResults([]);
     setHasSearchedPeople(false);
+    setFullName('');
+    setPhone('');
+    setEmail('');
+    setNationalIdNumber('');
+    setOccupation('');
+    setFieldErrors({});
   };
 
   const fetchLinkableStudents = useCallback(
     async (queryText: string, filterSchoolId: string, excludeGuardianId?: string | null) => {
+      if (!canViewStudentDetails) {
+        setStudentResults([]);
+        setSearchingStudents(false);
+        setStudentLoadError(null);
+        setHasSearchedStudents(false);
+        return [];
+      }
       const trimmed = queryText.trim();
       if (!trimmed) {
         setStudentResults([]);
@@ -255,12 +278,12 @@ export function AddGuardianPage() {
         setSearchingStudents(false);
       }
     },
-    []
+    [canViewStudentDetails]
   );
 
   useEffect(() => {
-    if (step !== 2) return;
-    const trimmed = studentQuery.trim();
+    if (step !== 2 || !canViewStudentDetails) return;
+    const trimmed = debouncedStudentQuery.trim();
     if (!trimmed) {
       setStudentResults([]);
       setSearchingStudents(false);
@@ -269,7 +292,7 @@ export function AddGuardianPage() {
       return;
     }
     let cancelled = false;
-    const timer = window.setTimeout(async () => {
+    (async () => {
       const items = await fetchLinkableStudents(
         trimmed,
         studentSchoolFilter,
@@ -278,12 +301,11 @@ export function AddGuardianPage() {
       if (!cancelled) {
         setStudentResults(items);
       }
-    }, 200);
+    })();
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
     };
-  }, [step, studentQuery, studentSchoolFilter, selectedPerson?.guardianId, fetchLinkableStudents]);
+  }, [step, canViewStudentDetails, debouncedStudentQuery, studentSchoolFilter, selectedPerson?.guardianId, fetchLinkableStudents]);
 
   const selectedSchool = useMemo(
     () => schools.find((s) => s.id === schoolId) ?? null,
@@ -304,6 +326,13 @@ export function AddGuardianPage() {
       return a.fullName.localeCompare(b.fullName);
     });
   }, [studentResults, schoolId]);
+
+  const availableStudentResults = useMemo(
+    () => sortedStudentResults.filter((stu) => !selectedIds.has(stu.id)),
+    [sortedStudentResults, selectedIds]
+  );
+
+  const isExistingPersonSelected = Boolean(selectedPerson);
 
   const distinctSchoolCount = useMemo(() => {
     const ids = new Set<string>();
@@ -507,7 +536,14 @@ export function AddGuardianPage() {
               ? `${fullName.trim()} updated.`
               : `Opened existing profile for ${fullName.trim()}.`
         );
-        navigate(`/app/guardians/${encodeURIComponent(targetGuardianId)}`);
+        if (canViewGuardianDetails) {
+          navigate(`/app/guardians/${encodeURIComponent(targetGuardianId)}`);
+        } else {
+          handleClearSelectedPerson();
+          setPendingLinks([]);
+          setStep(1);
+          setMaxReachedStep(1);
+        }
         return;
       }
 
@@ -533,7 +569,14 @@ export function AddGuardianPage() {
         'success',
         `${res.guardian.fullName} added${pendingLinks.length > 0 ? ` with ${pendingLinks.length} linked student${pendingLinks.length === 1 ? '' : 's'}` : ''}.`
       );
-      navigate(`/app/guardians/${encodeURIComponent(res.guardian.id)}`);
+      if (canViewGuardianDetails) {
+        navigate(`/app/guardians/${encodeURIComponent(res.guardian.id)}`);
+      } else {
+        handleClearSelectedPerson();
+        setPendingLinks([]);
+        setStep(1);
+        setMaxReachedStep(1);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to save parent/guardian.';
       const extracted = extractApiFieldErrors(err);
@@ -572,7 +615,11 @@ export function AddGuardianPage() {
             icon={Users}
             title="Add a parent or guardian"
             subtitle="Enter contact information, optionally link students across authorized schools, and save the profile."
-            backAction={{ label: 'Parents & Guardians', onClick: () => navigate('/app/guardians') }}
+            backAction={
+              canViewGuardianDetails
+                ? { label: 'Parents & Guardians', onClick: () => navigate('/app/guardians') }
+                : undefined
+            }
           />
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-14 text-center">
             <Loader2 className="w-6 h-6 animate-spin text-[#228B22] mx-auto mb-2" />
@@ -585,10 +632,11 @@ export function AddGuardianPage() {
           <PageHeader
             initials={initials}
             mediaSize="lg"
-            backAction={{
-              label: 'Parents & Guardians',
-              onClick: () => navigate('/app/guardians'),
-            }}
+            backAction={
+              canViewGuardianDetails
+                ? { label: 'Parents & Guardians', onClick: () => navigate('/app/guardians') }
+                : undefined
+            }
             breadcrumbs={[{ label: 'Add Parent / Guardian' }]}
             title={fullName.trim() || 'Add a parent or guardian'}
             subtitle="Enter contact information, optionally link students across authorized schools, and save the profile."
@@ -603,14 +651,16 @@ export function AddGuardianPage() {
               value: 'Cross-school linking enabled',
             }}
             actions={
-              <button
-                type="button"
-                onClick={() => navigate('/app/guardians')}
-                className={PAGE_HEADER_SECONDARY_BTN}
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to list</span>
-              </button>
+              canViewGuardianDetails ? (
+                <button
+                  type="button"
+                  onClick={() => navigate('/app/guardians')}
+                  className={PAGE_HEADER_SECONDARY_BTN}
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to list</span>
+                </button>
+              ) : undefined
             }
             footer={
               <div className="px-5 sm:px-6 pt-3 pb-3 bg-white dark:bg-slate-900">
@@ -669,160 +719,172 @@ export function AddGuardianPage() {
                         </div>
 
                         {selectedPerson ? (
-                          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                            <div className="flex items-center gap-3 min-w-0">
-                              <div className="w-9 h-9 rounded-lg bg-[#228B22]/10 dark:bg-[#4ade80]/15 text-[#1B6E1B] dark:text-[#4ade80] flex items-center justify-center shrink-0">
-                                {selectedPerson.entityType === 'STAFF' ? (
-                                  <Briefcase className="w-4 h-4" />
-                                ) : (
-                                  <Users className="w-4 h-4" />
-                                )}
-                              </div>
-                              <div className="min-w-0">
-                                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                                  {selectedPerson.fullName}
-                                  <span className="ml-2 text-xs font-normal text-slate-500 dark:text-slate-400">
-                                    · {selectedPerson.entityType === 'STAFF'
-                                      ? `Staff ${selectedPerson.staffNumber ?? ''}`.trim()
-                                      : 'Existing guardian'}
-                                  </span>
-                                </p>
-                                <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                                  {selectedPerson.schoolName}
-                                  {selectedPerson.nationalIdNumber ? (
-                                    <span className="font-mono tabular-nums">
-                                      {' '}
-                                      · ID {selectedPerson.nationalIdNumber}
+                          <div className="space-y-2">
+                            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="w-9 h-9 rounded-lg bg-[#228B22]/10 dark:bg-[#4ade80]/15 text-[#1B6E1B] dark:text-[#4ade80] flex items-center justify-center shrink-0">
+                                  {selectedPerson.entityType === 'STAFF' ? (
+                                    <Briefcase className="w-4 h-4" />
+                                  ) : (
+                                    <Users className="w-4 h-4" />
+                                  )}
+                                </div>
+                                <div className="min-w-0">
+                                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                    {selectedPerson.fullName}
+                                    <span className="ml-2 text-xs font-normal text-slate-500 dark:text-slate-400">
+                                      · {selectedPerson.entityType === 'STAFF'
+                                        ? `Staff ${selectedPerson.staffNumber ?? ''}`.trim()
+                                        : 'Existing guardian'}
                                     </span>
-                                  ) : null}
-                                  {selectedPerson.guardianId ? (
-                                    <span className="text-[#1B6E1B] dark:text-[#4ade80]">
-                                      {' '}
-                                      · {selectedPerson.linkedStudentCount} linked{' '}
-                                      {selectedPerson.linkedStudentCount === 1 ? 'student' : 'students'}
-                                    </span>
-                                  ) : null}
-                                </p>
+                                  </p>
+                                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                    {selectedPerson.schoolName}
+                                    {selectedPerson.nationalIdNumber ? (
+                                      <span className="font-mono tabular-nums">
+                                        {' '}
+                                        · ID {selectedPerson.nationalIdNumber}
+                                      </span>
+                                    ) : null}
+                                    {selectedPerson.guardianId ? (
+                                      <span className="text-[#1B6E1B] dark:text-[#4ade80]">
+                                        {' '}
+                                        · {selectedPerson.linkedStudentCount} linked{' '}
+                                        {selectedPerson.linkedStudentCount === 1 ? 'student' : 'students'}
+                                      </span>
+                                    ) : null}
+                                  </p>
+                                </div>
                               </div>
-                            </div>
 
-                            <div className="flex items-center gap-2 shrink-0">
-                              {selectedPerson.guardianId && (
+                              <div className="flex items-center gap-2 shrink-0">
+                                {selectedPerson.staffId && canViewStaffDetails && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      navigate(`/app/staff/${encodeURIComponent(selectedPerson.staffId!)}`)
+                                    }
+                                    className="h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
+                                  >
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                    <span>Open staff profile</span>
+                                  </button>
+                                )}
+                                {selectedPerson.guardianId && canViewGuardianDetails && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      navigate(`/app/guardians/${encodeURIComponent(selectedPerson.guardianId!)}`)
+                                    }
+                                    className="h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
+                                  >
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                    <span>
+                                      {selectedPerson.staffId && canViewStaffDetails
+                                        ? 'Open guardian profile'
+                                        : 'Open profile'}
+                                    </span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    navigate(`/app/guardians/${encodeURIComponent(selectedPerson.guardianId!)}`)
-                                  }
-                                  className="h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
+                                  onClick={handleClearSelectedPerson}
+                                  className="h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 whitespace-nowrap"
                                 >
-                                  <ExternalLink className="w-3.5 h-3.5" />
-                                  <span>Open profile</span>
+                                  Clear
                                 </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={handleClearSelectedPerson}
-                                className="h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 whitespace-nowrap"
-                              >
-                                Clear
-                              </button>
+                              </div>
                             </div>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Fields below are pre-filled and locked from the selected record. Click Clear to enter details manually.
+                            </p>
                           </div>
                         ) : (
-                          <div className="space-y-2.5">
-                            <div className="relative">
-                              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                              <input
-                                id="guardian-person-search"
-                                type="text"
-                                value={personQuery}
-                                onChange={(e) => setPersonQuery(e.target.value)}
-                                placeholder="Search existing staff or guardian by name, phone, staff #, or ID number…"
-                                className="w-full h-10 pl-9 pr-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25 transition-colors"
-                              />
-                              {searchingPeople ? (
-                                <Loader2 className="w-4 h-4 text-slate-400 animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
-                              ) : personQuery ? (
+                          <SearchField<GuardianPersonLookupOption>
+                            id="guardian-person-search"
+                            value={personQuery}
+                            onChange={setPersonQuery}
+                            onSearch={setDebouncedPersonQuery}
+                            onClear={() => {
+                              setDebouncedPersonQuery('');
+                              setPersonResults([]);
+                              setHasSearchedPeople(false);
+                            }}
+                            placeholder="Search existing staff or guardian by name, phone, staff #, or ID number…"
+                            ariaLabel="Search existing staff or guardian"
+                            loading={searchingPeople}
+                            hasSearched={hasSearchedPeople}
+                            results={personResults}
+                            getItemKey={(person) => `${person.entityType}-${person.id}`}
+                            onSelectItem={handleSelectExistingPerson}
+                            maxResultsHeightClassName="max-h-64"
+                            resultsClassName="bg-white dark:bg-slate-950/30"
+                            loadingState={
+                              <div className="px-4 py-4 text-xs text-slate-500 dark:text-slate-400">
+                                Searching staff and parents…
+                              </div>
+                            }
+                            emptyState={
+                              <div className="px-4 py-4 text-xs text-slate-500 dark:text-slate-400">
+                                No matching staff or guardians found for “{personQuery.trim()}”. Enter details manually below.
+                              </div>
+                            }
+                            renderItem={(person, { isActive, select }) => (
+                              <div
+                                className={`px-4 py-2.5 flex items-center justify-between gap-3 transition-colors ${
+                                  isActive
+                                    ? 'bg-slate-50 dark:bg-slate-800/60'
+                                    : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+                                }`}
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div className="w-8 h-8 rounded-lg bg-[#228B22]/10 dark:bg-[#4ade80]/15 text-[#1B6E1B] dark:text-[#4ade80] font-display font-bold text-xs flex items-center justify-center shrink-0">
+                                    {person.entityType === 'STAFF' ? (
+                                      <Briefcase className="w-3.5 h-3.5" />
+                                    ) : (
+                                      getInitials(person.fullName, 'PG')
+                                    )}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                      {person.fullName}
+                                      <span className="ml-1.5 font-normal text-slate-500 dark:text-slate-400">
+                                        · {person.entityType === 'STAFF'
+                                          ? `Staff ${person.staffNumber ?? ''}`.trim()
+                                          : 'Guardian'}
+                                      </span>
+                                    </p>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                      {[
+                                        person.phone ?? '',
+                                        person.nationalIdNumber ? `ID ${person.nationalIdNumber}` : '',
+                                        person.schoolName,
+                                        person.linkedStudentCount > 0
+                                          ? `${person.linkedStudentCount} linked ${
+                                              person.linkedStudentCount === 1 ? 'student' : 'students'
+                                            }`
+                                          : '',
+                                      ]
+                                        .filter(Boolean)
+                                        .join(' · ')}
+                                    </p>
+                                  </div>
+                                </div>
+
                                 <button
                                   type="button"
-                                  onClick={() => setPersonQuery('')}
-                                  aria-label="Clear person search"
-                                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                                  onClick={select}
+                                  className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-[#228B22] hover:text-[#1B6E1B] dark:hover:border-[#4ade80] dark:hover:text-[#4ade80] whitespace-nowrap shrink-0 transition-colors"
                                 >
-                                  <X className="w-3.5 h-3.5" />
+                                  Select
                                 </button>
-                              ) : null}
-                            </div>
-
-                            {personQuery.trim().length > 0 && (
-                              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/30 overflow-hidden">
-                                {searchingPeople && personResults.length === 0 ? (
-                                  <div className="px-4 py-4 text-xs text-slate-500 dark:text-slate-400">
-                                    Searching staff and parents…
-                                  </div>
-                                ) : hasSearchedPeople && personResults.length === 0 ? (
-                                  <div className="px-4 py-4 text-xs text-slate-500 dark:text-slate-400">
-                                    No matching staff or guardians found for “{personQuery.trim()}”. Enter details manually below.
-                                  </div>
-                                ) : personResults.length > 0 ? (
-                                  <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-64 overflow-y-auto">
-                                    {personResults.map((person) => (
-                                      <div
-                                        key={`${person.entityType}-${person.id}`}
-                                        className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
-                                      >
-                                        <div className="flex items-center gap-3 min-w-0">
-                                          <div className="w-8 h-8 rounded-lg bg-[#228B22]/10 dark:bg-[#4ade80]/15 text-[#1B6E1B] dark:text-[#4ade80] font-display font-bold text-xs flex items-center justify-center shrink-0">
-                                            {person.entityType === 'STAFF' ? (
-                                              <Briefcase className="w-3.5 h-3.5" />
-                                            ) : (
-                                              getInitials(person.fullName, 'PG')
-                                            )}
-                                          </div>
-                                          <div className="min-w-0">
-                                            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                                              {person.fullName}
-                                              <span className="ml-1.5 font-normal text-slate-500 dark:text-slate-400">
-                                                · {person.entityType === 'STAFF'
-                                                  ? `Staff ${person.staffNumber ?? ''}`.trim()
-                                                  : 'Guardian'}
-                                              </span>
-                                            </p>
-                                            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                                              {[
-                                                person.phone ?? '',
-                                                person.nationalIdNumber ? `ID ${person.nationalIdNumber}` : '',
-                                                person.schoolName,
-                                                person.linkedStudentCount > 0
-                                                  ? `${person.linkedStudentCount} linked ${
-                                                      person.linkedStudentCount === 1 ? 'student' : 'students'
-                                                    }`
-                                                  : '',
-                                              ]
-                                                .filter(Boolean)
-                                                .join(' · ')}
-                                            </p>
-                                          </div>
-                                        </div>
-
-                                        <button
-                                          type="button"
-                                          onClick={() => handleSelectExistingPerson(person)}
-                                          className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-[#228B22] hover:text-[#1B6E1B] dark:hover:border-[#4ade80] dark:hover:text-[#4ade80] whitespace-nowrap shrink-0 transition-colors"
-                                        >
-                                          Select
-                                        </button>
-                                      </div>
-                                    ))}
-                                  </div>
-                                ) : null}
                               </div>
                             )}
-                          </div>
+                          />
                         )}
                       </div>
 
-                      {/* School & Identity */}
+                      {/* Combined Contact & Profile Fields */}
                       <div className="space-y-4">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                           {schools.length > 1 ? (
@@ -831,14 +893,14 @@ export function AddGuardianPage() {
                               <select
                                 id="guardian-school"
                                 value={schoolId}
-                                disabled={Boolean(selectedPerson?.guardianId)}
+                                disabled={isExistingPersonSelected}
                                 aria-invalid={Boolean(fieldErrors.schoolId)}
                                 onChange={(e) => {
                                   setSchoolId(e.target.value);
                                   setFieldErrors((p) => clearFieldError(p, 'schoolId'));
                                 }}
                                 required
-                                className={`${INPUT_CLASS} disabled:opacity-60`}
+                                className={isExistingPersonSelected ? `${READONLY_CLASS} cursor-not-allowed` : INPUT_CLASS}
                               >
                                 {schools.map((s) => (
                                   <option key={s.id} value={s.id}>
@@ -870,6 +932,8 @@ export function AddGuardianPage() {
                               id="guardian-full-name"
                               type="text"
                               required
+                              readOnly={isExistingPersonSelected}
+                              aria-readonly={isExistingPersonSelected}
                               aria-invalid={Boolean(fieldErrors.fullName)}
                               value={fullName}
                               onChange={(e) => {
@@ -877,61 +941,19 @@ export function AddGuardianPage() {
                                 setFieldErrors((p) => clearFieldError(p, 'fullName'));
                               }}
                               placeholder="Mary Njeri Kamau"
-                              className={INPUT_CLASS}
+                              className={isExistingPersonSelected ? READONLY_CLASS : INPUT_CLASS}
                             />
                             <FieldError message={fieldErrors.fullName} />
                           </div>
 
-                          <div>
-                            <FormFieldLabel htmlFor="guardian-national-id" label="ID number" optional />
-                            <input
-                              id="guardian-national-id"
-                              type="text"
-                              maxLength={40}
-                              aria-invalid={Boolean(fieldErrors.nationalIdNumber)}
-                              value={nationalIdNumber}
-                              onChange={(e) => {
-                                setNationalIdNumber(e.target.value);
-                                setFieldErrors((p) => clearFieldError(p, 'nationalIdNumber'));
-                              }}
-                              placeholder="e.g. 28491032"
-                              className={`${INPUT_CLASS} font-mono tabular-nums placeholder:font-sans`}
-                            />
-                            <FieldError message={fieldErrors.nationalIdNumber} />
-                          </div>
-
-                          <div>
-                            <FormFieldLabel htmlFor="guardian-occupation" label="Occupation" optional />
-                            <input
-                              id="guardian-occupation"
-                              type="text"
-                              aria-invalid={Boolean(fieldErrors.occupation)}
-                              value={occupation}
-                              onChange={(e) => {
-                                setOccupation(e.target.value);
-                                setFieldErrors((p) => clearFieldError(p, 'occupation'));
-                              }}
-                              placeholder="Civil Engineer"
-                              className={INPUT_CLASS}
-                            />
-                            <FieldError message={fieldErrors.occupation} />
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Direct Contact */}
-                      <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
-                        <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          Direct contact
-                        </h4>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                           <div>
                             <FormFieldLabel htmlFor="guardian-phone" label="Phone number" required />
                             <input
                               id="guardian-phone"
                               type="tel"
                               required
+                              readOnly={isExistingPersonSelected}
+                              aria-readonly={isExistingPersonSelected}
                               aria-invalid={Boolean(fieldErrors.phone)}
                               value={phone}
                               onChange={(e) => {
@@ -939,7 +961,7 @@ export function AddGuardianPage() {
                                 setFieldErrors((p) => clearFieldError(p, 'phone'));
                               }}
                               placeholder="0712 345 678"
-                              className={`${INPUT_CLASS} font-mono tabular-nums placeholder:font-sans`}
+                              className={`${isExistingPersonSelected ? READONLY_CLASS : INPUT_CLASS} font-mono tabular-nums placeholder:font-sans`}
                             />
                             <FieldError message={fieldErrors.phone} />
                           </div>
@@ -949,6 +971,8 @@ export function AddGuardianPage() {
                             <input
                               id="guardian-email"
                               type="email"
+                              readOnly={isExistingPersonSelected}
+                              aria-readonly={isExistingPersonSelected}
                               aria-invalid={Boolean(fieldErrors.email)}
                               value={email}
                               onChange={(e) => {
@@ -956,9 +980,48 @@ export function AddGuardianPage() {
                                 setFieldErrors((p) => clearFieldError(p, 'email'));
                               }}
                               placeholder="mary.kamau@example.com"
-                              className={INPUT_CLASS}
+                              className={isExistingPersonSelected ? READONLY_CLASS : INPUT_CLASS}
                             />
                             <FieldError message={fieldErrors.email} />
+                          </div>
+
+                          <div>
+                            <FormFieldLabel htmlFor="guardian-national-id" label="ID number" optional />
+                            <input
+                              id="guardian-national-id"
+                              type="text"
+                              maxLength={40}
+                              readOnly={isExistingPersonSelected}
+                              aria-readonly={isExistingPersonSelected}
+                              aria-invalid={Boolean(fieldErrors.nationalIdNumber)}
+                              value={nationalIdNumber}
+                              onChange={(e) => {
+                                setNationalIdNumber(e.target.value);
+                                setFieldErrors((p) => clearFieldError(p, 'nationalIdNumber'));
+                              }}
+                              placeholder="e.g. 28491032"
+                              className={`${isExistingPersonSelected ? READONLY_CLASS : INPUT_CLASS} font-mono tabular-nums placeholder:font-sans`}
+                            />
+                            <FieldError message={fieldErrors.nationalIdNumber} />
+                          </div>
+
+                          <div>
+                            <FormFieldLabel htmlFor="guardian-occupation" label="Occupation" optional />
+                            <input
+                              id="guardian-occupation"
+                              type="text"
+                              readOnly={isExistingPersonSelected}
+                              aria-readonly={isExistingPersonSelected}
+                              aria-invalid={Boolean(fieldErrors.occupation)}
+                              value={occupation}
+                              onChange={(e) => {
+                                setOccupation(e.target.value);
+                                setFieldErrors((p) => clearFieldError(p, 'occupation'));
+                              }}
+                              placeholder="Civil Engineer"
+                              className={isExistingPersonSelected ? READONLY_CLASS : INPUT_CLASS}
+                            />
+                            <FieldError message={fieldErrors.occupation} />
                           </div>
                         </div>
 
@@ -991,7 +1054,172 @@ export function AddGuardianPage() {
                     </div>
 
                     <div className="divide-y divide-slate-200 dark:divide-slate-800">
-                      {/* Selected students configuration */}
+                      {/* Search-only student lookup (no default list of students) */}
+                      <div className="p-6">
+                        {!canViewStudentDetails ? (
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            Searching and linking students requires permission to view student details. You can continue and save the parent/guardian profile.
+                          </p>
+                        ) : (
+                        <SearchField<LinkableStudentOption>
+                          id="guardian-student-link-search"
+                          value={studentQuery}
+                          onChange={setStudentQuery}
+                          onSearch={setDebouncedStudentQuery}
+                          onClear={() => {
+                            setDebouncedStudentQuery('');
+                            setStudentResults([]);
+                            setStudentLoadError(null);
+                            setHasSearchedStudents(false);
+                          }}
+                          placeholder="Search student by name, admission #, or grade…"
+                          ariaLabel="Search students to link"
+                          loading={searchingStudents}
+                          hasSearched={hasSearchedStudents}
+                          error={studentLoadError}
+                          onRetry={() =>
+                            void fetchLinkableStudents(
+                              studentQuery,
+                              studentSchoolFilter,
+                              selectedPerson?.guardianId
+                            ).then((items) => setStudentResults(items))
+                          }
+                          inputWrapperClassName="relative flex-1 min-w-[220px] max-w-md"
+                          toolbarRight={
+                            schools.length > 1 ? (
+                              <select
+                                aria-label="Filter students by school"
+                                value={studentSchoolFilter}
+                                onChange={(e) => setStudentSchoolFilter(e.target.value)}
+                                className="h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25"
+                              >
+                                <option value="ALL">All authorized schools</option>
+                                {schools.map((s) => (
+                                  <option key={s.id} value={s.id}>
+                                    {s.name}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : undefined
+                          }
+                          emptyHint={
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
+                              Search by student name or admission number above to find and add learners.
+                            </p>
+                          }
+                          results={availableStudentResults}
+                          getItemKey={(stu) => stu.id}
+                          isItemDisabled={(stu) => Boolean(stu.alreadyLinked)}
+                          onSelectItem={addStudentLink}
+                          maxResultsHeightClassName="max-h-80"
+                          resultsHeader={
+                            <div className="px-4 py-2.5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                              <span>
+                                {searchingStudents
+                                  ? 'Searching students…'
+                                  : `${availableStudentResults.length} matching ${
+                                      availableStudentResults.length === 1 ? 'student' : 'students'
+                                    }`}
+                              </span>
+                              <span>Click Add to link to this parent</span>
+                            </div>
+                          }
+                          loadingState={
+                            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                              {[0, 1].map((row) => (
+                                <div
+                                  key={row}
+                                  className="px-4 py-3.5 flex items-center justify-between gap-3 animate-pulse"
+                                >
+                                  <div className="flex items-center gap-3">
+                                    <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800" />
+                                    <div className="space-y-1.5">
+                                      <div className="h-3.5 w-36 rounded bg-slate-100 dark:bg-slate-800" />
+                                      <div className="h-3 w-48 rounded bg-slate-100 dark:bg-slate-800" />
+                                    </div>
+                                  </div>
+                                  <div className="h-8 w-16 rounded-lg bg-slate-100 dark:bg-slate-800" />
+                                </div>
+                              ))}
+                            </div>
+                          }
+                          emptyState={
+                            <div className="px-4 py-8 text-center space-y-1">
+                              <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                                {sortedStudentResults.length > 0
+                                  ? `All matching students for “${studentQuery.trim()}” have been added.`
+                                  : `No students match “${studentQuery.trim()}”`}
+                              </p>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {sortedStudentResults.length > 0
+                                  ? 'Review or manage added learners in Selected students below.'
+                                  : 'Try a different student name, admission number, or grade level.'}
+                              </p>
+                            </div>
+                          }
+                          renderItem={(stu, { isActive, select }) => {
+                            const otherSchool = Boolean(schoolId && stu.schoolId !== schoolId);
+                            return (
+                              <div
+                                className={`px-4 py-3 flex items-center justify-between gap-3 transition-colors ${
+                                  isActive
+                                    ? 'bg-slate-50 dark:bg-slate-800/60'
+                                    : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+                                }`}
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div
+                                    className={`w-9 h-9 rounded-lg font-display font-bold text-xs flex items-center justify-center shrink-0 ${
+                                      otherSchool
+                                        ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                        : 'bg-[#228B22]/10 dark:bg-[#4ade80]/15 text-[#1B6E1B] dark:text-[#4ade80]'
+                                    }`}
+                                  >
+                                    {getInitials(stu.fullName, 'ST')}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                      <span className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                                        {stu.fullName}
+                                      </span>
+                                      <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+                                        {stu.admissionNumber}
+                                      </span>
+                                      {otherSchool && (
+                                        <span className="text-[11px] font-medium text-[#1B6E1B] dark:text-[#4ade80]">
+                                          · Cross-school
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                      {stu.schoolName} · {stu.gradeLevel}
+                                      {stu.stream ? ` ${stu.stream}` : ''} · {stu.campusName}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                {stu.alreadyLinked ? (
+                                  <span className="text-xs font-medium text-slate-400 dark:text-slate-500 whitespace-nowrap shrink-0">
+                                    Already linked
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={select}
+                                    className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-[#228B22] hover:text-[#1B6E1B] dark:hover:border-[#4ade80] dark:hover:text-[#4ade80] hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    <span>Add</span>
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          }}
+                        />
+                        )}
+                      </div>
+
+                      {/* Selected students configuration (shown below search) */}
                       {pendingLinks.length > 0 && (
                         <div className="p-6 bg-slate-50/60 dark:bg-slate-950/30 space-y-3">
                           <div className="flex items-center justify-between gap-2">
@@ -1098,185 +1326,6 @@ export function AddGuardianPage() {
                           </div>
                         </div>
                       )}
-
-                      {/* Search-only student lookup (no default list of students) */}
-                      <div className="p-6 space-y-4">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div className="relative flex-1 min-w-[220px] max-w-md">
-                            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                            <input
-                              type="text"
-                              value={studentQuery}
-                              onChange={(e) => setStudentQuery(e.target.value)}
-                              placeholder="Search student by name, admission #, or grade…"
-                              className="w-full h-10 pl-9 pr-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25 transition-colors"
-                            />
-                            {searchingStudents ? (
-                              <Loader2 className="w-4 h-4 text-slate-400 animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
-                            ) : studentQuery ? (
-                              <button
-                                type="button"
-                                onClick={() => setStudentQuery('')}
-                                aria-label="Clear student search"
-                                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                              >
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                            ) : null}
-                          </div>
-
-                          {schools.length > 1 && (
-                            <select
-                              aria-label="Filter students by school"
-                              value={studentSchoolFilter}
-                              onChange={(e) => setStudentSchoolFilter(e.target.value)}
-                              className="h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25"
-                            >
-                              <option value="ALL">All authorized schools</option>
-                              {schools.map((s) => (
-                                <option key={s.id} value={s.id}>
-                                  {s.name}
-                                </option>
-                              ))}
-                            </select>
-                          )}
-                        </div>
-
-                        {studentQuery.trim().length === 0 ? (
-                          <p className="text-xs text-slate-500 dark:text-slate-400">
-                            Search by student name or admission number above to find and add learners.
-                          </p>
-                        ) : (
-                          <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-                            <div className="px-4 py-2.5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                              <span>
-                                {searchingStudents
-                                  ? 'Searching students…'
-                                  : `${sortedStudentResults.length} matching ${
-                                      sortedStudentResults.length === 1 ? 'student' : 'students'
-                                    }`}
-                              </span>
-                              <span>Click Add to link to this parent</span>
-                            </div>
-
-                            {studentLoadError ? (
-                              <div className="px-4 py-6 text-center space-y-2">
-                                <p className="text-xs text-red-600 dark:text-red-400">
-                                  {studentLoadError}
-                                </p>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void fetchLinkableStudents(
-                                      studentQuery,
-                                      studentSchoolFilter,
-                                      selectedPerson?.guardianId
-                                    ).then((items) => setStudentResults(items))
-                                  }
-                                  className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                                >
-                                  Retry
-                                </button>
-                              </div>
-                            ) : searchingStudents && sortedStudentResults.length === 0 ? (
-                              <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                                {[0, 1].map((row) => (
-                                  <div
-                                    key={row}
-                                    className="px-4 py-3.5 flex items-center justify-between gap-3 animate-pulse"
-                                  >
-                                    <div className="flex items-center gap-3">
-                                      <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800" />
-                                      <div className="space-y-1.5">
-                                        <div className="h-3.5 w-36 rounded bg-slate-100 dark:bg-slate-800" />
-                                        <div className="h-3 w-48 rounded bg-slate-100 dark:bg-slate-800" />
-                                      </div>
-                                    </div>
-                                    <div className="h-8 w-16 rounded-lg bg-slate-100 dark:bg-slate-800" />
-                                  </div>
-                                ))}
-                              </div>
-                            ) : hasSearchedStudents && sortedStudentResults.length === 0 ? (
-                              <div className="px-4 py-8 text-center space-y-1">
-                                <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                                  No students match “{studentQuery.trim()}”
-                                </p>
-                                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                  Try a different student name, admission number, or grade level.
-                                </p>
-                              </div>
-                            ) : (
-                              <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-80 overflow-y-auto">
-                                {sortedStudentResults.map((stu) => {
-                                  const alreadySelected = selectedIds.has(stu.id);
-                                  const otherSchool = Boolean(schoolId && stu.schoolId !== schoolId);
-                                  return (
-                                    <div
-                                      key={stu.id}
-                                      className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
-                                    >
-                                      <div className="flex items-center gap-3 min-w-0">
-                                        <div
-                                          className={`w-9 h-9 rounded-lg font-display font-bold text-xs flex items-center justify-center shrink-0 ${
-                                            otherSchool
-                                              ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                                              : 'bg-[#228B22]/10 dark:bg-[#4ade80]/15 text-[#1B6E1B] dark:text-[#4ade80]'
-                                          }`}
-                                        >
-                                          {getInitials(stu.fullName, 'ST')}
-                                        </div>
-                                        <div className="min-w-0">
-                                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                                            <span className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                                              {stu.fullName}
-                                            </span>
-                                            <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
-                                              {stu.admissionNumber}
-                                            </span>
-                                            {otherSchool && (
-                                              <span className="text-[11px] font-medium text-[#1B6E1B] dark:text-[#4ade80]">
-                                                · Cross-school
-                                              </span>
-                                            )}
-                                          </div>
-                                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                                            {stu.schoolName} · {stu.gradeLevel}
-                                            {stu.stream ? ` ${stu.stream}` : ''} · {stu.campusName}
-                                          </p>
-                                        </div>
-                                      </div>
-
-                                      {stu.alreadyLinked ? (
-                                        <span className="text-xs font-medium text-slate-400 dark:text-slate-500 whitespace-nowrap shrink-0">
-                                          Already linked
-                                        </span>
-                                      ) : alreadySelected ? (
-                                        <button
-                                          type="button"
-                                          onClick={() => removeStudentLink(stu.id)}
-                                          className="h-8 px-3 rounded-lg border border-[#228B22]/30 dark:border-[#4ade80]/30 bg-[#228B22]/8 dark:bg-[#4ade80]/10 text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:bg-red-50 hover:text-red-600 hover:border-red-200 dark:hover:bg-red-950/30 dark:hover:text-red-400 inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
-                                        >
-                                          <Check className="w-3.5 h-3.5" />
-                                          <span>Added</span>
-                                        </button>
-                                      ) : (
-                                        <button
-                                          type="button"
-                                          onClick={() => addStudentLink(stu)}
-                                          className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-[#228B22] hover:text-[#1B6E1B] dark:hover:border-[#4ade80] dark:hover:text-[#4ade80] hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
-                                        >
-                                          <Plus className="w-3.5 h-3.5" />
-                                          <span>Add</span>
-                                        </button>
-                                      )}
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
                     </div>
                   </>
                 )}
@@ -1396,7 +1445,7 @@ export function AddGuardianPage() {
                   }
                   onBack={handleBack}
                   onNext={handleNext}
-                  onCancel={() => navigate('/app/guardians')}
+                  onCancel={() => navigate(canViewGuardianDetails ? '/app/guardians' : '/app')}
                 />
               </div>
             </div>

@@ -353,6 +353,8 @@ export function ApplicantDetailPage({ applicantId }: { applicantId: string }) {
   const canReview = isPlatformAdmin || hasPermission('application.review');
   const canApprove = isPlatformAdmin || hasPermission('application.approve');
   const canEnroll = isPlatformAdmin || hasPermission('application.enroll');
+  const canViewStudentDetails =
+    isPlatformAdmin || Boolean(activeContext && hasPermission('student.read'));
 
   const isMultiCampus = applicant?.operatingModel === 'MULTI_CAMPUS';
   const isEnrolled = applicant?.status === 'ENROLLED';
@@ -894,18 +896,20 @@ export function ApplicantDetailPage({ applicantId }: { applicantId: string }) {
           ]}
           actions={
             <>
-              {applicant.status === 'ENROLLED' && applicant.convertedStudentId && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    navigate(`/app/students/${encodeURIComponent(applicant.convertedStudentId!)}`)
-                  }
-                  className={PAGE_HEADER_PRIMARY_BTN}
-                >
-                  <GraduationCap className="w-3.5 h-3.5" />
-                  View Enrolled Student
-                </button>
-              )}
+              {applicant.status === 'ENROLLED' &&
+                applicant.convertedStudentId &&
+                canViewStudentDetails && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate(`/app/students/${encodeURIComponent(applicant.convertedStudentId!)}`)
+                    }
+                    className={PAGE_HEADER_PRIMARY_BTN}
+                  >
+                    <GraduationCap className="w-3.5 h-3.5" />
+                    View Enrolled Student
+                  </button>
+                )}
 
               {applicant.status === 'APPROVED' && canEnroll && (
                 <button

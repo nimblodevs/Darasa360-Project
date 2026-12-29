@@ -56,8 +56,16 @@ function AppRoutes() {
   const effectiveRoleKey =
     activeRoleKey ?? activeContext?.roleKeys[0] ?? user?.roleKey ?? (isPlatformAdmin ? 'platform_admin' : 'user');
   const isSelfStudent = !isPlatformAdmin && effectiveRoleKey === 'student';
-  const isSelfUser = !isPlatformAdmin && (contexts.length === 0 && !activeContext || effectiveRoleKey === 'user');
-  const defaultHomeRoute = isSelfStudent ? '/app/my-profile' : isSelfUser ? '/app/apply' : '/app/dashboard';
+  const isSelfParent = !isPlatformAdmin && effectiveRoleKey === 'parent';
+  const isSelfUser =
+    !isPlatformAdmin && ((contexts.length === 0 && !activeContext) || effectiveRoleKey === 'user');
+  const defaultHomeRoute = isSelfStudent
+    ? '/app/my-profile'
+    : isSelfParent
+      ? '/app/my-applications'
+      : isSelfUser
+        ? '/app/apply'
+        : '/app/dashboard';
   const { canViewSchools, canViewBranches } = getSchoolsBranchAccess(
     activeContext,
     activeRoleKey,
@@ -152,18 +160,35 @@ function AppRoutes() {
       return Boolean(activeContext && hasPermission('staff.read'));
     }
     if (routePath === '/app/roles/new') {
-      return Boolean(activeContext && hasPermission('membership.role.assign'));
+      return Boolean(
+        activeContext &&
+          activeContext.scope === 'ORGANIZATION' &&
+          (hasPermission('rbac.manage') || hasPermission('membership.role.assign'))
+      );
     }
     if (routePath === '/app/guardians/new') {
-      return Boolean(activeContext && hasPermission('student.update'));
+      return Boolean(activeContext && hasPermission('guardian.manage'));
     }
     if (routePath === '/app/guardians' || /^\/app\/guardians\/[^/]+$/.test(routePath)) {
-      return Boolean(activeContext && hasPermission('student.read'));
+      return Boolean(activeContext && hasPermission('guardian.read'));
     }
     switch (routePath) {
       case '/app/apply':
+        return Boolean(
+          isSelfUser ||
+            isSelfParent ||
+            hasPermission('application.self.submit') ||
+            hasPermission('application.create')
+        );
       case '/app/my-applications':
+        return Boolean(
+          isSelfUser ||
+            isSelfStudent ||
+            isSelfParent ||
+            hasPermission('application.self.read')
+        );
       case '/app/my-profile':
+        return Boolean(isSelfStudent || hasPermission('student.self.read'));
       case '/app/profile':
         return true;
       case '/app/isolation':
@@ -172,6 +197,11 @@ function AppRoutes() {
       case '/app/organization':
       case '/app/organization/list':
         return Boolean(activeContext && hasPermission('organization.read'));
+      case '/app/organizations/new':
+        return Boolean(
+          hasPermission('organization.create') ||
+            (contexts.length === 0 && !isSelfStudent && !isSelfParent)
+        );
       case '/app/schools':
       case '/app/schools/list':
       case '/app/schools/new':
@@ -184,9 +214,13 @@ function AppRoutes() {
       case '/app/memberships':
         return Boolean(activeContext && hasPermission('membership.read'));
       case '/app/roles':
-      case '/app/roles/new':
       case '/app/permissions':
-        return Boolean(activeContext && hasPermission('membership.role.assign'));
+        return Boolean(
+          activeContext &&
+            (hasPermission('rbac.read') ||
+              hasPermission('rbac.manage') ||
+              hasPermission('membership.role.assign'))
+        );
       case '/app/academics':
       case '/app/academics/years':
       case '/app/academics/terms':
@@ -198,8 +232,11 @@ function AppRoutes() {
         return Boolean(activeContext && hasPermission('academic.read'));
       case '/app/students':
       case '/app/students/list':
-      case '/app/students/assignments':
         return Boolean(activeContext && hasPermission('student.read'));
+      case '/app/students/assignments':
+        return Boolean(
+          activeContext && (hasPermission('academic.read') || hasPermission('student.read'))
+        );
       case '/app/staff':
       case '/app/staff/list':
       case '/app/staff/assignments':
@@ -244,7 +281,7 @@ function AppRoutes() {
         }
       } else if (isAuthRoute || path === '/change-password' || path === '/' || path === '/app') {
         navigate(defaultHomeRoute, true);
-      } else if (path === '/app/dashboard' && (isSelfUser || isSelfStudent)) {
+      } else if (path === '/app/dashboard' && (isSelfUser || isSelfStudent || isSelfParent)) {
         navigate(defaultHomeRoute, true);
       } else if (path === '/app/account') {
         navigate('/app/profile', true);
@@ -286,6 +323,7 @@ function AppRoutes() {
     isPlatformAdmin,
     isSelfUser,
     isSelfStudent,
+    isSelfParent,
     defaultHomeRoute,
     path,
     navigate,
@@ -320,6 +358,8 @@ function AppRoutes() {
     }
     return isSelfStudent ? (
       <MyStudentProfilePage />
+    ) : isSelfParent ? (
+      <MyApplicationsPage />
     ) : isSelfUser ? (
       <ApplicationFormPage />
     ) : (
@@ -387,21 +427,26 @@ function AppRoutes() {
 
   if (
     isAddRoleRoute &&
-    (isPlatformAdmin || Boolean(activeContext && hasPermission('membership.role.assign')))
+    (isPlatformAdmin ||
+      Boolean(
+        activeContext &&
+          activeContext.scope === 'ORGANIZATION' &&
+          (hasPermission('rbac.manage') || hasPermission('membership.role.assign'))
+      ))
   ) {
     return <AddRolePage />;
   }
 
   if (
     isAddGuardianRoute &&
-    (isPlatformAdmin || Boolean(activeContext && hasPermission('student.update')))
+    (isPlatformAdmin || Boolean(activeContext && hasPermission('guardian.manage')))
   ) {
     return <AddGuardianPage />;
   }
 
   if (
     guardianDetailId &&
-    (isPlatformAdmin || Boolean(activeContext && hasPermission('student.read')))
+    (isPlatformAdmin || Boolean(activeContext && hasPermission('guardian.read')))
   ) {
     return <GuardianDetailPage guardianId={guardianDetailId} />;
   }
@@ -481,6 +526,7 @@ function AppRoutes() {
     case '/app/dashboard':
     default:
       if (isSelfStudent) return <MyStudentProfilePage />;
+      if (isSelfParent) return <MyApplicationsPage />;
       if (contextsLoaded && contexts.length === 0 && !activeContext && !isPlatformAdmin) {
         return <ApplicationFormPage />;
       }

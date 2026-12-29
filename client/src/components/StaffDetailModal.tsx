@@ -123,6 +123,7 @@ export interface StaffDetailModalProps {
   isAllSchools: boolean;
   canManage: boolean;
   canRestore: boolean;
+  canManageAssignments?: boolean;
   suppressEscape?: boolean;
   classes: ClassRecord[];
   subjects: SubjectRecord[];
@@ -149,6 +150,7 @@ export function StaffDetailModal({
   isAllSchools,
   canManage,
   canRestore,
+  canManageAssignments = canManage,
   suppressEscape = false,
   classes,
   subjects,
@@ -173,6 +175,7 @@ export function StaffDetailModal({
 
   const isArchived = Boolean(staff.deletedAt);
   const effectiveCanManage = canManage && !isArchived;
+  const effectiveCanManageAssignments = canManageAssignments && !isArchived;
 
   useEffect(() => {
     setIsEditing(false);
@@ -646,7 +649,7 @@ export function StaffDetailModal({
                         {a.academicYearName}
                       </p>
                     </div>
-                    {effectiveCanManage && (
+                    {effectiveCanManageAssignments && (
                       <button
                         type="button"
                         onClick={() => onRemoveAssignment(a.id)}
@@ -661,7 +664,7 @@ export function StaffDetailModal({
               </div>
             )}
 
-            {effectiveCanManage && campusClasses.length > 0 && academicYears.length > 0 && (
+            {effectiveCanManageAssignments && campusClasses.length > 0 && academicYears.length > 0 && (
               <form onSubmit={onAssignTeacher} className="space-y-3 pt-2">
                 <h4 className="text-xs font-medium text-slate-600 dark:text-slate-400">
                   Add assignment

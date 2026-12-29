@@ -61,26 +61,26 @@ export function StaffOverviewPage() {
 
   const canViewArchived = useMemo(() => {
     if (isPlatformAdmin) return true;
-    if (isDevRoleOverride) {
-      return (
-        activeContext?.scope === 'ORGANIZATION' &&
-        (activeRoleKey === 'organization_admin' ||
-          activeContext.roleKeys.includes('organization_admin') ||
-          Boolean(serverContext?.roleKeys.includes('organization_admin')))
-      );
-    }
-    if (!activeOrganizationId) return false;
-    return contexts.some(
-      (c) =>
-        c.organizationId === activeOrganizationId &&
-        c.scope === 'ORGANIZATION' &&
-        c.roleKeys.includes('organization_admin')
+    const hasArchivePerm =
+      serverContext?.permissions?.includes('student.archive.read') ||
+      serverContext?.permissions?.includes('student.restore') ||
+      activeContext?.permissions?.includes('student.archive.read') ||
+      activeContext?.permissions?.includes('student.restore');
+    if (isDevRoleOverride) return Boolean(hasArchivePerm);
+    if (!activeOrganizationId) return Boolean(hasArchivePerm);
+    return (
+      Boolean(hasArchivePerm) ||
+      contexts.some(
+        (c) =>
+          c.organizationId === activeOrganizationId &&
+          (c.permissions.includes('student.archive.read') ||
+            c.permissions.includes('student.restore'))
+      )
     );
   }, [
     isPlatformAdmin,
     isDevRoleOverride,
     activeContext,
-    activeRoleKey,
     serverContext,
     activeOrganizationId,
     contexts,

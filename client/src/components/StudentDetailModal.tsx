@@ -171,6 +171,8 @@ export interface StudentDetailModalProps {
   canUpdate: boolean;
   canDelete: boolean;
   canRestore: boolean;
+  canManageGuardians?: boolean;
+  canViewMedical?: boolean;
   suppressEscape?: boolean;
   editForm: StudentEditFormState;
   setEditForm: React.Dispatch<React.SetStateAction<StudentEditFormState>>;
@@ -200,6 +202,8 @@ export function StudentDetailModal({
   canUpdate,
   canDelete,
   canRestore,
+  canManageGuardians = canUpdate,
+  canViewMedical = true,
   suppressEscape = false,
   editForm,
   setEditForm,
@@ -226,6 +230,7 @@ export function StudentDetailModal({
   const isArchived = Boolean(student.deletedAt);
   const effectiveCanUpdate = canUpdate && !isArchived;
   const effectiveCanDelete = canDelete && !isArchived;
+  const effectiveCanManageGuardians = canManageGuardians && !isArchived;
   const fullName = formatFullName(student);
   const ageLabel = computeAgeLabel(student.dateOfBirth);
 
@@ -680,14 +685,16 @@ export function StudentDetailModal({
                     </dd>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-3 py-2.5 items-start">
-                    <dt className="text-slate-500 dark:text-slate-400 font-medium">Medical Notes</dt>
-                    <dd className="col-span-2 text-slate-800 dark:text-slate-200 whitespace-pre-wrap break-words leading-relaxed">
-                      {student.medicalNotes?.trim() || (
-                        <span className="text-slate-400 dark:text-slate-500">None recorded</span>
-                      )}
-                    </dd>
-                  </div>
+                  {canViewMedical && (
+                    <div className="grid grid-cols-3 gap-3 py-2.5 items-start">
+                      <dt className="text-slate-500 dark:text-slate-400 font-medium">Medical Notes</dt>
+                      <dd className="col-span-2 text-slate-800 dark:text-slate-200 whitespace-pre-wrap break-words leading-relaxed">
+                        {student.medicalNotes?.trim() || (
+                          <span className="text-slate-400 dark:text-slate-500">None recorded</span>
+                        )}
+                      </dd>
+                    </div>
+                  )}
                 </dl>
               </div>
             )}
@@ -725,7 +732,7 @@ export function StudentDetailModal({
                   {student.guardians.length} linked
                 </p>
               </div>
-              {effectiveCanUpdate && !guardianFormOpen && (
+              {effectiveCanManageGuardians && !guardianFormOpen && (
                 <button
                   type="button"
                   onClick={() => setGuardianFormOpen(true)}
@@ -737,7 +744,7 @@ export function StudentDetailModal({
               )}
             </div>
 
-            {effectiveCanUpdate && guardianFormOpen && (
+            {effectiveCanManageGuardians && guardianFormOpen && (
               <form
                 onSubmit={onLinkGuardian}
                 className="pb-4 border-b border-slate-200 dark:border-slate-800 space-y-3"
@@ -977,7 +984,7 @@ export function StudentDetailModal({
                         </div>
                       </div>
                     </div>
-                    {effectiveCanUpdate && (
+                    {effectiveCanManageGuardians && (
                       <button
                         type="button"
                         disabled={unlinkingGuardianId === g.guardianId}

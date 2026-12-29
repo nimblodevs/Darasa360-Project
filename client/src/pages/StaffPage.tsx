@@ -183,22 +183,23 @@ export function StaffPage() {
 
   const canViewArchived = useMemo(() => {
     if (isPlatformAdmin) return true;
-    if (isDevRoleOverride) {
-      return (
-        activeContext?.scope === 'ORGANIZATION' &&
-        (activeRoleKey === 'organization_admin' ||
-          activeContext.roleKeys.includes('organization_admin') ||
-          Boolean(serverContext?.roleKeys.includes('organization_admin')))
-      );
-    }
-    if (!activeOrganizationId) return false;
-    return contexts.some(
-      (c) =>
-        c.organizationId === activeOrganizationId &&
-        c.scope === 'ORGANIZATION' &&
-        c.roleKeys.includes('organization_admin')
+    const hasArchivePerm =
+      serverContext?.permissions?.includes('student.archive.read') ||
+      serverContext?.permissions?.includes('student.restore') ||
+      activeContext?.permissions?.includes('student.archive.read') ||
+      activeContext?.permissions?.includes('student.restore');
+    if (isDevRoleOverride) return Boolean(hasArchivePerm);
+    if (!activeOrganizationId) return Boolean(hasArchivePerm);
+    return (
+      Boolean(hasArchivePerm) ||
+      contexts.some(
+        (c) =>
+          c.organizationId === activeOrganizationId &&
+          (c.permissions.includes('student.archive.read') ||
+            c.permissions.includes('student.restore'))
+      )
     );
-  }, [isPlatformAdmin, isDevRoleOverride, activeContext, activeRoleKey, serverContext, activeOrganizationId, contexts]);
+  }, [isPlatformAdmin, isDevRoleOverride, activeContext, serverContext, activeOrganizationId, contexts]);
 
   useEffect(() => {
     if (!canViewArchived && archiveScope !== 'active') {
@@ -207,6 +208,9 @@ export function StaffPage() {
   }, [canViewArchived, archiveScope]);
 
   const canManage = isPlatformAdmin || !activeContext || hasPermission('staff.manage');
+  const canRestore = isPlatformAdmin || !activeContext || hasPermission('student.restore');
+  const canManageAssignments =
+    canManage || hasPermission('staff.assignment.manage');
   const editPhoneOtp = useContactOtpVerification({
     kind: 'phone',
     value: editForm.phone,
@@ -1370,7 +1374,8 @@ export function StaffPage() {
           isStandalone={isStandalone}
           isAllSchools={isAllSchools}
           canManage={canManage}
-          canRestore={canViewArchived}
+          canRestore={canRestore}
+          canManageAssignments={canManageAssignments}
           suppressEscape={Boolean(archiveTarget || restoreTarget)}
           classes={classes}
           subjects={subjects}

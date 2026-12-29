@@ -165,9 +165,8 @@ export function StudentAssignmentsPage() {
   const isPlatformAllMode = isPlatformAdmin && !activeContext?.organizationId;
   const canManagePlacements =
     isPlatformAdmin || !activeContext || hasPermission('academic.manage');
-  const roleKeys = activeContext?.roleKeys ?? [];
   const canManageCoursework =
-    canManagePlacements || roleKeys.some((r) => r.toLowerCase() === 'teacher');
+    canManagePlacements || hasPermission('academic.coursework.manage');
 
   useEffect(() => {
     let cancelled = false;

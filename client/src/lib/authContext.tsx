@@ -98,35 +98,21 @@ interface AuthContextValue {
 
 export function getSchoolsBranchAccess(
   activeContext: AuthorizedContext | null,
-  activeRoleKey: string | null,
+  _activeRoleKey: string | null,
   isPlatformAdmin: boolean
 ): { canViewSchools: boolean; canViewBranches: boolean } {
   if (!activeContext) {
     return { canViewSchools: isPlatformAdmin, canViewBranches: isPlatformAdmin };
   }
-  const effectiveRole = activeRoleKey ?? activeContext.roleKeys[0] ?? null;
-
-  if (effectiveRole === 'platform_admin' || effectiveRole === 'organization_admin') {
+  const perms = activeContext.permissions ?? [];
+  if (isPlatformAdmin || activeContext.scope === 'ORGANIZATION') {
     return { canViewSchools: true, canViewBranches: true };
-  }
-  if (effectiveRole === 'school_admin') {
-    return { canViewSchools: false, canViewBranches: true };
   }
   if (
-    effectiveRole === 'campus_admin' ||
-    effectiveRole === 'teacher' ||
-    effectiveRole === 'bursar' ||
-    effectiveRole === 'user' ||
-    effectiveRole === 'student' ||
-    activeContext.scope === 'CAMPUS'
+    activeContext.scope === 'SCHOOL' &&
+    (perms.includes('campus.read') || perms.includes('school.read'))
   ) {
-    return { canViewSchools: false, canViewBranches: false };
-  }
-  if (effectiveRole === 'auditor' || activeContext.scope === 'SCHOOL') {
     return { canViewSchools: false, canViewBranches: true };
-  }
-  if (activeContext.scope === 'ORGANIZATION' || isPlatformAdmin) {
-    return { canViewSchools: true, canViewBranches: true };
   }
   return { canViewSchools: false, canViewBranches: false };
 }

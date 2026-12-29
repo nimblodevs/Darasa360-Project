@@ -50,6 +50,9 @@ export class SystemController {
     @Res() reply: FastifyReply
   ) {
     const ctx = getAuthContext(req);
+    if (!ctx.isPlatformAdmin && !ctx.organizationId && !ctx.permissions.includes('audit.export')) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Select an organization context to export records.');
+    }
     const parsed = tableExportSchema.safeParse(rawBody);
     if (!parsed.success) {
       throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid table export payload.');
@@ -97,28 +100,44 @@ export class SystemController {
   @Get('migrations/0001_foundation.sql')
   @UseGuards(JwtAuthGuard)
   @Header('Content-Type', 'text/plain; charset=utf-8')
-  migration0001() {
+  migration0001(@Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    if (!ctx.isPlatformAdmin) {
+      throw new ApiError(403, 'PLATFORM_ADMIN_REQUIRED', 'Only platform administrators can access database migrations.');
+    }
     return this.readMigration('0001_foundation.sql');
   }
 
   @Get('migrations/0002_students.sql')
   @UseGuards(JwtAuthGuard)
   @Header('Content-Type', 'text/plain; charset=utf-8')
-  migration0002() {
+  migration0002(@Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    if (!ctx.isPlatformAdmin) {
+      throw new ApiError(403, 'PLATFORM_ADMIN_REQUIRED', 'Only platform administrators can access database migrations.');
+    }
     return this.readMigration('0002_students.sql');
   }
 
   @Get('migrations/0003_academics.sql')
   @UseGuards(JwtAuthGuard)
   @Header('Content-Type', 'text/plain; charset=utf-8')
-  migration0003() {
+  migration0003(@Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    if (!ctx.isPlatformAdmin) {
+      throw new ApiError(403, 'PLATFORM_ADMIN_REQUIRED', 'Only platform administrators can access database migrations.');
+    }
     return this.readMigration('0003_academics.sql');
   }
 
   @Get('migrations/0004_request_id.sql')
   @UseGuards(JwtAuthGuard)
   @Header('Content-Type', 'text/plain; charset=utf-8')
-  migration0004() {
+  migration0004(@Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    if (!ctx.isPlatformAdmin) {
+      throw new ApiError(403, 'PLATFORM_ADMIN_REQUIRED', 'Only platform administrators can access database migrations.');
+    }
     return this.readMigration('0004_request_id.sql');
   }
 

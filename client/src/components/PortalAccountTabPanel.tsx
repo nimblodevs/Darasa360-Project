@@ -6,6 +6,7 @@ export interface PortalAccountTabPanelProps {
   entityName: string;
   account: GuardianAccountSummary | null | undefined;
   canCreateUser: boolean;
+  canOpenAccount?: boolean;
   isArchived?: boolean;
   description?: string;
   onOpenAccount: (userId: string) => void;
@@ -17,6 +18,7 @@ export function PortalAccountTabPanel({
   entityName,
   account,
   canCreateUser,
+  canOpenAccount = true,
   isArchived = false,
   description,
   onOpenAccount,
@@ -59,14 +61,16 @@ export function PortalAccountTabPanel({
                   {account.fullName} can sign in to the portal using the account details below.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => onOpenAccount(account.id)}
-                className="h-9 px-4 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Open user profile</span>
-              </button>
+              {canOpenAccount && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAccount(account.id)}
+                  className="h-9 px-4 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Open user profile</span>
+                </button>
+              )}
             </div>
 
             <dl className="pt-5 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-4">

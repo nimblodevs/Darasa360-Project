@@ -23,10 +23,28 @@ function toRoleKey(name: string): string {
     .slice(0, 48);
 }
 
+const RESOURCE_LABEL: Record<string, string> = {
+  platform: 'Platform Governance',
+  organization: 'Organization',
+  school: 'Schools',
+  campus: 'Campuses',
+  membership: 'Memberships & Users',
+  rbac: 'Roles & Permissions',
+  guardian: 'Parents & Guardians',
+  student: 'Students',
+  application: 'Admissions',
+  academic: 'Academics',
+  staff: 'Staff & Teachers',
+  audit: 'Audit & Compliance',
+  settings: 'Settings & Policies',
+  finance: 'Finance (Upcoming)',
+};
+
 function formatResourceLabel(resource: string): string {
-  return resource
-    .replace(/[_-]+/g, ' ')
-    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  return (
+    RESOURCE_LABEL[resource] ??
+    resource.replace(/[_-]+/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase())
+  );
 }
 
 interface RoleFormModalProps {

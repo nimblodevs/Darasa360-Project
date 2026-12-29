@@ -59,6 +59,7 @@ import {
   verifyPhoneVerificationProof,
 } from '../../common/utils/contact-verification.ts';
 import {
+  canRestoreArchivedRecords,
   canViewArchivedRecords,
   getAuthContext,
   parseArchiveScope,
@@ -80,7 +81,7 @@ export class StudentsController {
 
   private getAuthorizedSchoolScopes(
     ctx: ReturnType<typeof getAuthContext>,
-    permission: 'student.read' | 'student.update'
+    permission: string | string[]
   ): Array<{ schoolId: string; organizationId: string; allowedCampusIds: string[] | null }> {
     const activeSchools = this.db.withRls(
       { currentOrganizationId: null, currentUserId: ctx.userId, systemBypass: true },
@@ -140,7 +141,7 @@ export class StudentsController {
   searchGuardianPeople(@Query() rawQuery: unknown, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
     const query = guardianPersonLookupQuerySchema.parse(rawQuery ?? {});
-    const authorizedScopes = this.getAuthorizedSchoolScopes(ctx, 'student.update');
+    const authorizedScopes = this.getAuthorizedSchoolScopes(ctx, 'guardian.manage');
     if (authorizedScopes.length === 0) {
       throw new ApiError(
         403,
@@ -161,7 +162,7 @@ export class StudentsController {
   listGuardians(@Query() rawQuery: unknown, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
     const query = guardianQuerySchema.parse(rawQuery ?? {});
-    const authorizedScopes = this.getAuthorizedSchoolScopes(ctx, 'student.read');
+    const authorizedScopes = this.getAuthorizedSchoolScopes(ctx, 'guardian.read');
     if (authorizedScopes.length === 0) {
       throw new ApiError(403, 'FORBIDDEN_SCOPE', 'No authorized schools found for guardian records.');
     }
@@ -192,7 +193,7 @@ export class StudentsController {
   createGuardian(@Body() rawBody: unknown, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
     const body = createGuardianSchema.parse(rawBody);
-    const authorizedUpdateScopes = this.getAuthorizedSchoolScopes(ctx, 'student.update');
+    const authorizedUpdateScopes = this.getAuthorizedSchoolScopes(ctx, 'guardian.manage');
     if (authorizedUpdateScopes.length === 0) {
       throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'You do not have permission to add parent/guardian records.');
     }
@@ -220,7 +221,7 @@ export class StudentsController {
   @Get('guardians/:guardianId')
   getGuardianDetail(@Param('guardianId') guardianId: string, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
-    const authorizedScopes = this.getAuthorizedSchoolScopes(ctx, 'student.read');
+    const authorizedScopes = this.getAuthorizedSchoolScopes(ctx, 'guardian.read');
     if (authorizedScopes.length === 0) {
       throw new ApiError(403, 'FORBIDDEN_SCOPE', 'No authorized schools found for guardian records.');
     }
@@ -240,7 +241,7 @@ export class StudentsController {
   ) {
     const ctx = getAuthContext(req);
     const body = updateGuardianSchema.parse(rawBody);
-    const authorizedUpdateScopes = this.getAuthorizedSchoolScopes(ctx, 'student.update');
+    const authorizedUpdateScopes = this.getAuthorizedSchoolScopes(ctx, 'guardian.manage');
     if (authorizedUpdateScopes.length === 0) {
       throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'You do not have permission to update parent/guardian records.');
     }
@@ -265,7 +266,7 @@ export class StudentsController {
   ) {
     const ctx = getAuthContext(req);
     const body = linkStudentToGuardianSchema.parse(rawBody);
-    const authorizedUpdateScopes = this.getAuthorizedSchoolScopes(ctx, 'student.update');
+    const authorizedUpdateScopes = this.getAuthorizedSchoolScopes(ctx, 'guardian.manage');
     if (authorizedUpdateScopes.length === 0) {
       throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'You do not have permission to link students.');
     }
@@ -288,7 +289,7 @@ export class StudentsController {
     @Req() req: AuthFastifyRequest
   ) {
     const ctx = getAuthContext(req);
-    const authorizedUpdateScopes = this.getAuthorizedSchoolScopes(ctx, 'student.update');
+    const authorizedUpdateScopes = this.getAuthorizedSchoolScopes(ctx, 'guardian.manage');
     if (authorizedUpdateScopes.length === 0) {
       throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'You do not have permission to unlink students.');
     }
@@ -307,6 +308,7 @@ export class StudentsController {
   @Get('students/me')
   getMyStudentProfile(@Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
+    this.authz.assertAnyPermission(ctx, ['student.self.read', 'student.read']);
     const record = this.db.tables.students.find(
       (s) => s.deletedAt === null && s.userId === ctx.userId
     );
@@ -368,7 +370,7 @@ export class StudentsController {
       throw new ApiError(
         403,
         'FORBIDDEN_PERMISSION',
-        'Only platform administrators and organization administrators can view archived students.'
+        'You do not have permission to view archived students.'
       );
     }
     return this.students.listStudents({
@@ -421,7 +423,7 @@ export class StudentsController {
       throw new ApiError(
         403,
         'FORBIDDEN_PERMISSION',
-        'Only platform administrators and organization administrators can export archived students.'
+        'You do not have permission to export archived students.'
       );
     }
 
@@ -739,15 +741,15 @@ export class StudentsController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'student.read',
+      ['student.restore', 'student.read'],
       this.authz,
       this.memberships
     );
-    if (!canViewArchivedRecords(ctx, organizationId, this.memberships)) {
+    if (!canRestoreArchivedRecords(ctx, organizationId, this.memberships)) {
       throw new ApiError(
         403,
         'FORBIDDEN_PERMISSION',
-        'Only platform administrators and organization administrators can reactivate archived students.'
+        'You do not have permission to reactivate archived students.'
       );
     }
     const student = this.students.restoreStudent({
@@ -776,7 +778,7 @@ export class StudentsController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'student.update',
+      'guardian.manage',
       this.authz,
       this.memberships
     );
@@ -849,7 +851,7 @@ export class StudentsController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'student.update',
+      'guardian.manage',
       this.authz,
       this.memberships
     );
@@ -878,7 +880,7 @@ export class StudentsController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'student.read',
+      'student.medical.read',
       this.authz,
       this.memberships
     );
@@ -910,7 +912,7 @@ export class StudentsController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'student.update',
+      'student.medical.manage',
       this.authz,
       this.memberships
     );
@@ -944,7 +946,7 @@ export class StudentsController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'student.update',
+      'student.medical.manage',
       this.authz,
       this.memberships
     );
@@ -980,7 +982,7 @@ export class StudentsController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'student.update',
+      'student.medical.manage',
       this.authz,
       this.memberships
     );
@@ -1015,7 +1017,7 @@ export class StudentsController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'student.update',
+      'student.medical.manage',
       this.authz,
       this.memberships
     );
@@ -1049,7 +1051,7 @@ export class StudentsController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'student.update',
+      'student.medical.manage',
       this.authz,
       this.memberships
     );
@@ -1085,7 +1087,7 @@ export class StudentsController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'student.update',
+      'student.medical.manage',
       this.authz,
       this.memberships
     );
@@ -1120,7 +1122,7 @@ export class StudentsController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'student.update',
+      'student.medical.manage',
       this.authz,
       this.memberships
     );

@@ -413,6 +413,17 @@ export class AuthzService {
     }
   }
 
+  public assertAnyPermission(ctx: RequestAuthContext, permissions: string[]): void {
+    if (ctx.isPlatformAdmin) return;
+    if (!permissions.some((perm) => this.rbac.hasPermission(ctx.permissions, perm))) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN_PERMISSION',
+        `Missing required permission: ${permissions[0]}`
+      );
+    }
+  }
+
   public assertOrganizationAccess(ctx: RequestAuthContext, organizationId: string): void {
     if (ctx.isPlatformAdmin) return;
     if (ctx.isDevRoleOverride) {

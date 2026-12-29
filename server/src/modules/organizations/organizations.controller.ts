@@ -482,6 +482,9 @@ export class OrganizationsController {
   @HttpCode(201)
   seedSample(@Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
+    if (!ctx.isPlatformAdmin && this.memberships.getAuthorizedContextsForUser(ctx.userId).length > 0) {
+      this.authz.assertPermission(ctx, 'organization.create');
+    }
     return this.db.transaction(() => {
       const organization = this.organizations.createOrganization({
         name: 'Rift Valley Education Group',
@@ -577,10 +580,12 @@ export class OrganizationsController {
   }
 
   @Post('organizations')
-  @Post('organizations')
   @HttpCode(201)
   createOrganization(@Body() rawBody: unknown, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
+    if (!ctx.isPlatformAdmin && this.memberships.getAuthorizedContextsForUser(ctx.userId).length > 0) {
+      this.authz.assertPermission(ctx, 'organization.create');
+    }
     const body = createOrganizationSchema.parse(rawBody);
     const parsedOrgPhone = assertValidMpesaPhone(body.phoneNumber, 'Organization phone number');
     const jwtSecret = this.config.get().jwtAccessSecret;

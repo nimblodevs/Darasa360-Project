@@ -13,11 +13,9 @@ import {
   GraduationCap,
   KeyRound,
   Loader2,
-  Search,
   ShieldCheck,
   UserPlus,
   Users,
-  X,
 } from 'lucide-react';
 import type {
   GuardianAccountSummary,
@@ -40,6 +38,7 @@ import { AppShell } from '../components/AppShell.tsx';
 import { FieldError } from '../components/FieldError.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { PAGE_HEADER_SECONDARY_BTN, PageHeader } from '../components/PageHeader.tsx';
+import { SearchField } from '../components/SearchField.tsx';
 import {
   StepWizardFooter,
   StepWizardNav,
@@ -107,10 +106,16 @@ function ReviewRow({ label, value, mono = false }: { label: string; value: strin
 }
 
 export function AddUserPage() {
-  const { activeContext } = useAuth();
+  const { user, activeContext, hasPermission } = useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
   const verificationPolicy = useContactVerificationPolicy();
+
+  const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
+  const canViewUserDetails =
+    isPlatformAdmin || Boolean(activeContext && hasPermission('membership.read'));
+  const canViewGuardianDetails =
+    isPlatformAdmin || Boolean(activeContext && hasPermission('student.read'));
 
   // Read optional pre-link parameter (e.g. /app/users/new?guardianId=..., studentId=..., staffId=...)
   const { prefillGuardianId, prefillStudentId, prefillStaffId } = useMemo(() => {
@@ -159,6 +164,7 @@ export function AddUserPage() {
   // Directory candidate search (search-only until typing)
   const [lookupType, setLookupType] = useState<'ALL' | UserLookupEntityType>('ALL');
   const [lookupQuery, setLookupQuery] = useState('');
+  const [debouncedLookupQuery, setDebouncedLookupQuery] = useState('');
   const [lookupResults, setLookupResults] = useState<UserLookupCandidate[]>([]);
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupHasSearched, setLookupHasSearched] = useState(false);
@@ -444,9 +450,9 @@ export function AddUserPage() {
     prefillStaffId,
   ]);
 
-  // Search directory only when user types a query
+  // Search directory only when user stops typing a query
   useEffect(() => {
-    const trimmed = lookupQuery.trim();
+    const trimmed = debouncedLookupQuery.trim();
     if (!trimmed) {
       setLookupResults([]);
       setLookupLoading(false);
@@ -455,7 +461,7 @@ export function AddUserPage() {
       return;
     }
     let cancelled = false;
-    const timer = window.setTimeout(async () => {
+    (async () => {
       setLookupLoading(true);
       setLookupError(null);
       try {
@@ -479,12 +485,11 @@ export function AddUserPage() {
       } finally {
         if (!cancelled) setLookupLoading(false);
       }
-    }, 200);
+    })();
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
     };
-  }, [lookupQuery, lookupType]);
+  }, [debouncedLookupQuery, lookupType]);
 
   const schoolCampuses = useMemo(
     () => campuses.filter((c) => c.schoolId === schoolId),
@@ -561,10 +566,18 @@ export function AddUserPage() {
   const canPickScope = !isCampus;
   const canPickBranch = !isCampus || schoolCampuses.length > 1;
 
-  const backPath = prefillGuardianId
-    ? `/app/guardians/${encodeURIComponent(prefillGuardianId)}`
-    : '/app/users/list';
-  const backLabel = prefillGuardianId ? 'Back to guardian' : 'Users list';
+  const backPath =
+    prefillGuardianId && canViewGuardianDetails
+      ? `/app/guardians/${encodeURIComponent(prefillGuardianId)}`
+      : canViewUserDetails
+        ? '/app/users/list'
+        : '/app';
+  const backLabel =
+    prefillGuardianId && canViewGuardianDetails
+      ? 'Back to guardian'
+      : canViewUserDetails
+        ? 'Users list'
+        : 'Back to dashboard';
 
   const initials = useMemo(() => {
     const parts = fullName.trim().split(/\s+/).filter(Boolean);
@@ -810,7 +823,11 @@ export function AddUserPage() {
           ? `User ${label} created and credentials emailed.`
           : `User ${label} created. Share the temporary password securely.`
       );
-      navigate(`/app/users/${encodeURIComponent(res.user.id)}`);
+      if (canViewUserDetails) {
+        navigate(`/app/users/${encodeURIComponent(res.user.id)}`);
+      } else {
+        navigate(backPath);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to create user account.';
       const extracted = extractApiFieldErrors(err, { campusIds: 'campusId' });
@@ -939,14 +956,16 @@ export function AddUserPage() {
               <p className="text-xs font-medium text-[#165916] dark:text-emerald-200">
                 This parent/guardian already has a linked portal account.
               </p>
-              <button
-                type="button"
-                onClick={() => navigate(`/app/users/${encodeURIComponent(prefilledExistingAccountId)}`)}
-                className="h-8 px-3 rounded-md bg-[#228B22] hover:bg-[#1B6E1B] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Open existing account</span>
-              </button>
+              {canViewUserDetails && (
+                <button
+                  type="button"
+                  onClick={() => navigate(`/app/users/${encodeURIComponent(prefilledExistingAccountId)}`)}
+                  className="h-8 px-3 rounded-md bg-[#228B22] hover:bg-[#1B6E1B] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Open existing account</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -1072,107 +1091,94 @@ export function AddUserPage() {
                             </button>
                           </div>
                         ) : (
-                          <div className="space-y-2.5">
-                            <div className="relative">
-                              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                              <input
-                                id="user-lookup-input"
-                                type="text"
-                                value={lookupQuery}
-                                onChange={(e) => setLookupQuery(e.target.value)}
-                                placeholder="Search by name, admission #, staff #, email, or phone…"
-                                className="w-full h-10 pl-10 pr-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-950 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25 transition-colors"
-                              />
-                              {lookupLoading ? (
-                                <Loader2 className="w-4 h-4 text-slate-400 animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
-                              ) : lookupQuery ? (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setLookupQuery('');
-                                    setLookupResults([]);
-                                    setLookupHasSearched(false);
-                                  }}
-                                  aria-label="Clear search"
-                                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              ) : null}
-                            </div>
-
-                            {lookupQuery.trim().length > 0 && (lookupHasSearched || lookupLoading) && (
-                              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden max-h-64 overflow-y-auto">
-                                {lookupError ? (
-                                  <p className="px-4 py-3 text-xs text-red-600 dark:text-red-400">
-                                    {lookupError}
-                                  </p>
-                                ) : lookupResults.length === 0 ? (
-                                  <p className="px-4 py-6 text-xs text-slate-500 text-center">
-                                    {lookupLoading
-                                      ? 'Searching directory…'
-                                      : 'No matching staff, students, or guardians found.'}
-                                  </p>
+                          <SearchField<UserLookupCandidate>
+                            id="user-lookup-input"
+                            value={lookupQuery}
+                            onChange={setLookupQuery}
+                            onSearch={setDebouncedLookupQuery}
+                            onClear={() => {
+                              setDebouncedLookupQuery('');
+                              setLookupResults([]);
+                              setLookupHasSearched(false);
+                            }}
+                            placeholder="Search by name, admission #, staff #, email, or phone…"
+                            ariaLabel="Search existing staff, students, or parents/guardians"
+                            loading={lookupLoading}
+                            hasSearched={lookupHasSearched}
+                            error={lookupError}
+                            inputClassName="w-full h-10 pl-10 pr-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-950 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25 transition-colors"
+                            results={lookupResults}
+                            getItemKey={(cand) => `${cand.entityType}-${cand.id}`}
+                            isItemDisabled={(cand) => cand.alreadyHasAccount}
+                            onSelectItem={handleSelectCandidate}
+                            maxResultsHeightClassName="max-h-64"
+                            resultsClassName="border-slate-200 dark:border-slate-700"
+                            loadingState={
+                              <p className="px-4 py-6 text-xs text-slate-500 text-center">
+                                Searching directory…
+                              </p>
+                            }
+                            emptyState={
+                              <p className="px-4 py-6 text-xs text-slate-500 text-center">
+                                No matching staff, students, or guardians found.
+                              </p>
+                            }
+                            renderItem={(cand, { isActive, disabled, select }) => (
+                              <button
+                                type="button"
+                                disabled={disabled}
+                                onClick={select}
+                                className={`w-full text-left px-4 py-3 flex items-center justify-between gap-3 disabled:opacity-60 disabled:cursor-not-allowed transition-colors ${
+                                  isActive
+                                    ? 'bg-slate-50 dark:bg-slate-800/60'
+                                    : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                                }`}
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
+                                    {cand.entityType === 'STAFF' ? (
+                                      <Briefcase className="w-3.5 h-3.5" />
+                                    ) : cand.entityType === 'STUDENT' ? (
+                                      <GraduationCap className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <Users className="w-3.5 h-3.5" />
+                                    )}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                      {cand.fullName}{' '}
+                                      <span className="font-normal text-slate-500">
+                                        ·{' '}
+                                        {cand.entityType === 'GUARDIAN'
+                                          ? 'Guardian'
+                                          : cand.entityType === 'STAFF'
+                                            ? 'Staff'
+                                            : 'Student'}
+                                      </span>
+                                    </p>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                      {cand.subtitle}
+                                      {cand.email
+                                        ? ` · ${cand.email}`
+                                        : cand.phone
+                                          ? ` · ${cand.phone}`
+                                          : ''}
+                                    </p>
+                                  </div>
+                                </div>
+                                {disabled ? (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 whitespace-nowrap shrink-0">
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-[#228B22] dark:text-[#4ade80]" />
+                                    Has account
+                                  </span>
                                 ) : (
-                                  <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-                                    {lookupResults.map((cand) => (
-                                      <li key={`${cand.entityType}-${cand.id}`}>
-                                        <button
-                                          type="button"
-                                          disabled={cand.alreadyHasAccount}
-                                          onClick={() => handleSelectCandidate(cand)}
-                                          className="w-full text-left px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
-                                        >
-                                          <div className="flex items-center gap-3 min-w-0">
-                                            <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
-                                              {cand.entityType === 'STAFF' ? (
-                                                <Briefcase className="w-3.5 h-3.5" />
-                                              ) : cand.entityType === 'STUDENT' ? (
-                                                <GraduationCap className="w-3.5 h-3.5" />
-                                              ) : (
-                                                <Users className="w-3.5 h-3.5" />
-                                              )}
-                                            </div>
-                                            <div className="min-w-0">
-                                              <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                                                {cand.fullName}{' '}
-                                                <span className="font-normal text-slate-500">
-                                                  ·{' '}
-                                                  {cand.entityType === 'GUARDIAN'
-                                                    ? 'Guardian'
-                                                    : cand.entityType === 'STAFF'
-                                                      ? 'Staff'
-                                                      : 'Student'}
-                                                </span>
-                                              </p>
-                                              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                                {cand.subtitle}
-                                                {cand.email
-                                                  ? ` · ${cand.email}`
-                                                  : cand.phone
-                                                    ? ` · ${cand.phone}`
-                                                    : ''}
-                                              </p>
-                                            </div>
-                                          </div>
-                                          {cand.alreadyHasAccount ? (
-                                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 whitespace-nowrap shrink-0">
-                                              <CheckCircle2 className="w-3.5 h-3.5 text-[#228B22] dark:text-[#4ade80]" />
-                                              Has account
-                                            </span>
-                                          ) : (
-                                            <span className="text-xs font-semibold text-[#1B6E1B] dark:text-[#4ade80] whitespace-nowrap shrink-0">
-                                              Select
-                                            </span>
-                                          )}
-                                        </button>
-                                      </li>
-                                    ))}
-                                  </ul>
+                                  <span className="text-xs font-semibold text-[#1B6E1B] dark:text-[#4ade80] whitespace-nowrap shrink-0">
+                                    Select
+                                  </span>
                                 )}
-                              </div>
+                              </button>
                             )}
-                          </div>
+                          />
                         )}
                       </div>
 

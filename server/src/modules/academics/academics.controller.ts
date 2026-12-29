@@ -840,41 +840,13 @@ export class AcademicsController {
   }
 
   private resolveCourseworkManageScope(ctx: ReturnType<typeof getAuthContext>, schoolId: string) {
-    const scope = resolveSchoolScopeAndPermission(
+    return resolveSchoolScopeAndPermission(
       ctx,
       schoolId,
-      'academic.read',
+      ['academic.coursework.manage', 'academic.manage'],
       this.authz,
       this.memberships
     );
-    let hasAcademicManage = Boolean(ctx.isPlatformAdmin);
-    if (!hasAcademicManage) {
-      try {
-        resolveSchoolScopeAndPermission(
-          ctx,
-          schoolId,
-          'academic.manage',
-          this.authz,
-          this.memberships
-        );
-        hasAcademicManage = true;
-      } catch {
-        hasAcademicManage = false;
-      }
-    }
-    const isTeacherOrAdmin = this.academics.canUserManageCoursework(
-      ctx.userId,
-      scope.organizationId,
-      schoolId
-    );
-    if (!hasAcademicManage && !isTeacherOrAdmin) {
-      throw new ApiError(
-        403,
-        'FORBIDDEN_PERMISSION',
-        'Only teachers or academic administrators can manage homework and coursework.'
-      );
-    }
-    return scope;
   }
 
   @Get('schools/:schoolId/student-assignments')

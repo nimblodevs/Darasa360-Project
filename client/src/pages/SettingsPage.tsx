@@ -414,7 +414,6 @@ export function SettingsPage() {
 
   const roleKey = data?.roleKey ?? activeRoleKey ?? (user?.isPlatformAdmin ? 'platform_admin' : null);
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
-  const isAuditor = roleKey === 'auditor';
 
   const tabs = useMemo(() => {
     const caps = data?.capabilities;
@@ -430,7 +429,7 @@ export function SettingsPage() {
     if (caps?.canViewPlatform || isPlatformAdmin) {
       list.push({ id: 'platform', label: 'Platform', icon: Globe, readOnly: !caps?.canEditPlatform });
     }
-    if (caps?.canViewOrganization || isPlatformAdmin || roleKey === 'organization_admin') {
+    if (caps?.canViewOrganization || isPlatformAdmin) {
       list.push({
         id: 'organization',
         label: 'Organization',
@@ -438,13 +437,7 @@ export function SettingsPage() {
         readOnly: !caps?.canEditOrganization,
       });
     }
-    if (
-      caps?.canViewSchool ||
-      isPlatformAdmin ||
-      roleKey === 'organization_admin' ||
-      roleKey === 'school_admin' ||
-      isAuditor
-    ) {
+    if (caps?.canViewSchool || isPlatformAdmin) {
       list.push({
         id: 'school',
         label: 'School',
@@ -452,14 +445,7 @@ export function SettingsPage() {
         readOnly: !caps?.canEditSchool,
       });
     }
-    if (
-      caps?.canViewCampus ||
-      isPlatformAdmin ||
-      roleKey === 'organization_admin' ||
-      roleKey === 'school_admin' ||
-      roleKey === 'campus_admin' ||
-      isAuditor
-    ) {
+    if (caps?.canViewCampus || isPlatformAdmin) {
       list.push({
         id: 'campus',
         label: 'Branch',
@@ -467,14 +453,7 @@ export function SettingsPage() {
         readOnly: !caps?.canEditCampus,
       });
     }
-    if (
-      caps?.canViewFinance ||
-      isPlatformAdmin ||
-      roleKey === 'organization_admin' ||
-      roleKey === 'school_admin' ||
-      roleKey === 'bursar' ||
-      isAuditor
-    ) {
+    if (caps?.canViewFinance || isPlatformAdmin) {
       list.push({
         id: 'finance',
         label: 'Finance',
@@ -482,13 +461,7 @@ export function SettingsPage() {
         readOnly: !caps?.canEditFinance,
       });
     }
-    if (
-      caps?.canViewCompliance ||
-      isPlatformAdmin ||
-      roleKey === 'organization_admin' ||
-      roleKey === 'school_admin' ||
-      isAuditor
-    ) {
+    if (caps?.canViewCompliance || isPlatformAdmin) {
       list.push({
         id: 'compliance',
         label: 'Audit & compliance',
@@ -498,7 +471,7 @@ export function SettingsPage() {
     }
 
     return list;
-  }, [data?.capabilities, isPlatformAdmin, roleKey, isAuditor]);
+  }, [data?.capabilities, isPlatformAdmin]);
 
   useEffect(() => {
     if (tabs.length > 0 && !tabs.some((t) => t.id === activeTab)) {

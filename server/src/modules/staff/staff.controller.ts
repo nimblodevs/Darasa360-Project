@@ -52,6 +52,7 @@ import {
   verifyPhoneVerificationProof,
 } from '../../common/utils/contact-verification.ts';
 import {
+  canRestoreArchivedRecords,
   canViewArchivedRecords,
   getAuthContext,
   parseArchiveScope,
@@ -101,7 +102,7 @@ export class StaffController {
       throw new ApiError(
         403,
         'FORBIDDEN_PERMISSION',
-        'Only platform administrators and organization administrators can view archived staff.'
+        'You do not have permission to view archived staff.'
       );
     }
     const items = this.staff.listStaff({
@@ -166,7 +167,7 @@ export class StaffController {
       throw new ApiError(
         403,
         'FORBIDDEN_PERMISSION',
-        'Only platform administrators and organization administrators can export archived staff.'
+        'You do not have permission to export archived staff.'
       );
     }
 
@@ -670,15 +671,15 @@ export class StaffController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'staff.read',
+      ['student.restore', 'staff.read'],
       this.authz,
       this.memberships
     );
-    if (!canViewArchivedRecords(ctx, organizationId, this.memberships)) {
+    if (!canRestoreArchivedRecords(ctx, organizationId, this.memberships)) {
       throw new ApiError(
         403,
         'FORBIDDEN_PERMISSION',
-        'Only platform administrators and organization administrators can reactivate archived staff.'
+        'You do not have permission to reactivate archived staff.'
       );
     }
     const member = this.staff.restoreStaff({
@@ -707,7 +708,7 @@ export class StaffController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'staff.manage',
+      ['staff.assignment.manage', 'staff.manage'],
       this.authz,
       this.memberships
     );
@@ -741,7 +742,7 @@ export class StaffController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'staff.manage',
+      ['staff.assignment.manage', 'staff.manage'],
       this.authz,
       this.memberships
     );
@@ -835,7 +836,7 @@ export class StaffController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'staff.read',
+      'student.medical.read',
       this.authz,
       this.memberships
     );
@@ -867,7 +868,7 @@ export class StaffController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'staff.manage',
+      'student.medical.manage',
       this.authz,
       this.memberships
     );
@@ -901,7 +902,7 @@ export class StaffController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'staff.manage',
+      'student.medical.manage',
       this.authz,
       this.memberships
     );
@@ -937,7 +938,7 @@ export class StaffController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'staff.manage',
+      'student.medical.manage',
       this.authz,
       this.memberships
     );
@@ -972,7 +973,7 @@ export class StaffController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'staff.manage',
+      'student.medical.manage',
       this.authz,
       this.memberships
     );
@@ -1006,7 +1007,7 @@ export class StaffController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'staff.manage',
+      'student.medical.manage',
       this.authz,
       this.memberships
     );
@@ -1042,7 +1043,7 @@ export class StaffController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'staff.manage',
+      'student.medical.manage',
       this.authz,
       this.memberships
     );
@@ -1077,7 +1078,7 @@ export class StaffController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'staff.manage',
+      'student.medical.manage',
       this.authz,
       this.memberships
     );

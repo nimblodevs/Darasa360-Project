@@ -236,7 +236,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/guardians',
     icon: Users,
     section: 'operations',
-    permission: 'student.read',
+    permission: 'guardian.read',
     indent: true,
     parentPath: '/app/students',
   },
@@ -245,7 +245,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/guardians/new',
     icon: UserPlus,
     section: 'operations',
-    permission: 'student.update',
+    permission: 'guardian.manage',
     indent: true,
     parentPath: '/app/students',
   },
@@ -405,14 +405,14 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/roles',
     icon: Shield,
     section: 'access',
-    permission: 'membership.role.assign',
+    permission: 'rbac.read',
   },
   {
     label: 'Add Role',
     path: '/app/roles/new',
     icon: ShieldPlus,
     section: 'access',
-    permission: 'membership.role.assign',
+    permission: 'rbac.manage',
     indent: true,
     parentPath: '/app/roles',
   },
@@ -421,7 +421,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/permissions',
     icon: KeyRound,
     section: 'access',
-    permission: 'membership.role.assign',
+    permission: 'rbac.read',
   },
   {
     label: 'Audit Logs',
@@ -459,22 +459,17 @@ export function formatRoleBreadcrumb(
   roleKey: string | null | undefined
 ): string {
   if (!ctx) return 'Darasa360°';
-  if (roleKey === 'platform_admin' || roleKey === 'organization_admin') {
+  if (roleKey === 'platform_admin' || ctx.scope === 'ORGANIZATION') {
     return ctx.organizationName;
   }
-  if (roleKey === 'school_admin' || roleKey === 'auditor' || ctx.scope === 'SCHOOL') {
+  if (ctx.scope === 'SCHOOL') {
     return ctx.schoolName ?? ctx.organizationName;
   }
-  if (
-    roleKey === 'campus_admin' ||
-    roleKey === 'teacher' ||
-    roleKey === 'bursar' ||
-    ctx.scope === 'CAMPUS'
-  ) {
+  if (ctx.scope === 'CAMPUS') {
     const schoolLabel = ctx.schoolName ?? ctx.organizationName;
     return ctx.campusName ? `${schoolLabel} · ${ctx.campusName}` : schoolLabel;
   }
-  return ctx.scope === 'ORGANIZATION' ? ctx.organizationName : (ctx.schoolName ?? ctx.organizationName);
+  return ctx.schoolName ?? ctx.organizationName;
 }
 
 function formatRoleLabel(roleKey: string | null | undefined): string {
@@ -699,14 +694,18 @@ export function AppShell({
   const currentRoleKey =
     activeRoleKey ?? activeContext?.roleKeys[0] ?? (user?.isPlatformAdmin ? 'platform_admin' : null);
 
+  const isOrgScopedRole =
+    !user?.isPlatformAdmin &&
+    activeContext?.scope === 'ORGANIZATION' &&
+    Boolean(activeContext?.organizationId);
+
   const isSchoolWideRole =
     Boolean(user?.isPlatformAdmin) ||
-    currentRoleKey === 'organization_admin' ||
-    currentRoleKey === 'school_admin' ||
-    currentRoleKey === 'auditor';
+    activeContext?.scope === 'ORGANIZATION' ||
+    activeContext?.scope === 'SCHOOL';
 
   useEffect(() => {
-    if (user?.isPlatformAdmin || currentRoleKey !== 'organization_admin' || !activeContext?.organizationId) {
+    if (user?.isPlatformAdmin || !isOrgScopedRole || !activeContext?.organizationId) {
       setOrganizationSchools([]);
       return;
     }
@@ -740,7 +739,7 @@ export function AppShell({
     return () => {
       cancelled = true;
     };
-  }, [user?.isPlatformAdmin, currentRoleKey, activeContext?.organizationId, activeContext?.organizationName]);
+  }, [user?.isPlatformAdmin, isOrgScopedRole, activeContext?.organizationId, activeContext?.organizationName]);
 
   useEffect(() => {
     if (!isSchoolWideRole || !activeContext?.schoolId) {
@@ -891,6 +890,7 @@ export function AppShell({
   const effectiveRoleKey =
     currentRoleKey ?? user?.roleKey ?? (user?.isPlatformAdmin ? 'platform_admin' : 'user');
   const isSelfStudent = !user?.isPlatformAdmin && effectiveRoleKey === 'student';
+  const isSelfParent = !user?.isPlatformAdmin && effectiveRoleKey === 'parent';
   const isSelfUser = !user?.isPlatformAdmin && (!activeContext || effectiveRoleKey === 'user');
 
   const visibleNav = NAV_ITEMS.filter((item) => {
@@ -899,28 +899,74 @@ export function AppShell({
       return (
         Boolean(user?.isPlatformAdmin) ||
         isSelfUser ||
-        Boolean(activeContext && hasPermission('application.create'))
+        isSelfParent ||
+        Boolean(activeContext && (hasPermission('application.self.submit') || hasPermission('application.create')))
       );
     }
     if (item.path === '/app/my-applications') {
-      return isSelfUser || isSelfStudent;
+      return (
+        isSelfUser ||
+        isSelfStudent ||
+        isSelfParent ||
+        Boolean(activeContext && hasPermission('application.self.read'))
+      );
     }
     if (item.path === '/app/my-profile') {
-      return isSelfStudent;
+      return isSelfStudent || Boolean(activeContext && hasPermission('student.self.read'));
     }
     if (item.path === '/app/dashboard') {
-      return !isSelfUser && !isSelfStudent;
+      return !isSelfUser && !isSelfStudent && !isSelfParent;
     }
     if (item.path === '/app/organizations/new') {
-      return !isSelfStudent;
+      return (
+        Boolean(user?.isPlatformAdmin) ||
+        hasPermission('organization.create') ||
+        (contexts.length === 0 && !isSelfStudent && !isSelfParent)
+      );
     }
     if (item.path === '/app/schools' || item.path === '/app/schools/list' || item.path === '/app/schools/new') {
       return canViewSchools;
     }
     if (item.path === '/app/branches') return canViewBranches;
+    if (item.path === '/app/roles/new') {
+      return (
+        Boolean(user?.isPlatformAdmin) ||
+        Boolean(
+          activeContext &&
+            activeContext.scope === 'ORGANIZATION' &&
+            (hasPermission('rbac.manage') || hasPermission('membership.role.assign'))
+        )
+      );
+    }
+    if (item.path === '/app/roles' || item.path === '/app/permissions') {
+      return (
+        Boolean(user?.isPlatformAdmin) ||
+        Boolean(
+          activeContext &&
+            !isSelfUser &&
+            !isSelfStudent &&
+            !isSelfParent &&
+            (hasPermission('rbac.read') ||
+              hasPermission('rbac.manage') ||
+              hasPermission('membership.role.assign'))
+        )
+      );
+    }
+    if (item.path === '/app/students/assignments') {
+      return (
+        Boolean(user?.isPlatformAdmin) ||
+        Boolean(
+          activeContext &&
+            !isSelfUser &&
+            !isSelfStudent &&
+            !isSelfParent &&
+            (hasPermission('academic.read') || hasPermission('student.read'))
+        )
+      );
+    }
     if (!item.permission) return true;
     if (user?.isPlatformAdmin) return true;
-    if (!activeContext || isSelfUser || isSelfStudent) return false;
+    if (!activeContext || isSelfUser || isSelfStudent || isSelfParent) return false;
     return hasPermission(item.permission);
   });
 
@@ -1118,7 +1164,7 @@ export function AppShell({
   }, [user?.isPlatformAdmin, platformSchools, activeContext?.organizationId]);
 
   const assignedSchoolContexts = useMemo<AuthorizedContext[]>(() => {
-    if (user?.isPlatformAdmin || currentRoleKey === 'organization_admin') return [];
+    if (user?.isPlatformAdmin || isOrgScopedRole) return [];
     const seen = new Map<string, AuthorizedContext>();
     for (const ctx of contexts) {
       if (!ctx.schoolId) continue;
@@ -1128,7 +1174,7 @@ export function AppShell({
       }
     }
     return Array.from(seen.values());
-  }, [user?.isPlatformAdmin, currentRoleKey, contexts]);
+  }, [user?.isPlatformAdmin, isOrgScopedRole, contexts]);
 
   const assignedCampusContexts = useMemo<AuthorizedContext[]>(() => {
     if (isSchoolWideRole) return [];
@@ -1144,7 +1190,7 @@ export function AppShell({
 
   const schoolSwitcherMode: 'platform' | 'organization' | 'assigned' | null = user?.isPlatformAdmin
     ? 'platform'
-    : currentRoleKey === 'organization_admin' && activeContext?.organizationId && organizationSchools.length > 0
+    : isOrgScopedRole && activeContext?.organizationId && organizationSchools.length > 0
       ? 'organization'
       : assignedSchoolContexts.length > 1
         ? 'assigned'
@@ -1172,7 +1218,7 @@ export function AppShell({
         campusName: null,
         campusCode: null,
         isDefaultCampus: false,
-        roleKeys: ['organization_admin'],
+        roleKeys: activeContext?.roleKeys.length ? activeContext.roleKeys : ['organization_admin'],
         permissions: activeContext?.permissions ?? [],
       }));
     }
@@ -1269,7 +1315,7 @@ export function AppShell({
 
   const activeOrganizationContext = useMemo<AuthorizedContext | null>(() => {
     if (!activeContext?.organizationId) return null;
-    if (!user?.isPlatformAdmin && currentRoleKey !== 'organization_admin') return null;
+    if (!user?.isPlatformAdmin && !isOrgScopedRole) return null;
     return {
       key: `ORGANIZATION:${activeContext.organizationId}`,
       scope: 'ORGANIZATION',
@@ -1283,10 +1329,21 @@ export function AppShell({
       campusName: null,
       campusCode: null,
       isDefaultCampus: false,
-      roleKeys: user?.isPlatformAdmin ? ['platform_admin', 'organization_admin'] : ['organization_admin'],
+      roleKeys: user?.isPlatformAdmin
+        ? ['platform_admin', 'organization_admin']
+        : activeContext.roleKeys.length
+          ? activeContext.roleKeys
+          : ['organization_admin'],
       permissions: user?.isPlatformAdmin ? [] : activeContext.permissions,
     };
-  }, [user?.isPlatformAdmin, currentRoleKey, activeContext?.organizationId, activeContext?.organizationName, activeContext?.permissions]);
+  }, [
+    user?.isPlatformAdmin,
+    isOrgScopedRole,
+    activeContext?.organizationId,
+    activeContext?.organizationName,
+    activeContext?.roleKeys,
+    activeContext?.permissions,
+  ]);
 
   const handleSwitch = async (ctx: AuthorizedContext | null, nextRoleKey?: string) => {
     setContextMenuOpen(false);
@@ -1542,7 +1599,15 @@ export function AppShell({
             onBlur={isRail ? hideRailTooltip : undefined}
             onClick={() => {
               hideRailTooltip();
-              navigate(isSelfStudent ? '/app/my-profile' : isSelfUser ? '/app/apply' : '/app/dashboard');
+              navigate(
+                isSelfStudent
+                  ? '/app/my-profile'
+                  : isSelfParent
+                    ? '/app/my-applications'
+                    : isSelfUser
+                      ? '/app/apply'
+                      : '/app/dashboard'
+              );
             }}
             className="focus-visible:outline-2 focus-visible:outline-slate-400 dark:focus-visible:outline-slate-500 rounded-lg p-1 transition-opacity hover:opacity-85"
           >

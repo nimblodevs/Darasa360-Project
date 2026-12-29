@@ -53,40 +53,44 @@ export class SettingsController {
   }
 
   private getCapabilities(ctx: ReturnType<typeof getAuthContext>): SettingsCapabilities {
-    const roleKey = ctx.isPlatformAdmin
-      ? 'platform_admin'
-      : ctx.roleKeys[0] ?? null;
     const isPlatformAdmin = Boolean(ctx.isPlatformAdmin);
-    const isOrganizationAdmin = roleKey === 'organization_admin';
-    const isSchoolAdmin = roleKey === 'school_admin';
-    const isCampusAdmin = roleKey === 'campus_admin';
-    const isBursar = roleKey === 'bursar';
-    const isAuditor = roleKey === 'auditor';
+    const perms = new Set(ctx.permissions);
 
     const hasOrganization = Boolean(ctx.organizationId);
     const hasSchool = Boolean(ctx.schoolId);
     const hasCampus = Boolean(ctx.campusId);
 
+    const canEditOrgScoped =
+      hasOrganization &&
+      ctx.scope === 'ORGANIZATION' &&
+      (perms.has('settings.school.manage') || perms.has('organization.create'));
+
     return {
-      canViewPlatform: isPlatformAdmin,
-      canEditPlatform: isPlatformAdmin,
-      canViewOrganization: hasOrganization && (isPlatformAdmin || isOrganizationAdmin || isAuditor),
-      canEditOrganization: hasOrganization && (isPlatformAdmin || isOrganizationAdmin),
-      canViewSchool: hasSchool && (isPlatformAdmin || isOrganizationAdmin || isSchoolAdmin || isAuditor),
-      canEditSchool: hasSchool && (isPlatformAdmin || isOrganizationAdmin || isSchoolAdmin),
-      canViewCampus:
-        hasCampus && (isPlatformAdmin || isOrganizationAdmin || isSchoolAdmin || isCampusAdmin || isAuditor),
+      canViewPlatform: isPlatformAdmin && perms.has('platform.organizations.read'),
+      canEditPlatform: isPlatformAdmin && perms.has('platform.organizations.manage'),
+      canViewOrganization:
+        hasOrganization && (isPlatformAdmin || perms.has('organization.read')),
+      canEditOrganization: hasOrganization && (isPlatformAdmin || canEditOrgScoped),
+      canViewSchool: hasSchool && (isPlatformAdmin || perms.has('school.read')),
+      canEditSchool:
+        hasSchool &&
+        (isPlatformAdmin || perms.has('settings.school.manage') || perms.has('school.update')),
+      canViewCampus: hasCampus && (isPlatformAdmin || perms.has('campus.read')),
       canEditCampus:
-        hasCampus && (isPlatformAdmin || isOrganizationAdmin || isSchoolAdmin || isCampusAdmin),
+        hasCampus &&
+        (isPlatformAdmin || perms.has('settings.school.manage') || perms.has('campus.update')),
       canViewFinance:
         (hasSchool || hasOrganization) &&
-        (isPlatformAdmin || isOrganizationAdmin || isSchoolAdmin || isBursar || isAuditor),
+        (isPlatformAdmin || perms.has('settings.finance.read') || perms.has('finance.read')),
       canEditFinance:
-        (hasSchool || hasOrganization) && (isPlatformAdmin || isOrganizationAdmin || isSchoolAdmin || isBursar),
+        (hasSchool || hasOrganization) &&
+        (isPlatformAdmin || perms.has('settings.finance.manage')),
       canViewCompliance:
-        hasOrganization && (isPlatformAdmin || isOrganizationAdmin || isSchoolAdmin || isAuditor),
+        hasOrganization &&
+        (isPlatformAdmin || perms.has('settings.compliance.read') || perms.has('audit.read')),
       canEditCompliance:
-        hasOrganization && (isPlatformAdmin || isOrganizationAdmin || isSchoolAdmin),
+        hasOrganization &&
+        (isPlatformAdmin || perms.has('settings.compliance.manage')),
     };
   }
 
@@ -97,7 +101,7 @@ export class SettingsController {
   }
 
   private resolveComplianceKey(ctx: ReturnType<typeof getAuthContext>): string | null {
-    if (ctx.schoolId && !ctx.isPlatformAdmin && ctx.roleKeys[0] === 'school_admin') {
+    if (ctx.schoolId && !ctx.isPlatformAdmin && ctx.scope !== 'ORGANIZATION') {
       return `school:${ctx.schoolId}`;
     }
     if (ctx.organizationId) return `organization:${ctx.organizationId}`;

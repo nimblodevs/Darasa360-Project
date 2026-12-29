@@ -101,14 +101,17 @@ export function parseActiveRoleHeader(req: FastifyRequest): string | null {
 export function resolveSchoolScopeAndPermission(
   ctx: RequestAuthContext,
   schoolId: string,
-  permission: string,
+  permission: string | string[],
   authz: SchoolAccessAsserter,
   memberships: AuthorizedContextsReader
 ): { organizationId: string; allowedCampusIds: string[] | null } {
   const { organizationId } = authz.assertSchoolAccess(ctx, schoolId);
+  const requiredList = Array.isArray(permission) ? permission : [permission];
+  const hasRequired = (perms: string[]) => requiredList.some((p) => perms.includes(p));
+
   if (ctx.isPlatformAdmin || ctx.isDevRoleOverride) {
-    if (!ctx.permissions.includes(permission)) {
-      throw new ApiError(403, 'FORBIDDEN_PERMISSION', `Missing required permission: ${permission}`);
+    if (!hasRequired(ctx.permissions)) {
+      throw new ApiError(403, 'FORBIDDEN_PERMISSION', `Missing required permission: ${requiredList[0]}`);
     }
     const hasSchoolWide = ctx.isPlatformAdmin || ctx.scope === 'ORGANIZATION' || ctx.scope === 'SCHOOL';
     const allowedCampusIds = hasSchoolWide
@@ -125,9 +128,9 @@ export function resolveSchoolScopeAndPermission(
         c.organizationId === organizationId &&
         (c.scope === 'ORGANIZATION' || c.schoolId === schoolId)
     );
-  const permitted = matchingContexts.filter((c) => c.permissions.includes(permission));
+  const permitted = matchingContexts.filter((c) => hasRequired(c.permissions));
   if (permitted.length === 0) {
-    throw new ApiError(403, 'FORBIDDEN_PERMISSION', `Missing required permission: ${permission}`);
+    throw new ApiError(403, 'FORBIDDEN_PERMISSION', `Missing required permission: ${requiredList[0]}`);
   }
   const hasSchoolWide = permitted.some(
     (c) => c.scope === 'ORGANIZATION' || (c.scope === 'SCHOOL' && c.schoolId === schoolId)
@@ -156,8 +159,8 @@ export function canViewArchivedRecords(
   if (ctx.isDevRoleOverride) {
     return (
       ctx.organizationId === organizationId &&
-      ctx.scope === 'ORGANIZATION' &&
-      ctx.roleKeys.includes('organization_admin')
+      (ctx.permissions.includes('student.archive.read') ||
+        ctx.permissions.includes('student.restore'))
     );
   }
   return memberships
@@ -165,7 +168,29 @@ export function canViewArchivedRecords(
     .some(
       (c) =>
         c.organizationId === organizationId &&
-        c.scope === 'ORGANIZATION' &&
-        c.roleKeys.includes('organization_admin')
+        (c.permissions.includes('student.archive.read') ||
+          c.permissions.includes('student.restore'))
     );
 }
+
+export function canRestoreArchivedRecords(
+  ctx: RequestAuthContext,
+  organizationId: string,
+  memberships: AuthorizedContextsReader
+): boolean {
+  if (ctx.isPlatformAdmin) return true;
+  if (ctx.isDevRoleOverride) {
+    return (
+      ctx.organizationId === organizationId &&
+      ctx.permissions.includes('student.restore')
+    );
+  }
+  return memberships
+    .getAuthorizedContextsForUser(ctx.userId)
+    .some(
+      (c) =>
+        c.organizationId === organizationId &&
+        c.permissions.includes('student.restore')
+    );
+}
+
