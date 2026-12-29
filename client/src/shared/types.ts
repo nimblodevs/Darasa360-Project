@@ -1302,6 +1302,11 @@ export const SYSTEM_PERMISSIONS: Array<{
   { key: 'staff.assignment.manage', resource: 'staff', action: 'assignment.manage', description: 'Assign teachers to branches, classes, and subjects' },
   { key: 'finance.read', resource: 'finance', action: 'read', description: 'Read finance & fee records, student invoices, and payment receipts' },
   { key: 'finance.manage', resource: 'finance', action: 'manage', description: 'Configure fee schedules, record payments, issue credit notes, and manage student credit balances' },
+  { key: 'parent.link.manage', resource: 'parent', action: 'link.manage', description: 'Create, approve, update, and revoke parent-student links' },
+  { key: 'parent.leave.review', resource: 'parent', action: 'leave.review', description: 'View and acknowledge student leave/sick notes submitted by parents' },
+  { key: 'parent.pickup.verify', resource: 'parent', action: 'pickup.verify', description: 'Verify authorized gate pickups for students at campus gates' },
+  { key: 'parent.announcement.manage', resource: 'parent', action: 'announcement.manage', description: 'Publish school/campus/grade circulars and track digital consent' },
+  { key: 'parent.self.portal', resource: 'parent', action: 'self.portal', description: 'Access parent portal for linked children, leave notes, pickups, and consent' },
 ];
 
 export const SYSTEM_ROLES: Array<{
@@ -1364,6 +1369,11 @@ export const SYSTEM_ROLES: Array<{
       'staff.assignment.manage',
       'finance.read',
       'finance.manage',
+      'attendance.settings.read',
+      'attendance.settings.manage',
+      'attendance.take',
+      'attendance.override',
+      'attendance.monitor.read',
     ],
   },
   {
@@ -1417,6 +1427,11 @@ export const SYSTEM_ROLES: Array<{
       'staff.assignment.manage',
       'finance.read',
       'finance.manage',
+      'attendance.settings.read',
+      'attendance.settings.manage',
+      'attendance.take',
+      'attendance.override',
+      'attendance.monitor.read',
     ],
   },
   {
@@ -1467,6 +1482,15 @@ export const SYSTEM_ROLES: Array<{
       'staff.assignment.manage',
       'finance.read',
       'finance.manage',
+      'parent.link.manage',
+      'parent.leave.review',
+      'parent.pickup.verify',
+      'parent.announcement.manage',
+      'attendance.settings.read',
+      'attendance.settings.manage',
+      'attendance.take',
+      'attendance.override',
+      'attendance.monitor.read',
     ],
   },
   {
@@ -1502,6 +1526,15 @@ export const SYSTEM_ROLES: Array<{
       'staff.read',
       'staff.manage',
       'staff.assignment.manage',
+      'parent.link.manage',
+      'parent.leave.review',
+      'parent.pickup.verify',
+      'parent.announcement.manage',
+      'attendance.settings.read',
+      'attendance.settings.manage',
+      'attendance.take',
+      'attendance.override',
+      'attendance.monitor.read',
     ],
   },
   {
@@ -1520,6 +1553,9 @@ export const SYSTEM_ROLES: Array<{
       'guardian.read',
       'staff.read',
       'staff.assignment.manage',
+      'attendance.settings.read',
+      'attendance.take',
+      'attendance.monitor.read',
     ],
   },
   {
@@ -1555,6 +1591,9 @@ export const SYSTEM_ROLES: Array<{
       'academic.read',
       'academic.coursework.manage',
       'staff.read',
+      'parent.leave.review',
+      'attendance.settings.read',
+      'attendance.take',
     ],
   },
   {
@@ -1569,6 +1608,8 @@ export const SYSTEM_ROLES: Array<{
       'student.medical.read',
       'student.medical.manage',
       'staff.read',
+      'attendance.settings.read',
+      'attendance.override',
     ],
   },
   {
@@ -1630,10 +1671,21 @@ export const SYSTEM_ROLES: Array<{
     ],
   },
   {
+    key: 'gate_security',
+    name: 'Gate Security Officer',
+    scopeDefault: 'CAMPUS',
+    permissionKeys: ['school.read', 'campus.read', 'student.read', 'parent.pickup.verify', 'attendance.override'],
+  },
+  {
     key: 'parent',
     name: 'Parent / Guardian',
     scopeDefault: 'SCHOOL',
-    permissionKeys: ['student.guardian.self.read', 'application.self.read', 'application.self.submit'],
+    permissionKeys: [
+      'student.guardian.self.read',
+      'application.self.read',
+      'application.self.submit',
+      'parent.self.portal',
+    ],
   },
   {
     key: 'user',
@@ -1645,7 +1697,7 @@ export const SYSTEM_ROLES: Array<{
     key: 'student',
     name: 'Student',
     scopeDefault: 'SCHOOL',
-    permissionKeys: ['student.self.read'],
+    permissionKeys: ['student.self.read', 'attendance.self.read'],
   },
 ];
 
@@ -2124,6 +2176,514 @@ export interface StudentBillingSummary {
   creditBalances: StudentCreditBalanceRecord[];
   payments: InvoicePaymentRecord[];
 }
+
+// ---- Parent Module (Phases 1-4) ----
+
+export type ParentRelationship = 'mother' | 'father' | 'guardian' | 'sponsor';
+export type ParentLinkStatus = 'pending_verification' | 'active' | 'revoked';
+export type ParentLanguage = 'en' | 'sw';
+export type ParentLeaveType = 'sick_leave' | 'family_event' | 'early_pickup' | 'other';
+export type ParentLeaveStatus = 'pending' | 'acknowledged' | 'approved' | 'rejected';
+export type AttendanceStatus = 'present' | 'absent' | 'late' | 'excused';
+export type AnnouncementCategory = 'general' | 'urgent' | 'trip_consent' | 'fee_notice' | 'academic';
+
+export interface ParentNotificationPreferences {
+  sms: boolean;
+  push: boolean;
+  email: boolean;
+  quietHours: boolean;
+}
+
+export interface ParentProfileSummary {
+  userId: string;
+  schoolId: string;
+  fullName?: string;
+  email?: string | null;
+  phone?: string | null;
+  preferredLanguage: ParentLanguage;
+  notificationPreferences: ParentNotificationPreferences;
+  hasNationalId: boolean;
+  updatedAt: string;
+}
+
+export interface ParentChildSummary {
+  id: string;
+  fullName: string;
+  firstName?: string;
+  lastName?: string;
+  admissionNumber: string;
+  gradeLevel: string;
+  gradeLevelId?: string | null;
+  classSectionId?: string | null;
+  stream: string | null;
+  campusId: string;
+  campusName: string;
+  schoolId?: string;
+  schoolName?: string;
+  boardingPreference: string;
+  linkId: string;
+  relationship: ParentRelationship;
+  isPrimaryContact: boolean;
+  canViewAcademics: boolean;
+  canViewFinance: boolean;
+  isAuthorizedPickup: boolean;
+  status: ParentLinkStatus;
+}
+
+export interface ParentPendingClaimSummary {
+  linkId: string;
+  studentId: string;
+  studentName: string;
+  admissionNumber: string;
+  status: ParentLinkStatus;
+  requestedAt: string;
+}
+
+export interface ParentDashboardChildCard {
+  studentId: string;
+  fullName: string;
+  admissionNumber: string;
+  gradeLevel: string;
+  stream: string | null;
+  campusId: string;
+  campusName: string;
+  boardingPreference: string;
+  permissions: {
+    relationship: ParentRelationship;
+    isPrimaryContact: boolean;
+    canViewAcademics: boolean;
+    canViewFinance: boolean;
+    isAuthorizedPickup: boolean;
+  };
+  academics: {
+    restricted: boolean;
+    pendingAssignments: number;
+    overdueAssignments: number;
+    holidayWorkCount: number;
+    latestReportCard: {
+      id: string;
+      termLabel: string;
+      overallGrade: string;
+      overallScore: number | null;
+    } | null;
+  };
+  finance: {
+    restricted: boolean;
+    currency: string;
+    totalInvoiced: number | null;
+    totalPaid: number | null;
+    outstandingBalance: number | null;
+    ratibaStatus: string | null;
+    lastReceiptNumber: string | null;
+    lastReceiptDate: string | null;
+  };
+  attendance: {
+    todayStatus: AttendanceStatus | 'not_marked';
+    presentDaysThisMonth: number;
+    totalDaysThisMonth: number;
+  };
+  unreadCircularsCount: number;
+  pendingLeaveRequestsCount: number;
+}
+
+export interface ParentDashboardPayload {
+  schoolId: string;
+  schoolName: string;
+  preferredLanguage: ParentLanguage;
+  children: ParentDashboardChildCard[];
+  summaryTotals: {
+    totalChildren: number;
+    totalPendingAssignments: number;
+    totalOverdueAssignments: number;
+    totalOutstandingBalance: number;
+    unreadCircularsCount: number;
+    pendingLeaveRequestsCount: number;
+  };
+}
+
+export interface ParentAttendanceEntry {
+  id: string;
+  studentId?: string;
+  attendanceDate: string;
+  status: AttendanceStatus | 'sick_bay' | 'sent_home';
+  sessionType?: string;
+  arrivalTime?: string | null;
+  leaveRequestId?: string | null;
+  remarks: string | null;
+}
+
+export interface ParentAttendanceSummary {
+  present: number;
+  late: number;
+  absent: number;
+  excused: number;
+  sickBay?: number;
+  sentHome?: number;
+  daysOpen?: number;
+  total: number;
+  attendanceRate: number;
+}
+
+export interface ParentAttendancePayload {
+  month: string;
+  records: ParentAttendanceEntry[];
+  summary: ParentAttendanceSummary;
+  termSummary?: ParentAttendanceSummary;
+  calendarExceptions?: SchoolCalendarExceptionRecord[];
+}
+
+export interface ReportCardSubjectGrade {
+  subjectName: string;
+  score: number | null;
+  grade: string;
+  cbcRubric: string | null;
+  remarks: string | null;
+}
+
+export interface ParentReportCard {
+  id: string;
+  studentId: string;
+  termLabel: string;
+  academicYearLabel: string;
+  overallScore: number | null;
+  overallGrade: string;
+  classTeacherRemarks: string;
+  principalRemarks: string;
+  subjectGrades: ReportCardSubjectGrade[];
+  publishedAt: string;
+  verificationHash: string;
+}
+
+export interface ParentChildOverviewPayload {
+  student: {
+    id: string;
+    fullName: string;
+    admissionNumber: string;
+    gradeLevel: string;
+    stream: string | null;
+    className: string | null;
+    campusId: string;
+    campusName: string;
+    boardingPreference: string;
+    allergies: string | null;
+  };
+  permissions: {
+    relationship: ParentRelationship;
+    isPrimaryContact: boolean;
+    canViewAcademics: boolean;
+    canViewFinance: boolean;
+    isAuthorizedPickup: boolean;
+  };
+  classTeacher: {
+    fullName: string;
+    email: string;
+    phone: string;
+  } | null;
+  attendanceSummary: ParentAttendancePayload['summary'];
+  reportCards: ParentReportCard[];
+  leaveRequestsCount: number;
+  activePickupsCount: number;
+}
+
+export interface ParentLeaveRequestRecord {
+  id: string;
+  schoolId: string;
+  campusId: string;
+  studentId: string;
+  parentUserId: string;
+  leaveType: ParentLeaveType;
+  startDate: string;
+  endDate: string;
+  reason: string;
+  attachmentUrl: string | null;
+  status: ParentLeaveStatus;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  reviewNotes: string | null;
+  createdAt: string;
+  studentName?: string;
+  admissionNumber?: string;
+  gradeLevel?: string;
+  campusName?: string;
+  parentName?: string;
+}
+
+export interface ParentAuthorizedPickup {
+  id: string;
+  studentId: string;
+  fullName: string;
+  relationship: string;
+  phone: string;
+  nationalIdLast4: string | null;
+  photoUrl: string | null;
+  validUntil: string | null;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface ParentAnnouncementItem {
+  id: string;
+  campusId: string | null;
+  targetGradeId: string | null;
+  campusName: string;
+  targetGradeName: string;
+  title: string;
+  body: string;
+  category: AnnouncementCategory;
+  requiresAcknowledgment: boolean;
+  consentDeadline: string | null;
+  publishedAt: string;
+  childrenStatus: Array<{
+    studentId: string;
+    studentName: string;
+    acknowledged: boolean;
+    consentGranted: boolean | null;
+    signedByName: string | null;
+    acknowledgedAt: string | null;
+  }>;
+}
+
+export interface AdminParentLinkItem {
+  id: string;
+  schoolId: string;
+  parentUserId: string;
+  studentId: string;
+  relationship: ParentRelationship;
+  isPrimaryContact: boolean;
+  canViewAcademics: boolean;
+  canViewFinance: boolean;
+  isAuthorizedPickup: boolean;
+  status: ParentLinkStatus;
+  verifiedAt: string | null;
+  createdAt: string;
+  studentName: string;
+  admissionNumber: string;
+  gradeLevel: string;
+  stream: string | null;
+  campusId: string;
+  campusName: string;
+  parentName: string;
+  parentEmail: string | null;
+  parentPhone: string | null;
+  preferredLanguage: ParentLanguage;
+}
+
+export interface ParentNotificationItem {
+  id: string;
+  channel: string;
+  category: string;
+  language: ParentLanguage;
+  title: string;
+  body: string;
+  status: 'sent' | 'deferred_quiet_hours';
+  deferredUntil: string | null;
+  createdAt: string;
+}
+
+// ---- Attendance Module (Phases 1 - 4) ----
+
+export type AttendanceMode = 'daily_once' | 'morning_afternoon' | 'lesson_based';
+export type AttendanceSessionType =
+  | 'morning'
+  | 'afternoon'
+  | 'lesson'
+  | 'evening_prep'
+  | 'dormitory';
+export type AttendanceSessionStatus = 'draft' | 'submitted' | 'locked';
+export type SessionAttendanceStatus =
+  | 'present'
+  | 'absent'
+  | 'late'
+  | 'excused'
+  | 'sick_bay'
+  | 'sent_home';
+
+export interface AttendanceSettingsRecord {
+  schoolId: string;
+  organizationId: string;
+  attendanceMode: AttendanceMode;
+  morningCutoffTime: string;
+  autoNotifyParentOnAbsent: boolean;
+  autoNotifyParentOnLate: boolean;
+  lockEditsAfterHours: number;
+  chronicAbsenceThresholdPct: number;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+export interface SchoolCalendarExceptionRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string | null;
+  exceptionDate: string;
+  title: string;
+  isInstructionalDay: boolean;
+  createdBy: string | null;
+  createdAt: string;
+}
+
+export interface AttendanceSessionRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string;
+  academicTermId: string;
+  classSectionId: string;
+  subjectId: string | null;
+  sessionDate: string;
+  sessionType: AttendanceSessionType;
+  periodNumber: number;
+  takenByTeacherId: string | null;
+  status: AttendanceSessionStatus;
+  submittedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AttendanceRosterStudentRow {
+  studentId: string;
+  admissionNumber: string;
+  fullName: string;
+  firstName: string;
+  lastName: string;
+  stream: string | null;
+  boardingPreference: 'DAY' | 'BOARDING';
+  status: SessionAttendanceStatus;
+  arrivalTime: string | null;
+  leaveRequestId: string | null;
+  leaveReason: string | null;
+  remarks: string | null;
+  parentNotifiedAt: string | null;
+}
+
+export interface PrepareAttendanceSessionPayload {
+  session: AttendanceSessionRecord;
+  classInfo: {
+    id: string;
+    name: string;
+    campusId: string;
+    campusName: string;
+    gradeLevelName: string;
+  };
+  nonInstructionalException: SchoolCalendarExceptionRecord | null;
+  isLockedForActor: boolean;
+  roster: AttendanceRosterStudentRow[];
+}
+
+export interface AttendanceDailyMonitorRow {
+  classSectionId: string;
+  className: string;
+  gradeLevelName: string;
+  streamName: string | null;
+  campusId: string;
+  campusName: string;
+  teacherId: string | null;
+  teacherName: string | null;
+  sessionId: string | null;
+  submissionStatus: 'submitted' | 'draft' | 'locked' | 'not_started';
+  submittedAt: string | null;
+  totalStudents: number;
+  presentCount: number;
+  absentCount: number;
+  lateCount: number;
+  excusedCount: number;
+  sickBayCount: number;
+  sentHomeCount: number;
+  pastCutoffMissing: boolean;
+}
+
+export interface AttendanceDailyMonitorPayload {
+  date: string;
+  sessionType: AttendanceSessionType;
+  cutoffTime: string;
+  isNonInstructionalDay: boolean;
+  nonInstructionalReason: string | null;
+  summary: {
+    totalClasses: number;
+    submittedClasses: number;
+    draftClasses: number;
+    notStartedClasses: number;
+    completionPct: number;
+    totalStudents: number;
+    presentCount: number;
+    absentCount: number;
+    lateCount: number;
+    excusedCount: number;
+  };
+  rows: AttendanceDailyMonitorRow[];
+}
+
+export interface AttendanceAnalyticsOverviewPayload {
+  term: {
+    id: string;
+    name: string;
+    startDate: string;
+    endDate: string;
+  };
+  fromDate: string;
+  toDate: string;
+  thresholdPct: number;
+  openSessionDaysCount: number;
+  studentsTrackedCount: number;
+  overallAttendanceRate: number;
+  chronicFlaggedCount: number;
+  totals: {
+    present: number;
+    absent: number;
+    late: number;
+    excused: number;
+    sickBay: number;
+    sentHome: number;
+  };
+  classBreakdown: Array<{
+    classSectionId: string;
+    className: string;
+    campusName: string;
+    studentCount: number;
+    presentOrLate: number;
+    daysOpen: number;
+    absentCount: number;
+    attendanceRate: number;
+  }>;
+}
+
+export interface ChronicAbsenteeismRow {
+  studentId: string;
+  admissionNumber: string;
+  fullName: string;
+  campusId: string;
+  campusName: string;
+  classSectionId: string | null;
+  className: string;
+  daysOpen: number;
+  present: number;
+  absent: number;
+  late: number;
+  excused: number;
+  sickBay: number;
+  sentHome: number;
+  attendanceRate: number;
+  currentConsecutiveAbsent: number;
+  maxConsecutiveAbsent: number;
+  flagReasons: string[];
+  guardianContacts: Array<{
+    fullName: string;
+    phone: string;
+    relationship: string;
+    isPrimary: boolean;
+  }>;
+}
+
+export interface ChronicAbsenteeismPayload {
+  term: { id: string; name: string };
+  thresholdPct: number;
+  minConsecutiveAbsences: number;
+  count: number;
+  students: ChronicAbsenteeismRow[];
+}
+
+
 
 
 

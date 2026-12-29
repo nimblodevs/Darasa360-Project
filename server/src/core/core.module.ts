@@ -44,6 +44,19 @@ import {
   FinanceRepository,
   FINANCE_CONTRACT,
 } from '../modules/finance/index.ts';
+import {
+  ParentPdfService,
+  ParentRepository,
+  ParentService,
+  ParentWorkerService,
+  PARENT_CONTRACT,
+} from '../modules/parent/index.ts';
+import {
+  AttendanceAlertsWorker,
+  AttendanceRepository,
+  AttendanceService,
+  ATTENDANCE_CONTRACT,
+} from '../modules/attendance/index.ts';
 import { MailService, MAIL_CONTRACT } from '../modules/mail/index.ts';
 import { DarasaDatabase } from './db.ts';
 import { SlidingWindowRateLimiter } from './rateLimiter.ts';
@@ -54,6 +67,8 @@ import {
 } from './seed.ts';
 import { seedExpandedModuleData } from './seedExpanded.ts';
 import { seedFinanceDataIfEmpty } from './seedFinance.ts';
+import { seedParentDataIfEmpty } from './seedParent.ts';
+import { seedAttendanceDataIfEmpty } from './seedAttendance.ts';
 import { PostgresClient } from '../database/postgres.client.ts';
 
 const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -91,6 +106,13 @@ export interface DarasaRuntime {
   financeReporting: FinanceReportingService;
   financeExports: FinanceExportService;
   financeReminders: FinanceReminderWorker;
+  parentRepository: ParentRepository;
+  parentPdf: ParentPdfService;
+  parentWorker: ParentWorkerService;
+  parent: ParentService;
+  attendanceRepository: AttendanceRepository;
+  attendanceWorker: AttendanceAlertsWorker;
+  attendance: AttendanceService;
   staff: StaffService;
   mail: MailService;
   authIpLimiter: SlidingWindowRateLimiter;
@@ -166,7 +188,33 @@ export function createDarasaRuntime(): DarasaRuntime {
       reconciliation: financeReconciliation,
       adjustments: financeAdjustments,
     });
+    seedParentDataIfEmpty({
+      db,
+      encryptionKey: cfg.twoFactorEncryptionKey,
+    });
+    seedAttendanceDataIfEmpty(db);
   }
+  const parentRepository = new ParentRepository(db);
+  const parentPdf = new ParentPdfService(config);
+  const parentWorker = new ParentWorkerService(parentRepository);
+  if (cfg.nodeEnv !== 'test') {
+    parentWorker.startWeeklyScheduler();
+  }
+  const parent = new ParentService(
+    parentRepository,
+    config,
+    audit,
+    events,
+    parentWorker,
+    parentPdf,
+    financeInvoicing
+  );
+  const attendanceRepository = new AttendanceRepository(db);
+  const attendanceWorker = new AttendanceAlertsWorker(attendanceRepository);
+  if (cfg.nodeEnv !== 'test') {
+    attendanceWorker.startScheduler();
+  }
+  const attendance = new AttendanceService(attendanceRepository, attendanceWorker, audit);
   const staff = new StaffService(db, organizations, audit, events);
 
   const authIpLimiter = new SlidingWindowRateLimiter(60_000, 30);
@@ -222,6 +270,13 @@ export function createDarasaRuntime(): DarasaRuntime {
     financeReporting,
     financeExports,
     financeReminders,
+    parentRepository,
+    parentPdf,
+    parentWorker,
+    parent,
+    attendanceRepository,
+    attendanceWorker,
+    attendance,
     staff,
     mail,
     authIpLimiter,
@@ -265,6 +320,11 @@ export class CoreModule {
       { provide: TOKENS.FINANCE_REPORTING, useValue: runtime.financeReporting },
       { provide: TOKENS.FINANCE_EXPORTS, useValue: runtime.financeExports },
       { provide: TOKENS.FINANCE_REMINDERS, useValue: runtime.financeReminders },
+      { provide: TOKENS.PARENT, useValue: runtime.parent },
+      { provide: TOKENS.PARENT_WORKER, useValue: runtime.parentWorker },
+      { provide: TOKENS.PARENT_PDF, useValue: runtime.parentPdf },
+      { provide: TOKENS.ATTENDANCE, useValue: runtime.attendance },
+      { provide: TOKENS.ATTENDANCE_WORKER, useValue: runtime.attendanceWorker },
       { provide: TOKENS.STAFF, useValue: runtime.staff },
       { provide: TOKENS.MAIL, useValue: runtime.mail },
       { provide: TOKENS.AUTH_IP_LIMITER, useValue: runtime.authIpLimiter },
@@ -283,6 +343,8 @@ export class CoreModule {
       { provide: ASSIGNMENTS_CONTRACT, useValue: runtime.assignments },
       { provide: BILLING_CONTRACT, useValue: runtime.billing },
       { provide: FINANCE_CONTRACT, useValue: runtime.financeInvoicing },
+      { provide: PARENT_CONTRACT, useValue: runtime.parent },
+      { provide: ATTENDANCE_CONTRACT, useValue: runtime.attendance },
       { provide: STAFF_CONTRACT, useValue: runtime.staff },
       { provide: MAIL_CONTRACT, useValue: runtime.mail },
     ];
@@ -321,6 +383,11 @@ export class CoreModule {
         TOKENS.FINANCE_REPORTING,
         TOKENS.FINANCE_EXPORTS,
         TOKENS.FINANCE_REMINDERS,
+        TOKENS.PARENT,
+        TOKENS.PARENT_WORKER,
+        TOKENS.PARENT_PDF,
+        TOKENS.ATTENDANCE,
+        TOKENS.ATTENDANCE_WORKER,
         TOKENS.STAFF,
         TOKENS.MAIL,
         TOKENS.AUTH_IP_LIMITER,
@@ -339,6 +406,8 @@ export class CoreModule {
         ASSIGNMENTS_CONTRACT,
         BILLING_CONTRACT,
         FINANCE_CONTRACT,
+        PARENT_CONTRACT,
+        ATTENDANCE_CONTRACT,
         STAFF_CONTRACT,
         MAIL_CONTRACT,
       ],

@@ -262,6 +262,13 @@ export function hasActiveAssignmentGuardianLink(
   organizationId: string,
   schoolId: string
 ): boolean {
+  if (
+    db.tables.parentStudentLinks.some(
+      (l) => l.schoolId === schoolId && l.parentUserId === userId && l.status === 'active'
+    )
+  ) {
+    return true;
+  }
   const guardianIds = db.tables.guardians
     .filter(
       (g) =>

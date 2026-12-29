@@ -26,6 +26,7 @@ interface LinkedChild {
   stream: string | null;
   campusId: string;
   boardingPreference: string;
+  canViewFinance?: boolean;
 }
 
 interface SummaryInvoice {
@@ -151,7 +152,7 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
-export function FamilyFeesPanel({ mode }: { mode: 'parent' | 'student' }) {
+export function FamilyFeesPanel({ mode, forcedChildId }: { mode: 'parent' | 'student'; forcedChildId?: string }) {
   const { notify } = useToast();
 
   const [loading, setLoading] = useState(true);
@@ -160,7 +161,7 @@ export function FamilyFeesPanel({ mode }: { mode: 'parent' | 'student' }) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [children, setChildren] = useState<LinkedChild[]>([]);
-  const [selectedChildId, setSelectedChildId] = useState<string>('');
+  const [selectedChildId, setSelectedChildId] = useState<string>(forcedChildId ?? '');
 
   const [summary, setSummary] = useState<SummaryResponse | null>(null);
   const [schedule, setSchedule] = useState<PublishedScheduleResponse | null>(null);
@@ -219,7 +220,10 @@ export function FamilyFeesPanel({ mode }: { mode: 'parent' | 'student' }) {
       const list = res.children ?? [];
       setChildren(list);
       if (list[0]) {
-        setSelectedChildId((prev) => (prev && list.some((c) => c.id === prev) ? prev : list[0].id));
+        setSelectedChildId((prev) => {
+          if (forcedChildId && list.some((c) => c.id === forcedChildId)) return forcedChildId;
+          return prev && list.some((c) => c.id === prev) ? prev : list[0].id;
+        });
       } else {
         setSummary(null);
         setSchedule(null);
@@ -230,10 +234,24 @@ export function FamilyFeesPanel({ mode }: { mode: 'parent' | 'student' }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [forcedChildId]);
+
+  useEffect(() => {
+    if (mode === 'parent' && forcedChildId) {
+      setSelectedChildId(forcedChildId);
+    }
+  }, [mode, forcedChildId]);
+
+  const activeChild = children.find((c) => c.id === selectedChildId) ?? null;
+  const financeRestricted = mode === 'parent' && activeChild?.canViewFinance === false;
 
   const loadChildDetails = useCallback(async (studentId: string) => {
-    if (!studentId) return;
+    if (!studentId || financeRestricted) {
+      setSummary(null);
+      setSchedule(null);
+      setStandingOrders([]);
+      return;
+    }
     setDetailLoading(true);
     setErrorMessage(null);
     try {
@@ -258,7 +276,7 @@ export function FamilyFeesPanel({ mode }: { mode: 'parent' | 'student' }) {
     } finally {
       setDetailLoading(false);
     }
-  }, []);
+  }, [financeRestricted]);
 
   useEffect(() => {
     if (mode === 'parent') {
@@ -404,11 +422,51 @@ export function FamilyFeesPanel({ mode }: { mode: 'parent' | 'student' }) {
       : []),
   ];
 
+  if (financeRestricted) {
+    return (
+      <div className="space-y-4">
+        {!forcedChildId && children.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {children.map((child) => {
+              const active = child.id === selectedChildId;
+              return (
+                <button
+                  key={child.id}
+                  type="button"
+                  onClick={() => setSelectedChildId(child.id)}
+                  className={`px-3.5 py-2 rounded-lg border text-left transition-colors ${
+                    active
+                      ? 'border-[#228B22] bg-[#228B22]/10 text-[#1B6E1B] dark:text-[#4ade80]'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="text-xs font-semibold">{child.fullName}</div>
+                  <div className="text-[11px] opacity-80 font-mono">
+                    {child.admissionNumber} · {child.gradeLevel}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        <div className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 p-8 text-center max-w-xl mx-auto">
+          <Lock className="w-8 h-8 text-amber-600 dark:text-amber-400 mx-auto" />
+          <h3 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+            Financial Access Restricted
+          </h3>
+          <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300">
+            Your guardian link for {activeChild?.fullName} is currently configured without fee viewing permission. Contact the school bursar or administration to enable financial access.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Child picker & quick actions */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {mode === 'parent' && children.length > 0 ? (
+        {mode === 'parent' && !forcedChildId && children.length > 0 ? (
           <div className="flex flex-wrap items-center gap-2">
             {children.map((child) => {
               const active = child.id === selectedChildId;

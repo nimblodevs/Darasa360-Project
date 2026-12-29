@@ -62,6 +62,24 @@ import type {
   StudentCreditBalanceRecord,
 } from '../modules/billing/index.ts';
 import type {
+  AnnouncementAcknowledgmentRecord,
+  AnnouncementRecord,
+  AuthorizedPickupRecord,
+  ParentLeaveRequestRecord,
+  ParentNotificationLogRecord,
+  ParentProfileRecord,
+  ParentStudentLinkRecord,
+  ReportCardRecord,
+  StudentAttendanceRecord,
+} from '../modules/parent/index.ts';
+import type {
+  AttendanceAuditLogRecord,
+  AttendanceRecordItem,
+  AttendanceSessionRecord,
+  AttendanceSettingsRecord,
+  SchoolCalendarExceptionRecord,
+} from '../modules/attendance/index.ts';
+import type {
   MedicalHistoryEntry,
   MedicalLeaveRecord,
   RecordStatus,
@@ -222,6 +240,20 @@ export interface DarasaSchemaState {
   assignmentNotificationLogs: AssignmentNotificationLogRecord[];
   assignmentAuditLogs: AssignmentAuditLogRecord[];
   orphanedStorageKeys: OrphanedStorageKeyRecord[];
+  parentProfiles: ParentProfileRecord[];
+  parentStudentLinks: ParentStudentLinkRecord[];
+  studentAttendance: StudentAttendanceRecord[];
+  reportCards: ReportCardRecord[];
+  parentLeaveRequests: ParentLeaveRequestRecord[];
+  authorizedPickups: AuthorizedPickupRecord[];
+  announcements: AnnouncementRecord[];
+  announcementAcknowledgments: AnnouncementAcknowledgmentRecord[];
+  parentNotificationLogs: ParentNotificationLogRecord[];
+  attendanceSettings: AttendanceSettingsRecord[];
+  schoolCalendarExceptions: SchoolCalendarExceptionRecord[];
+  attendanceSessions: AttendanceSessionRecord[];
+  attendanceRecords: AttendanceRecordItem[];
+  attendanceAuditLogs: AttendanceAuditLogRecord[];
   finance?: unknown;
   settings?: DbSettingsStore;
 }
@@ -343,6 +375,20 @@ function createEmptyState(): DarasaSchemaState {
     assignmentNotificationLogs: [],
     assignmentAuditLogs: [],
     orphanedStorageKeys: [],
+    parentProfiles: [],
+    parentStudentLinks: [],
+    studentAttendance: [],
+    reportCards: [],
+    parentLeaveRequests: [],
+    authorizedPickups: [],
+    announcements: [],
+    announcementAcknowledgments: [],
+    parentNotificationLogs: [],
+    attendanceSettings: [],
+    schoolCalendarExceptions: [],
+    attendanceSessions: [],
+    attendanceRecords: [],
+    attendanceAuditLogs: [],
     settings: {
       userPreferences: {},
       organizations: {},
@@ -512,6 +558,42 @@ export class DarasaDatabase {
           : [];
         base.orphanedStorageKeys = Array.isArray(base.orphanedStorageKeys)
           ? base.orphanedStorageKeys
+          : [];
+        base.parentProfiles = Array.isArray(base.parentProfiles) ? base.parentProfiles : [];
+        base.parentStudentLinks = Array.isArray(base.parentStudentLinks)
+          ? base.parentStudentLinks
+          : [];
+        base.studentAttendance = Array.isArray(base.studentAttendance)
+          ? base.studentAttendance
+          : [];
+        base.reportCards = Array.isArray(base.reportCards) ? base.reportCards : [];
+        base.parentLeaveRequests = Array.isArray(base.parentLeaveRequests)
+          ? base.parentLeaveRequests
+          : [];
+        base.authorizedPickups = Array.isArray(base.authorizedPickups)
+          ? base.authorizedPickups
+          : [];
+        base.announcements = Array.isArray(base.announcements) ? base.announcements : [];
+        base.announcementAcknowledgments = Array.isArray(base.announcementAcknowledgments)
+          ? base.announcementAcknowledgments
+          : [];
+        base.parentNotificationLogs = Array.isArray(base.parentNotificationLogs)
+          ? base.parentNotificationLogs
+          : [];
+        base.attendanceSettings = Array.isArray(base.attendanceSettings)
+          ? base.attendanceSettings
+          : [];
+        base.schoolCalendarExceptions = Array.isArray(base.schoolCalendarExceptions)
+          ? base.schoolCalendarExceptions
+          : [];
+        base.attendanceSessions = Array.isArray(base.attendanceSessions)
+          ? base.attendanceSessions
+          : [];
+        base.attendanceRecords = Array.isArray(base.attendanceRecords)
+          ? base.attendanceRecords
+          : [];
+        base.attendanceAuditLogs = Array.isArray(base.attendanceAuditLogs)
+          ? base.attendanceAuditLogs
           : [];
         const existingSettings = base.settings;
         base.settings = {
@@ -3863,6 +3945,371 @@ export class DarasaDatabase {
     }
     if (count > 0) this.flushIfNeeded();
     return count;
+  }
+
+  // ---- Parent Module (Phases 1 - 4) Constraint-Enforced Writes ----
+
+  public upsertParentProfile(row: ParentProfileRecord): ParentProfileRecord {
+    const idx = this.state.parentProfiles.findIndex(
+      (p) => p.userId === row.userId && p.schoolId === row.schoolId
+    );
+    if (idx === -1) {
+      this.state.parentProfiles.push(row);
+    } else {
+      this.state.parentProfiles[idx] = { ...row };
+    }
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public insertParentStudentLink(row: ParentStudentLinkRecord): ParentStudentLinkRecord {
+    if (
+      !this.state.students.some(
+        (s) =>
+          s.id === row.studentId &&
+          s.schoolId === row.schoolId &&
+          s.organizationId === row.organizationId &&
+          s.deletedAt === null
+      )
+    ) {
+      throw new DbConstraintError('fk_parent_links_student', 'Student not found in school.');
+    }
+    if (
+      this.state.parentStudentLinks.some(
+        (l) =>
+          l.schoolId === row.schoolId &&
+          l.parentUserId === row.parentUserId &&
+          l.studentId === row.studentId
+      )
+    ) {
+      throw new DbConstraintError(
+        'uq_parent_student_link',
+        'A parent-student link already exists for this pair.'
+      );
+    }
+    this.state.parentStudentLinks.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public updateParentStudentLink(
+    id: string,
+    schoolId: string,
+    patch: Partial<ParentStudentLinkRecord>
+  ): ParentStudentLinkRecord | null {
+    const idx = this.state.parentStudentLinks.findIndex(
+      (l) => l.id === id && l.schoolId === schoolId
+    );
+    if (idx === -1) return null;
+    this.state.parentStudentLinks[idx] = {
+      ...this.state.parentStudentLinks[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.parentStudentLinks[idx];
+  }
+
+  public upsertStudentAttendance(row: StudentAttendanceRecord): StudentAttendanceRecord {
+    const idx = this.state.studentAttendance.findIndex(
+      (a) =>
+        a.schoolId === row.schoolId &&
+        a.studentId === row.studentId &&
+        a.attendanceDate === row.attendanceDate
+    );
+    if (idx === -1) {
+      this.state.studentAttendance.push(row);
+      this.flushIfNeeded();
+      return row;
+    }
+    this.state.studentAttendance[idx] = {
+      ...this.state.studentAttendance[idx],
+      ...row,
+      id: this.state.studentAttendance[idx].id,
+      createdAt: this.state.studentAttendance[idx].createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.studentAttendance[idx];
+  }
+
+  public upsertReportCard(row: ReportCardRecord): ReportCardRecord {
+    const idx = this.state.reportCards.findIndex(
+      (r) =>
+        r.schoolId === row.schoolId &&
+        r.studentId === row.studentId &&
+        r.academicTermId === row.academicTermId
+    );
+    if (idx === -1) {
+      this.state.reportCards.push(row);
+      this.flushIfNeeded();
+      return row;
+    }
+    this.state.reportCards[idx] = {
+      ...this.state.reportCards[idx],
+      ...row,
+      id: this.state.reportCards[idx].id,
+      createdAt: this.state.reportCards[idx].createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.reportCards[idx];
+  }
+
+  public insertParentLeaveRequest(row: ParentLeaveRequestRecord): ParentLeaveRequestRecord {
+    this.state.parentLeaveRequests.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public updateParentLeaveRequest(
+    id: string,
+    schoolId: string,
+    patch: Partial<ParentLeaveRequestRecord>
+  ): ParentLeaveRequestRecord | null {
+    const idx = this.state.parentLeaveRequests.findIndex(
+      (l) => l.id === id && l.schoolId === schoolId
+    );
+    if (idx === -1) return null;
+    this.state.parentLeaveRequests[idx] = {
+      ...this.state.parentLeaveRequests[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.parentLeaveRequests[idx];
+  }
+
+  public insertAuthorizedPickup(row: AuthorizedPickupRecord): AuthorizedPickupRecord {
+    this.state.authorizedPickups.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public updateAuthorizedPickup(
+    id: string,
+    schoolId: string,
+    patch: Partial<AuthorizedPickupRecord>
+  ): AuthorizedPickupRecord | null {
+    const idx = this.state.authorizedPickups.findIndex(
+      (p) => p.id === id && p.schoolId === schoolId
+    );
+    if (idx === -1) return null;
+    this.state.authorizedPickups[idx] = {
+      ...this.state.authorizedPickups[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.authorizedPickups[idx];
+  }
+
+  public insertAnnouncement(row: AnnouncementRecord): AnnouncementRecord {
+    this.state.announcements.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public updateAnnouncement(
+    id: string,
+    schoolId: string,
+    patch: Partial<AnnouncementRecord>
+  ): AnnouncementRecord | null {
+    const idx = this.state.announcements.findIndex(
+      (a) => a.id === id && a.schoolId === schoolId
+    );
+    if (idx === -1) return null;
+    this.state.announcements[idx] = {
+      ...this.state.announcements[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.announcements[idx];
+  }
+
+  public upsertAnnouncementAcknowledgment(
+    row: AnnouncementAcknowledgmentRecord
+  ): AnnouncementAcknowledgmentRecord {
+    const idx = this.state.announcementAcknowledgments.findIndex(
+      (ack) =>
+        ack.schoolId === row.schoolId &&
+        ack.announcementId === row.announcementId &&
+        ack.parentUserId === row.parentUserId &&
+        ack.studentId === row.studentId
+    );
+    if (idx === -1) {
+      this.state.announcementAcknowledgments.push(row);
+      this.flushIfNeeded();
+      return row;
+    }
+    this.state.announcementAcknowledgments[idx] = {
+      ...this.state.announcementAcknowledgments[idx],
+      ...row,
+      id: this.state.announcementAcknowledgments[idx].id,
+    };
+    this.flushIfNeeded();
+    return this.state.announcementAcknowledgments[idx];
+  }
+
+  public insertParentNotificationLog(
+    row: ParentNotificationLogRecord
+  ): ParentNotificationLogRecord {
+    if (
+      row.dedupeKey &&
+      this.state.parentNotificationLogs.some(
+        (n) => n.schoolId === row.schoolId && n.dedupeKey === row.dedupeKey
+      )
+    ) {
+      return (
+        this.state.parentNotificationLogs.find(
+          (n) => n.schoolId === row.schoolId && n.dedupeKey === row.dedupeKey
+        ) ?? row
+      );
+    }
+    this.state.parentNotificationLogs.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  // ---- Attendance Module (Phases 1 - 4) Constraint-Enforced Writes ----
+
+  public upsertAttendanceSettings(row: AttendanceSettingsRecord): AttendanceSettingsRecord {
+    const schoolMatch = this.state.schools.find(
+      (s) => s.id === row.schoolId && s.organizationId === row.organizationId && s.deletedAt === null
+    );
+    if (!schoolMatch) {
+      throw new DbConstraintError('fk_attendance_settings_school', 'Referenced school does not exist.');
+    }
+    const idx = this.state.attendanceSettings.findIndex((s) => s.schoolId === row.schoolId);
+    if (idx === -1) {
+      this.state.attendanceSettings.push(row);
+    } else {
+      this.state.attendanceSettings[idx] = { ...row };
+    }
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public insertCalendarException(
+    row: SchoolCalendarExceptionRecord
+  ): SchoolCalendarExceptionRecord {
+    const campusKey = row.campusId ?? '00000000-0000-0000-0000-000000000000';
+    const existingIdx = this.state.schoolCalendarExceptions.findIndex(
+      (e) =>
+        e.schoolId === row.schoolId &&
+        (e.campusId ?? '00000000-0000-0000-0000-000000000000') === campusKey &&
+        e.exceptionDate === row.exceptionDate
+    );
+    if (existingIdx !== -1) {
+      const updated: SchoolCalendarExceptionRecord = {
+        ...this.state.schoolCalendarExceptions[existingIdx],
+        title: row.title,
+        isInstructionalDay: row.isInstructionalDay,
+        createdBy: row.createdBy,
+      };
+      this.state.schoolCalendarExceptions[existingIdx] = updated;
+      this.flushIfNeeded();
+      return updated;
+    }
+    this.state.schoolCalendarExceptions.push(row);
+    this.flushIfNeeded();
+    return row;
+  }
+
+  public deleteCalendarException(id: string, schoolId: string): boolean {
+    const idx = this.state.schoolCalendarExceptions.findIndex(
+      (e) => e.id === id && e.schoolId === schoolId
+    );
+    if (idx === -1) return false;
+    this.state.schoolCalendarExceptions.splice(idx, 1);
+    this.flushIfNeeded();
+    return true;
+  }
+
+  public upsertAttendanceSession(row: AttendanceSessionRecord): AttendanceSessionRecord {
+    const idx = this.state.attendanceSessions.findIndex(
+      (s) =>
+        s.schoolId === row.schoolId &&
+        s.classSectionId === row.classSectionId &&
+        s.sessionDate === row.sessionDate &&
+        s.sessionType === row.sessionType &&
+        s.periodNumber === row.periodNumber
+    );
+    if (idx === -1) {
+      this.state.attendanceSessions.push(row);
+      this.flushIfNeeded();
+      return row;
+    }
+    const existing = this.state.attendanceSessions[idx];
+    const updated: AttendanceSessionRecord = {
+      ...existing,
+      ...row,
+      id: existing.id,
+      createdAt: existing.createdAt,
+    };
+    this.state.attendanceSessions[idx] = updated;
+    this.flushIfNeeded();
+    return updated;
+  }
+
+  public updateAttendanceSession(
+    id: string,
+    schoolId: string,
+    patch: Partial<AttendanceSessionRecord>
+  ): AttendanceSessionRecord | null {
+    const idx = this.state.attendanceSessions.findIndex(
+      (s) => s.id === id && s.schoolId === schoolId
+    );
+    if (idx === -1) return null;
+    this.state.attendanceSessions[idx] = {
+      ...this.state.attendanceSessions[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.flushIfNeeded();
+    return this.state.attendanceSessions[idx];
+  }
+
+  public upsertAttendanceRecord(row: AttendanceRecordItem): AttendanceRecordItem {
+    const sessionMatch = this.state.attendanceSessions.find(
+      (s) => s.id === row.sessionId && s.schoolId === row.schoolId
+    );
+    if (!sessionMatch) {
+      throw new DbConstraintError(
+        'fk_attendance_records_session',
+        'Referenced attendance session does not exist.'
+      );
+    }
+    const idx = this.state.attendanceRecords.findIndex(
+      (r) =>
+        r.schoolId === row.schoolId &&
+        r.sessionId === row.sessionId &&
+        r.studentId === row.studentId
+    );
+    if (idx === -1) {
+      this.state.attendanceRecords.push(row);
+      this.flushIfNeeded();
+      return row;
+    }
+    const existing = this.state.attendanceRecords[idx];
+    const updated: AttendanceRecordItem = {
+      ...existing,
+      ...row,
+      id: existing.id,
+      createdAt: existing.createdAt,
+      updatedAt: row.updatedAt ?? new Date().toISOString(),
+    };
+    this.state.attendanceRecords[idx] = updated;
+    this.flushIfNeeded();
+    return updated;
+  }
+
+  public insertAttendanceAuditLog(row: AttendanceAuditLogRecord): AttendanceAuditLogRecord {
+    const frozen = Object.freeze({ ...row }) as AttendanceAuditLogRecord;
+    this.state.attendanceAuditLogs.push(frozen);
+    this.flushIfNeeded();
+    return frozen;
   }
 }
 

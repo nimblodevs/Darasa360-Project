@@ -3,6 +3,7 @@ import { DbConstraintError, type DarasaDatabase } from '../../core/db.ts';
 import { ApiError } from '../../core/errors.ts';
 import type { RequestAuthContext } from '../../common/types/authz-context.ts';
 import type { AuditService } from '../audit/index.ts';
+import { verifyGuardianLink } from '../parent/index.ts';
 import {
   assertCanAccessCampus,
   assertCanManageAssignments,
@@ -905,6 +906,25 @@ export class AssignmentsService {
     });
   }
 
+  private verifyAssignmentGuardianLink(input: {
+    schoolId: string;
+    organizationId: string;
+    parentUserId: string;
+    studentId: string;
+  }): void {
+    try {
+      verifyGuardianLink(this.db, input, { requireAcademics: true });
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        (err.code === 'GUARDIAN_LINK_REQUIRED' || err.code === 'GUARDIAN_LINK_NOT_ACTIVE')
+      ) {
+        throw new ApiError(403, 'FORBIDDEN_GUARDIAN_LINK', err.message);
+      }
+      throw err;
+    }
+  }
+
   public listParentChildAssignments(
     ctx: RequestAuthContext,
     studentId: string,
@@ -913,19 +933,12 @@ export class AssignmentsService {
     const { scope, enforceChildLink } = resolveParentAssignmentScope(ctx, this.db);
 
     if (enforceChildLink) {
-      const linked = this.repo.isParentLinkedToStudent({
+      this.verifyAssignmentGuardianLink({
         schoolId: scope.schoolId,
         organizationId: scope.organizationId,
         parentUserId: scope.userId,
         studentId,
       });
-      if (!linked) {
-        throw new ApiError(
-          403,
-          'FORBIDDEN_GUARDIAN_LINK',
-          'You are not linked as an active parent/guardian for this student.'
-        );
-      }
     }
 
     const student = this.repo.findStudentByIdInSchool(
@@ -953,19 +966,12 @@ export class AssignmentsService {
     const { scope, enforceChildLink } = resolveParentAssignmentScope(ctx, this.db);
 
     if (enforceChildLink) {
-      const linked = this.repo.isParentLinkedToStudent({
+      this.verifyAssignmentGuardianLink({
         schoolId: scope.schoolId,
         organizationId: scope.organizationId,
         parentUserId: scope.userId,
         studentId,
       });
-      if (!linked) {
-        throw new ApiError(
-          403,
-          'FORBIDDEN_GUARDIAN_LINK',
-          'You are not linked as an active parent/guardian for this student.'
-        );
-      }
     }
 
     const student = this.repo.findStudentByIdInSchool(

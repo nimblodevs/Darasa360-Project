@@ -1063,5 +1063,413 @@ export const financeAuditLogs = pgTable(
   ]
 );
 
+// =========================================================================
+// Parent Module (Phases 1 - 4)
+// =========================================================================
 
+export const parentProfiles = pgTable(
+  'parent_profiles',
+  {
+    userId: uuid('user_id').primaryKey(),
+    schoolId: uuid('school_id').notNull(),
+    organizationId: uuid('organization_id').notNull(),
+    nationalIdEncrypted: text('national_id_encrypted'),
+    preferredLanguage: varchar('preferred_language', { length: 5 }).notNull().default('en'),
+    notificationPreferences: jsonb('notification_preferences')
+      .notNull()
+      .default({ sms: true, push: true, email: false, quietHours: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('idx_parent_profiles_school').on(table.schoolId, table.userId)]
+);
 
+export const parentStudentLinks = pgTable(
+  'parent_student_links',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    parentUserId: uuid('parent_user_id').notNull(),
+    studentId: uuid('student_id').notNull(),
+    relationship: varchar('relationship', { length: 30 }).notNull(),
+    isPrimaryContact: boolean('is_primary_contact').notNull().default(false),
+    canViewAcademics: boolean('can_view_academics').notNull().default(true),
+    canViewFinance: boolean('can_view_finance').notNull().default(true),
+    isAuthorizedPickup: boolean('is_authorized_pickup').notNull().default(true),
+    status: varchar('status', { length: 30 }).notNull().default('active'),
+    linkedBy: uuid('linked_by'),
+    verifiedAt: timestamp('verified_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_parent_student_link').on(table.schoolId, table.parentUserId, table.studentId),
+    index('idx_parent_links_parent').on(table.schoolId, table.parentUserId, table.status),
+    index('idx_parent_links_student').on(table.schoolId, table.studentId, table.status),
+  ]
+);
+
+export const studentAttendance = pgTable(
+  'student_attendance',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    campusId: uuid('campus_id').notNull(),
+    studentId: uuid('student_id').notNull(),
+    classSectionId: uuid('class_section_id'),
+    attendanceDate: varchar('attendance_date', { length: 10 }).notNull(),
+    status: varchar('status', { length: 20 }).notNull(),
+    remarks: text('remarks'),
+    recordedBy: uuid('recorded_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_student_attendance_day').on(
+      table.schoolId,
+      table.studentId,
+      table.attendanceDate
+    ),
+    index('idx_student_attendance_month').on(
+      table.schoolId,
+      table.studentId,
+      table.attendanceDate
+    ),
+  ]
+);
+
+export const reportCards = pgTable(
+  'report_cards',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    campusId: uuid('campus_id').notNull(),
+    studentId: uuid('student_id').notNull(),
+    academicYearId: uuid('academic_year_id').notNull(),
+    academicTermId: uuid('academic_term_id').notNull(),
+    termLabel: varchar('term_label', { length: 80 }).notNull(),
+    curriculumCode: varchar('curriculum_code', { length: 30 }).notNull().default('CBC'),
+    overallGrade: varchar('overall_grade', { length: 20 }).notNull(),
+    overallScore: numeric('overall_score', { precision: 5, scale: 2 }),
+    cbcCompetencySummary: text('cbc_competency_summary'),
+    classTeacherComment: text('class_teacher_comment'),
+    principalComment: text('principal_comment'),
+    subjectResults: jsonb('subject_results').notNull().default([]),
+    publishedAt: timestamp('published_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_report_card_student_term').on(
+      table.schoolId,
+      table.studentId,
+      table.academicTermId
+    ),
+    index('idx_report_cards_student').on(table.schoolId, table.studentId, table.publishedAt),
+  ]
+);
+
+export const parentLeaveRequests = pgTable(
+  'parent_leave_requests',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    campusId: uuid('campus_id').notNull(),
+    studentId: uuid('student_id').notNull(),
+    parentUserId: uuid('parent_user_id').notNull(),
+    leaveType: varchar('leave_type', { length: 30 }).notNull(),
+    startDate: varchar('start_date', { length: 10 }).notNull(),
+    endDate: varchar('end_date', { length: 10 }).notNull(),
+    reason: text('reason').notNull(),
+    attachmentUrl: text('attachment_url'),
+    status: varchar('status', { length: 20 }).notNull().default('pending'),
+    reviewedBy: uuid('reviewed_by'),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    reviewNotes: text('review_notes'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_parent_leave_requests_student').on(table.schoolId, table.studentId, table.status),
+    index('idx_parent_leave_requests_campus').on(
+      table.schoolId,
+      table.campusId,
+      table.status,
+      table.startDate
+    ),
+  ]
+);
+
+export const authorizedPickups = pgTable(
+  'authorized_pickups',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    studentId: uuid('student_id').notNull(),
+    registeredByParentId: uuid('registered_by_parent_id').notNull(),
+    fullName: varchar('full_name', { length: 120 }).notNull(),
+    relationship: varchar('relationship', { length: 40 }).notNull(),
+    phone: varchar('phone', { length: 20 }).notNull(),
+    nationalIdEncrypted: text('national_id_encrypted'),
+    nationalIdLast4: varchar('national_id_last4', { length: 8 }),
+    photoUrl: text('photo_url'),
+    validUntil: timestamp('valid_until', { withTimezone: true }),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_authorized_pickups_student').on(table.schoolId, table.studentId, table.isActive),
+  ]
+);
+
+export const announcements = pgTable(
+  'announcements',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    campusId: uuid('campus_id'),
+    targetGradeId: uuid('target_grade_id'),
+    title: varchar('title', { length: 200 }).notNull(),
+    body: text('body').notNull(),
+    category: varchar('category', { length: 30 }).notNull(),
+    requiresAcknowledgment: boolean('requires_acknowledgment').notNull().default(false),
+    consentDeadline: timestamp('consent_deadline', { withTimezone: true }),
+    publishedBy: uuid('published_by').notNull(),
+    publishedAt: timestamp('published_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_announcements_targeting').on(
+      table.schoolId,
+      table.campusId,
+      table.targetGradeId,
+      table.publishedAt
+    ),
+  ]
+);
+
+export const announcementAcknowledgments = pgTable(
+  'announcement_acknowledgments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    announcementId: uuid('announcement_id').notNull(),
+    parentUserId: uuid('parent_user_id').notNull(),
+    studentId: uuid('student_id').notNull(),
+    consentGranted: boolean('consent_granted'),
+    signedByName: varchar('signed_by_name', { length: 120 }).notNull(),
+    acknowledgedAt: timestamp('acknowledged_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_announcement_ack').on(
+      table.schoolId,
+      table.announcementId,
+      table.parentUserId,
+      table.studentId
+    ),
+    index('idx_announcement_acks_ann').on(table.schoolId, table.announcementId),
+  ]
+);
+
+export const parentNotificationLogs = pgTable(
+  'parent_notification_logs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    recipientUserId: uuid('recipient_user_id').notNull(),
+    notificationType: varchar('notification_type', { length: 40 }).notNull(),
+    channel: varchar('channel', { length: 20 }).notNull(),
+    language: varchar('language', { length: 5 }).notNull().default('en'),
+    subject: varchar('subject', { length: 200 }).notNull(),
+    body: text('body').notNull(),
+    status: varchar('status', { length: 20 }).notNull().default('sent'),
+    metadataJson: jsonb('metadata_json').notNull().default({}),
+    dedupeKey: varchar('dedupe_key', { length: 160 }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_parent_notifications_recipient').on(
+      table.schoolId,
+      table.recipientUserId,
+      table.createdAt
+    ),
+  ]
+);
+
+// =========================================================================
+// Attendance Module (Phases 1-4)
+// =========================================================================
+
+export const attendanceModeEnum = pgEnum('attendance_mode_enum', [
+  'daily_once',
+  'morning_afternoon',
+  'lesson_based',
+]);
+
+export const attendanceSessionTypeEnum = pgEnum('attendance_session_type_enum', [
+  'morning',
+  'afternoon',
+  'lesson',
+  'evening_prep',
+  'dormitory',
+]);
+
+export const attendanceSessionStatusEnum = pgEnum('attendance_session_status_enum', [
+  'draft',
+  'submitted',
+  'locked',
+]);
+
+export const studentAttendanceStatusEnum = pgEnum('student_attendance_status_enum', [
+  'present',
+  'absent',
+  'late',
+  'excused',
+  'sick_bay',
+  'sent_home',
+]);
+
+export const attendanceSettings = pgTable('attendance_settings', {
+  schoolId: uuid('school_id').primaryKey(),
+  organizationId: uuid('organization_id').notNull(),
+  attendanceMode: attendanceModeEnum('attendance_mode')
+    .notNull()
+    .default('morning_afternoon'),
+  morningCutoffTime: varchar('morning_cutoff_time', { length: 5 })
+    .notNull()
+    .default('08:30'),
+  autoNotifyParentOnAbsent: boolean('auto_notify_parent_on_absent')
+    .notNull()
+    .default(true),
+  autoNotifyParentOnLate: boolean('auto_notify_parent_on_late')
+    .notNull()
+    .default(true),
+  lockEditsAfterHours: integer('lock_edits_after_hours').notNull().default(24),
+  chronicAbsenceThresholdPct: integer('chronic_absence_threshold_pct')
+    .notNull()
+    .default(80),
+  updatedBy: uuid('updated_by'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const schoolCalendarExceptions = pgTable(
+  'school_calendar_exceptions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    campusId: uuid('campus_id'),
+    exceptionDate: varchar('exception_date', { length: 10 }).notNull(),
+    title: varchar('title', { length: 150 }).notNull(),
+    isInstructionalDay: boolean('is_instructional_day').notNull().default(false),
+    createdBy: uuid('created_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_school_calendar_exception').on(
+      table.schoolId,
+      sql`COALESCE(${table.campusId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      table.exceptionDate
+    ),
+    index('idx_school_calendar_exceptions_school_date').on(
+      table.schoolId,
+      table.exceptionDate
+    ),
+  ]
+);
+
+export const attendanceSessions = pgTable(
+  'attendance_sessions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    campusId: uuid('campus_id').notNull(),
+    academicTermId: uuid('academic_term_id').notNull(),
+    classSectionId: uuid('class_section_id').notNull(),
+    subjectId: uuid('subject_id'),
+    sessionDate: varchar('session_date', { length: 10 }).notNull(),
+    sessionType: attendanceSessionTypeEnum('session_type').notNull(),
+    periodNumber: integer('period_number').notNull().default(0),
+    takenByTeacherId: uuid('taken_by_teacher_id'),
+    status: attendanceSessionStatusEnum('status').notNull().default('draft'),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_attendance_session_slot').on(
+      table.schoolId,
+      table.classSectionId,
+      table.sessionDate,
+      table.sessionType,
+      table.periodNumber
+    ),
+    index('idx_attendance_sessions_campus_date').on(
+      table.schoolId,
+      table.campusId,
+      table.sessionDate,
+      table.sessionType
+    ),
+  ]
+);
+
+export const attendanceRecords = pgTable(
+  'attendance_records',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => attendanceSessions.id, { onDelete: 'cascade' }),
+    studentId: uuid('student_id').notNull(),
+    status: studentAttendanceStatusEnum('status').notNull().default('present'),
+    arrivalTime: varchar('arrival_time', { length: 5 }),
+    leaveRequestId: uuid('leave_request_id'),
+    remarks: varchar('remarks', { length: 250 }),
+    markedByUserId: uuid('marked_by_user_id'),
+    parentNotifiedAt: timestamp('parent_notified_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_attendance_record_session_student').on(
+      table.schoolId,
+      table.sessionId,
+      table.studentId
+    ),
+    index('idx_attendance_records_student').on(table.schoolId, table.studentId),
+  ]
+);
+
+export const attendanceAuditLogs = pgTable(
+  'attendance_audit_logs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    sessionId: uuid('session_id').notNull(),
+    studentId: uuid('student_id'),
+    actorUserId: uuid('actor_user_id').notNull(),
+    actorRole: varchar('actor_role', { length: 30 }).notNull(),
+    action: varchar('action', { length: 50 }).notNull(),
+    changesJson: jsonb('changes_json').notNull().default({}),
+    reason: text('reason'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_attendance_audit_session').on(table.schoolId, table.sessionId, table.createdAt),
+    index('idx_attendance_audit_student').on(table.schoolId, table.studentId, table.createdAt),
+  ]
+);

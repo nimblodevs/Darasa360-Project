@@ -294,6 +294,16 @@ export class AssignmentsRepository {
     parentUserId: string;
     studentId: string;
   }): boolean {
+    const explicit = this.db.tables.parentStudentLinks.find(
+      (l) =>
+        l.schoolId === input.schoolId &&
+        l.parentUserId === input.parentUserId &&
+        l.studentId === input.studentId
+    );
+    if (explicit) {
+      return explicit.status === 'active' && explicit.canViewAcademics;
+    }
+
     const guardianIds = new Set(
       this.db.tables.guardians
         .filter(

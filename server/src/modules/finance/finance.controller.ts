@@ -271,54 +271,7 @@ export class FinanceController {
   }
 
   // ---- Parent & Student Read-Only Summaries ----
-  @Get('parent/children')
-  listParentChildren(@Req() req: AuthFastifyRequest) {
-    const ctx = getAuthContext(req);
-    const db = this.repo.getDb();
-    const actor = resolveParentFinanceActor(ctx, db);
-    const guardianIds = db.tables.guardians
-      .filter(
-        (g) =>
-          g.schoolId === actor.schoolId &&
-          g.organizationId === actor.organizationId &&
-          g.deletedAt === null &&
-          g.userId === actor.userId
-      )
-      .map((g) => g.id);
-
-    const linkedStudentIds = Array.from(
-      new Set(
-        db.tables.studentGuardians
-          .filter(
-            (sg) =>
-              sg.schoolId === actor.schoolId &&
-              sg.organizationId === actor.organizationId &&
-              sg.deletedAt === null &&
-              guardianIds.includes(sg.guardianId)
-          )
-          .map((sg) => sg.studentId)
-      )
-    );
-
-    const children = linkedStudentIds
-      .map((id) =>
-        db.tables.students.find(
-          (s) => s.id === id && s.schoolId === actor.schoolId && s.deletedAt === null
-        )
-      )
-      .filter((s): s is NonNullable<typeof s> => Boolean(s))
-      .map((s) => ({
-        id: s.id,
-        fullName: [s.firstName, s.middleName, s.lastName].filter(Boolean).join(' '),
-        admissionNumber: s.admissionNumber,
-        gradeLevel: s.gradeLevel,
-        stream: s.stream,
-        campusId: s.campusId,
-        boardingPreference: s.boardingPreference,
-      }));
-
-    return { children };
-  }
+  // (GET /api/v1/parent/children is served by ParentController with granular permission flags)
 
   @Get('parent/children/:studentId/finance/summary')
   getParentChildSummary(@Param('studentId') studentId: string, @Req() req: AuthFastifyRequest) {

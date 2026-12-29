@@ -9,6 +9,7 @@ import {
   Briefcase,
   Building2,
   Calendar,
+  CalendarCheck2,
   CalendarRange,
   Check,
   ChevronDown,
@@ -19,6 +20,7 @@ import {
   DollarSign,
   FileCode2,
   FilePlus2,
+  FileSignature,
   FileText,
   FolderPlus,
   GitBranch,
@@ -32,6 +34,7 @@ import {
   ListChecks,
   ListOrdered,
   LogOut,
+  Megaphone,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -44,6 +47,7 @@ import {
   ShieldPlus,
   SlidersHorizontal,
   Split,
+  UserCheck,
   UserCircle2,
   UserCog,
   UserPlus,
@@ -138,9 +142,14 @@ function isNavItemActive(item: NavItem, path: string): boolean {
 
 const NAV_ITEMS: NavItem[] = [
   { label: 'Overview', path: '/app/dashboard', icon: LayoutDashboard, section: 'primary' },
+  { label: 'Family Overview', path: '/app/family', icon: LayoutDashboard, section: 'primary' },
+  { label: 'Child Deep-Dive', path: '/app/family/children', icon: GraduationCap, section: 'primary' },
+  { label: 'Leave & Gate Pickups', path: '/app/family/leave-pickups', icon: ShieldCheck, section: 'primary' },
+  { label: 'Circulars & Consent', path: '/app/family/circulars', icon: FileSignature, section: 'primary' },
   { label: 'My Student Profile', path: '/app/my-profile', icon: GraduationCap, section: 'primary' },
   { label: 'My Fees', path: '/app/my-fees', icon: Receipt, section: 'primary' },
   { label: 'My Assignments', path: '/app/my-assignments', icon: BookOpenCheck, section: 'primary' },
+  { label: 'My Attendance', path: '/app/my-attendance', icon: CalendarCheck2, section: 'primary' },
   { label: 'My Applications', path: '/app/my-applications', icon: ClipboardCheck, section: 'primary' },
   {
     label: 'Academics',
@@ -170,6 +179,44 @@ const NAV_ITEMS: NavItem[] = [
     section: 'operations',
     indent: true,
     parentPath: '/app/assignments',
+  },
+  {
+    label: 'Attendance',
+    path: '/app/attendance',
+    icon: CalendarCheck2,
+    section: 'operations',
+  },
+  {
+    label: 'Campus Monitor',
+    path: '/app/attendance/monitor',
+    icon: ClipboardCheck,
+    section: 'operations',
+    indent: true,
+    parentPath: '/app/attendance',
+  },
+  {
+    label: 'Gate & Welfare',
+    path: '/app/attendance/gate',
+    icon: ShieldCheck,
+    section: 'operations',
+    indent: true,
+    parentPath: '/app/attendance',
+  },
+  {
+    label: 'Chronic & Exports',
+    path: '/app/attendance/analytics',
+    icon: BarChart3,
+    section: 'operations',
+    indent: true,
+    parentPath: '/app/attendance',
+  },
+  {
+    label: 'Attendance Settings',
+    path: '/app/attendance/settings',
+    icon: SlidersHorizontal,
+    section: 'operations',
+    indent: true,
+    parentPath: '/app/attendance',
   },
   {
     label: 'Finance & Fees',
@@ -411,6 +458,34 @@ const NAV_ITEMS: NavItem[] = [
     parentPath: '/app/students',
   },
   {
+    label: 'Parent Portal Links',
+    path: '/app/parents/management',
+    icon: Users,
+    section: 'operations',
+    anyPermissions: ['parent.link.manage'],
+  },
+  {
+    label: 'Leave Notes Queue',
+    path: '/app/leave-requests',
+    icon: CalendarCheck2,
+    section: 'operations',
+    anyPermissions: ['parent.leave.review'],
+  },
+  {
+    label: 'Gate Pickups Desk',
+    path: '/app/gate-pickups',
+    icon: UserCheck,
+    section: 'operations',
+    anyPermissions: ['parent.pickup.verify'],
+  },
+  {
+    label: 'School Circulars',
+    path: '/app/announcements',
+    icon: Megaphone,
+    section: 'operations',
+    anyPermissions: ['parent.announcement.manage'],
+  },
+  {
     label: 'Staff',
     path: '/app/staff',
     icon: Briefcase,
@@ -639,6 +714,7 @@ function formatRoleLabel(roleKey: string | null | undefined): string {
   if (roleKey === 'organization_admin') return 'Organization Admin';
   if (roleKey === 'school_admin') return 'School Admin';
   if (roleKey === 'campus_admin') return 'Campus Admin';
+  if (roleKey === 'gate_security') return 'Gate Security';
   return roleKey
     .split(/[_-]+/)
     .filter(Boolean)
@@ -1052,6 +1128,7 @@ export function AppShell({
     currentRoleKey ?? user?.roleKey ?? (user?.isPlatformAdmin ? 'platform_admin' : 'user');
   const isSelfStudent = !user?.isPlatformAdmin && effectiveRoleKey === 'student';
   const isSelfParent = !user?.isPlatformAdmin && effectiveRoleKey === 'parent';
+  const isGateSecurity = !user?.isPlatformAdmin && effectiveRoleKey === 'gate_security';
   const isSelfUser = !user?.isPlatformAdmin && (!activeContext || effectiveRoleKey === 'user');
   const hasParentRoleInContext = Boolean(activeContext?.roleKeys?.includes('parent'));
   const activeSchoolId = activeContext?.schoolId ?? null;
@@ -1081,6 +1158,19 @@ export function AppShell({
 
   const visibleNav = NAV_ITEMS.filter((item) => {
     if (item.platformAdminOnly) return Boolean(user?.isPlatformAdmin);
+    if (
+      item.path === '/app/family' ||
+      item.path === '/app/family/children' ||
+      item.path === '/app/family/leave-pickups' ||
+      item.path === '/app/family/circulars'
+    ) {
+      return (
+        isSelfParent ||
+        hasParentRoleInContext ||
+        hasLinkedChildren ||
+        (!user?.isPlatformAdmin && Boolean(activeContext && hasPermission('parent.self.portal')))
+      );
+    }
     if (item.path === '/app/apply') {
       return (
         Boolean(user?.isPlatformAdmin) ||
@@ -1122,13 +1212,24 @@ export function AppShell({
           ))
       );
     }
+    if (item.path === '/app/my-attendance') {
+      return (
+        isSelfStudent ||
+        (!user?.isPlatformAdmin &&
+          Boolean(
+            activeContext &&
+              !isSelfParent &&
+              (hasPermission('attendance.self.read') || hasPermission('student.self.read'))
+          ))
+      );
+    }
     if (
       item.path === '/app/assignments' ||
       item.path === '/app/assignments/analytics' ||
       item.path === '/app/assignments/settings'
     ) {
       if (user?.isPlatformAdmin) return true;
-      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent) return false;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity) return false;
       const hasStaffAssignmentRole = activeContext.roleKeys?.some((r) =>
         ['platform_admin', 'organization_admin', 'school_admin', 'academic_head', 'campus_admin', 'teacher'].includes(
           r.toLowerCase()
@@ -1141,8 +1242,58 @@ export function AppShell({
           hasPermission('academic.read')
       );
     }
+    if (item.path === '/app/attendance') {
+      if (user?.isPlatformAdmin) return true;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity) return false;
+      const hasTakeRole = activeContext.roleKeys?.some((r) =>
+        ['platform_admin', 'organization_admin', 'school_admin', 'academic_head', 'campus_admin', 'teacher'].includes(
+          r.toLowerCase()
+        )
+      );
+      return Boolean(hasTakeRole || hasPermission('attendance.take'));
+    }
+    if (item.path === '/app/attendance/monitor' || item.path === '/app/attendance/analytics') {
+      if (user?.isPlatformAdmin) return true;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity) return false;
+      const hasMonitorRole = activeContext.roleKeys?.some((r) =>
+        ['platform_admin', 'organization_admin', 'school_admin', 'academic_head', 'campus_admin'].includes(
+          r.toLowerCase()
+        )
+      );
+      return Boolean(hasMonitorRole || hasPermission('attendance.monitor.read'));
+    }
+    if (item.path === '/app/attendance/gate') {
+      if (user?.isPlatformAdmin) return true;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent) return false;
+      const hasGateRole = activeContext.roleKeys?.some((r) =>
+        [
+          'platform_admin',
+          'organization_admin',
+          'school_admin',
+          'campus_admin',
+          'gate_security',
+          'nurse',
+        ].includes(r.toLowerCase())
+      );
+      return Boolean(hasGateRole || hasPermission('attendance.override'));
+    }
+    if (item.path === '/app/attendance/settings') {
+      if (user?.isPlatformAdmin) return true;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity) return false;
+      const hasSettingsRole = activeContext.roleKeys?.some((r) =>
+        ['platform_admin', 'organization_admin', 'school_admin', 'academic_head', 'campus_admin', 'teacher'].includes(
+          r.toLowerCase()
+        )
+      );
+      return Boolean(
+        hasSettingsRole ||
+          hasPermission('attendance.settings.read') ||
+          hasPermission('attendance.settings.manage') ||
+          hasPermission('attendance.take')
+      );
+    }
     if (item.path === '/app/dashboard') {
-      return !isSelfUser && !isSelfStudent && !isSelfParent;
+      return !isSelfUser && !isSelfStudent && !isSelfParent && !isGateSecurity;
     }
     if (item.path === '/app/organizations/new') {
       return (

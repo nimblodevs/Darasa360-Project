@@ -1,6 +1,7 @@
 import type { AuthzContext } from '../../common/types/authz-context.ts';
 import { ApiError } from '../../core/errors.ts';
 import type { DarasaDatabase } from '../../core/db.ts';
+import { verifyGuardianLink } from '../parent/index.ts';
 
 export type FinanceRoleCategory =
   | 'school_admin'
@@ -94,6 +95,13 @@ export function hasActiveGuardianLink(
   organizationId: string,
   schoolId: string
 ): boolean {
+  if (
+    db.tables.parentStudentLinks.some(
+      (l) => l.schoolId === schoolId && l.parentUserId === userId && l.status === 'active'
+    )
+  ) {
+    return true;
+  }
   const guardianIds = db.tables.guardians
     .filter(
       (g) =>
@@ -191,30 +199,25 @@ export function assertParentGuardianLink(
   actor: FinanceActor,
   studentId: string
 ): void {
-  const guardianIds = db.tables.guardians
-    .filter(
-      (g) =>
-        g.schoolId === actor.schoolId &&
-        g.organizationId === actor.organizationId &&
-        g.deletedAt === null &&
-        g.userId === actor.userId
-    )
-    .map((g) => g.id);
-
-  if (guardianIds.length === 0) {
-    throw new ApiError(403, 'GUARDIAN_LINK_REQUIRED', 'No active guardian profile is linked to your account in this school.');
-  }
-
-  const linked = db.tables.studentGuardians.some(
-    (sg) =>
-      sg.schoolId === actor.schoolId &&
-      sg.organizationId === actor.organizationId &&
-      sg.deletedAt === null &&
-      sg.studentId === studentId &&
-      guardianIds.includes(sg.guardianId)
-  );
-  if (!linked) {
-    throw new ApiError(403, 'CHILD_ACCESS_FORBIDDEN', 'You can only view or pay fees for your linked children.');
+  try {
+    verifyGuardianLink(
+      db,
+      {
+        schoolId: actor.schoolId,
+        organizationId: actor.organizationId,
+        parentUserId: actor.userId,
+        studentId,
+      },
+      { requireFinance: true }
+    );
+  } catch (err) {
+    if (
+      err instanceof ApiError &&
+      (err.code === 'GUARDIAN_LINK_REQUIRED' || err.code === 'GUARDIAN_LINK_NOT_ACTIVE')
+    ) {
+      throw new ApiError(403, 'CHILD_ACCESS_FORBIDDEN', err.message);
+    }
+    throw err;
   }
 }
 

@@ -52,6 +52,13 @@ import { FinanceModulePage } from './pages/FinanceModulePage.tsx';
 import { MyFeesPage } from './pages/MyFeesPage.tsx';
 import { AssignmentsHubPage } from './pages/AssignmentsHubPage.tsx';
 import { MyAssignmentsPage } from './pages/MyAssignmentsPage.tsx';
+import { ParentPortalPage } from './pages/parent/ParentPortalPage.tsx';
+import { ParentManagementPage } from './pages/parent/ParentManagementPage.tsx';
+import { LeaveRequestsQueuePage } from './pages/parent/LeaveRequestsQueuePage.tsx';
+import { GatePickupVerifyPage } from './pages/parent/GatePickupVerifyPage.tsx';
+import { AnnouncementsAdminPage } from './pages/parent/AnnouncementsAdminPage.tsx';
+import { AttendanceHubPage } from './pages/attendance/AttendanceHubPage.tsx';
+import { MyAttendancePage } from './pages/attendance/MyAttendancePage.tsx';
 
 function AppRoutes() {
   const { user, activeContext, activeRoleKey, contexts, contextsLoaded, hasPermission } = useAuth();
@@ -62,15 +69,18 @@ function AppRoutes() {
     activeRoleKey ?? activeContext?.roleKeys[0] ?? user?.roleKey ?? (isPlatformAdmin ? 'platform_admin' : 'user');
   const isSelfStudent = !isPlatformAdmin && effectiveRoleKey === 'student';
   const isSelfParent = !isPlatformAdmin && effectiveRoleKey === 'parent';
+  const isGateSecurity = !isPlatformAdmin && effectiveRoleKey === 'gate_security';
   const isSelfUser =
     !isPlatformAdmin && ((contexts.length === 0 && !activeContext) || effectiveRoleKey === 'user');
   const defaultHomeRoute = isSelfStudent
     ? '/app/my-profile'
     : isSelfParent
-      ? '/app/my-applications'
-      : isSelfUser
-        ? '/app/apply'
-        : '/app/dashboard';
+      ? '/app/family'
+      : isGateSecurity
+        ? '/app/gate-pickups'
+        : isSelfUser
+          ? '/app/apply'
+          : '/app/dashboard';
   const { canViewSchools, canViewBranches } = getSchoolsBranchAccess(
     activeContext,
     activeRoleKey,
@@ -213,6 +223,66 @@ function AppRoutes() {
             hasPermission('student.guardian.self.read') ||
             activeContext?.schoolId
         );
+      case '/app/my-attendance':
+        return Boolean(
+          isSelfStudent ||
+            hasPermission('attendance.self.read') ||
+            hasPermission('student.self.read')
+        );
+      case '/app/family':
+      case '/app/family/children':
+      case '/app/family/leave-pickups':
+      case '/app/family/circulars':
+        return Boolean(
+          isSelfParent ||
+            activeContext?.roleKeys?.includes('parent') ||
+            hasPermission('parent.self.portal') ||
+            (activeContext?.schoolId && !isSelfStudent && !isSelfUser && !isGateSecurity)
+        );
+      case '/app/parents/management':
+        return Boolean(
+          activeContext &&
+            !isSelfStudent &&
+            !isSelfParent &&
+            !isSelfUser &&
+            (hasPermission('parent.link.manage') ||
+              activeContext.roleKeys?.some((r) =>
+                ['school_admin', 'campus_admin', 'organization_admin'].includes(r.toLowerCase())
+              ))
+        );
+      case '/app/leave-requests':
+        return Boolean(
+          activeContext &&
+            !isSelfStudent &&
+            !isSelfParent &&
+            !isSelfUser &&
+            (hasPermission('parent.leave.review') ||
+              activeContext.roleKeys?.some((r) =>
+                ['school_admin', 'campus_admin', 'teacher', 'organization_admin'].includes(r.toLowerCase())
+              ))
+        );
+      case '/app/gate-pickups':
+        return Boolean(
+          activeContext &&
+            !isSelfStudent &&
+            !isSelfParent &&
+            !isSelfUser &&
+            (hasPermission('parent.pickup.verify') ||
+              activeContext.roleKeys?.some((r) =>
+                ['school_admin', 'campus_admin', 'gate_security', 'organization_admin'].includes(r.toLowerCase())
+              ))
+        );
+      case '/app/announcements':
+        return Boolean(
+          activeContext &&
+            !isSelfStudent &&
+            !isSelfParent &&
+            !isSelfUser &&
+            (hasPermission('parent.announcement.manage') ||
+              activeContext.roleKeys?.some((r) =>
+                ['school_admin', 'campus_admin', 'organization_admin'].includes(r.toLowerCase())
+              ))
+        );
       case '/app/profile':
         return true;
       case '/app/isolation':
@@ -294,6 +364,80 @@ function AppRoutes() {
         return Boolean(
           activeContext && (hasPermission('academic.read') || hasPermission('student.read'))
         );
+      case '/app/attendance':
+        return Boolean(
+          activeContext &&
+            !isSelfUser &&
+            !isSelfStudent &&
+            !isSelfParent &&
+            (hasPermission('attendance.take') ||
+              activeContext.roleKeys?.some((r) =>
+                [
+                  'platform_admin',
+                  'organization_admin',
+                  'school_admin',
+                  'academic_head',
+                  'campus_admin',
+                  'teacher',
+                ].includes(r.toLowerCase())
+              ))
+        );
+      case '/app/attendance/monitor':
+      case '/app/attendance/analytics':
+        return Boolean(
+          activeContext &&
+            !isSelfUser &&
+            !isSelfStudent &&
+            !isSelfParent &&
+            (hasPermission('attendance.monitor.read') ||
+              activeContext.roleKeys?.some((r) =>
+                [
+                  'platform_admin',
+                  'organization_admin',
+                  'school_admin',
+                  'academic_head',
+                  'campus_admin',
+                ].includes(r.toLowerCase())
+              ))
+        );
+      case '/app/attendance/gate':
+        return Boolean(
+          activeContext &&
+            !isSelfUser &&
+            !isSelfStudent &&
+            !isSelfParent &&
+            (hasPermission('attendance.override') ||
+              activeContext.roleKeys?.some((r) =>
+                [
+                  'platform_admin',
+                  'organization_admin',
+                  'school_admin',
+                  'campus_admin',
+                  'gate_security',
+                  'nurse',
+                ].includes(r.toLowerCase())
+              ))
+        );
+      case '/app/attendance/settings':
+        return Boolean(
+          activeContext &&
+            !isSelfUser &&
+            !isSelfStudent &&
+            !isSelfParent &&
+            (hasPermission('attendance.settings.read') ||
+              hasPermission('attendance.settings.manage') ||
+              hasPermission('attendance.take') ||
+              activeContext.roleKeys?.some((r) =>
+                [
+                  'platform_admin',
+                  'organization_admin',
+                  'school_admin',
+                  'academic_head',
+                  'campus_admin',
+                  'teacher',
+                ].includes(r.toLowerCase())
+              ))
+        );
       case '/app/staff':
       case '/app/staff/list':
       case '/app/staff/assignments':
@@ -329,6 +473,11 @@ function AppRoutes() {
         '/app/my-profile',
         '/app/my-fees',
         '/app/my-assignments',
+        '/app/my-attendance',
+        '/app/family',
+        '/app/family/children',
+        '/app/family/leave-pickups',
+        '/app/family/circulars',
         '/app/organizations/new',
         '/app/profile',
         '/app/account',
@@ -340,7 +489,7 @@ function AppRoutes() {
         }
       } else if (isAuthRoute || path === '/change-password' || path === '/' || path === '/app') {
         navigate(defaultHomeRoute, true);
-      } else if (path === '/app/dashboard' && (isSelfUser || isSelfStudent || isSelfParent)) {
+      } else if (path === '/app/dashboard' && (isSelfUser || isSelfStudent || isSelfParent || isGateSecurity)) {
         navigate(defaultHomeRoute, true);
       } else if (path === '/app/account') {
         navigate('/app/profile', true);
@@ -418,7 +567,9 @@ function AppRoutes() {
     return isSelfStudent ? (
       <MyStudentProfilePage />
     ) : isSelfParent ? (
-      <MyApplicationsPage />
+      <ParentPortalPage section="overview" />
+    ) : isGateSecurity ? (
+      <GatePickupVerifyPage />
     ) : isSelfUser ? (
       <ApplicationFormPage />
     ) : (
@@ -521,12 +672,40 @@ function AppRoutes() {
       return <MyFeesPage />;
     case '/app/my-assignments':
       return <MyAssignmentsPage />;
+    case '/app/my-attendance':
+      return <MyAttendancePage />;
+    case '/app/family':
+      return <ParentPortalPage section="overview" />;
+    case '/app/family/children':
+      return <ParentPortalPage section="children" />;
+    case '/app/family/leave-pickups':
+      return <ParentPortalPage section="leave-pickups" />;
+    case '/app/family/circulars':
+      return <ParentPortalPage section="circulars" />;
+    case '/app/parents/management':
+      return <ParentManagementPage />;
+    case '/app/leave-requests':
+      return <LeaveRequestsQueuePage />;
+    case '/app/gate-pickups':
+      return <GatePickupVerifyPage />;
+    case '/app/announcements':
+      return <AnnouncementsAdminPage />;
     case '/app/assignments':
       return <AssignmentsHubPage section="coursework" />;
     case '/app/assignments/analytics':
       return <AssignmentsHubPage section="analytics" />;
     case '/app/assignments/settings':
       return <AssignmentsHubPage section="settings" />;
+    case '/app/attendance':
+      return <AttendanceHubPage section="register" />;
+    case '/app/attendance/monitor':
+      return <AttendanceHubPage section="monitor" />;
+    case '/app/attendance/gate':
+      return <AttendanceHubPage section="gate" />;
+    case '/app/attendance/analytics':
+      return <AttendanceHubPage section="analytics" />;
+    case '/app/attendance/settings':
+      return <AttendanceHubPage section="settings" />;
     case '/app/organization':
       return <OrganizationOverviewPage />;
     case '/app/organization/list':
@@ -621,7 +800,8 @@ function AppRoutes() {
     case '/app/dashboard':
     default:
       if (isSelfStudent) return <MyStudentProfilePage />;
-      if (isSelfParent) return <MyApplicationsPage />;
+      if (isSelfParent) return <ParentPortalPage section="overview" />;
+      if (isGateSecurity) return <GatePickupVerifyPage />;
       if (contextsLoaded && contexts.length === 0 && !activeContext && !isPlatformAdmin) {
         return <ApplicationFormPage />;
       }

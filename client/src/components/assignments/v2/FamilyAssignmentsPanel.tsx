@@ -37,20 +37,22 @@ interface LinkedChild {
   fullName: string;
   gradeLevel: string;
   stream?: string | null;
+  canViewAcademics?: boolean;
 }
 
 export interface FamilyAssignmentsPanelProps {
   mode: 'student' | 'parent';
+  forcedChildId?: string;
 }
 
 type PortalTab = 'coursework' | 'portfolio';
 
-export function FamilyAssignmentsPanel({ mode }: FamilyAssignmentsPanelProps) {
+export function FamilyAssignmentsPanel({ mode, forcedChildId }: FamilyAssignmentsPanelProps) {
   const { notify } = useToast();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [children, setChildren] = useState<LinkedChild[]>([]);
-  const [selectedChildId, setSelectedChildId] = useState('');
+  const [selectedChildId, setSelectedChildId] = useState(forcedChildId ?? '');
   const [childrenLoaded, setChildrenLoaded] = useState(mode === 'student');
 
   const [tab, setTab] = useState<PortalTab>('coursework');
@@ -76,9 +78,10 @@ export function FamilyAssignmentsPanel({ mode }: FamilyAssignmentsPanelProps) {
         if (cancelled) return;
         const list = res.children ?? [];
         setChildren(list);
-        setSelectedChildId((prev) =>
-          prev && list.some((c) => c.id === prev) ? prev : list[0]?.id ?? ''
-        );
+        setSelectedChildId((prev) => {
+          if (forcedChildId && list.some((c) => c.id === forcedChildId)) return forcedChildId;
+          return prev && list.some((c) => c.id === prev) ? prev : list[0]?.id ?? '';
+        });
       })
       .catch((err) => {
         if (!cancelled) {
@@ -92,10 +95,26 @@ export function FamilyAssignmentsPanel({ mode }: FamilyAssignmentsPanelProps) {
     return () => {
       cancelled = true;
     };
-  }, [mode, notify]);
+  }, [mode, forcedChildId, notify]);
+
+  useEffect(() => {
+    if (mode === 'parent' && forcedChildId) {
+      setSelectedChildId(forcedChildId);
+    }
+  }, [mode, forcedChildId]);
+
+  const activeChild = useMemo(
+    () => children.find((c) => c.id === selectedChildId) ?? null,
+    [children, selectedChildId]
+  );
+  const academicsRestricted = mode === 'parent' && activeChild?.canViewAcademics === false;
 
   const loadItems = useCallback(async () => {
     if (mode === 'parent' && !selectedChildId) {
+      setItems([]);
+      return;
+    }
+    if (academicsRestricted) {
       setItems([]);
       return;
     }
@@ -127,7 +146,7 @@ export function FamilyAssignmentsPanel({ mode }: FamilyAssignmentsPanelProps) {
     } finally {
       setLoading(false);
     }
-  }, [mode, selectedChildId, tab, categoryFilter, statusFilter, holidayOnly, notify]);
+  }, [mode, selectedChildId, academicsRestricted, tab, categoryFilter, statusFilter, holidayOnly, notify]);
 
   useEffect(() => {
     void loadItems();
@@ -250,8 +269,8 @@ export function FamilyAssignmentsPanel({ mode }: FamilyAssignmentsPanelProps) {
 
   return (
     <div className="space-y-5">
-      {/* Child selector (parent mode) */}
-      {mode === 'parent' && children.length > 0 && (
+      {/* Child selector (parent mode, unless forced from parent portal) */}
+      {mode === 'parent' && !forcedChildId && children.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           {children.map((child) => {
             const active = child.id === selectedChildId;
@@ -275,6 +294,18 @@ export function FamilyAssignmentsPanel({ mode }: FamilyAssignmentsPanelProps) {
           })}
         </div>
       )}
+
+      {academicsRestricted ? (
+        <div className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 p-6 text-center max-w-xl mx-auto">
+          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            Academic Access Restricted
+          </p>
+          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+            Your guardian link for {activeChild?.fullName} does not have permission to view assignments or academic results. Contact the school office to enable academic access.
+          </p>
+        </div>
+      ) : (
+        <>
 
       {/* Summary Metrics */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-4 px-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
@@ -663,6 +694,8 @@ export function FamilyAssignmentsPanel({ mode }: FamilyAssignmentsPanelProps) {
           </div>
         </form>
       </FormModal>
+        </>
+      )}
     </div>
   );
 }

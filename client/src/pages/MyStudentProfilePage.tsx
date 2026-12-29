@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  CalendarCheck2,
   Download,
   Eye,
   FileImage,
@@ -130,13 +131,22 @@ export function MyStudentProfilePage() {
             <span key="st" className="font-medium text-white">Active Student</span>,
           ]}
           actions={
-            <button
-              type="button"
-              onClick={() => navigate('/app/my-fees')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-semibold transition-colors"
-            >
-              <Receipt className="w-3.5 h-3.5" /> View My Fees &amp; Receipts
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => navigate('/app/my-attendance')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-semibold transition-colors"
+              >
+                <CalendarCheck2 className="w-3.5 h-3.5" /> My Attendance Calendar
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/app/my-fees')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-semibold transition-colors"
+              >
+                <Receipt className="w-3.5 h-3.5" /> View My Fees &amp; Receipts
+              </button>
+            </div>
           }
           footer={
             <dl className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-y divide-slate-200 dark:divide-slate-800 text-xs">
