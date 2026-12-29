@@ -1,7 +1,9 @@
 import type {
   EmploymentType,
+  StaffCategory,
   StaffDocumentRecord,
   StaffDocumentType,
+  StaffGender,
   StaffProfileRecord,
   StaffStatus,
   StaffWithAssignments,
@@ -51,15 +53,33 @@ export interface CreateStaffInput extends StaffActorMeta {
   allowedCampusIds: string[] | null;
   data: {
     campusId?: string;
-    staffNumber: string;
+    staffNumber?: string;
     fullName: string;
+    gender?: StaffGender | null;
+    dateOfBirth?: string | null;
+    nationalIdNumber?: string | null;
+    nationality?: string | null;
     email: string;
     phone?: string | null;
+    alternativePhone?: string | null;
     emailVerifiedAt?: string | null;
     phoneVerifiedAt?: string | null;
+    staffCategory?: StaffCategory | null;
     department?: string | null;
     designation: string;
     employmentType: EmploymentType;
+    tscNumber?: string | null;
+    kraPin?: string | null;
+    highestQualification?: string | null;
+    hireDate?: string | null;
+    contractEndDate?: string | null;
+    reportingTo?: string | null;
+    county?: string | null;
+    subCounty?: string | null;
+    homeAddress?: string | null;
+    emergencyContactName?: string | null;
+    emergencyContactRelationship?: string | null;
+    emergencyContactPhone?: string | null;
   };
 }
 
@@ -71,11 +91,29 @@ export interface UpdateStaffInput extends StaffActorMeta {
   patch: {
     campusId?: string;
     fullName?: string;
+    gender?: StaffGender | null;
+    dateOfBirth?: string | null;
+    nationalIdNumber?: string | null;
+    nationality?: string | null;
     phone?: string | null;
+    alternativePhone?: string | null;
     phoneVerifiedAt?: string | null;
+    staffCategory?: StaffCategory | null;
     department?: string | null;
     designation?: string;
     employmentType?: EmploymentType;
+    tscNumber?: string | null;
+    kraPin?: string | null;
+    highestQualification?: string | null;
+    hireDate?: string | null;
+    contractEndDate?: string | null;
+    reportingTo?: string | null;
+    county?: string | null;
+    subCounty?: string | null;
+    homeAddress?: string | null;
+    emergencyContactName?: string | null;
+    emergencyContactRelationship?: string | null;
+    emergencyContactPhone?: string | null;
     status?: StaffStatus;
     medicalNotes?: string | null;
     reason?: string;
@@ -273,6 +311,10 @@ export class StaffService {
     return this.enrichList(organizationId, schoolId, [row])[0];
   }
 
+  public previewNextStaffNumber(schoolId: string): string {
+    return this.db.generateNextStaffNumber(schoolId);
+  }
+
   public createStaff(input: CreateStaffInput): StaffWithAssignments {
     const campusId = this.resolveTargetCampusId(
       input.organizationId,
@@ -283,23 +325,46 @@ export class StaffService {
     const now = new Date().toISOString();
 
     const record = this.db.transaction(() => {
+      const resolvedStaffNumber =
+        input.data.staffNumber && input.data.staffNumber.trim()
+          ? input.data.staffNumber.trim().toUpperCase()
+          : this.db.generateNextStaffNumber(input.schoolId);
+
       const created = this.db.insertStaffProfile({
         id: generateUuid(),
         organizationId: input.organizationId,
         schoolId: input.schoolId,
         campusId,
         userId: null,
-        staffNumber: input.data.staffNumber,
+        staffNumber: resolvedStaffNumber,
         fullName: input.data.fullName,
+        gender: input.data.gender ?? null,
+        dateOfBirth: input.data.dateOfBirth || null,
+        nationalIdNumber: input.data.nationalIdNumber?.trim() || null,
+        nationality: input.data.nationality?.trim() || null,
         email: input.data.email,
         phone: input.data.phone?.trim()
           ? assertValidMpesaPhone(input.data.phone, 'Staff phone number').display
           : null,
+        alternativePhone: input.data.alternativePhone?.trim() || null,
         emailVerifiedAt: input.data.emailVerifiedAt ?? null,
         phoneVerifiedAt: input.data.phone?.trim() ? (input.data.phoneVerifiedAt ?? null) : null,
+        staffCategory: input.data.staffCategory ?? null,
         department: input.data.department?.trim() || null,
         designation: input.data.designation,
         employmentType: input.data.employmentType,
+        tscNumber: input.data.tscNumber?.trim().toUpperCase() || null,
+        kraPin: input.data.kraPin?.trim().toUpperCase() || null,
+        highestQualification: input.data.highestQualification?.trim() || null,
+        hireDate: input.data.hireDate || now.slice(0, 10),
+        contractEndDate: input.data.contractEndDate || null,
+        reportingTo: input.data.reportingTo?.trim() || null,
+        county: input.data.county?.trim() || null,
+        subCounty: input.data.subCounty?.trim() || null,
+        homeAddress: input.data.homeAddress?.trim() || null,
+        emergencyContactName: input.data.emergencyContactName?.trim() || null,
+        emergencyContactRelationship: input.data.emergencyContactRelationship?.trim() || null,
+        emergencyContactPhone: input.data.emergencyContactPhone?.trim() || null,
         status: 'ACTIVE',
         createdAt: now,
         updatedAt: now,
@@ -381,10 +446,54 @@ export class StaffService {
       const row = this.db.updateStaffProfile(input.staffId, input.schoolId, input.organizationId, {
         ...(input.patch.campusId !== undefined ? { campusId: nextCampusId } : {}),
         ...(input.patch.fullName !== undefined ? { fullName: input.patch.fullName } : {}),
+        ...(input.patch.gender !== undefined ? { gender: input.patch.gender } : {}),
+        ...(input.patch.dateOfBirth !== undefined ? { dateOfBirth: input.patch.dateOfBirth } : {}),
+        ...(input.patch.nationalIdNumber !== undefined
+          ? { nationalIdNumber: input.patch.nationalIdNumber?.trim() || null }
+          : {}),
+        ...(input.patch.nationality !== undefined
+          ? { nationality: input.patch.nationality?.trim() || null }
+          : {}),
         ...phonePatch,
+        ...(input.patch.alternativePhone !== undefined
+          ? { alternativePhone: input.patch.alternativePhone?.trim() || null }
+          : {}),
+        ...(input.patch.staffCategory !== undefined ? { staffCategory: input.patch.staffCategory } : {}),
         ...(input.patch.department !== undefined ? { department: input.patch.department?.trim() || null } : {}),
         ...(input.patch.designation !== undefined ? { designation: input.patch.designation } : {}),
         ...(input.patch.employmentType !== undefined ? { employmentType: input.patch.employmentType } : {}),
+        ...(input.patch.tscNumber !== undefined
+          ? { tscNumber: input.patch.tscNumber?.trim().toUpperCase() || null }
+          : {}),
+        ...(input.patch.kraPin !== undefined
+          ? { kraPin: input.patch.kraPin?.trim().toUpperCase() || null }
+          : {}),
+        ...(input.patch.highestQualification !== undefined
+          ? { highestQualification: input.patch.highestQualification?.trim() || null }
+          : {}),
+        ...(input.patch.hireDate !== undefined ? { hireDate: input.patch.hireDate } : {}),
+        ...(input.patch.contractEndDate !== undefined
+          ? { contractEndDate: input.patch.contractEndDate }
+          : {}),
+        ...(input.patch.reportingTo !== undefined
+          ? { reportingTo: input.patch.reportingTo?.trim() || null }
+          : {}),
+        ...(input.patch.county !== undefined ? { county: input.patch.county?.trim() || null } : {}),
+        ...(input.patch.subCounty !== undefined
+          ? { subCounty: input.patch.subCounty?.trim() || null }
+          : {}),
+        ...(input.patch.homeAddress !== undefined
+          ? { homeAddress: input.patch.homeAddress?.trim() || null }
+          : {}),
+        ...(input.patch.emergencyContactName !== undefined
+          ? { emergencyContactName: input.patch.emergencyContactName?.trim() || null }
+          : {}),
+        ...(input.patch.emergencyContactRelationship !== undefined
+          ? { emergencyContactRelationship: input.patch.emergencyContactRelationship?.trim() || null }
+          : {}),
+        ...(input.patch.emergencyContactPhone !== undefined
+          ? { emergencyContactPhone: input.patch.emergencyContactPhone?.trim() || null }
+          : {}),
         ...(input.patch.status !== undefined ? { status: input.patch.status } : {}),
         ...(input.patch.medicalNotes !== undefined
           ? { medicalNotes: input.patch.medicalNotes?.trim() || null }

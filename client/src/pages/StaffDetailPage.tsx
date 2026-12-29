@@ -4,8 +4,10 @@ import {
   ArrowLeft,
   BookOpen,
   Briefcase,
+  Building2,
   Check,
   Copy,
+  ExternalLink,
   HeartPulse,
   PauseCircle,
   Pencil,
@@ -19,6 +21,9 @@ import type {
   AcademicYearRecord,
   ClassRecord,
   EmploymentType,
+  GuardianAccountSummary,
+  GuardianLinkedStudent,
+  GuardianRelationship,
   MedicalSummaryResponse,
   StaffStatus,
   StaffWithAssignments,
@@ -34,6 +39,12 @@ import {
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { FormModal } from '../components/FormModal.tsx';
 import { MedicalTabPanel, summarizeMedical } from '../components/MedicalTabPanel.tsx';
+import {
+  PageHeader,
+  PAGE_HEADER_PRIMARY_BTN,
+  PAGE_HEADER_SECONDARY_BTN,
+} from '../components/PageHeader.tsx';
+import { PortalAccountTabPanel } from '../components/PortalAccountTabPanel.tsx';
 import {
   RecordDocumentsPanel,
   type RecordChecklistItem,
@@ -52,24 +63,39 @@ import { useRouter } from '../lib/router.tsx';
 type StaffDetailRecord = StaffWithAssignments & {
   organizationName?: string;
   schoolName?: string;
+  account?: GuardianAccountSummary | null;
+  linkedStudents?: GuardianLinkedStudent[];
+  linkedGuardianId?: string | null;
 };
 
 type StaffDetailTab =
   | 'overview'
   | 'assignments'
+  | 'students'
   | 'medical'
   | 'leave'
   | 'documents'
+  | 'account'
   | 'activity';
 
 const VALID_TABS = new Set<StaffDetailTab>([
   'overview',
   'assignments',
+  'students',
   'medical',
   'leave',
   'documents',
+  'account',
   'activity',
 ]);
+
+const RELATIONSHIP_LABEL: Record<GuardianRelationship, string> = {
+  MOTHER: 'Mother',
+  FATHER: 'Father',
+  GUARDIAN: 'Guardian',
+  SPONSOR: 'Sponsor',
+  OTHER: 'Other',
+};
 
 const STAFF_DOCUMENT_CATEGORIES = ['Identity', 'Credentials', 'Compliance', 'Other'];
 
@@ -228,6 +254,8 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
   const isDevRoleOverride = Boolean(serverContext?.isDevRoleOverride);
   const canManage = isPlatformAdmin || !activeContext || hasPermission('staff.manage');
+  const canCreateUser =
+    isPlatformAdmin || Boolean(activeContext && hasPermission('membership.create'));
 
   const canRestore = useMemo(() => {
     if (isPlatformAdmin) return true;
@@ -378,6 +406,9 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
         ...res.staff,
         schoolName: prev?.schoolName,
         organizationName: prev?.organizationName,
+        account: res.staff.account ?? prev?.account,
+        linkedStudents: res.staff.linkedStudents ?? prev?.linkedStudents,
+        linkedGuardianId: res.staff.linkedGuardianId ?? prev?.linkedGuardianId,
       }));
       setAssignFormOpen(false);
       void loadActivity(staff.id);
@@ -401,6 +432,9 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
         ...res.staff,
         schoolName: prev?.schoolName,
         organizationName: prev?.organizationName,
+        account: res.staff.account ?? prev?.account,
+        linkedStudents: res.staff.linkedStudents ?? prev?.linkedStudents,
+        linkedGuardianId: res.staff.linkedGuardianId ?? prev?.linkedGuardianId,
       }));
       void loadActivity(staff.id);
       notify('success', 'Assignment removed.');
@@ -426,6 +460,9 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
         ...res.staff,
         schoolName: staff.schoolName,
         organizationName: staff.organizationName,
+        account: res.staff.account ?? staff.account,
+        linkedStudents: res.staff.linkedStudents ?? staff.linkedStudents,
+        linkedGuardianId: res.staff.linkedGuardianId ?? staff.linkedGuardianId,
       };
       setStaff(updated);
       void loadActivity(staff.id);
@@ -474,6 +511,9 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
         ...res.staff,
         schoolName: staff.schoolName,
         organizationName: staff.organizationName,
+        account: res.staff.account ?? staff.account,
+        linkedStudents: res.staff.linkedStudents ?? staff.linkedStudents,
+        linkedGuardianId: res.staff.linkedGuardianId ?? staff.linkedGuardianId,
       };
       setStaff(updated);
       setRestoreOpen(false);
@@ -502,6 +542,9 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
       ...res.staff,
       schoolName: prev?.schoolName,
       organizationName: prev?.organizationName,
+      account: res.staff.account ?? prev?.account,
+      linkedStudents: res.staff.linkedStudents ?? prev?.linkedStudents,
+      linkedGuardianId: res.staff.linkedGuardianId ?? prev?.linkedGuardianId,
     }));
     void loadActivity(staff.id);
   };
@@ -516,18 +559,56 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
       ...res.staff,
       schoolName: prev?.schoolName,
       organizationName: prev?.organizationName,
+      account: res.staff.account ?? prev?.account,
+      linkedStudents: res.staff.linkedStudents ?? prev?.linkedStudents,
+      linkedGuardianId: res.staff.linkedGuardianId ?? prev?.linkedGuardianId,
     }));
     void loadActivity(staff.id);
   };
 
   const staffDocuments = staff?.documents ?? [];
+  const linkedStudents = staff?.linkedStudents ?? [];
+
+  const linkedStudentsBySchool = useMemo(() => {
+    const groups = new Map<
+      string,
+      { schoolId: string; schoolName: string; isPrimarySchool: boolean; students: GuardianLinkedStudent[] }
+    >();
+    for (const stu of linkedStudents) {
+      const existing = groups.get(stu.schoolId);
+      if (existing) {
+        existing.students.push(stu);
+      } else {
+        groups.set(stu.schoolId, {
+          schoolId: stu.schoolId,
+          schoolName: stu.schoolName,
+          isPrimarySchool: stu.isSameSchool,
+          students: [stu],
+        });
+      }
+    }
+    return Array.from(groups.values()).sort((a, b) => {
+      if (a.isPrimarySchool !== b.isPrimarySchool) return a.isPrimarySchool ? -1 : 1;
+      return a.schoolName.localeCompare(b.schoolName);
+    });
+  }, [linkedStudents]);
+
+  useEffect(() => {
+    if (!loading && staff && activeTab === 'students' && linkedStudents.length === 0) {
+      setActiveTab('overview');
+    }
+  }, [loading, staff, activeTab, linkedStudents.length, setActiveTab]);
 
   const tabs: Array<{ id: StaffDetailTab; label: string; count?: number }> = [
     { id: 'overview', label: 'Overview' },
     { id: 'assignments', label: 'Assignments', count: staff?.assignments.length ?? 0 },
+    ...(linkedStudents.length > 0
+      ? [{ id: 'students' as const, label: 'Linked students', count: linkedStudents.length }]
+      : []),
     { id: 'medical', label: 'Medical', count: medical.history.length },
     { id: 'leave', label: 'Sick Off & Leave', count: medical.leaves.length },
     { id: 'documents', label: 'Documents', count: staffDocuments.length },
+    { id: 'account', label: 'Portal account' },
     { id: 'activity', label: 'Activity', count: activity.length },
   ];
 
@@ -553,7 +634,13 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
           </div>
         </div>
       ) : error || !staff ? (
-        <div className="px-4 sm:px-5 lg:px-6 pt-6">
+        <div className="px-4 sm:px-5 lg:px-6 pt-4 space-y-6">
+          <PageHeader
+            title="Staff Details"
+            subtitle="Staff profile unavailable"
+            backAction={{ label: 'Staff', onClick: () => navigate('/app/staff') }}
+            icon={Briefcase}
+          />
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center">
             <Briefcase className="w-8 h-8 text-slate-400 mx-auto" />
             <h2 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -573,134 +660,91 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
         </div>
       ) : (
         <div className="px-4 sm:px-5 lg:px-6 pt-4 space-y-6">
-          {/* Upper Section: Unified Identity Banner, Comprehensive Details Grid & Tab Bar */}
-          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-            {/* Hero Banner */}
-            <div className="px-5 sm:px-6 py-4 sm:py-5 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229]">
-              <div className="mb-3 flex items-center gap-2 text-xs text-emerald-100/85">
-                <button
-                  type="button"
-                  onClick={() => navigate('/app/staff')}
-                  className="inline-flex items-center gap-1 font-medium text-white/95 hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Staff</span>
-                </button>
-                <span aria-hidden="true" className="text-emerald-200/60">
-                  /
-                </span>
-                <span className="text-emerald-100/90 truncate">{staff.fullName}</span>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-4 min-w-0">
-                  <div className="w-14 h-14 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0">
-                    <span className="font-display text-lg font-bold text-[#1B6E1B] dark:text-[#4ade80]">
-                      {getInitials(staff.fullName)}
-                    </span>
-                  </div>
-                  <div className="min-w-0">
-                    <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
-                      {staff.fullName}
-                    </h2>
-                    <p className="mt-1 text-xs text-emerald-100/90 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span className="font-mono tabular-nums">{staff.staffNumber}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{staff.designation}</span>
-                      {staff.department && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{staff.department}</span>
-                        </>
-                      )}
-                      <span aria-hidden="true">·</span>
-                      <span>{staff.deletedAt ? 'Archived' : STATUS_LABEL[staff.status]}</span>
-                      {staff.campusName && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{staff.campusName}</span>
-                        </>
-                      )}
-                      {staff.schoolName && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{staff.schoolName}</span>
-                        </>
-                      )}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {isArchived ? (
-                    canRestore && (
+          <PageHeader
+            variant={isArchived ? 'archived' : 'brand'}
+            backAction={{ label: 'Staff', onClick: () => navigate('/app/staff') }}
+            breadcrumbs={[{ label: staff.fullName }]}
+            initials={getInitials(staff.fullName)}
+            mediaSize="lg"
+            title={staff.fullName}
+            meta={[
+              <span key="no" className="font-mono tabular-nums">{staff.staffNumber}</span>,
+              staff.designation,
+              staff.department,
+              staff.deletedAt ? 'Archived' : STATUS_LABEL[staff.status],
+              staff.campusName,
+              staff.schoolName,
+            ]}
+            actions={
+              isArchived ? (
+                canRestore ? (
+                  <button
+                    type="button"
+                    onClick={() => setRestoreOpen(true)}
+                    className={PAGE_HEADER_PRIMARY_BTN}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reactivate</span>
+                  </button>
+                ) : undefined
+              ) : (
+                <>
+                  {effectiveCanManage && (
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/app/staff/${encodeURIComponent(staff.id)}/edit`)}
+                      className={PAGE_HEADER_PRIMARY_BTN}
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Edit profile</span>
+                    </button>
+                  )}
+                  {effectiveCanManage &&
+                    (staff.status === 'SUSPENDED' || staff.status === 'INACTIVE') && (
                       <button
                         type="button"
-                        onClick={() => setRestoreOpen(true)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 transition-colors whitespace-nowrap shrink-0"
+                        onClick={() => setStatusTarget('ACTIVE')}
+                        className={PAGE_HEADER_SECONDARY_BTN}
                       >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>Reactivate</span>
+                        <Power className="w-3.5 h-3.5" />
+                        <span>Activate</span>
                       </button>
-                    )
-                  ) : (
-                    <>
-                      {effectiveCanManage && (
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/app/staff/${encodeURIComponent(staff.id)}/edit`)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 transition-colors whitespace-nowrap shrink-0"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                          <span>Edit profile</span>
-                        </button>
-                      )}
-                      {effectiveCanManage &&
-                        (staff.status === 'SUSPENDED' || staff.status === 'INACTIVE') && (
-                          <button
-                            type="button"
-                            onClick={() => setStatusTarget('ACTIVE')}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 text-white transition-colors whitespace-nowrap shrink-0"
-                          >
-                            <Power className="w-3.5 h-3.5" />
-                            <span>Activate</span>
-                          </button>
-                        )}
-                      {effectiveCanManage && staff.status !== 'SUSPENDED' && (
-                        <button
-                          type="button"
-                          onClick={() => setStatusTarget('SUSPENDED')}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 text-white transition-colors whitespace-nowrap shrink-0"
-                        >
-                          <PauseCircle className="w-3.5 h-3.5" />
-                          <span>Suspend</span>
-                        </button>
-                      )}
-                      {effectiveCanManage && staff.status !== 'INACTIVE' && (
-                        <button
-                          type="button"
-                          onClick={() => setStatusTarget('INACTIVE')}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 text-white transition-colors whitespace-nowrap shrink-0"
-                        >
-                          <PowerOff className="w-3.5 h-3.5" />
-                          <span>Deactivate</span>
-                        </button>
-                      )}
-                      {effectiveCanManage && (
-                        <button
-                          type="button"
-                          onClick={() => setArchiveOpen(true)}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-red-200/40 bg-red-500/20 hover:bg-red-500/30 text-white transition-colors whitespace-nowrap shrink-0"
-                        >
-                          <Archive className="w-3.5 h-3.5" />
-                          <span>Archive</span>
-                        </button>
-                      )}
-                    </>
+                    )}
+                  {effectiveCanManage && staff.status !== 'SUSPENDED' && (
+                    <button
+                      type="button"
+                      onClick={() => setStatusTarget('SUSPENDED')}
+                      className={PAGE_HEADER_SECONDARY_BTN}
+                    >
+                      <PauseCircle className="w-3.5 h-3.5" />
+                      <span>Suspend</span>
+                    </button>
                   )}
-                </div>
-              </div>
-            </div>
+                  {effectiveCanManage && staff.status !== 'INACTIVE' && (
+                    <button
+                      type="button"
+                      onClick={() => setStatusTarget('INACTIVE')}
+                      className={PAGE_HEADER_SECONDARY_BTN}
+                    >
+                      <PowerOff className="w-3.5 h-3.5" />
+                      <span>Deactivate</span>
+                    </button>
+                  )}
+                  {effectiveCanManage && (
+                    <button
+                      type="button"
+                      onClick={() => setArchiveOpen(true)}
+                      className="h-9 inline-flex items-center gap-1.5 px-3 text-xs font-medium rounded-lg border border-red-200/40 bg-red-500/20 hover:bg-red-500/30 text-white transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Archive className="w-3.5 h-3.5" />
+                      <span>Archive</span>
+                    </button>
+                  )}
+                </>
+              )
+            }
+            footer={
+              <>
 
             {/* Comprehensive Staff Details Grid */}
             <dl className="grid grid-cols-2 lg:grid-cols-4 border-b border-slate-200 dark:border-slate-800">
@@ -873,7 +917,9 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
                 );
               })}
             </nav>
-          </section>
+              </>
+            }
+          />
 
           {/* Tab Panels */}
           <div role="tabpanel">
@@ -1060,6 +1106,22 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
                             value: staff.department ?? 'Not assigned',
                           },
                           {
+                            label: 'ID number',
+                            value: staff.nationalIdNumber || 'Not provided',
+                            mono: Boolean(staff.nationalIdNumber),
+                            copyValue: staff.nationalIdNumber || undefined,
+                            tone: staff.nationalIdNumber
+                              ? undefined
+                              : 'text-slate-500 dark:text-slate-400',
+                          },
+                          {
+                            label: 'Institution',
+                            value:
+                              [staff.schoolName, staff.organizationName]
+                                .filter(Boolean)
+                                .join(' · ') || '—',
+                          },
+                          {
                             label: 'Email verification',
                             value: staff.emailVerifiedAt
                               ? `Verified · ${formatDateTime(staff.emailVerifiedAt)}`
@@ -1081,18 +1143,10 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
                                 ? 'text-[#1B6E1B] dark:text-[#4ade80]'
                                 : 'text-amber-700 dark:text-amber-400',
                           },
-                          {
-                            label: 'Institution',
-                            value:
-                              [staff.schoolName, staff.organizationName]
-                                .filter(Boolean)
-                                .join(' · ') || '—',
-                            full: true,
-                          },
                         ].map((item, idx) => (
                           <div
                             key={item.label}
-                            className={`px-5 py-3.5 ${item.full ? 'sm:col-span-2' : ''} ${
+                            className={`px-5 py-3.5 ${
                               idx >= 1
                                 ? 'border-t border-slate-100 dark:border-slate-800/80 sm:border-t-0'
                                 : ''
@@ -1101,7 +1155,7 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
                                 ? 'sm:border-t sm:border-slate-100 sm:dark:border-slate-800/80'
                                 : ''
                             } ${
-                              !item.full && idx % 2 === 1
+                              idx % 2 === 1
                                 ? 'sm:border-l sm:border-slate-100 sm:dark:border-slate-800/80'
                                 : ''
                             }`}
@@ -1110,11 +1164,20 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
                               {item.label}
                             </dt>
                             <dd
-                              className={`mt-1 text-sm ${
-                                item.tone ?? 'text-slate-900 dark:text-slate-100'
-                              }`}
+                              className={`mt-1 flex items-center gap-1.5 text-sm ${
+                                item.mono ? 'font-mono tabular-nums' : ''
+                              } ${item.tone ?? 'text-slate-900 dark:text-slate-100'}`}
                             >
-                              {item.value}
+                              <span className="truncate">{item.value}</span>
+                              {item.copyValue && (
+                                <CopyButton
+                                  value={item.copyValue}
+                                  label="ID number"
+                                  copiedKey={copiedKey}
+                                  copyKey="emp-national-id"
+                                  onCopy={handleCopy}
+                                />
+                              )}
                             </dd>
                           </div>
                         ))}
@@ -1297,6 +1360,144 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
               </section>
             )}
 
+            {activeTab === 'students' && linkedStudents.length > 0 && (
+              <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Linked students
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                      {linkedStudents.length} {linkedStudents.length === 1 ? 'learner' : 'learners'} across{' '}
+                      {linkedStudentsBySchool.length}{' '}
+                      {linkedStudentsBySchool.length === 1 ? 'school' : 'schools'} linked through{' '}
+                      {staff.fullName}&apos;s guardian profile.
+                    </p>
+                  </div>
+                  {staff.linkedGuardianId && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(`/app/guardians/${encodeURIComponent(staff.linkedGuardianId!)}`)
+                      }
+                      className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Open guardian profile</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {linkedStudentsBySchool.map((group) => (
+                    <div key={group.schoolId}>
+                      <div className="px-6 py-2.5 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          <Building2 className="w-3.5 h-3.5 text-slate-400" />
+                          <span>{group.schoolName}</span>
+                          {!group.isPrimarySchool && (
+                            <span className="font-medium text-[#1B6E1B] dark:text-[#4ade80]">
+                              · Cross-school
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                          {group.students.length} {group.students.length === 1 ? 'student' : 'students'}
+                        </span>
+                      </div>
+
+                      <div className="hidden md:grid grid-cols-12 gap-3 px-6 py-2 border-b border-slate-100 dark:border-slate-800/80 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                        <div className="col-span-4">Learner</div>
+                        <div className="col-span-2">Admission #</div>
+                        <div className="col-span-2">Class &amp; branch</div>
+                        <div className="col-span-2">Relationship</div>
+                        <div className="col-span-2 text-right">Actions</div>
+                      </div>
+
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                        {group.students.map((stu) => (
+                          <div
+                            key={stu.linkId}
+                            className="px-6 py-3.5 grid grid-cols-1 md:grid-cols-12 gap-3 items-center hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors"
+                          >
+                            <div className="md:col-span-4 flex items-center gap-3 min-w-0">
+                              <div className="w-9 h-9 rounded-lg bg-[#228B22]/10 dark:bg-[#4ade80]/15 text-[#1B6E1B] dark:text-[#4ade80] font-display font-bold text-xs flex items-center justify-center shrink-0">
+                                {getInitials(stu.fullName)}
+                              </div>
+                              <div className="min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    navigate(`/app/students/${encodeURIComponent(stu.studentId)}`)
+                                  }
+                                  className="text-sm font-semibold text-slate-900 dark:text-slate-100 hover:text-[#1B6E1B] dark:hover:text-[#4ade80] transition-colors truncate block"
+                                >
+                                  {stu.fullName}
+                                </button>
+                                <p className="md:hidden text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5 tabular-nums">
+                                  <span className="font-mono">{stu.admissionNumber}</span>
+                                  {' · '}
+                                  {stu.gradeLevel}
+                                  {stu.stream ? ` ${stu.stream}` : ''}
+                                  {' · '}
+                                  {RELATIONSHIP_LABEL[stu.relationship]}
+                                  {stu.isPrimary ? ' · Primary' : ''}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="hidden md:block md:col-span-2 font-mono tabular-nums text-xs text-slate-700 dark:text-slate-300">
+                              {stu.admissionNumber}
+                            </div>
+
+                            <div className="hidden md:block md:col-span-2 min-w-0">
+                              <p className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+                                {stu.gradeLevel}
+                                {stu.stream ? ` ${stu.stream}` : ''}
+                              </p>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                {stu.campusName}
+                              </p>
+                            </div>
+
+                            <div className="hidden md:block md:col-span-2 min-w-0">
+                              <p className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+                                {RELATIONSHIP_LABEL[stu.relationship]}
+                              </p>
+                              {(stu.isPrimary || stu.isEmergencyContact) && (
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                  {stu.isPrimary && (
+                                    <span className="font-semibold text-[#1B6E1B] dark:text-[#4ade80]">
+                                      Primary
+                                    </span>
+                                  )}
+                                  {stu.isPrimary && stu.isEmergencyContact ? ' · ' : ''}
+                                  {stu.isEmergencyContact ? 'Emergency' : ''}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="md:col-span-2 flex items-center md:justify-end gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  navigate(`/app/students/${encodeURIComponent(stu.studentId)}`)
+                                }
+                                className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                              >
+                                <span>Open</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
             {activeTab === 'medical' && (
               <MedicalTabPanel
                 subjectType="STAFF"
@@ -1361,8 +1562,14 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
                 },
                 {
                   id: 'national_id',
-                  label: 'National ID / passport',
-                  detail: hasDoc('NATIONAL_ID') ? 'Uploaded on file' : 'Identity verification',
+                  label: 'ID number / passport',
+                  detail: hasDoc('NATIONAL_ID')
+                    ? staff.nationalIdNumber
+                      ? `ID ${staff.nationalIdNumber} · Uploaded on file`
+                      : 'Uploaded on file'
+                    : staff.nationalIdNumber
+                      ? `ID ${staff.nationalIdNumber}`
+                      : 'Identity verification',
                   status: hasDoc('NATIONAL_ID') ? 'Uploaded' : 'Missing',
                   complete: hasDoc('NATIONAL_ID'),
                   uploadType: 'NATIONAL_ID',
@@ -1412,6 +1619,21 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
                 />
               );
             })()}
+
+            {activeTab === 'account' && (
+              <PortalAccountTabPanel
+                entityLabel="staff member"
+                entityName={staff.fullName}
+                account={staff.account}
+                canCreateUser={canCreateUser}
+                isArchived={isArchived}
+                description={`Create a sign-in account for ${staff.fullName} so they can access staff portal features. Their work email, role context, and assigned campus will be pre-filled automatically.`}
+                onOpenAccount={(userId) => navigate(`/app/users/${encodeURIComponent(userId)}`)}
+                onCreateAccount={() =>
+                  navigate(`/app/users/new?staffId=${encodeURIComponent(staff.id)}`)
+                }
+              />
+            )}
 
             {activeTab === 'activity' && (
               <ActivityTabPanel items={activity} loading={activityLoading} variant="staff" />

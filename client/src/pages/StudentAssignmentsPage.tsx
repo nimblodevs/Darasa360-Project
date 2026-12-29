@@ -40,6 +40,11 @@ import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { FormModal } from '../components/FormModal.tsx';
 import { ICON_ACTION_CLASSES, IconActionButton } from '../components/IconActionButton.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
+import {
+  PAGE_HEADER_PRIMARY_BTN,
+  PAGE_HEADER_SECONDARY_BTN,
+  PageHeader,
+} from '../components/PageHeader.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { AssignmentFormModal } from '../components/assignments/AssignmentFormModal.tsx';
 import { AssignmentSubmissionsModal } from '../components/assignments/AssignmentSubmissionsModal.tsx';
@@ -947,76 +952,88 @@ export function StudentAssignmentsPage() {
     <AppShell
       title="Student Assignments"
       breadcrumb={selectedSchool ? selectedSchool.name : undefined}
-      actions={
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void loadData()}
-            disabled={loading}
-            className="h-9 px-3 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-          {view === 'coursework'
-            ? canManageCoursework &&
-              selectedSchoolId && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingAssignment(null);
-                    setAssignmentModalOpen(true);
-                  }}
-                  disabled={!canCreateCoursework}
-                  title={
-                    !canCreateCoursework
-                      ? 'Configure an academic year and grade level under Academics first'
-                      : undefined
-                  }
-                  className="h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  New Assignment
-                </button>
-              )
-            : canManagePlacements &&
-              selectedSchoolId && (
-                <button
-                  type="button"
-                  onClick={() => openPlaceModal()}
-                  disabled={students.length === 0 || classes.length === 0 || academicYears.length === 0}
-                  className="h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Assign Student
-                </button>
-              )}
-        </div>
-      }
     >
-      <div className="space-y-5">
-        {view === 'coursework' ? (
-          <InfoCardStrip
-            loading={!hasLoaded && loading}
-            items={[
-              {
-                label: 'Active Assignments',
-                value: assignmentStats.published,
-                hint: 'Published homework & coursework',
-                tone: 'positive',
-                icon: BookOpen,
-                active: hwStatusFilter === 'PUBLISHED' && hwDueFilter === 'ALL',
-                onClick: () => {
-                  setHwStatusFilter('PUBLISHED');
-                  setHwDueFilter('ALL');
-                },
-              },
-              {
-                label: 'Due Within 7 Days',
-                value: assignmentStats.dueSoon,
-                hint: 'Upcoming submission deadlines',
-                icon: CalendarClock,
-                active: hwDueFilter === 'DUE_SOON',
+      <div className="space-y-6">
+        <PageHeader
+          icon={BookOpen}
+          title={selectedSchool ? `${selectedSchool.name} — Student Assignments` : 'Student Assignments'}
+          subtitle="Publish coursework deadlines, monitor submissions, and manage classroom enrollments."
+          meta={[
+            view === 'coursework'
+              ? `${assignmentStats.published} active coursework`
+              : `${placementStats.activeEnrolled} enrolled students`,
+            `${unassignedStudents.length} unassigned`,
+          ]}
+          actions={
+            <>
+              <button
+                type="button"
+                onClick={() => void loadData()}
+                disabled={loading}
+                className={PAGE_HEADER_SECONDARY_BTN}
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+              {view === 'coursework'
+                ? canManageCoursework &&
+                  selectedSchoolId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingAssignment(null);
+                        setAssignmentModalOpen(true);
+                      }}
+                      disabled={!canCreateCoursework}
+                      title={
+                        !canCreateCoursework
+                          ? 'Configure an academic year and grade level under Academics first'
+                          : undefined
+                      }
+                      className={PAGE_HEADER_PRIMARY_BTN}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>New Assignment</span>
+                    </button>
+                  )
+                : canManagePlacements &&
+                  selectedSchoolId && (
+                    <button
+                      type="button"
+                      onClick={() => openPlaceModal()}
+                      disabled={students.length === 0 || classes.length === 0 || academicYears.length === 0}
+                      className={PAGE_HEADER_PRIMARY_BTN}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Assign Student</span>
+                    </button>
+                  )}
+            </>
+          }
+          footer={
+            view === 'coursework' ? (
+              <InfoCardStrip
+                embedded
+                loading={!hasLoaded && loading}
+                items={[
+                  {
+                    label: 'Active Assignments',
+                    value: assignmentStats.published,
+                    hint: 'Published homework & coursework',
+                    tone: 'positive',
+                    icon: BookOpen,
+                    active: hwStatusFilter === 'PUBLISHED' && hwDueFilter === 'ALL',
+                    onClick: () => {
+                      setHwStatusFilter('PUBLISHED');
+                      setHwDueFilter('ALL');
+                    },
+                  },
+                  {
+                    label: 'Due Within 7 Days',
+                    value: assignmentStats.dueSoon,
+                    hint: 'Upcoming submission deadlines',
+                    icon: CalendarClock,
+                    active: hwDueFilter === 'DUE_SOON',
                 onClick: () => {
                   setHwStatusFilter('PUBLISHED');
                   setHwDueFilter('DUE_SOON');
@@ -1056,6 +1073,7 @@ export function StudentAssignmentsPage() {
           />
         ) : (
           <InfoCardStrip
+            embedded
             loading={!hasLoaded && loading}
             items={[
               {
@@ -1103,7 +1121,9 @@ export function StudentAssignmentsPage() {
               },
             ]}
           />
-        )}
+            )
+          }
+        />
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1 overflow-x-auto max-w-full">

@@ -51,6 +51,11 @@ import {
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { FormModal } from '../components/FormModal.tsx';
 import { LoadingState } from '../components/LoadingState.tsx';
+import {
+  PageHeader,
+  PAGE_HEADER_PRIMARY_BTN,
+  PAGE_HEADER_SECONDARY_BTN,
+} from '../components/PageHeader.tsx';
 import { RecordDocumentsPanel } from '../components/RecordDocumentsPanel.tsx';
 import { TimePicker, type TimePickerPreset } from '../components/TimePicker.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
@@ -798,7 +803,15 @@ export function ApplicantDetailPage({ applicantId }: { applicantId: string }) {
   if (loading) {
     return (
       <AppShell title="Applicant Details">
-        <LoadingState label="Loading applicant profile…" />
+        <div className="space-y-6">
+          <PageHeader
+            title="Applicant Details"
+            subtitle="Loading applicant record…"
+            backAction={{ label: 'Applicants', onClick: () => navigate('/app/applicants') }}
+            icon={ClipboardCheck}
+          />
+          <LoadingState label="Loading applicant profile…" />
+        </div>
       </AppShell>
     );
   }
@@ -806,21 +819,29 @@ export function ApplicantDetailPage({ applicantId }: { applicantId: string }) {
   if (error || !applicant) {
     return (
       <AppShell title="Applicant Details">
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center">
-          <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-            Applicant unavailable
-          </h2>
-          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-            {error ?? 'We could not find this application inside your current access scope.'}
-          </p>
-          <button
-            type="button"
-            onClick={() => navigate('/app/applicants')}
-            className="mt-5 inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Back to Applicants
-          </button>
+        <div className="space-y-6">
+          <PageHeader
+            title="Applicant Details"
+            subtitle="Application record unavailable"
+            backAction={{ label: 'Applicants', onClick: () => navigate('/app/applicants') }}
+            icon={ClipboardCheck}
+          />
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center">
+            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+              Applicant unavailable
+            </h2>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+              {error ?? 'We could not find this application inside your current access scope.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate('/app/applicants')}
+              className="mt-5 inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Back to Applicants
+            </button>
+          </div>
         </div>
       </AppShell>
     );
@@ -857,176 +878,151 @@ export function ApplicantDetailPage({ applicantId }: { applicantId: string }) {
       breadcrumb={activeContext?.schoolName ?? applicant.schoolName ?? undefined}
     >
       <div className="space-y-6">
-        {/* Emerald Hero Banner & Metadata Grid */}
-        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-          <div className="bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] px-5 sm:px-6 py-5">
-            <div className="flex items-center gap-2 text-xs text-emerald-100/90 mb-4">
-              <button
-                type="button"
-                onClick={() => navigate('/app/applicants')}
-                className="inline-flex items-center gap-1 hover:text-white transition-colors"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Applicants
-              </button>
-              <span aria-hidden="true">/</span>
-              <span className="truncate text-white font-medium">{fullName}</span>
-            </div>
+        <PageHeader
+          backAction={{ label: 'Applicants', onClick: () => navigate('/app/applicants') }}
+          breadcrumbs={[{ label: fullName }]}
+          initials={getApplicantInitials(fullName)}
+          mediaSize="lg"
+          title={fullName}
+          meta={[
+            <span key="num" className="font-mono tabular-nums">{applicant.applicationNumber}</span>,
+            applicant.targetGradeLevel,
+            applicant.campusName,
+            <span key="st" className="font-medium text-white">
+              {APPLICANT_STATUS_LABEL[applicant.status]}
+            </span>,
+          ]}
+          actions={
+            <>
+              {applicant.status === 'ENROLLED' && applicant.convertedStudentId && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate(`/app/students/${encodeURIComponent(applicant.convertedStudentId!)}`)
+                  }
+                  className={PAGE_HEADER_PRIMARY_BTN}
+                >
+                  <GraduationCap className="w-3.5 h-3.5" />
+                  View Enrolled Student
+                </button>
+              )}
 
-            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-              <div className="flex items-center gap-4 min-w-0">
-                <div className="w-14 h-14 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0">
-                  <span className="font-display text-lg font-bold text-[#1B6E1B] dark:text-[#4ade80]">
-                    {getApplicantInitials(fullName)}
-                  </span>
-                </div>
-                <div className="min-w-0">
-                  <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
-                    {fullName}
-                  </h1>
-                  <p className="mt-1 text-xs sm:text-sm text-emerald-100/90 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span className="font-mono tabular-nums">{applicant.applicationNumber}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{applicant.targetGradeLevel}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{applicant.campusName}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-medium text-white">
-                      {APPLICANT_STATUS_LABEL[applicant.status]}
-                    </span>
-                  </p>
-                </div>
-              </div>
+              {applicant.status === 'APPROVED' && canEnroll && (
+                <button
+                  type="button"
+                  onClick={openEnrollModal}
+                  className={PAGE_HEADER_PRIMARY_BTN}
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  Enroll Student
+                </button>
+              )}
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {applicant.status === 'ENROLLED' && applicant.convertedStudentId && (
+              {applicant.status === 'SUBMITTED' && canReview && (
+                <button
+                  type="button"
+                  onClick={() => openWorkflowModal('START_REVIEW')}
+                  className={PAGE_HEADER_PRIMARY_BTN}
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  Start Review
+                </button>
+              )}
+
+              {(applicant.status === 'UNDER_REVIEW' ||
+                applicant.status === 'WAITLISTED' ||
+                applicant.status === 'INTERVIEW_SCHEDULED') &&
+                canReview && (
                   <button
                     type="button"
-                    onClick={() =>
-                      navigate(`/app/students/${encodeURIComponent(applicant.convertedStudentId!)}`)
-                    }
-                    className="h-9 px-3.5 inline-flex items-center gap-1.5 rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 text-xs font-semibold transition-colors"
+                    onClick={() => openWorkflowModal('SCHEDULE_INTERVIEW')}
+                    className={PAGE_HEADER_SECONDARY_BTN}
                   >
-                    <GraduationCap className="w-3.5 h-3.5" />
-                    View Enrolled Student
+                    <Calendar className="w-3.5 h-3.5" />
+                    {applicant.status === 'INTERVIEW_SCHEDULED'
+                      ? 'Reschedule Interview'
+                      : 'Schedule Interview'}
                   </button>
                 )}
 
-                {applicant.status === 'APPROVED' && canEnroll && (
+              {(applicant.status === 'UNDER_REVIEW' ||
+                applicant.status === 'INTERVIEW_SCHEDULED') &&
+                canReview &&
+                !canApprove && (
                   <button
                     type="button"
-                    onClick={openEnrollModal}
-                    className="h-9 px-3.5 inline-flex items-center gap-1.5 rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 text-xs font-semibold transition-colors"
+                    onClick={() => openWorkflowModal('RECOMMEND')}
+                    className={PAGE_HEADER_PRIMARY_BTN}
                   >
-                    <UserPlus className="w-3.5 h-3.5" />
-                    Enroll Student
+                    <UserCheck className="w-3.5 h-3.5" />
+                    Recommend
                   </button>
                 )}
 
-                {applicant.status === 'SUBMITTED' && canReview && (
+              {(applicant.status === 'UNDER_REVIEW' ||
+                applicant.status === 'INTERVIEW_SCHEDULED' ||
+                applicant.status === 'WAITLISTED') &&
+                canApprove && (
                   <button
                     type="button"
-                    onClick={() => openWorkflowModal('START_REVIEW')}
-                    className="h-9 px-3.5 inline-flex items-center gap-1.5 rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 text-xs font-semibold transition-colors"
+                    onClick={() => openWorkflowModal('APPROVE')}
+                    className={PAGE_HEADER_PRIMARY_BTN}
                   >
-                    <Clock className="w-3.5 h-3.5" />
-                    Start Review
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Approve Slot
                   </button>
                 )}
 
-                {(applicant.status === 'UNDER_REVIEW' ||
-                  applicant.status === 'WAITLISTED' ||
-                  applicant.status === 'INTERVIEW_SCHEDULED') &&
-                  canReview && (
-                    <button
-                      type="button"
-                      onClick={() => openWorkflowModal('SCHEDULE_INTERVIEW')}
-                      className="h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 text-xs font-medium text-white transition-colors"
-                    >
-                      <Calendar className="w-3.5 h-3.5" />
-                      {applicant.status === 'INTERVIEW_SCHEDULED'
-                        ? 'Reschedule Interview'
-                        : 'Schedule Interview'}
-                    </button>
-                  )}
-
-                {(applicant.status === 'UNDER_REVIEW' ||
-                  applicant.status === 'INTERVIEW_SCHEDULED') &&
-                  canReview &&
-                  !canApprove && (
-                    <button
-                      type="button"
-                      onClick={() => openWorkflowModal('RECOMMEND')}
-                      className="h-9 px-3.5 inline-flex items-center gap-1.5 rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 text-xs font-semibold transition-colors"
-                    >
-                      <UserCheck className="w-3.5 h-3.5" />
-                      Recommend
-                    </button>
-                  )}
-
-                {(applicant.status === 'UNDER_REVIEW' ||
-                  applicant.status === 'INTERVIEW_SCHEDULED' ||
-                  applicant.status === 'WAITLISTED') &&
-                  canApprove && (
-                    <button
-                      type="button"
-                      onClick={() => openWorkflowModal('APPROVE')}
-                      className="h-9 px-3.5 inline-flex items-center gap-1.5 rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 text-xs font-semibold transition-colors"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      Approve Slot
-                    </button>
-                  )}
-
-                {(applicant.status === 'SUBMITTED' ||
-                  applicant.status === 'UNDER_REVIEW' ||
-                  applicant.status === 'INTERVIEW_SCHEDULED') &&
-                  canReview && (
-                    <button
-                      type="button"
-                      onClick={() => openWorkflowModal('WAITLIST')}
-                      className="h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 text-xs font-medium text-white transition-colors"
-                    >
-                      Waitlist
-                    </button>
-                  )}
-
-                {!isTerminal && canApprove && (
+              {(applicant.status === 'SUBMITTED' ||
+                applicant.status === 'UNDER_REVIEW' ||
+                applicant.status === 'INTERVIEW_SCHEDULED') &&
+                canReview && (
                   <button
                     type="button"
-                    onClick={() => openWorkflowModal('REJECT')}
-                    className="h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 hover:bg-red-600/80 text-xs font-medium text-white transition-colors"
+                    onClick={() => openWorkflowModal('WAITLIST')}
+                    className={PAGE_HEADER_SECONDARY_BTN}
                   >
-                    <XCircle className="w-3.5 h-3.5" />
-                    Reject
+                    Waitlist
                   </button>
                 )}
 
-                {(applicant.status === 'REJECTED' || applicant.status === 'WITHDRAWN') &&
-                  canApprove && (
-                    <button
-                      type="button"
-                      onClick={() => openWorkflowModal('REOPEN')}
-                      className="h-9 px-3.5 inline-flex items-center gap-1.5 rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 text-xs font-semibold transition-colors"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      Reopen
-                    </button>
-                  )}
+              {!isTerminal && canApprove && (
+                <button
+                  type="button"
+                  onClick={() => openWorkflowModal('REJECT')}
+                  className="h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 hover:bg-red-600/80 text-xs font-medium text-white transition-colors whitespace-nowrap shrink-0"
+                >
+                  <XCircle className="w-3.5 h-3.5" />
+                  Reject
+                </button>
+              )}
 
-                {isMultiCampus && !isEnrolled && canApprove && campuses.length > 1 && (
+              {(applicant.status === 'REJECTED' || applicant.status === 'WITHDRAWN') &&
+                canApprove && (
                   <button
                     type="button"
-                    onClick={openReassignModal}
-                    className="h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 text-xs font-medium text-white transition-colors"
+                    onClick={() => openWorkflowModal('REOPEN')}
+                    className={PAGE_HEADER_PRIMARY_BTN}
                   >
-                    <GitBranch className="w-3.5 h-3.5" />
-                    Reassign Branch
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Reopen
                   </button>
                 )}
-              </div>
-            </div>
-          </div>
+
+              {isMultiCampus && !isEnrolled && canApprove && campuses.length > 1 && (
+                <button
+                  type="button"
+                  onClick={openReassignModal}
+                  className={PAGE_HEADER_SECONDARY_BTN}
+                >
+                  <GitBranch className="w-3.5 h-3.5" />
+                  Reassign Branch
+                </button>
+              )}
+            </>
+          }
+          footer={
+            <>
 
           {/* 4×2 Metadata Grid */}
           <dl className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-y divide-slate-200 dark:divide-slate-800 border-b border-slate-200 dark:border-slate-800 text-xs">
@@ -1120,7 +1116,9 @@ export function ApplicantDetailPage({ applicantId }: { applicantId: string }) {
               );
             })}
           </div>
-        </section>
+            </>
+          }
+        />
 
         {/* TAB: Overview */}
         {activeTab === 'overview' && (() => {

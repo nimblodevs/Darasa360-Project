@@ -6,16 +6,16 @@ import {
   KeyRound,
   Loader2,
   Mail,
-  Moon,
   ShieldCheck,
-  Sun,
 } from 'lucide-react';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
-import { BrandLogo } from '../components/BrandLogo.tsx';
+import { PublicHeader } from '../components/PublicHeader.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
+import { FieldError } from '../components/FieldError.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { ApiClientError } from '../lib/api.ts';
+import { clearFieldError, fieldClass, type FieldErrors } from '../lib/formErrors.ts';
 
 const HERO_IMAGE_PATH = '/src/assets/images/darasa_campus_hero_1798277403482.jpg';
 
@@ -32,8 +32,6 @@ export function TwoFactorPage() {
     resendTwoFactorLoginOtp,
     clearPendingTwoFactor,
     loading,
-    theme,
-    toggleTheme,
   } = useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
@@ -42,6 +40,7 @@ export function TwoFactorPage() {
   const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
   const [recoveryCode, setRecoveryCode] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [resending, setResending] = useState(false);
   const [heroFailed, setHeroFailed] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState<number>(() =>
@@ -81,6 +80,7 @@ export function TwoFactorPage() {
   const canSubmit = !loading && !isExpired && (useRecovery ? combinedCode.length >= 6 : combinedCode.length === 6);
 
   const handleDigitChange = (index: number, raw: string) => {
+    setFieldErrors((prev) => clearFieldError(prev, 'code'));
     const cleaned = raw.replace(/\D/g, '');
     if (!cleaned) {
       setDigits((prev) => {
@@ -141,8 +141,17 @@ export function TwoFactorPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canSubmit) return;
+    if (isExpired) return;
+    if (useRecovery && combinedCode.length < 6) {
+      setFieldErrors({ recoveryCode: 'Enter your full recovery code.' });
+      return;
+    }
+    if (!useRecovery && combinedCode.length !== 6) {
+      setFieldErrors({ code: 'Enter all 6 digits of your verification code.' });
+      return;
+    }
     setError(null);
+    setFieldErrors({});
     try {
       const { hasOrganization, mustChangePassword } = await verifyTwoFactorLogin(combinedCode);
       if (mustChangePassword) {
@@ -164,9 +173,10 @@ export function TwoFactorPage() {
         navigate('/login', true);
         return;
       }
-      setError(
-        err instanceof Error ? err.message : 'Invalid verification code. Please try again.'
-      );
+      const message =
+        err instanceof Error ? err.message : 'Invalid verification code. Please try again.';
+      setFieldErrors(useRecovery ? { recoveryCode: message } : { code: message });
+      setError(null);
       if (!useRecovery) {
         setDigits(['', '', '', '', '', '']);
         inputRefs.current[0]?.focus();
@@ -226,17 +236,7 @@ export function TwoFactorPage() {
         className="fixed inset-0 bg-gradient-to-br from-[#07120b]/82 via-[#09180f]/64 to-[#07120b]/84 pointer-events-none"
       />
 
-      <header className="relative z-10 flex items-center justify-between gap-8 px-6 sm:px-10 pt-6 pb-2">
-        <BrandLogo size={26} tone="light" />
-        <button
-          type="button"
-          onClick={toggleTheme}
-          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-          className="h-10 w-10 rounded-lg border border-white/25 bg-black/25 backdrop-blur-sm text-white hover:bg-black/40 inline-flex items-center justify-center transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white shrink-0"
-        >
-          {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-        </button>
-      </header>
+      <PublicHeader />
 
       <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 sm:px-6 py-8 sm:py-12">
         <div className="w-full max-w-[440px] rounded-2xl bg-white/95 dark:bg-slate-950/92 backdrop-blur-md shadow-2xl border border-white/30 dark:border-slate-800/90 p-6 sm:p-9">
@@ -318,6 +318,7 @@ export function TwoFactorPage() {
               onClick={() => {
                 setUseRecovery(false);
                 setError(null);
+                setFieldErrors({});
               }}
               className={`h-9 text-xs font-medium rounded-lg transition-[background-color,color,box-shadow] duration-150 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#228B22] ${
                 !useRecovery
@@ -334,6 +335,7 @@ export function TwoFactorPage() {
               onClick={() => {
                 setUseRecovery(true);
                 setError(null);
+                setFieldErrors({});
               }}
               className={`h-9 text-xs font-medium rounded-lg transition-[background-color,color,box-shadow] duration-150 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#228B22] ${
                 useRecovery
@@ -355,7 +357,7 @@ export function TwoFactorPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <form onSubmit={handleSubmit} noValidate className="space-y-5">
             {useRecovery ? (
               <div>
                 <FormFieldLabel
@@ -369,13 +371,18 @@ export function TwoFactorPage() {
                   type="text"
                   required
                   aria-required="true"
+                  aria-invalid={fieldErrors.recoveryCode ? true : undefined}
                   autoFocus
                   autoComplete="one-time-code"
                   value={recoveryCode}
-                  onChange={(e) => setRecoveryCode(e.target.value)}
+                  onChange={(e) => {
+                    setRecoveryCode(e.target.value);
+                    setFieldErrors((prev) => clearFieldError(prev, 'recoveryCode'));
+                  }}
                   placeholder="ABCD-EFGH"
-                  className={RECOVERY_INPUT_CLASS}
+                  className={fieldClass(RECOVERY_INPUT_CLASS, fieldErrors.recoveryCode)}
                 />
+                <FieldError message={fieldErrors.recoveryCode} />
                 <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
                   Each recovery code can only be used once.
                 </p>
@@ -401,6 +408,7 @@ export function TwoFactorPage() {
                       inputMode="numeric"
                       required
                       aria-required="true"
+                      aria-invalid={fieldErrors.code ? true : undefined}
                       autoComplete={index === 0 ? 'one-time-code' : 'off'}
                       autoFocus={index === 0}
                       maxLength={6}
@@ -409,10 +417,11 @@ export function TwoFactorPage() {
                       onChange={(e) => handleDigitChange(index, e.target.value)}
                       onKeyDown={(e) => handleDigitKeyDown(index, e)}
                       onPaste={handleDigitPaste}
-                      className={DIGIT_CLASS}
+                      className={fieldClass(DIGIT_CLASS, fieldErrors.code)}
                     />
                   ))}
                 </div>
+                <FieldError message={fieldErrors.code} />
                 {isEmailOtp && (
                   <div className="mt-3 flex justify-end">
                     <button

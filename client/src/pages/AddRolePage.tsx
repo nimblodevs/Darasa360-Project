@@ -12,10 +12,19 @@ import {
 } from 'lucide-react';
 import type { PermissionRecord, RoleWithPermissions } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
+import { FieldError } from '../components/FieldError.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
+import { PAGE_HEADER_SECONDARY_BTN, PageHeader } from '../components/PageHeader.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
+import {
+  clearFieldError,
+  extractApiFieldErrors,
+  focusFirstInvalidField,
+  inferFieldError,
+  type FieldErrors,
+} from '../lib/formErrors.ts';
 import { useRouter } from '../lib/router.tsx';
 
 function toRoleKey(name: string): string {
@@ -53,6 +62,7 @@ export function AddRolePage() {
   const [permSearch, setPermSearch] = useState('');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
   useEffect(() => {
     let cancelled = false;
@@ -141,20 +151,27 @@ export function AddRolePage() {
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const formEl = e.currentTarget;
     setFormError(null);
+    const nextErrors: FieldErrors = {};
     const trimmedName = name.trim();
     if (trimmedName.length < 2) {
-      setFormError('Role name must be at least 2 characters.');
-      return;
+      nextErrors.name = 'Role name must be at least 2 characters.';
     }
     const finalKey = (key.trim() || toRoleKey(trimmedName)).toLowerCase();
     if (finalKey && !/^[a-z0-9_]{2,48}$/.test(finalKey)) {
-      setFormError('Role key must use 2–48 lowercase letters, numbers, or underscores.');
+      nextErrors.key = 'Use 2–48 lowercase letters, numbers, or underscores.';
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      focusFirstInvalidField(formEl);
       return;
     }
 
+    setFieldErrors({});
     setSaving(true);
     try {
       const res = await apiFetch<{ role: RoleWithPermissions }>('/rbac/roles', {
@@ -177,7 +194,22 @@ export function AddRolePage() {
       navigate('/app/roles');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to create role.';
-      setFormError(msg);
+      const extracted = extractApiFieldErrors(err, { permissionKeys: 'permissions' });
+      const mapped =
+        Object.keys(extracted).length > 0
+          ? extracted
+          : inferFieldError(msg, [
+              { test: /key|already exists/i, field: 'key' },
+              { test: /name/i, field: 'name' },
+              { test: /description/i, field: 'description' },
+              { test: /scope/i, field: 'scopeDefault' },
+            ]);
+      if (Object.keys(mapped).length > 0) {
+        setFieldErrors(mapped);
+        focusFirstInvalidField(formEl);
+      } else {
+        setFormError(msg);
+      }
       notify('error', msg);
     } finally {
       setSaving(false);
@@ -188,49 +220,55 @@ export function AddRolePage() {
     <AppShell
       title="Add Role"
       breadcrumb="Roles / Add Role"
-      actions={
-        <button
-          type="button"
-          onClick={() => navigate('/app/roles')}
-          className="h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Roles list</span>
-        </button>
-      }
     >
       {loading ? (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-14 text-center">
-          <Loader2 className="w-6 h-6 animate-spin text-[#228B22] mx-auto mb-2" />
-          <p className="text-sm text-slate-500 dark:text-slate-400">Loading permissions catalog…</p>
+        <div className="space-y-6">
+          <PageHeader
+            icon={ShieldPlus}
+            title="Create a custom role"
+            subtitle="Define the default scope and choose the exact permissions members with this role receive."
+            backAction={{ label: 'Roles', onClick: () => navigate('/app/roles') }}
+          />
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-14 text-center">
+            <Loader2 className="w-6 h-6 animate-spin text-[#228B22] mx-auto mb-2" />
+            <p className="text-sm text-slate-500 dark:text-slate-400">Loading permissions catalog…</p>
+          </div>
         </div>
       ) : loadError ? (
-        <div className="rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 p-8 text-center text-sm text-red-700 dark:text-red-300">
-          {loadError}
+        <div className="space-y-6">
+          <PageHeader
+            icon={ShieldPlus}
+            title="Create a custom role"
+            subtitle="Define the default scope and choose the exact permissions members with this role receive."
+            backAction={{ label: 'Roles', onClick: () => navigate('/app/roles') }}
+          />
+          <div className="rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 p-8 text-center text-sm text-red-700 dark:text-red-300">
+            {loadError}
+          </div>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="space-y-6">
-          <section className="rounded-xl bg-[#1B6E1B] dark:bg-[#143d1d] px-6 py-5 text-white flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-4 min-w-0">
-              <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-                <ShieldPlus className="w-5 h-5 text-white" />
-              </div>
-              <div className="min-w-0">
-                <h2 className="font-display text-lg font-semibold tracking-tight text-white">
-                  Create a custom role
-                </h2>
-                <p className="text-xs sm:text-sm text-emerald-100/90 mt-0.5">
-                  Define the default scope and choose the exact permissions members with this role receive.
-                </p>
-              </div>
-            </div>
-            <div className="text-right hidden sm:block">
-              <p className="text-[11px] uppercase tracking-wide text-emerald-100/75">Selected</p>
-              <p className="font-mono text-lg font-semibold text-white tabular-nums">
-                {selectedPermissions.length} / {permissions.length}
-              </p>
-            </div>
-          </section>
+        <form onSubmit={handleSubmit} noValidate className="space-y-6">
+          <PageHeader
+            icon={ShieldPlus}
+            title="Create a custom role"
+            subtitle="Define the default scope and choose the exact permissions members with this role receive."
+            backAction={{ label: 'Roles', onClick: () => navigate('/app/roles') }}
+            breadcrumbs={[{ label: 'Add Role' }]}
+            aside={{
+              label: 'Selected',
+              value: `${selectedPermissions.length} / ${permissions.length}`,
+            }}
+            actions={
+              <button
+                type="button"
+                onClick={() => navigate('/app/roles')}
+                className={PAGE_HEADER_SECONDARY_BTN}
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Roles list</span>
+              </button>
+            }
+          />
 
           {formError && (
             <div
@@ -260,28 +298,34 @@ export function AddRolePage() {
                       <input
                         id="role-name"
                         required
+                        aria-invalid={Boolean(fieldErrors.name)}
                         value={name}
                         onChange={(e) => {
                           const next = e.target.value;
                           setName(next);
                           if (!keyEdited) setKey(toRoleKey(next));
+                          setFieldErrors((p) => clearFieldError(clearFieldError(p, 'name'), 'key'));
                         }}
                         placeholder="e.g. Admissions Officer"
                         className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25"
                       />
+                      <FieldError message={fieldErrors.name} />
                     </div>
                     <div>
                       <FormFieldLabel htmlFor="role-key" label="System key" optional />
                       <input
                         id="role-key"
+                        aria-invalid={Boolean(fieldErrors.key)}
                         value={key}
                         onChange={(e) => {
                           setKeyEdited(true);
                           setKey(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''));
+                          setFieldErrors((p) => clearFieldError(p, 'key'));
                         }}
                         placeholder="admissions_officer"
                         className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25"
                       />
+                      <FieldError message={fieldErrors.key} />
                     </div>
                   </div>
 
@@ -291,11 +335,16 @@ export function AddRolePage() {
                       id="role-desc"
                       rows={2}
                       maxLength={200}
+                      aria-invalid={Boolean(fieldErrors.description)}
                       value={description}
-                      onChange={(e) => setDescription(e.target.value)}
+                      onChange={(e) => {
+                        setDescription(e.target.value);
+                        setFieldErrors((p) => clearFieldError(p, 'description'));
+                      }}
                       placeholder="Briefly describe what users with this role are responsible for…"
                       className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25 resize-y"
                     />
+                    <FieldError message={fieldErrors.description} />
                   </div>
 
                   <div>

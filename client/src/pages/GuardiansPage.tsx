@@ -13,6 +13,7 @@ import type { GuardianStats, GuardianSummary } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
+import { PAGE_HEADER_PRIMARY_BTN, PageHeader } from '../components/PageHeader.tsx';
 import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
@@ -268,58 +269,71 @@ export function GuardiansPage() {
     <AppShell
       title="Parents & Guardians"
       breadcrumb="Students / Parents & Guardians"
-      actions={
-        canCreate ? (
-          <button
-            type="button"
-            onClick={() => navigate('/app/guardians/new')}
-            className="h-9 px-4 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Add parent / guardian</span>
-          </button>
-        ) : undefined
-      }
     >
       <div className="space-y-6">
-        <InfoCardStrip
-          loading={loading}
-          items={[
-            {
-              label: 'Parents & guardians',
-              value: stats.total,
-              hint: 'Unique family profiles in scope',
-              icon: Users,
-              active: filter === 'all',
-              onClick: () => setFilter('all'),
-            },
-            {
-              label: 'Multi-child parents',
-              value: stats.multiChild,
-              hint: `${stats.crossSchool} spanning multiple schools`,
-              icon: GraduationCap,
-              tone: stats.multiChild > 0 ? 'positive' : 'default',
-              active: filter === 'multi_child',
-              onClick: () => setFilter('multi_child'),
-            },
-            {
-              label: 'Linked students',
-              value: stats.totalStudentLinks,
-              hint: 'Active student-guardian relationships',
-              icon: Building2,
-              active: filter === 'cross_school',
-              onClick: () => setFilter('cross_school'),
-            },
-            {
-              label: 'With user account',
-              value: stats.withAccount,
-              hint: `${Math.max(0, stats.total - stats.withAccount)} without portal login`,
-              icon: CheckCircle2,
-              tone: stats.withAccount > 0 ? 'positive' : 'default',
-              active: filter === 'with_account',
-              onClick: () => setFilter('with_account'),
-            },
+        <PageHeader
+          icon={Users}
+          title="Parents & Guardians"
+          subtitle="Manage family contacts, cross-school student links, and guardian portal access."
+          meta={[
+            `${stats.total} ${stats.total === 1 ? 'guardian' : 'guardians'}`,
+            `${stats.totalStudentLinks} linked ${stats.totalStudentLinks === 1 ? 'student' : 'students'}`,
+            `${schools.length} ${schools.length === 1 ? 'school' : 'schools'} in scope`,
           ]}
+          actions={
+            canCreate ? (
+              <button
+                type="button"
+                onClick={() => navigate('/app/guardians/new')}
+                className={PAGE_HEADER_PRIMARY_BTN}
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add parent / guardian</span>
+              </button>
+            ) : undefined
+          }
+          footer={
+            <InfoCardStrip
+              embedded
+              loading={loading}
+              items={[
+                {
+                  label: 'Parents & guardians',
+                  value: stats.total,
+                  hint: 'Unique family profiles in scope',
+                  icon: Users,
+                  active: filter === 'all',
+                  onClick: () => setFilter('all'),
+                },
+                {
+                  label: 'Multi-child parents',
+                  value: stats.multiChild,
+                  hint: `${stats.crossSchool} spanning multiple schools`,
+                  icon: GraduationCap,
+                  tone: stats.multiChild > 0 ? 'positive' : 'default',
+                  active: filter === 'multi_child',
+                  onClick: () => setFilter('multi_child'),
+                },
+                {
+                  label: 'Linked students',
+                  value: stats.totalStudentLinks,
+                  hint: 'Active student-guardian relationships',
+                  icon: Building2,
+                  active: filter === 'cross_school',
+                  onClick: () => setFilter('cross_school'),
+                },
+                {
+                  label: 'With user account',
+                  value: stats.withAccount,
+                  hint: `${Math.max(0, stats.total - stats.withAccount)} without portal login`,
+                  icon: CheckCircle2,
+                  tone: stats.withAccount > 0 ? 'positive' : 'default',
+                  active: filter === 'with_account',
+                  onClick: () => setFilter('with_account'),
+                },
+              ]}
+            />
+          }
         />
 
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">

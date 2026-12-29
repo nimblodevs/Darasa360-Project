@@ -21,6 +21,11 @@ import type {
 } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { InfoCard } from '../components/InfoCard.tsx';
+import {
+  PAGE_HEADER_PRIMARY_BTN,
+  PAGE_HEADER_SECONDARY_BTN,
+  PageHeader,
+} from '../components/PageHeader.tsx';
 import { getSchoolsBranchAccess, useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { apiFetch } from '../lib/api.ts';
@@ -358,28 +363,48 @@ export function DashboardPage() {
       : null;
 
   const primaryAction = !activeContext && isPlatformAdmin ? (
-    <button
-      type="button"
-      onClick={() => navigate('/app/users')}
-      className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-    >
-      <UserPlus className="w-3.5 h-3.5" />
-      <span>Manage users</span>
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() => navigate('/app/organization')}
+        className={PAGE_HEADER_PRIMARY_BTN}
+      >
+        <Building2 className="w-3.5 h-3.5" />
+        <span>All organizations</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => navigate('/app/users')}
+        className={PAGE_HEADER_SECONDARY_BTN}
+      >
+        <UserPlus className="w-3.5 h-3.5" />
+        <span>All users</span>
+      </button>
+    </>
   ) : !activeContext ? (
-    <button
-      type="button"
-      onClick={() => navigate('/app/organizations/new')}
-      className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-    >
-      <Building2 className="w-3.5 h-3.5" />
-      <span>Create organization</span>
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() => navigate('/app/organizations/new')}
+        className={PAGE_HEADER_PRIMARY_BTN}
+      >
+        <Building2 className="w-3.5 h-3.5" />
+        <span>Create organization</span>
+      </button>
+      <button
+        type="button"
+        onClick={handleSeedSample}
+        disabled={seeding}
+        className={PAGE_HEADER_SECONDARY_BTN}
+      >
+        <span>{seeding ? 'Creating sample…' : 'Load sample group'}</span>
+      </button>
+    </>
   ) : canReadStudents ? (
     <button
       type="button"
       onClick={() => navigate('/app/students')}
-      className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+      className={PAGE_HEADER_PRIMARY_BTN}
     >
       <UserPlus className="w-3.5 h-3.5" />
       <span>Students directory</span>
@@ -388,7 +413,7 @@ export function DashboardPage() {
     <button
       type="button"
       onClick={() => navigate(canViewSchools ? '/app/schools' : '/app/branches')}
-      className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+      className={PAGE_HEADER_PRIMARY_BTN}
     >
       <Building2 className="w-3.5 h-3.5" />
       <span>{canViewSchools ? 'Manage schools' : 'Manage branches'}</span>
@@ -397,7 +422,7 @@ export function DashboardPage() {
     <button
       type="button"
       onClick={() => navigate('/app/academics')}
-      className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+      className={PAGE_HEADER_PRIMARY_BTN}
     >
       <BookOpen className="w-3.5 h-3.5" />
       <span>Open academics</span>
@@ -551,159 +576,90 @@ export function DashboardPage() {
         ];
 
   return (
-    <AppShell title="Overview" actions={primaryAction}>
+    <AppShell title="Overview">
       <div className="space-y-6">
-        {/* Dominant Workspace Hero */}
-        <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-6 sm:p-7">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-            <div className="flex items-start gap-4 min-w-0">
-              {activeContext && (
-                <div className="w-12 h-12 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 flex items-center justify-center shrink-0">
-                  {data.organization?.logoUrl ? (
-                    <img
-                      src={data.organization.logoUrl}
-                      alt={data.organization.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <span className="font-display text-sm font-semibold text-[#1B6E1B] dark:text-[#4ade80]">
-                      {getEntityInitials(entityName)}
-                    </span>
-                  )}
-                </div>
-              )}
-
-              <div className="min-w-0">
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {getGreeting()}, {firstName}
-                  {activeContext && (
-                    <>
-                      <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-700">
-                        ·
-                      </span>
-                      <span>{activeContext.organizationName}</span>
-                    </>
-                  )}
-                </p>
-
-                <h2 className="mt-1 font-display text-2xl sm:text-[26px] font-bold tracking-tight text-slate-900 dark:text-slate-100 leading-tight break-words">
-                  {activeContext
-                    ? `${entityName}${activeContext.campusName ? ` — ${activeContext.campusName}` : ''}`
-                    : isPlatformAdmin
-                      ? 'Platform Administration Console'
-                      : 'Set up your first organization'}
-                </h2>
-
-                {activeContext ? (
-                  <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                    <span>{operatingModelLabel}</span>
-                    {effectiveScope && (
-                      <>
-                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
-                        <span>
-                          {effectiveScope.charAt(0) + effectiveScope.slice(1).toLowerCase()} scope
-                        </span>
-                      </>
-                    )}
-                    {activeCurricula.length > 0 && (
-                      <>
-                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
-                        <span>{activeCurricula.join(' & ')}</span>
-                      </>
-                    )}
-                    {roleLabel && (
-                      <>
-                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
-                        <span>{roleLabel}</span>
-                      </>
-                    )}
-                  </div>
-                ) : isPlatformAdmin ? (
-                  <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
-                    Oversee all organizations, schools, branches, staff, students, users, roles, permissions, and memberships across the entire platform.
-                  </p>
-                ) : (
-                  <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
-                    Your account is ready. Create an organization and your first school, or load a
-                    sample workspace to explore standalone and multi-campus management.
-                  </p>
-                )}
-
-                {activeContext && data.organization?.motto && (
-                  <p className="mt-2 text-xs italic text-slate-500 dark:text-slate-400">
-                    “{data.organization.motto}”
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {activeContext ? (
-              <div className="lg:w-56 shrink-0 pt-4 lg:pt-0 border-t lg:border-t-0 border-slate-100 dark:border-slate-800">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                    Workspace setup
-                  </span>
-                  <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                    {completedSteps} / {checklistSteps.length}
-                  </span>
-                </div>
+        {/* Dominant Workspace Header */}
+        <PageHeader
+          logoUrl={activeContext ? data.organization?.logoUrl : undefined}
+          logoAlt={data.organization?.name ?? entityName}
+          initials={activeContext ? getEntityInitials(entityName) : undefined}
+          icon={!activeContext ? Building2 : undefined}
+          mediaSize="lg"
+          eyebrow={
+            <>
+              {getGreeting()}, {firstName}
+              {activeContext ? ` · ${activeContext.organizationName}` : ''}
+            </>
+          }
+          title={
+            activeContext
+              ? `${entityName}${activeContext.campusName ? ` — ${activeContext.campusName}` : ''}`
+              : isPlatformAdmin
+                ? 'Platform Administration Console'
+                : 'Set up your first organization'
+          }
+          subtitle={
+            !activeContext
+              ? isPlatformAdmin
+                ? 'Oversee all organizations, schools, branches, staff, students, users, roles, permissions, and memberships across the entire platform.'
+                : 'Your account is ready. Create an organization and your first school, or load a sample workspace to explore standalone and multi-campus management.'
+              : undefined
+          }
+          meta={
+            activeContext
+              ? [
+                  operatingModelLabel,
+                  effectiveScope
+                    ? `${effectiveScope.charAt(0) + effectiveScope.slice(1).toLowerCase()} scope`
+                    : undefined,
+                  activeCurricula.length > 0 ? activeCurricula.join(' & ') : undefined,
+                  roleLabel ?? undefined,
+                ]
+              : undefined
+          }
+          caption={
+            activeContext && data.organization?.motto
+              ? `“${data.organization.motto}”`
+              : undefined
+          }
+          aside={
+            activeContext
+              ? {
+                  label: 'Workspace setup',
+                  value: `${completedSteps} / ${checklistSteps.length}`,
+                  hint:
+                    completedSteps === checklistSteps.length
+                      ? 'Core setup complete'
+                      : `Next: ${checklistSteps[nextStepIdx]?.label}`,
+                }
+              : undefined
+          }
+          actions={primaryAction}
+          footer={
+            activeContext ? (
+              <div className="px-5 sm:px-6 py-2.5 bg-white dark:bg-slate-900 border-t border-slate-200/80 dark:border-slate-800 flex items-center gap-3">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                  Readiness
+                </span>
                 <div
                   role="progressbar"
                   aria-valuenow={completedSteps}
                   aria-valuemin={0}
                   aria-valuemax={checklistSteps.length}
                   aria-label="Workspace setup progress"
-                  className="mt-2 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden"
+                  className="flex-1 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden"
                 >
                   <div
                     className={`h-full w-full rounded-full bg-[#228B22] origin-left transition-transform duration-300 ease-out ${progressScaleClass}`}
                   />
                 </div>
-                <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
-                  {completedSteps === checklistSteps.length
-                    ? 'Core setup complete'
-                    : `Next: ${checklistSteps[nextStepIdx]?.label}`}
-                </p>
+                <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap shrink-0">
+                  {Math.round((completedSteps / checklistSteps.length) * 100)}%
+                </span>
               </div>
-            ) : isPlatformAdmin ? (
-              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => navigate('/app/organization')}
-                  className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors whitespace-nowrap shrink-0"
-                >
-                  All organizations
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('/app/users')}
-                  className="h-9 px-4 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-                >
-                  All users
-                </button>
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center gap-3 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => navigate('/app/organizations/new')}
-                  className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors whitespace-nowrap shrink-0"
-                >
-                  Create organization
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSeedSample}
-                  disabled={seeding}
-                  className="h-9 px-4 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
-                >
-                  {seeding ? 'Creating sample…' : 'Load sample group'}
-                </button>
-              </div>
-            )}
-          </div>
-        </section>
+            ) : undefined
+          }
+        />
 
         {/* Live 4-Column KPI Strip */}
         <section

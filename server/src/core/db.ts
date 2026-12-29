@@ -208,11 +208,13 @@ export interface DbGuardianRow {
   organizationId: string;
   schoolId: string;
   userId?: string | null;
+  staffId?: string | null;
   fullName: string;
   phone: string;
   email: string | null;
   emailVerifiedAt?: string | null;
   phoneVerifiedAt?: string | null;
+  nationalIdNumber?: string | null;
   occupation: string | null;
   createdAt: string;
   updatedAt: string;
@@ -1555,7 +1557,15 @@ export class DarasaDatabase {
     patch: Partial<
       Pick<
         DbGuardianRow,
-        'fullName' | 'phone' | 'email' | 'occupation' | 'userId' | 'phoneVerifiedAt' | 'emailVerifiedAt'
+        | 'fullName'
+        | 'phone'
+        | 'email'
+        | 'nationalIdNumber'
+        | 'occupation'
+        | 'userId'
+        | 'staffId'
+        | 'phoneVerifiedAt'
+        | 'emailVerifiedAt'
       >
     >
   ): DbGuardianRow | null {
@@ -2411,6 +2421,41 @@ export class DarasaDatabase {
     };
     this.flushIfNeeded();
     return this.state.studentAssignmentSubmissions[idx];
+  }
+
+  public generateNextStaffNumber(schoolId: string): string {
+    const school = this.state.schools.find((s) => s.id === schoolId && s.deletedAt === null);
+    const codePrefix =
+      school?.code
+        ?.trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
+        .slice(0, 6) || 'SCH';
+    const prefix = `${codePrefix}-STF-`;
+    let maxSeq = 0;
+    const existing = new Set<string>();
+
+    for (const s of this.state.staffProfiles) {
+      if (s.schoolId !== schoolId) continue;
+      const num = s.staffNumber?.trim().toUpperCase();
+      if (!num) continue;
+      existing.add(num);
+      const match = num.match(/-(\d+)$/);
+      if (match) {
+        const parsed = Number.parseInt(match[1], 10);
+        if (Number.isFinite(parsed) && parsed > maxSeq) {
+          maxSeq = parsed;
+        }
+      }
+    }
+
+    let next = maxSeq + 1;
+    let candidate = `${prefix}${String(next).padStart(3, '0')}`;
+    while (existing.has(candidate.toUpperCase())) {
+      next += 1;
+      candidate = `${prefix}${String(next).padStart(3, '0')}`;
+    }
+    return candidate;
   }
 
   public insertStaffProfile(row: StaffProfileRecord): StaffProfileRecord {

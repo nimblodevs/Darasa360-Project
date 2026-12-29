@@ -6,14 +6,19 @@ import {
   CheckCircle2,
   Loader2,
   MailCheck,
-  Moon,
-  Sun,
 } from 'lucide-react';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
-import { BrandLogo } from '../components/BrandLogo.tsx';
+import { PublicHeader } from '../components/PublicHeader.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
+import { FieldError } from '../components/FieldError.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import {
+  clearFieldError,
+  fieldClass,
+  inferFieldError,
+  type FieldErrors,
+} from '../lib/formErrors.ts';
 
 const HERO_IMAGE_PATH = '/src/assets/images/darasa_campus_hero_1798277403482.jpg';
 
@@ -30,8 +35,6 @@ export function ConfirmEmailPage() {
     verifyEmail,
     resendVerification,
     loading,
-    theme,
-    toggleTheme,
   } = useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
@@ -41,6 +44,7 @@ export function ConfirmEmailPage() {
   const [status, setStatus] = useState<'pending' | 'verifying' | 'verified' | 'error'>('pending');
   const [confirmedEmail, setConfirmedEmail] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [resending, setResending] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [redirectSeconds, setRedirectSeconds] = useState<number | null>(null);
@@ -107,15 +111,22 @@ export function ConfirmEmailPage() {
     async (targetEmail: string, rawOtp: string) => {
       const cleanedEmail = targetEmail.trim().toLowerCase();
       const cleanedOtp = rawOtp.replace(/\D/g, '');
+      const nextErrors: FieldErrors = {};
       if (!cleanedEmail) {
-        setError('Enter your email address to verify your code.');
-        return;
+        nextErrors.email = 'Enter your email address to verify your code.';
+      } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanedEmail)) {
+        nextErrors.email = 'Enter a valid email address.';
       }
       if (cleanedOtp.length !== 6) {
-        setError('Enter all 6 digits of your verification code.');
+        nextErrors.code = 'Enter all 6 digits of your verification code.';
+      }
+      if (Object.keys(nextErrors).length > 0) {
+        setFieldErrors(nextErrors);
+        setError(null);
         return;
       }
       setError(null);
+      setFieldErrors({});
       setStatus('verifying');
       try {
         const res = await verifyEmail(cleanedEmail, cleanedOtp);
@@ -125,11 +136,20 @@ export function ConfirmEmailPage() {
         notify('success', 'Email verified. Redirecting to sign in…');
       } catch (err) {
         setStatus('error');
-        setError(
+        const msg =
           err instanceof Error
             ? err.message
-            : 'This verification code is invalid or has expired.'
+            : 'This verification code is invalid or has expired.';
+        const inferred = inferFieldError(
+          msg,
+          [
+            { test: /email/i, field: 'email' },
+            { test: /code|otp|token|expired|invalid/i, field: 'code' },
+          ],
+          'code'
         );
+        setFieldErrors(inferred);
+        setError(null);
         setDigits(['', '', '', '', '', '']);
         lastAutoSubmittedRef.current = '';
         inputRefs.current[0]?.focus();
@@ -154,6 +174,7 @@ export function ConfirmEmailPage() {
   }, [combinedCode, email, status, isExpired, performVerification]);
 
   const handleDigitChange = (index: number, raw: string) => {
+    setFieldErrors((prev) => clearFieldError(prev, 'code'));
     const cleaned = raw.replace(/\D/g, '');
     if (!cleaned) {
       setDigits((prev) => {
@@ -219,10 +240,15 @@ export function ConfirmEmailPage() {
   const handleResend = async () => {
     const targetEmail = email.trim();
     if (!targetEmail) {
-      setError('Enter your email address to request a new verification code.');
+      setFieldErrors((prev) => ({
+        ...prev,
+        email: 'Enter your email address to request a new verification code.',
+      }));
+      setError(null);
       return;
     }
     setError(null);
+    setFieldErrors({});
     setResending(true);
     try {
       const res = await resendVerification(targetEmail);
@@ -238,7 +264,9 @@ export function ConfirmEmailPage() {
           : 'If that account needs verification, a new 6-digit code has been generated.'
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to resend verification code.');
+      const msg = err instanceof Error ? err.message : 'Unable to resend verification code.';
+      setFieldErrors({ email: msg });
+      setError(null);
     } finally {
       setResending(false);
     }
@@ -298,17 +326,7 @@ export function ConfirmEmailPage() {
         className="fixed inset-0 bg-gradient-to-br from-[#07120b]/82 via-[#09180f]/64 to-[#07120b]/84 pointer-events-none"
       />
 
-      <header className="relative z-10 flex items-center justify-between gap-8 px-6 sm:px-10 pt-6 pb-2">
-        <BrandLogo size={26} tone="light" />
-        <button
-          type="button"
-          onClick={toggleTheme}
-          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-          className="h-10 w-10 rounded-lg border border-white/25 bg-black/25 backdrop-blur-sm text-white hover:bg-black/40 inline-flex items-center justify-center transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white shrink-0"
-        >
-          {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-        </button>
-      </header>
+      <PublicHeader />
 
       <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 sm:px-6 py-8 sm:py-12">
         <div className="w-full max-w-[440px] rounded-2xl bg-white/95 dark:bg-slate-950/92 backdrop-blur-md shadow-2xl border border-white/30 dark:border-slate-800/90 p-6 sm:p-9">
@@ -421,7 +439,7 @@ export function ConfirmEmailPage() {
                 </div>
               )}
 
-              <form onSubmit={handleSubmit} className="mt-6 space-y-5">
+              <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-5">
                 {!pendingVerification?.email && (
                   <div>
                     <FormFieldLabel
@@ -435,12 +453,17 @@ export function ConfirmEmailPage() {
                       type="email"
                       required
                       aria-required="true"
+                      aria-invalid={fieldErrors.email ? true : undefined}
                       autoComplete="email"
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        setFieldErrors((prev) => clearFieldError(prev, 'email'));
+                      }}
                       placeholder="name@school.ac.ke"
-                      className={INPUT_CLASS}
+                      className={fieldClass(INPUT_CLASS, fieldErrors.email)}
                     />
+                    <FieldError message={fieldErrors.email} />
                   </div>
                 )}
 
@@ -464,6 +487,7 @@ export function ConfirmEmailPage() {
                         inputMode="numeric"
                         required
                         aria-required="true"
+                        aria-invalid={fieldErrors.code ? true : undefined}
                         autoComplete={index === 0 ? 'one-time-code' : 'off'}
                         autoFocus={index === 0 && Boolean(pendingVerification?.email)}
                         maxLength={6}
@@ -472,10 +496,11 @@ export function ConfirmEmailPage() {
                         onChange={(e) => handleDigitChange(index, e.target.value)}
                         onKeyDown={(e) => handleDigitKeyDown(index, e)}
                         onPaste={handleDigitPaste}
-                        className={DIGIT_CLASS}
+                        className={fieldClass(DIGIT_CLASS, fieldErrors.code)}
                       />
                     ))}
                   </div>
+                  <FieldError message={fieldErrors.code} />
                 </div>
 
                 <button

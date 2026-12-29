@@ -8,14 +8,21 @@ import {
   KeyRound,
   Loader2,
   LogOut,
-  Moon,
-  Sun,
 } from 'lucide-react';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
-import { BrandLogo } from '../components/BrandLogo.tsx';
+import { PublicHeader } from '../components/PublicHeader.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
+import { FieldError } from '../components/FieldError.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import {
+  clearFieldError,
+  extractApiFieldErrors,
+  fieldClass,
+  focusFirstInvalidField,
+  inferFieldError,
+  type FieldErrors,
+} from '../lib/formErrors.ts';
 
 const HERO_IMAGE_PATH = '/src/assets/images/darasa_campus_hero_1798277403482.jpg';
 
@@ -23,7 +30,7 @@ const INPUT_CLASS =
   'w-full h-11 pl-3.5 pr-11 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-[border-color,box-shadow] duration-150 focus:outline-none focus:ring-2 focus:ring-[#228B22]/25 focus:border-[#228B22]';
 
 export function ChangePasswordPage() {
-  const { user, changePassword, logout, loading, theme, toggleTheme } = useAuth();
+  const { user, changePassword, logout, loading } = useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
 
@@ -34,6 +41,7 @@ export function ChangePasswordPage() {
   const [showNew, setShowNew] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [heroFailed, setHeroFailed] = useState(false);
 
   const passwordRules = useMemo(
@@ -49,29 +57,34 @@ export function ChangePasswordPage() {
   const allRulesMet = useMemo(() => passwordRules.every((r) => r.met), [passwordRules]);
   const passwordsMatch = newPassword.length > 0 && newPassword === confirmPassword;
   const differsFromCurrent = currentPassword.length === 0 || newPassword !== currentPassword;
-  const canSubmit =
-    !loading && currentPassword.length > 0 && allRulesMet && passwordsMatch && differsFromCurrent;
+  const canSubmit = !loading;
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const form = e.currentTarget;
     setError(null);
 
+    const nextErrors: FieldErrors = {};
     if (!currentPassword) {
-      setError('Enter your temporary password.');
-      return;
+      nextErrors.currentPassword = 'Enter your temporary password.';
     }
     if (!allRulesMet) {
-      setError('New password must meet all password requirements.');
+      nextErrors.newPassword = 'New password must meet all password requirements.';
+    } else if (newPassword === currentPassword) {
+      nextErrors.newPassword = 'New password must be different from your temporary password.';
+    }
+    if (!confirmPassword) {
+      nextErrors.confirmPassword = 'Confirm your new password.';
+    } else if (newPassword !== confirmPassword) {
+      nextErrors.confirmPassword = 'New password and confirmation do not match.';
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      focusFirstInvalidField(form);
       return;
     }
-    if (newPassword === currentPassword) {
-      setError('New password must be different from your temporary password.');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setError('New password and confirmation do not match.');
-      return;
-    }
+    setFieldErrors({});
 
     try {
       const outcome = await changePassword(currentPassword, newPassword);
@@ -84,7 +97,23 @@ export function ChangePasswordPage() {
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to update password.';
-      setError(msg);
+      const apiFields = extractApiFieldErrors(err);
+      if (Object.keys(apiFields).length > 0) {
+        setFieldErrors(apiFields);
+        focusFirstInvalidField(form);
+        return;
+      }
+      const inferred = inferFieldError(msg, [
+        { test: /current|temporary|old|incorrect|invalid password/i, field: 'currentPassword' },
+        { test: /match|confirm/i, field: 'confirmPassword' },
+        { test: /new password|different|weak|character/i, field: 'newPassword' },
+      ]);
+      if (Object.keys(inferred).length > 0) {
+        setFieldErrors(inferred);
+        focusFirstInvalidField(form);
+      } else {
+        setError(msg);
+      }
     }
   };
 
@@ -110,17 +139,7 @@ export function ChangePasswordPage() {
         className="fixed inset-0 bg-gradient-to-br from-[#07120b]/82 via-[#09180f]/64 to-[#07120b]/84 pointer-events-none"
       />
 
-      <header className="relative z-10 flex items-center justify-between gap-8 px-6 sm:px-10 pt-6 pb-2">
-        <BrandLogo size={26} tone="light" />
-        <button
-          type="button"
-          onClick={toggleTheme}
-          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-          className="h-10 w-10 rounded-lg border border-white/25 bg-black/25 backdrop-blur-sm text-white hover:bg-black/40 inline-flex items-center justify-center transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white shrink-0"
-        >
-          {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-        </button>
-      </header>
+      <PublicHeader />
 
       <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 sm:px-6 py-8 sm:py-10">
         <div className="w-full max-w-[460px] rounded-2xl bg-white/95 dark:bg-slate-950/92 backdrop-blur-md shadow-2xl border border-white/30 dark:border-slate-800/90 p-6 sm:p-9">
@@ -151,7 +170,7 @@ export function ChangePasswordPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+          <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-4">
             <div>
               <FormFieldLabel
                 htmlFor="change-pw-current"
@@ -165,14 +184,16 @@ export function ChangePasswordPage() {
                   type={showCurrent ? 'text' : 'password'}
                   required
                   aria-required="true"
+                  aria-invalid={fieldErrors.currentPassword ? true : undefined}
                   autoComplete="current-password"
                   value={currentPassword}
                   onChange={(e) => {
                     setCurrentPassword(e.target.value);
+                    setFieldErrors((prev) => clearFieldError(prev, 'currentPassword'));
                     if (error) setError(null);
                   }}
                   placeholder="Enter your temporary password"
-                  className={INPUT_CLASS}
+                  className={fieldClass(INPUT_CLASS, fieldErrors.currentPassword)}
                 />
                 <button
                   type="button"
@@ -183,6 +204,7 @@ export function ChangePasswordPage() {
                   {showCurrent ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
+              <FieldError message={fieldErrors.currentPassword} />
             </div>
 
             <div>
@@ -194,14 +216,19 @@ export function ChangePasswordPage() {
                   required
                   minLength={10}
                   aria-required="true"
+                  aria-invalid={fieldErrors.newPassword || (newPassword.length > 0 && !differsFromCurrent) ? true : undefined}
                   autoComplete="new-password"
                   value={newPassword}
                   onChange={(e) => {
                     setNewPassword(e.target.value);
+                    setFieldErrors((prev) => clearFieldError(prev, 'newPassword'));
                     if (error) setError(null);
                   }}
                   placeholder="Create a strong password"
-                  className={INPUT_CLASS}
+                  className={fieldClass(
+                    INPUT_CLASS,
+                    fieldErrors.newPassword || (newPassword.length > 0 && !differsFromCurrent ? 'x' : undefined)
+                  )}
                 />
                 <button
                   type="button"
@@ -212,6 +239,14 @@ export function ChangePasswordPage() {
                   {showNew ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
+              <FieldError
+                message={
+                  fieldErrors.newPassword ??
+                  (newPassword.length > 0 && !differsFromCurrent
+                    ? 'Choose a password different from your temporary password.'
+                    : null)
+                }
+              />
 
               <div className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5">
                 {passwordRules.map((rule) => (
@@ -231,11 +266,6 @@ export function ChangePasswordPage() {
                   </span>
                 ))}
               </div>
-              {newPassword.length > 0 && !differsFromCurrent && (
-                <p className="mt-1.5 text-xs text-red-600 dark:text-red-400">
-                  Choose a password different from your temporary password.
-                </p>
-              )}
             </div>
 
             <div>
@@ -252,14 +282,19 @@ export function ChangePasswordPage() {
                   required
                   minLength={10}
                   aria-required="true"
+                  aria-invalid={fieldErrors.confirmPassword || (confirmPassword.length > 0 && !passwordsMatch) ? true : undefined}
                   autoComplete="new-password"
                   value={confirmPassword}
                   onChange={(e) => {
                     setConfirmPassword(e.target.value);
+                    setFieldErrors((prev) => clearFieldError(prev, 'confirmPassword'));
                     if (error) setError(null);
                   }}
                   placeholder="Re-enter your new password"
-                  className={INPUT_CLASS}
+                  className={fieldClass(
+                    INPUT_CLASS,
+                    fieldErrors.confirmPassword || (confirmPassword.length > 0 && !passwordsMatch ? 'x' : undefined)
+                  )}
                 />
                 <button
                   type="button"
@@ -270,11 +305,12 @@ export function ChangePasswordPage() {
                   {showConfirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
-              {confirmPassword.length > 0 && !passwordsMatch && (
-                <p className="mt-1.5 text-xs text-red-600 dark:text-red-400">
-                  Passwords do not match.
-                </p>
-              )}
+              <FieldError
+                message={
+                  fieldErrors.confirmPassword ??
+                  (confirmPassword.length > 0 && !passwordsMatch ? 'Passwords do not match.' : null)
+                }
+              />
             </div>
 
             <div className="pt-2 space-y-2.5">

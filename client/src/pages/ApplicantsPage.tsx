@@ -29,6 +29,7 @@ import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { FormModal } from '../components/FormModal.tsx';
 import { IconActionButton } from '../components/IconActionButton.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
+import { PAGE_HEADER_PRIMARY_BTN, PageHeader } from '../components/PageHeader.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { BulkInterviewModal } from '../components/admissions/BulkInterviewModal.tsx';
 import {
@@ -758,53 +759,70 @@ export function ApplicantsPage() {
             }`
           : undefined
       }
-      actions={
-        canCreate && selectedSchoolId ? (
-          <button
-            type="button"
-            onClick={() => navigate('/app/apply')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New application</span>
-          </button>
-        ) : undefined
-      }
     >
-      <div className="space-y-5">
-        <InfoCardStrip
-          items={[
-            {
-              label: 'Total Applicants',
-              value: stats.total,
-              icon: Users,
-              hint: isMultiCampus ? 'Across authorized branches' : 'Standalone school queue',
-            },
-            {
-              label: 'In Review Pipeline',
-              value: pendingReviewCount,
-              icon: Clock,
-              hint: `${stats.submitted} new · ${stats.underReview} review · ${stats.interviewScheduled} interview`,
-            },
-            {
-              label: 'Waitlisted',
-              value: stats.waitlisted,
-              icon: ClipboardCheck,
-              hint: 'Holding for slot availability',
-            },
-            {
-              label: 'Approved',
-              value: stats.approved,
-              icon: CheckCircle2,
-              hint: 'Ready to enroll as students',
-            },
-            {
-              label: 'Enrolled',
-              value: stats.enrolled,
-              icon: UserPlus,
-              hint: 'Converted to student registry',
-            },
+      <div className="space-y-6">
+        <PageHeader
+          icon={UserPlus}
+          title={selectedSchool ? `${selectedSchool.name} — Admissions` : 'Applicants & Admissions'}
+          subtitle="Review incoming student applications, schedule interviews, and convert approved candidates to enrolled students."
+          meta={[
+            selectedSchool
+              ? selectedSchool.operatingModel === 'MULTI_CAMPUS'
+                ? 'Multi-Branch'
+                : 'Standalone'
+              : 'All authorized schools',
+            `${stats.total} ${stats.total === 1 ? 'applicant' : 'applicants'}`,
+            `${pendingReviewCount} in review pipeline`,
           ]}
+          actions={
+            canCreate && selectedSchoolId ? (
+              <button
+                type="button"
+                onClick={() => navigate('/app/apply')}
+                className={PAGE_HEADER_PRIMARY_BTN}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>New application</span>
+              </button>
+            ) : undefined
+          }
+          footer={
+            <InfoCardStrip
+              embedded
+              items={[
+                {
+                  label: 'Total Applicants',
+                  value: stats.total,
+                  icon: Users,
+                  hint: isMultiCampus ? 'Across authorized branches' : 'Standalone school queue',
+                },
+                {
+                  label: 'In Review Pipeline',
+                  value: pendingReviewCount,
+                  icon: Clock,
+                  hint: `${stats.submitted} new · ${stats.underReview} review · ${stats.interviewScheduled} interview`,
+                },
+                {
+                  label: 'Waitlisted',
+                  value: stats.waitlisted,
+                  icon: ClipboardCheck,
+                  hint: 'Holding for slot availability',
+                },
+                {
+                  label: 'Approved',
+                  value: stats.approved,
+                  icon: CheckCircle2,
+                  hint: 'Ready to enroll as students',
+                },
+                {
+                  label: 'Enrolled',
+                  value: stats.enrolled,
+                  icon: UserPlus,
+                  hint: 'Converted to student registry',
+                },
+              ]}
+            />
+          }
         />
 
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">

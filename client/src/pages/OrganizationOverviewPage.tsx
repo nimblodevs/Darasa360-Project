@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
+import { PageHeader } from '../components/PageHeader.tsx';
 import { type OrganizationDetailRecord } from '../components/OrganizationDetailModal.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
@@ -172,74 +173,55 @@ export function OrganizationOverviewPage() {
   return (
     <AppShell title="Organization">
       <div className="space-y-6">
-        {/* Scoped Header Banner & Embedded KPI Strip */}
-        <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
-          <div className="px-5 sm:px-6 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-11 h-11 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden">
-                {heroLogoUrl ? (
-                  <img
-                    src={heroLogoUrl}
-                    alt={`${heroTitle} logo`}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <span className="font-display text-sm font-bold text-[#1B6E1B] dark:text-[#4ade80]">
-                    {getEntityInitials(heroTitle)}
-                  </span>
-                )}
-              </div>
-              <div className="min-w-0">
-                <h2 className="font-display text-lg font-bold tracking-tight text-white truncate">
-                  {heroTitle}
-                </h2>
-                <p className="mt-0.5 text-xs text-emerald-100/90 truncate">{heroSubtitle}</p>
-              </div>
-            </div>
-          </div>
-
-          <InfoCardStrip
-            embedded
-            loading={isInitialLoading}
-            items={[
-              {
-                label: 'Total organizations',
-                value: stats.totalOrgs,
-                icon: Landmark,
-              },
-              {
-                label: 'Active',
-                value: stats.activeOrgs,
-                tone: 'positive',
-                icon: CheckCircle2,
-                hint:
-                  stats.totalOrgs > 0
-                    ? `${Math.round((stats.activeOrgs / stats.totalOrgs) * 100)}% of total`
-                    : undefined,
-              },
-              {
-                label: 'Multi-school',
-                value: stats.multiSchoolCount,
-                icon: Layers,
-                hint:
-                  stats.totalOrgs > 0
-                    ? `${Math.round((stats.multiSchoolCount / stats.totalOrgs) * 100)}% of total`
-                    : undefined,
-              },
-              {
-                label: 'Total schools',
-                value: stats.totalSchools,
-                icon: Building2,
-              },
-              {
-                label: 'Total branches',
-                value: stats.totalBranches,
-                icon: GitBranch,
-              },
-            ]}
-          />
-        </section>
+        <PageHeader
+          title={heroTitle}
+          subtitle={heroSubtitle}
+          logoUrl={heroLogoUrl}
+          logoAlt={`${heroTitle} logo`}
+          initials={getEntityInitials(heroTitle)}
+          footer={
+            <InfoCardStrip
+              embedded
+              loading={isInitialLoading}
+              items={[
+                {
+                  label: 'Total organizations',
+                  value: stats.totalOrgs,
+                  icon: Landmark,
+                },
+                {
+                  label: 'Active',
+                  value: stats.activeOrgs,
+                  tone: 'positive',
+                  icon: CheckCircle2,
+                  hint:
+                    stats.totalOrgs > 0
+                      ? `${Math.round((stats.activeOrgs / stats.totalOrgs) * 100)}% of total`
+                      : undefined,
+                },
+                {
+                  label: 'Multi-school',
+                  value: stats.multiSchoolCount,
+                  icon: Layers,
+                  hint:
+                    stats.totalOrgs > 0
+                      ? `${Math.round((stats.multiSchoolCount / stats.totalOrgs) * 100)}% of total`
+                      : undefined,
+                },
+                {
+                  label: 'Total schools',
+                  value: stats.totalSchools,
+                  icon: Building2,
+                },
+                {
+                  label: 'Total branches',
+                  value: stats.totalBranches,
+                  icon: GitBranch,
+                },
+              ]}
+            />
+          }
+        />
 
         {/* Find an Organization */}
         <section

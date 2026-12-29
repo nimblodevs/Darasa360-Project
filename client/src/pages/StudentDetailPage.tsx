@@ -21,6 +21,7 @@ import type {
   AcademicYearRecord,
   ClassRecord,
   Gender,
+  GuardianAccountSummary,
   GuardianRelationship,
   MedicalSummaryResponse,
   StudentEnrollmentRecord,
@@ -38,6 +39,12 @@ import {
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { FormModal } from '../components/FormModal.tsx';
 import { MedicalTabPanel, summarizeMedical } from '../components/MedicalTabPanel.tsx';
+import {
+  PageHeader,
+  PAGE_HEADER_PRIMARY_BTN,
+  PAGE_HEADER_SECONDARY_BTN,
+} from '../components/PageHeader.tsx';
+import { PortalAccountTabPanel } from '../components/PortalAccountTabPanel.tsx';
 import {
   RecordDocumentsPanel,
   type RecordChecklistItem,
@@ -67,6 +74,7 @@ import {
 type StudentDetailRecord = StudentWithGuardians & {
   organizationName?: string;
   schoolName?: string;
+  account?: GuardianAccountSummary | null;
 };
 
 const STUDENT_DOCUMENT_CATEGORIES = ['Identity', 'Academic', 'Health', 'Other'];
@@ -93,6 +101,7 @@ type StudentDetailTab =
   | 'transport'
   | 'fees'
   | 'documents'
+  | 'account'
   | 'activity';
 
 const VALID_TABS = new Set<StudentDetailTab>([
@@ -105,6 +114,7 @@ const VALID_TABS = new Set<StudentDetailTab>([
   'transport',
   'fees',
   'documents',
+  'account',
   'activity',
 ]);
 
@@ -267,6 +277,7 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
     fullName: '',
     phone: '',
     email: '',
+    nationalIdNumber: '',
     occupation: '',
     relationship: 'MOTHER' as GuardianRelationship,
     isPrimary: false,
@@ -298,6 +309,8 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
   const isDevRoleOverride = Boolean(serverContext?.isDevRoleOverride);
   const canUpdate = isPlatformAdmin || !activeContext || hasPermission('student.update');
   const canDelete = isPlatformAdmin || !activeContext || hasPermission('student.delete');
+  const canCreateUser =
+    isPlatformAdmin || Boolean(activeContext && hasPermission('membership.create'));
 
   const canRestore = useMemo(() => {
     if (isPlatformAdmin) return true;
@@ -452,6 +465,7 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
             fullName: guardianForm.fullName.trim(),
             phone: guardianForm.phone.trim(),
             email: guardianForm.email.trim() || '',
+            nationalIdNumber: guardianForm.nationalIdNumber.trim() || null,
             occupation: guardianForm.occupation.trim() || null,
             relationship: guardianForm.relationship,
             isPrimary: guardianForm.isPrimary,
@@ -475,6 +489,7 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
         fullName: '',
         phone: '',
         email: '',
+        nationalIdNumber: '',
         occupation: '',
         relationship: 'MOTHER',
         isPrimary: false,
@@ -702,6 +717,7 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
     { id: 'transport', label: 'Transport' },
     { id: 'fees', label: 'Fees' },
     { id: 'documents', label: 'Documents', count: studentDocuments.length },
+    { id: 'account', label: 'Portal account' },
     { id: 'activity', label: 'Activity', count: activity.length },
   ];
 
@@ -727,7 +743,13 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
           </div>
         </div>
       ) : error || !student ? (
-        <div className="px-4 sm:px-5 lg:px-6 pt-6">
+        <div className="px-4 sm:px-5 lg:px-6 pt-4 space-y-6">
+          <PageHeader
+            title="Student Details"
+            subtitle="Student record unavailable"
+            backAction={{ label: 'Students', onClick: () => navigate('/app/students') }}
+            icon={Users}
+          />
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center">
             <Users className="w-8 h-8 text-slate-400 mx-auto" />
             <h2 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -747,130 +769,90 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
         </div>
       ) : (
         <div className="px-4 sm:px-5 lg:px-6 pt-4 space-y-6">
-          {/* Upper Section: Comprehensive Student Identity, Key Details & Tab Bar */}
-          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-            {/* Hero Banner */}
-            <div className="px-5 sm:px-6 py-4 sm:py-5 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229]">
-              <div className="mb-3 flex items-center gap-2 text-xs text-emerald-100/85">
-                <button
-                  type="button"
-                  onClick={() => navigate('/app/students')}
-                  className="inline-flex items-center gap-1 font-medium text-white/95 hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Students</span>
-                </button>
-                <span aria-hidden="true" className="text-emerald-200/60">
-                  /
-                </span>
-                <span className="text-emerald-100/90 truncate">{fullName}</span>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-4 min-w-0">
-                <div className="w-14 h-14 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0">
-                  <span className="font-display text-lg font-bold text-[#1B6E1B] dark:text-[#4ade80]">
-                    {getInitials(fullName)}
-                  </span>
-                </div>
-                <div className="min-w-0">
-                  <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
-                    {fullName}
-                  </h2>
-                  <p className="mt-1 text-xs text-emerald-100/90 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span className="font-mono tabular-nums">{student.admissionNumber}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      {student.gradeLevel}
-                      {student.stream ? ` ${student.stream}` : ''}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{student.deletedAt ? 'Archived' : STATUS_LABEL[student.status]}</span>
-                    {student.campusName && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{student.campusName}</span>
-                      </>
-                    )}
-                    {student.schoolName && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{student.schoolName}</span>
-                      </>
-                    )}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {isArchived ? (
-                  canRestore && (
+          <PageHeader
+            variant={isArchived ? 'archived' : 'brand'}
+            backAction={{ label: 'Students', onClick: () => navigate('/app/students') }}
+            breadcrumbs={[{ label: fullName }]}
+            initials={getInitials(fullName)}
+            mediaSize="lg"
+            title={fullName}
+            meta={[
+              <span key="adm" className="font-mono tabular-nums">{student.admissionNumber}</span>,
+              `${student.gradeLevel}${student.stream ? ` ${student.stream}` : ''}`,
+              student.deletedAt ? 'Archived' : STATUS_LABEL[student.status],
+              student.campusName,
+              student.schoolName,
+            ]}
+            actions={
+              isArchived ? (
+                canRestore ? (
+                  <button
+                    type="button"
+                    onClick={() => setRestoreOpen(true)}
+                    className={PAGE_HEADER_PRIMARY_BTN}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reactivate</span>
+                  </button>
+                ) : undefined
+              ) : (
+                <>
+                  {effectiveCanUpdate && (
                     <button
                       type="button"
-                      onClick={() => setRestoreOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 transition-colors whitespace-nowrap shrink-0"
+                      onClick={() => navigate(`/app/students/${encodeURIComponent(student.id)}/edit`)}
+                      className={PAGE_HEADER_PRIMARY_BTN}
                     >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Reactivate</span>
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Edit profile</span>
                     </button>
-                  )
-                ) : (
-                  <>
-                    {effectiveCanUpdate && (
+                  )}
+                  {effectiveCanUpdate &&
+                    (student.status === 'SUSPENDED' || student.status === 'INACTIVE') && (
                       <button
                         type="button"
-                        onClick={() => navigate(`/app/students/${encodeURIComponent(student.id)}/edit`)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 transition-colors whitespace-nowrap shrink-0"
+                        onClick={() => setStatusTarget('ACTIVE')}
+                        className={PAGE_HEADER_SECONDARY_BTN}
                       >
-                        <Pencil className="w-3.5 h-3.5" />
-                        <span>Edit profile</span>
+                        <Power className="w-3.5 h-3.5" />
+                        <span>Activate</span>
                       </button>
                     )}
-                    {effectiveCanUpdate &&
-                      (student.status === 'SUSPENDED' || student.status === 'INACTIVE') && (
-                        <button
-                          type="button"
-                          onClick={() => setStatusTarget('ACTIVE')}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 text-white transition-colors whitespace-nowrap shrink-0"
-                        >
-                          <Power className="w-3.5 h-3.5" />
-                          <span>Activate</span>
-                        </button>
-                      )}
-                    {effectiveCanUpdate && student.status !== 'SUSPENDED' && (
-                      <button
-                        type="button"
-                        onClick={() => setStatusTarget('SUSPENDED')}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 text-white transition-colors whitespace-nowrap shrink-0"
-                      >
-                        <PauseCircle className="w-3.5 h-3.5" />
-                        <span>Suspend</span>
-                      </button>
-                    )}
-                    {effectiveCanUpdate && student.status !== 'INACTIVE' && (
-                      <button
-                        type="button"
-                        onClick={() => setStatusTarget('INACTIVE')}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 text-white transition-colors whitespace-nowrap shrink-0"
-                      >
-                        <PowerOff className="w-3.5 h-3.5" />
-                        <span>Deactivate</span>
-                      </button>
-                    )}
-                    {canDelete && (
-                      <button
-                        type="button"
-                        onClick={() => setArchiveOpen(true)}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-red-200/40 bg-red-500/20 hover:bg-red-500/30 text-white transition-colors whitespace-nowrap shrink-0"
-                      >
-                        <Archive className="w-3.5 h-3.5" />
-                        <span>Archive</span>
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-            </div>
+                  {effectiveCanUpdate && student.status !== 'SUSPENDED' && (
+                    <button
+                      type="button"
+                      onClick={() => setStatusTarget('SUSPENDED')}
+                      className={PAGE_HEADER_SECONDARY_BTN}
+                    >
+                      <PauseCircle className="w-3.5 h-3.5" />
+                      <span>Suspend</span>
+                    </button>
+                  )}
+                  {effectiveCanUpdate && student.status !== 'INACTIVE' && (
+                    <button
+                      type="button"
+                      onClick={() => setStatusTarget('INACTIVE')}
+                      className={PAGE_HEADER_SECONDARY_BTN}
+                    >
+                      <PowerOff className="w-3.5 h-3.5" />
+                      <span>Deactivate</span>
+                    </button>
+                  )}
+                  {canDelete && (
+                    <button
+                      type="button"
+                      onClick={() => setArchiveOpen(true)}
+                      className="h-9 inline-flex items-center gap-1.5 px-3 text-xs font-medium rounded-lg border border-red-200/40 bg-red-500/20 hover:bg-red-500/30 text-white transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Archive className="w-3.5 h-3.5" />
+                      <span>Archive</span>
+                    </button>
+                  )}
+                </>
+              )
+            }
+            footer={
+              <>
 
             {/* Comprehensive Student Details Grid */}
             <dl className="grid grid-cols-2 lg:grid-cols-4 border-b border-slate-200 dark:border-slate-800">
@@ -1038,7 +1020,9 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                 );
               })}
             </nav>
-          </section>
+              </>
+            }
+          />
 
           {/* Tab Panels */}
           <div role="tabpanel">
@@ -1568,6 +1552,11 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                                 />
                               </span>
                             )}
+                            {g.nationalIdNumber && (
+                              <span className="inline-flex items-center gap-1 font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                                ID: {g.nationalIdNumber}
+                              </span>
+                            )}
                           </div>
                         </div>
 
@@ -1667,6 +1656,21 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                 onPreview={setPreviewDoc}
                 onUpload={handleUploadDocument}
                 onDelete={handleDeleteDocument}
+              />
+            )}
+
+            {activeTab === 'account' && (
+              <PortalAccountTabPanel
+                entityLabel="student"
+                entityName={fullName}
+                account={student.account}
+                canCreateUser={canCreateUser}
+                isArchived={isArchived}
+                description={`Create a sign-in account for ${fullName} so they can access student portal features. Their profile details and school placement will be pre-filled automatically.`}
+                onOpenAccount={(userId) => navigate(`/app/users/${encodeURIComponent(userId)}`)}
+                onCreateAccount={() =>
+                  navigate(`/app/users/new?studentId=${encodeURIComponent(student.id)}`)
+                }
               />
             )}
 
@@ -1848,7 +1852,21 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <FormFieldLabel htmlFor="gd-national-id" label="ID number" optional />
+              <input
+                id="gd-national-id"
+                type="text"
+                maxLength={40}
+                value={guardianForm.nationalIdNumber}
+                onChange={(e) =>
+                  setGuardianForm((f) => ({ ...f, nationalIdNumber: e.target.value }))
+                }
+                placeholder="e.g. 28491032"
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+            </div>
             <div>
               <FormFieldLabel htmlFor="gd-occ" label="Occupation" optional />
               <input
@@ -1861,33 +1879,34 @@ export function StudentDetailPage({ studentId }: { studentId: string }) {
                 className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               />
             </div>
-            <div className="flex flex-wrap items-center gap-5 pt-4">
-              <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={guardianForm.isPrimary}
-                  onChange={(e) =>
-                    setGuardianForm((f) => ({ ...f, isPrimary: e.target.checked }))
-                  }
-                  className="accent-[#228B22]"
-                />
-                Primary contact
-              </label>
-              <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={guardianForm.isEmergencyContact}
-                  onChange={(e) =>
-                    setGuardianForm((f) => ({
-                      ...f,
-                      isEmergencyContact: e.target.checked,
-                    }))
-                  }
-                  className="accent-[#228B22]"
-                />
-                Emergency contact
-              </label>
-            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-5 pt-1">
+            <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={guardianForm.isPrimary}
+                onChange={(e) =>
+                  setGuardianForm((f) => ({ ...f, isPrimary: e.target.checked }))
+                }
+                className="accent-[#228B22]"
+              />
+              Primary contact
+            </label>
+            <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={guardianForm.isEmergencyContact}
+                onChange={(e) =>
+                  setGuardianForm((f) => ({
+                    ...f,
+                    isEmergencyContact: e.target.checked,
+                  }))
+                }
+                className="accent-[#228B22]"
+              />
+              Emergency contact
+            </label>
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">

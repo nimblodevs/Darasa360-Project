@@ -7,13 +7,15 @@ export class ApiClientError extends Error {
   public readonly status: number;
   public readonly code: string;
   public readonly requestId: string;
+  public readonly details?: unknown;
 
-  constructor(status: number, code: string, message: string, requestId = '') {
+  constructor(status: number, code: string, message: string, requestId = '', details?: unknown) {
     super(message);
     this.name = 'ApiClientError';
     this.status = status;
     this.code = code;
     this.requestId = requestId;
+    this.details = details;
   }
 }
 
@@ -136,7 +138,8 @@ export async function apiFetch<T>(
       res.status,
       payload?.error?.code ?? `HTTP_${res.status}`,
       payload?.error?.message ?? 'Request failed. Please try again.',
-      payload?.error?.requestId ?? ''
+      payload?.error?.requestId ?? '',
+      payload?.error?.details
     );
   }
 
@@ -184,7 +187,8 @@ export async function apiFetchBlob(
       res.status,
       payload?.error?.code ?? `HTTP_${res.status}`,
       payload?.error?.message ?? 'Export failed. Please try again.',
-      payload?.error?.requestId ?? ''
+      payload?.error?.requestId ?? '',
+      payload?.error?.details
     );
   }
 

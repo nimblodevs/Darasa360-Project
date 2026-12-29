@@ -18,6 +18,7 @@ import {
   archiveStudentSchema,
   createGuardianSchema,
   createStudentSchema,
+  guardianPersonLookupQuerySchema,
   guardianQuerySchema,
   linkGuardianSchema,
   linkStudentSearchQuerySchema,
@@ -130,6 +131,27 @@ export class StudentsController {
       search: query.search,
       schoolId: query.schoolId,
       excludeGuardianId: query.excludeGuardianId,
+      limit: query.limit,
+    });
+    return { items };
+  }
+
+  @Get('guardians/person-search')
+  searchGuardianPeople(@Query() rawQuery: unknown, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const query = guardianPersonLookupQuerySchema.parse(rawQuery ?? {});
+    const authorizedScopes = this.getAuthorizedSchoolScopes(ctx, 'student.update');
+    if (authorizedScopes.length === 0) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN_SCOPE',
+        'No authorized schools found for parent/guardian lookup.'
+      );
+    }
+    const items = this.students.searchStaffAndGuardians({
+      actorUserId: ctx.userId,
+      authorizedScopes,
+      search: query.search,
       limit: query.limit,
     });
     return { items };
@@ -552,11 +574,24 @@ export class StudentsController {
     const organization = this.db.tables.organizations.find(
       (o) => o.id === student.organizationId && o.deletedAt === null
     );
+    const linkedUser = student.userId
+      ? (this.db.tables.users.find((u) => u.id === student.userId && u.deletedAt === null) ?? null)
+      : null;
+    const account = linkedUser
+      ? {
+          id: linkedUser.id,
+          userCode: linkedUser.userCode ?? null,
+          fullName: linkedUser.fullName,
+          email: linkedUser.email,
+          status: linkedUser.status,
+        }
+      : null;
     return {
       student: {
         ...student,
         schoolName: school?.name,
         organizationName: organization?.name,
+        account,
       },
     };
   }

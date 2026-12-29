@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Play, XCircle } from 'lucide-react';
+import { CheckCircle2, Play, ShieldCheck, XCircle } from 'lucide-react';
 import type { IsolationSuiteReport } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { DataTable } from '../components/DataTable.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
+import { PAGE_HEADER_PRIMARY_BTN, PageHeader } from '../components/PageHeader.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useToast } from '../components/ToastProvider.tsx';
 
@@ -32,51 +33,47 @@ export function IsolationSuitePage() {
   };
 
   return (
-    <AppShell
-      title="Isolation Tests"
-      actions={
-        <button
-          type="button"
-          onClick={() => void handleRun()}
-          disabled={running}
-          className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
-        >
-          <Play className="w-3.5 h-3.5" />
-          <span>{running ? 'Running suite…' : report ? 'Run again' : 'Run suite'}</span>
-        </button>
-      }
-    >
-      <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-6 overflow-hidden">
-        <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-          Phase 1 Isolation & Architecture Verification
-        </h2>
-        <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
-          Spins up an isolated ephemeral test database with two organizations, three schools (standalone and multi-campus), and overlapping user memberships. Executes positive and negative tests across authentication, scope guards, composite foreign keys, row-level security, transactional audit rollback, and module import boundaries.
-        </p>
+    <AppShell title="Isolation Tests">
+      <div className="space-y-6">
+        <PageHeader
+          icon={ShieldCheck}
+          title="Phase 1 Isolation & Architecture Verification"
+          subtitle="Spins up an isolated ephemeral test database with two organizations, three schools (standalone and multi-campus), and overlapping user memberships. Executes positive and negative tests across authentication, scope guards, composite foreign keys, row-level security, transactional audit rollback, and module import boundaries."
+          actions={
+            <button
+              type="button"
+              onClick={() => void handleRun()}
+              disabled={running}
+              className={PAGE_HEADER_PRIMARY_BTN}
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>{running ? 'Running suite…' : report ? 'Run again' : 'Run suite'}</span>
+            </button>
+          }
+          footer={
+            report ? (
+              <InfoCardStrip
+                embedded
+                items={[
+                  { label: 'Total Checks', value: report.total },
+                  { label: 'Passed', value: report.passed, tone: 'positive' },
+                  {
+                    label: 'Failed',
+                    value: report.failed,
+                    tone: report.failed > 0 ? 'danger' : 'default',
+                  },
+                  {
+                    label: 'Boundary Violations',
+                    value: report.boundaryViolations.length,
+                    tone: report.boundaryViolations.length > 0 ? 'warning' : 'default',
+                  },
+                ]}
+              />
+            ) : undefined
+          }
+        />
 
-        {report && (
-          <InfoCardStrip
-            embedded
-            className="mt-5 -mx-6 -mb-6 sm:-mx-6 sm:-mb-6"
-            items={[
-              { label: 'Total Checks', value: report.total },
-              { label: 'Passed', value: report.passed, tone: 'positive' },
-              {
-                label: 'Failed',
-                value: report.failed,
-                tone: report.failed > 0 ? 'danger' : 'default',
-              },
-              {
-                label: 'Boundary Violations',
-                value: report.boundaryViolations.length,
-                tone: report.boundaryViolations.length > 0 ? 'warning' : 'default',
-              },
-            ]}
-          />
-        )}
-      </div>
-
-      <div className="mt-6">
+        <div>
         <DataTable
           loading={running}
           rows={report?.results ?? []}
@@ -166,6 +163,7 @@ export function IsolationSuitePage() {
           </ul>
         </div>
       )}
+      </div>
     </AppShell>
   );
 }

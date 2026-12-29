@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Download } from 'lucide-react';
+import { Download, FileCode2 } from 'lucide-react';
 import { AppShell } from '../components/AppShell.tsx';
+import { PAGE_HEADER_PRIMARY_BTN, PageHeader } from '../components/PageHeader.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useToast } from '../components/ToastProvider.tsx';
 
@@ -64,32 +65,41 @@ export function ApiDocsPage() {
   }
 
   return (
-    <AppShell
-      title="API Docs"
-      actions={
-        tab === 'sql' ? (
-          <button
-            type="button"
-            onClick={handleDownloadSql}
-            className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Download SQL</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={handleDownloadSpec}
-            disabled={!spec}
-            className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Download OpenAPI JSON</span>
-          </button>
-        )
-      }
-    >
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+    <AppShell title="API Docs">
+      <div className="space-y-6">
+        <PageHeader
+          icon={FileCode2}
+          title="API & Schema Documentation"
+          subtitle="Interactive OpenAPI specification, REST endpoints, and foundational PostgreSQL schema."
+          meta={[
+            spec ? `OpenAPI ${spec.openapi}` : 'OpenAPI',
+            `${rows.length} documented endpoints`,
+          ]}
+          actions={
+            tab === 'sql' ? (
+              <button
+                type="button"
+                onClick={handleDownloadSql}
+                className={PAGE_HEADER_PRIMARY_BTN}
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download SQL</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleDownloadSpec}
+                disabled={!spec}
+                className={PAGE_HEADER_PRIMARY_BTN}
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download OpenAPI JSON</span>
+              </button>
+            )
+          }
+        />
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
         <div
           role="tablist"
           aria-label="API documentation views"
@@ -189,6 +199,7 @@ export function ApiDocsPage() {
           </pre>
         </div>
       )}
+      </div>
     </AppShell>
   );
 }

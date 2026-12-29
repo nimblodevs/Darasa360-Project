@@ -23,6 +23,7 @@ import {
   type ExportFormat,
 } from '../components/DataTable.tsx';
 import { DatePicker } from '../components/DatePicker.tsx';
+import { PageHeader } from '../components/PageHeader.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
@@ -859,80 +860,93 @@ export function AuditLogsPage() {
 
   return (
     <AppShell title="Audit Logs">
-      {!canRead ? (
-        <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 sm:p-10 text-center max-w-lg mx-auto my-8">
-          <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center mx-auto mb-3">
-            <ShieldAlert className="w-5 h-5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
-          </div>
-          <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-            Permission required
-          </h2>
-          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-            Viewing immutable audit history requires the{' '}
-            <code className="font-mono text-[11px] text-slate-700 dark:text-slate-300">
-              audit.read
-            </code>{' '}
-            permission in your active context.
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-5">
-          {/* Summary strip: single-elevation hairline layout, zero nested cards */}
-          <section
-            aria-label="Audit activity summary"
-            className="grid grid-cols-2 lg:grid-cols-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y lg:divide-y-0 lg:divide-x divide-slate-100 dark:divide-slate-800 overflow-hidden"
-          >
-            <div className="p-4 sm:px-5 sm:py-4">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Recorded events</p>
-              <p className="mt-1 font-mono text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
-                {summary.totalEvents.toLocaleString()}
-              </p>
-              <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
-                Immutable scope log
-                {items.length < total ? ` · latest ${items.length} loaded` : ''}
-              </p>
-            </div>
-
-            <div className="p-4 sm:px-5 sm:py-4 border-l border-slate-100 dark:border-slate-800 lg:border-l-0">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Auth & sign-ins</p>
-              <p className="mt-1 font-mono text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
-                {summary.authCount.toLocaleString()}
-              </p>
-              <p
-                className={`mt-0.5 text-[11px] tabular-nums ${
-                  summary.failedLogins > 0
-                    ? 'text-red-700 dark:text-red-400'
-                    : 'text-slate-400 dark:text-slate-500'
-                }`}
+      <div className="space-y-6">
+        <PageHeader
+          icon={Shield}
+          title="Audit Logs"
+          subtitle="Immutable chronological record of authentication, access, policy, and record changes."
+          meta={[
+            'Timezone: Africa/Nairobi',
+            canRead ? `${summary.totalEvents.toLocaleString()} events in log` : 'Permission required',
+          ]}
+          footer={
+            canRead ? (
+              <section
+                aria-label="Audit activity summary"
+                className="border-t border-slate-200/80 dark:border-slate-800 grid grid-cols-2 lg:grid-cols-4 bg-white dark:bg-slate-900 divide-y lg:divide-y-0 lg:divide-x divide-slate-100 dark:divide-slate-800"
               >
-                {summary.failedLogins > 0
-                  ? `${summary.failedLogins} failed sign-in${summary.failedLogins === 1 ? '' : 's'}`
-                  : 'No failed sign-ins'}
-              </p>
-            </div>
+                <div className="p-4 sm:px-5 sm:py-4">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Recorded events</p>
+                  <p className="mt-1 font-mono text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
+                    {summary.totalEvents.toLocaleString()}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
+                    Immutable scope log
+                    {items.length < total ? ` · latest ${items.length} loaded` : ''}
+                  </p>
+                </div>
 
-            <div className="p-4 sm:px-5 sm:py-4">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Settings & access</p>
-              <p className="mt-1 font-mono text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
-                {summary.configCount.toLocaleString()}
-              </p>
-              <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
-                Policy, role & context changes
-              </p>
-            </div>
+                <div className="p-4 sm:px-5 sm:py-4 border-l border-slate-100 dark:border-slate-800 lg:border-l-0">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Auth &amp; sign-ins</p>
+                  <p className="mt-1 font-mono text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
+                    {summary.authCount.toLocaleString()}
+                  </p>
+                  <p
+                    className={`mt-0.5 text-[11px] tabular-nums ${
+                      summary.failedLogins > 0
+                        ? 'text-red-700 dark:text-red-400'
+                        : 'text-slate-400 dark:text-slate-500'
+                    }`}
+                  >
+                    {summary.failedLogins > 0
+                      ? `${summary.failedLogins} failed sign-in${summary.failedLogins === 1 ? '' : 's'}`
+                      : 'No failed sign-ins'}
+                  </p>
+                </div>
 
-            <div className="p-4 sm:px-5 sm:py-4 border-l border-slate-100 dark:border-slate-800 lg:border-l-0">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Unique actors</p>
-              <p className="mt-1 font-mono text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
-                {summary.uniqueActors.toLocaleString()}
-              </p>
-              <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
-                Times shown in Africa/Nairobi
-              </p>
-            </div>
-          </section>
+                <div className="p-4 sm:px-5 sm:py-4">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Settings &amp; access</p>
+                  <p className="mt-1 font-mono text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
+                    {summary.configCount.toLocaleString()}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
+                    Policy, role &amp; context changes
+                  </p>
+                </div>
 
-          {/* Main Audit Log Table */}
+                <div className="p-4 sm:px-5 sm:py-4 border-l border-slate-100 dark:border-slate-800 lg:border-l-0">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Unique actors</p>
+                  <p className="mt-1 font-mono text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
+                    {summary.uniqueActors.toLocaleString()}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
+                    Times shown in Africa/Nairobi
+                  </p>
+                </div>
+              </section>
+            ) : undefined
+          }
+        />
+
+        {!canRead ? (
+          <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 sm:p-10 text-center max-w-lg mx-auto my-8">
+            <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center mx-auto mb-3">
+              <ShieldAlert className="w-5 h-5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+            </div>
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              Permission required
+            </h2>
+            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              Viewing immutable audit history requires the{' '}
+              <code className="font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                audit.read
+              </code>{' '}
+              permission in your active context.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {/* Main Audit Log Table */}
           <DataTable
             title="Event history"
             description="Select any row to inspect metadata, request ID, and client details."
@@ -1501,6 +1515,7 @@ export function AuditLogsPage() {
           </div>
         </div>
       )}
+      </div>
     </AppShell>
   );
 }

@@ -27,6 +27,11 @@ import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { FormModal } from '../components/FormModal.tsx';
 import { ICON_ACTION_CLASSES, IconActionButton } from '../components/IconActionButton.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
+import {
+  PAGE_HEADER_PRIMARY_BTN,
+  PAGE_HEADER_SECONDARY_BTN,
+  PageHeader,
+} from '../components/PageHeader.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
@@ -608,81 +613,91 @@ export function StaffAssignmentsPage() {
   );
 
   return (
-    <AppShell
-      title="Staff Assignments"
-      actions={
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void loadData()}
-            disabled={loading}
-            className="h-9 px-3 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-          {canManage && selectedSchoolId && (
-            <button
-              type="button"
-              onClick={() => openAssignModal()}
-              disabled={staffList.length === 0 || classes.length === 0 || academicYears.length === 0}
-              className="h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              New Assignment
-            </button>
-          )}
-        </div>
-      }
-    >
-      <div className="space-y-5">
-        <InfoCardStrip
-          loading={!hasLoaded && loading}
-          items={[
-            {
-              label: 'Total Assignments',
-              value: kpiStats.total,
-              hint: yearFilter === 'ALL' ? 'Across all years' : 'Filtered academic year',
-              icon: Briefcase,
-              active: view === 'assignments' && roleFilter === 'ALL',
-              onClick: () => {
-                setView('assignments');
-                setRoleFilter('ALL');
-              },
-            },
-            {
-              label: 'Class Teachers',
-              value: kpiStats.classTeachers,
-              hint: 'Homeroom leads',
-              tone: 'positive',
-              icon: CheckCircle2,
-              active: view === 'assignments' && roleFilter === 'CLASS_TEACHER',
-              onClick: () => {
-                setView('assignments');
-                setRoleFilter('CLASS_TEACHER');
-              },
-            },
-            {
-              label: 'Subject Teachers',
-              value: kpiStats.subjectTeachers,
-              hint: 'Subject allocations',
-              icon: BookOpen,
-              active: view === 'assignments' && roleFilter === 'SUBJECT_TEACHER',
-              onClick: () => {
-                setView('assignments');
-                setRoleFilter('SUBJECT_TEACHER');
-              },
-            },
-            {
-              label: 'Unassigned Staff',
-              value: kpiStats.unassignedCount,
-              hint: `${kpiStats.assignedStaffCount} of ${staffList.length} assigned`,
-              tone: kpiStats.unassignedCount > 0 ? 'warning' : 'default',
-              icon: Users,
-              active: view === 'unassigned',
-              onClick: () => setView('unassigned'),
-            },
+    <AppShell title="Staff Assignments">
+      <div className="space-y-6">
+        <PageHeader
+          icon={Briefcase}
+          title="Staff Assignments"
+          subtitle="Allocate homeroom class teachers and subject teachers across academic years and streams."
+          meta={[
+            `${kpiStats.total} ${kpiStats.total === 1 ? 'assignment' : 'assignments'}`,
+            `${kpiStats.assignedStaffCount} of ${staffList.length} staff assigned`,
           ]}
+          actions={
+            <>
+              <button
+                type="button"
+                onClick={() => void loadData()}
+                disabled={loading}
+                className={PAGE_HEADER_SECONDARY_BTN}
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+              {canManage && selectedSchoolId && (
+                <button
+                  type="button"
+                  onClick={() => openAssignModal()}
+                  disabled={staffList.length === 0 || classes.length === 0 || academicYears.length === 0}
+                  className={PAGE_HEADER_PRIMARY_BTN}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>New Assignment</span>
+                </button>
+              )}
+            </>
+          }
+          footer={
+            <InfoCardStrip
+              embedded
+              loading={!hasLoaded && loading}
+              items={[
+                {
+                  label: 'Total Assignments',
+                  value: kpiStats.total,
+                  hint: yearFilter === 'ALL' ? 'Across all years' : 'Filtered academic year',
+                  icon: Briefcase,
+                  active: view === 'assignments' && roleFilter === 'ALL',
+                  onClick: () => {
+                    setView('assignments');
+                    setRoleFilter('ALL');
+                  },
+                },
+                {
+                  label: 'Class Teachers',
+                  value: kpiStats.classTeachers,
+                  hint: 'Homeroom leads',
+                  tone: 'positive',
+                  icon: CheckCircle2,
+                  active: view === 'assignments' && roleFilter === 'CLASS_TEACHER',
+                  onClick: () => {
+                    setView('assignments');
+                    setRoleFilter('CLASS_TEACHER');
+                  },
+                },
+                {
+                  label: 'Subject Teachers',
+                  value: kpiStats.subjectTeachers,
+                  hint: 'Subject allocations',
+                  icon: BookOpen,
+                  active: view === 'assignments' && roleFilter === 'SUBJECT_TEACHER',
+                  onClick: () => {
+                    setView('assignments');
+                    setRoleFilter('SUBJECT_TEACHER');
+                  },
+                },
+                {
+                  label: 'Unassigned Staff',
+                  value: kpiStats.unassignedCount,
+                  hint: `${kpiStats.assignedStaffCount} of ${staffList.length} assigned`,
+                  tone: kpiStats.unassignedCount > 0 ? 'warning' : 'default',
+                  icon: Users,
+                  active: view === 'unassigned',
+                  onClick: () => setView('unassigned'),
+                },
+              ]}
+            />
+          }
         />
 
         <div className="flex flex-wrap items-center justify-between gap-3">

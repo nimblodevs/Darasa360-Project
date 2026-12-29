@@ -3,6 +3,7 @@ import type {
   GuardianDetail,
   GuardianLinkedStudent,
   GuardianLinkRecord,
+  GuardianPersonLookupOption,
   GuardianRelationship,
   GuardianStats,
   GuardianSummary,
@@ -145,6 +146,7 @@ export interface LinkGuardianInput {
     email?: string;
     emailVerifiedAt?: string | null;
     phoneVerifiedAt?: string | null;
+    nationalIdNumber?: string | null;
     occupation?: string | null;
     relationship: GuardianRelationship;
     isPrimary: boolean;
@@ -218,6 +220,7 @@ export class StudentsService {
         email: g.email,
         phoneVerifiedAt: g.phoneVerifiedAt ?? null,
         emailVerifiedAt: g.emailVerifiedAt ?? null,
+        nationalIdNumber: g.nationalIdNumber ?? null,
         occupation: g.occupation,
         relationship: link.relationship,
         isPrimary: link.isPrimary,
@@ -800,6 +803,7 @@ export class StudentsService {
         email: input.data.email?.trim() || null,
         phoneVerifiedAt: input.data.phoneVerifiedAt ?? null,
         emailVerifiedAt: input.data.email?.trim() ? (input.data.emailVerifiedAt ?? null) : null,
+        nationalIdNumber: input.data.nationalIdNumber?.trim() || null,
         occupation: input.data.occupation?.trim() || null,
         createdAt: now,
         updatedAt: now,
@@ -1733,6 +1737,10 @@ export class StudentsService {
     return trimmed;
   }
 
+  private normalizeIdNumberKey(idNumber: string | null | undefined): string {
+    return (idNumber ?? '').trim().replace(/[^a-z0-9]/gi, '').toLowerCase();
+  }
+
   private clusterGuardians(rows: DbGuardianRow[]): DbGuardianRow[][] {
     const n = rows.length;
     if (n === 0) return [];
@@ -1752,8 +1760,10 @@ export class StudentsService {
     };
 
     const byUserId = new Map<string, number>();
+    const byStaffId = new Map<string, number>();
     const byEmail = new Map<string, number>();
     const byPhone = new Map<string, number>();
+    const byIdNumber = new Map<string, number>();
 
     for (let i = 0; i < n; i += 1) {
       const g = rows[i];
@@ -1761,6 +1771,11 @@ export class StudentsService {
         const prev = byUserId.get(g.userId);
         if (prev !== undefined) union(i, prev);
         else byUserId.set(g.userId, i);
+      }
+      if (g.staffId) {
+        const prev = byStaffId.get(g.staffId);
+        if (prev !== undefined) union(i, prev);
+        else byStaffId.set(g.staffId, i);
       }
       const ek = this.normalizeEmailKey(g.email);
       if (ek) {
@@ -1773,6 +1788,12 @@ export class StudentsService {
         const prev = byPhone.get(pk);
         if (prev !== undefined) union(i, prev);
         else byPhone.set(pk, i);
+      }
+      const idk = this.normalizeIdNumberKey(g.nationalIdNumber);
+      if (idk.length >= 4) {
+        const prev = byIdNumber.get(idk);
+        if (prev !== undefined) union(i, prev);
+        else byIdNumber.set(idk, i);
       }
     }
 
@@ -1851,6 +1872,10 @@ export class StudentsService {
       primary.userId ??
       sorted.find((r) => Boolean(r.userId))?.userId ??
       null;
+    const staffId =
+      primary.staffId ??
+      sorted.find((r) => Boolean(r.staffId))?.staffId ??
+      null;
     const primaryEmail = this.normalizeEmailKey(primary.email ?? sorted.find((r) => Boolean(r.email))?.email);
     const linkedUser =
       (userId ? this.db.tables.users.find((u) => u.id === userId && u.deletedAt === null) : null) ??
@@ -1879,6 +1904,7 @@ export class StudentsService {
       schoolId: primary.schoolId,
       schoolName: primarySchool?.name ?? 'School',
       userId: linkedUser?.id ?? userId,
+      staffId,
       account: linkedUser
         ? {
             id: linkedUser.id,
@@ -1893,6 +1919,10 @@ export class StudentsService {
       email: primary.email ?? sorted.find((r) => Boolean(r.email))?.email ?? null,
       phoneVerifiedAt: primary.phoneVerifiedAt ?? sorted.find((r) => Boolean(r.phoneVerifiedAt))?.phoneVerifiedAt ?? null,
       emailVerifiedAt: primary.emailVerifiedAt ?? sorted.find((r) => Boolean(r.emailVerifiedAt))?.emailVerifiedAt ?? null,
+      nationalIdNumber:
+        primary.nationalIdNumber ??
+        sorted.find((r) => Boolean(r.nationalIdNumber))?.nationalIdNumber ??
+        null,
       occupation: primary.occupation ?? sorted.find((r) => Boolean(r.occupation))?.occupation ?? null,
       studentCount: linkedStudents.length,
       schoolCount: Math.max(1, schoolNames.length),
@@ -1967,6 +1997,7 @@ export class StudentsService {
             if (g.phone.toLowerCase().includes(q)) return true;
             if (qDigits.length >= 4 && g.phone.replace(/\D/g, '').includes(qDigits)) return true;
             if (g.email && g.email.toLowerCase().includes(q)) return true;
+            if (g.nationalIdNumber && g.nationalIdNumber.toLowerCase().includes(q)) return true;
             if (g.occupation && g.occupation.toLowerCase().includes(q)) return true;
             if (g.schoolNames.some((sn) => sn.toLowerCase().includes(q))) return true;
             if (
@@ -2044,9 +2075,11 @@ export class StudentsService {
     schoolId: string;
     authorizedUpdateScopes: Array<{ schoolId: string; organizationId: string; allowedCampusIds: string[] | null }>;
     data: {
+      staffId?: string | null;
       fullName: string;
       phone: string;
       email?: string;
+      nationalIdNumber?: string | null;
       occupation?: string | null;
       studentLinks: Array<{
         studentId: string;
@@ -2061,6 +2094,7 @@ export class StudentsService {
   }): GuardianDetail {
     const parsedPhone = assertValidMpesaPhone(input.data.phone, 'Guardian phone number');
     const normalizedEmail = input.data.email?.trim().toLowerCase() || null;
+    const normalizedIdNumber = input.data.nationalIdNumber?.trim() || null;
     const now = new Date().toISOString();
     const guardianId = generateUuid();
 
@@ -2074,17 +2108,31 @@ export class StudentsService {
           ])
         );
 
+        let linkedStaffUserId: string | null = null;
+        let linkedStaffId: string | null = null;
+        if (input.data.staffId) {
+          const staffMatch = this.db.tables.staffProfiles.find(
+            (st) => st.id === input.data.staffId && st.deletedAt === null && updateScopeMap.has(st.schoolId)
+          );
+          if (staffMatch) {
+            linkedStaffId = staffMatch.id;
+            linkedStaffUserId = staffMatch.userId ?? null;
+          }
+        }
+
         this.db.transaction(() => {
           const baseGuardian = this.db.insertGuardian({
             id: guardianId,
             organizationId: input.organizationId,
             schoolId: input.schoolId,
-            userId: null,
+            userId: linkedStaffUserId,
+            staffId: linkedStaffId,
             fullName: input.data.fullName.trim(),
             phone: parsedPhone.display,
             email: normalizedEmail,
             phoneVerifiedAt: null,
             emailVerifiedAt: null,
+            nationalIdNumber: normalizedIdNumber,
             occupation: input.data.occupation?.trim() || null,
             createdAt: now,
             updatedAt: now,
@@ -2184,11 +2232,13 @@ export class StudentsService {
       organizationId: targetOrganizationId,
       schoolId: targetSchoolId,
       userId: source.userId ?? null,
+      staffId: source.staffId ?? null,
       fullName: source.fullName,
       phone: source.phone,
       email: source.email,
       phoneVerifiedAt: source.phoneVerifiedAt ?? null,
       emailVerifiedAt: source.emailVerifiedAt ?? null,
+      nationalIdNumber: source.nationalIdNumber ?? null,
       occupation: source.occupation,
       createdAt: now,
       updatedAt: now,
@@ -2204,6 +2254,7 @@ export class StudentsService {
       fullName?: string;
       phone?: string;
       email?: string | null;
+      nationalIdNumber?: string | null;
       occupation?: string | null;
       syncAcrossSchools?: boolean;
     };
@@ -2233,7 +2284,18 @@ export class StudentsService {
               ? null
               : input.patch.email.trim().toLowerCase();
 
-        const dbPatch: Partial<Pick<DbGuardianRow, 'fullName' | 'phone' | 'email' | 'occupation' | 'phoneVerifiedAt' | 'emailVerifiedAt'>> = {};
+        const dbPatch: Partial<
+          Pick<
+            DbGuardianRow,
+            | 'fullName'
+            | 'phone'
+            | 'email'
+            | 'nationalIdNumber'
+            | 'occupation'
+            | 'phoneVerifiedAt'
+            | 'emailVerifiedAt'
+          >
+        > = {};
         if (input.patch.fullName !== undefined) dbPatch.fullName = input.patch.fullName.trim();
         if (parsedPhone !== undefined) {
           dbPatch.phone = parsedPhone;
@@ -2246,6 +2308,9 @@ export class StudentsService {
           if (this.normalizeEmailKey(normalizedEmail) !== this.normalizeEmailKey(target.email)) {
             dbPatch.emailVerifiedAt = null;
           }
+        }
+        if (input.patch.nationalIdNumber !== undefined) {
+          dbPatch.nationalIdNumber = input.patch.nationalIdNumber?.trim() || null;
         }
         if (input.patch.occupation !== undefined) {
           dbPatch.occupation = input.patch.occupation?.trim() || null;
@@ -2548,6 +2613,158 @@ export class StudentsService {
             alreadyLinked: alreadyLinkedIds.has(s.id),
           };
         });
+      }
+    );
+  }
+
+  public searchStaffAndGuardians(input: {
+    actorUserId: string;
+    authorizedScopes: Array<{ schoolId: string; organizationId: string; allowedCampusIds: string[] | null }>;
+    search: string;
+    limit: number;
+  }): GuardianPersonLookupOption[] {
+    const q = input.search.trim().toLowerCase();
+    if (!q) return [];
+    const qDigits = q.replace(/\D/g, '');
+    const qAlphaNum = q.replace(/[^a-z0-9]/gi, '').toLowerCase();
+
+    const matchesQuery = (fields: Array<string | null | undefined>): boolean => {
+      for (const f of fields) {
+        if (!f) continue;
+        if (f.toLowerCase().includes(q)) return true;
+        if (qDigits.length >= 3 && f.replace(/\D/g, '').includes(qDigits)) return true;
+        if (qAlphaNum.length >= 2 && f.replace(/[^a-z0-9]/gi, '').toLowerCase().includes(qAlphaNum)) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    return this.db.withRls(
+      { currentOrganizationId: null, currentUserId: input.actorUserId, systemBypass: true },
+      () => {
+        const scopeMap = new Map(input.authorizedScopes.map((s) => [s.schoolId, s]));
+        const schoolById = new Map(
+          this.db.tables.schools.filter((s) => s.deletedAt === null).map((s) => [s.id, s])
+        );
+
+        const visibleGuardians = this.db.tables.guardians.filter(
+          (g) => g.deletedAt === null && scopeMap.has(g.schoolId)
+        );
+        const guardianSummaries = this.clusterGuardians(visibleGuardians).map((cluster) =>
+          this.buildGuardianSummaryFromCluster(cluster, null, scopeMap, null)
+        );
+
+        const results: GuardianPersonLookupOption[] = [];
+
+        for (const g of guardianSummaries) {
+          const matches = matchesQuery([
+            g.fullName,
+            g.phone,
+            g.email,
+            g.nationalIdNumber,
+            g.occupation,
+          ]);
+          if (!matches) continue;
+          const childPart =
+            g.studentCount > 0
+              ? `${g.studentCount} linked ${g.studentCount === 1 ? 'student' : 'students'}`
+              : 'No linked students yet';
+          const subtitle = [
+            g.phone,
+            g.nationalIdNumber ? `ID ${g.nationalIdNumber}` : null,
+            childPart,
+            g.schoolName,
+          ]
+            .filter(Boolean)
+            .join(' · ');
+
+          results.push({
+            entityType: 'GUARDIAN',
+            id: g.id,
+            staffId: g.staffId ?? null,
+            guardianId: g.id,
+            staffNumber: null,
+            fullName: g.fullName,
+            phone: g.phone,
+            email: g.email,
+            nationalIdNumber: g.nationalIdNumber ?? null,
+            occupation: g.occupation,
+            schoolId: g.schoolId,
+            schoolName: g.schoolName,
+            subtitle,
+            linkedStudentCount: g.studentCount,
+            userId: g.userId,
+          });
+        }
+
+        for (const st of this.db.tables.staffProfiles) {
+          if (st.deletedAt !== null || !scopeMap.has(st.schoolId)) continue;
+          const matches = matchesQuery([
+            st.fullName,
+            st.phone,
+            st.alternativePhone,
+            st.email,
+            st.staffNumber,
+            st.nationalIdNumber,
+          ]);
+          if (!matches) continue;
+
+          const stEmailKey = this.normalizeEmailKey(st.email);
+          const stPhoneKey = this.normalizePhoneKey(st.phone);
+          const stAltPhoneKey = this.normalizePhoneKey(st.alternativePhone);
+          const stIdKey = this.normalizeIdNumberKey(st.nationalIdNumber);
+
+          const matchedGuardian = guardianSummaries.find((g) => {
+            if (g.staffId && g.staffId === st.id) return true;
+            if (st.userId && g.userId && g.userId === st.userId) return true;
+            if (stEmailKey && this.normalizeEmailKey(g.email) === stEmailKey) return true;
+            const gPhoneKey = this.normalizePhoneKey(g.phone);
+            if (gPhoneKey && (gPhoneKey === stPhoneKey || gPhoneKey === stAltPhoneKey)) return true;
+            const gIdKey = this.normalizeIdNumberKey(g.nationalIdNumber);
+            if (stIdKey.length >= 4 && gIdKey === stIdKey) return true;
+            return false;
+          });
+
+          const schoolName = schoolById.get(st.schoolId)?.name ?? 'School';
+          const subtitle = [
+            st.staffNumber,
+            st.designation,
+            st.phone,
+            st.nationalIdNumber ? `ID ${st.nationalIdNumber}` : null,
+            schoolName,
+          ]
+            .filter(Boolean)
+            .join(' · ');
+
+          results.push({
+            entityType: 'STAFF',
+            id: st.id,
+            staffId: st.id,
+            guardianId: matchedGuardian?.id ?? null,
+            staffNumber: st.staffNumber,
+            fullName: st.fullName,
+            phone: st.phone ?? st.alternativePhone ?? matchedGuardian?.phone ?? null,
+            email: st.email || matchedGuardian?.email || null,
+            nationalIdNumber: st.nationalIdNumber ?? matchedGuardian?.nationalIdNumber ?? null,
+            occupation: matchedGuardian?.occupation ?? st.designation ?? null,
+            schoolId: st.schoolId,
+            schoolName,
+            subtitle,
+            linkedStudentCount: matchedGuardian?.studentCount ?? 0,
+            userId: st.userId ?? matchedGuardian?.userId ?? null,
+          });
+        }
+
+        results.sort((a, b) => {
+          const aPrefix = a.fullName.toLowerCase().startsWith(q) ? 0 : 1;
+          const bPrefix = b.fullName.toLowerCase().startsWith(q) ? 0 : 1;
+          if (aPrefix !== bPrefix) return aPrefix - bPrefix;
+          if (a.entityType !== b.entityType) return a.entityType === 'STAFF' ? -1 : 1;
+          return a.fullName.localeCompare(b.fullName);
+        });
+
+        return results.slice(0, input.limit);
       }
     );
   }

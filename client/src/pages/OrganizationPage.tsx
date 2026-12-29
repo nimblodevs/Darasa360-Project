@@ -21,6 +21,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ExportFormat } from '../components/DataTable.tsx';
 import { ICON_ACTION_CLASSES, IconActionButton } from '../components/IconActionButton.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
+import { PageHeader, PAGE_HEADER_SECONDARY_BTN } from '../components/PageHeader.tsx';
 import {
   OrganizationDetailModal,
   type OrganizationDetailRecord,
@@ -331,105 +332,89 @@ export function OrganizationPage() {
   return (
     <AppShell title="Organization">
       {!organizationId && organizations.length === 0 && !loadingList ? (
-        <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 sm:p-12 text-center">
-          <div className="w-12 h-12 rounded-xl bg-[#228B22]/10 text-[#228B22] dark:text-[#4ade80] flex items-center justify-center mx-auto">
-            <Landmark className="w-6 h-6" />
-          </div>
-          <h2 className="mt-4 font-display text-xl font-semibold text-slate-900 dark:text-slate-100">
-            No organizations yet
-          </h2>
-          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-lg mx-auto leading-relaxed">
-            Create an organization to manage your institution identity, school structure, branding, and workspaces.
-          </p>
-          <div className="mt-6 flex items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={() => navigate('/app/organizations/new')}
-              className="h-10 px-5 text-sm font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-2 whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Create organization</span>
-            </button>
-          </div>
-        </section>
+        <div className="space-y-6">
+          <PageHeader
+            title="Organizations"
+            subtitle="Manage organizations, school structures, branding, and workspaces"
+            icon={Landmark}
+          />
+          <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 sm:p-12 text-center">
+            <div className="w-12 h-12 rounded-xl bg-[#228B22]/10 text-[#228B22] dark:text-[#4ade80] flex items-center justify-center mx-auto">
+              <Landmark className="w-6 h-6" />
+            </div>
+            <h2 className="mt-4 font-display text-xl font-semibold text-slate-900 dark:text-slate-100">
+              No organizations yet
+            </h2>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-lg mx-auto leading-relaxed">
+              Create an organization to manage your institution identity, school structure, branding, and workspaces.
+            </p>
+            <div className="mt-6 flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => navigate('/app/organizations/new')}
+                className="h-10 px-5 text-sm font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create organization</span>
+              </button>
+            </div>
+          </section>
+        </div>
       ) : (
         <div className="space-y-6">
-          {/* Organization Header & KPI Strip */}
-          <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
-            <div className="px-5 sm:px-6 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-11 h-11 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden">
-                  {activeOrgLogo ? (
-                    <img
-                      src={activeOrgLogo}
-                      alt={`${heroTitle} logo`}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : activeOrgName ? (
-                    <span className="font-display text-sm font-bold text-[#1B6E1B] dark:text-[#4ade80]">
-                      {getEntityInitials(activeOrgName)}
-                    </span>
-                  ) : (
-                    <Landmark className="w-5 h-5 text-[#1B6E1B] dark:text-[#4ade80]" />
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <h2 className="font-display text-lg font-bold tracking-tight text-white truncate">
-                    {heroTitle}
-                  </h2>
-                  <p className="mt-0.5 text-xs text-emerald-100/90">
-                    Manage organizations, school structures, branding, and workspaces
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                {organizationId && (canViewSchools || canViewBranches) && (
-                  <button
-                    type="button"
-                    onClick={() => navigate(canViewSchools ? '/app/schools' : '/app/branches')}
-                    className="h-9 px-3.5 text-xs font-medium rounded-lg border border-white/30 bg-white/10 hover:bg-white/20 text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-white"
-                  >
-                    <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{canViewSchools ? 'Schools' : 'Branches'}</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <InfoCardStrip
-              embedded
-              loading={loadingList && organizations.length === 0}
-              items={[
-                {
-                  label: 'Organizations',
-                  value: listTotals.totalOrgs,
-                  icon: Landmark,
-                },
-                {
-                  label: 'Multi-school',
-                  value: listTotals.multiSchoolCount,
-                  tone: 'positive',
-                  icon: Layers,
-                  hint:
-                    listTotals.totalOrgs > 0
-                      ? `${Math.round((listTotals.multiSchoolCount / listTotals.totalOrgs) * 100)}% of total`
-                      : undefined,
-                },
-                {
-                  label: 'Total schools',
-                  value: listTotals.totalSchools,
-                  icon: Building2,
-                },
-                {
-                  label: 'Total branches',
-                  value: listTotals.totalBranches,
-                  icon: GitBranch,
-                },
-              ]}
-            />
-          </section>
+          <PageHeader
+            title={heroTitle}
+            subtitle="Manage organizations, school structures, branding, and workspaces"
+            logoUrl={activeOrgLogo}
+            logoAlt={`${heroTitle} logo`}
+            initials={!activeOrgLogo && activeOrgName ? getEntityInitials(activeOrgName) : undefined}
+            icon={!activeOrgLogo && !activeOrgName ? Landmark : undefined}
+            actions={
+              organizationId && (canViewSchools || canViewBranches) ? (
+                <button
+                  type="button"
+                  onClick={() => navigate(canViewSchools ? '/app/schools' : '/app/branches')}
+                  className={PAGE_HEADER_SECONDARY_BTN}
+                >
+                  <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{canViewSchools ? 'Schools' : 'Branches'}</span>
+                </button>
+              ) : undefined
+            }
+            footer={
+              <InfoCardStrip
+                embedded
+                loading={loadingList && organizations.length === 0}
+                items={[
+                  {
+                    label: 'Organizations',
+                    value: listTotals.totalOrgs,
+                    icon: Landmark,
+                  },
+                  {
+                    label: 'Multi-school',
+                    value: listTotals.multiSchoolCount,
+                    tone: 'positive',
+                    icon: Layers,
+                    hint:
+                      listTotals.totalOrgs > 0
+                        ? `${Math.round((listTotals.multiSchoolCount / listTotals.totalOrgs) * 100)}% of total`
+                        : undefined,
+                  },
+                  {
+                    label: 'Total schools',
+                    value: listTotals.totalSchools,
+                    icon: Building2,
+                  },
+                  {
+                    label: 'Total branches',
+                    value: listTotals.totalBranches,
+                    icon: GitBranch,
+                  },
+                ]}
+              />
+            }
+          />
 
           {/* Organizations Directory Table */}
           <DataTable

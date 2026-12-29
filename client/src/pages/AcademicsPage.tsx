@@ -9,6 +9,11 @@ import {
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
+import {
+  PageHeader,
+  PAGE_HEADER_PRIMARY_BTN,
+  PAGE_HEADER_SELECT,
+} from '../components/PageHeader.tsx';
 import { AcademicClassesSection } from '../components/academics/AcademicClassesSection.tsx';
 import { AcademicCurriculaSection } from '../components/academics/AcademicCurriculaSection.tsx';
 import { AcademicGradesSection } from '../components/academics/AcademicGradesSection.tsx';
@@ -78,125 +83,110 @@ export function AcademicsPage({ section = 'overview' }: { section?: AcademicsSec
       }
     >
       {!selectedSchool ? (
-        <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-10 text-center">
-          <Calendar className="w-8 h-8 text-slate-400 mx-auto" />
-          <h2 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-            No school selected
-          </h2>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-            Create an organization and school first in Schools to configure academic years, terms, and curricula.
-          </p>
+        <div className="space-y-6">
+          <PageHeader title={meta.title} subtitle={meta.subtitle} icon={Calendar} />
+          <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-10 text-center">
+            <Calendar className="w-8 h-8 text-slate-400 mx-auto" />
+            <h2 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              No school selected
+            </h2>
+            <p className="mt-1 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+              Create an organization and school first in Schools to configure academic years, terms, and curricula.
+            </p>
+          </div>
         </div>
       ) : (
         <div className="space-y-6">
-          {/* Scoped School Header Banner & Embedded KPI Strip (only on overview) */}
-          <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
-            <div className="px-5 sm:px-6 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-11 h-11 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden">
-                  {selectedSchool.logoUrl ? (
-                    <img
-                      src={selectedSchool.logoUrl}
-                      alt={`${selectedSchool.name} logo`}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <span className="font-display text-sm font-bold text-[#1B6E1B] dark:text-[#4ade80]">
-                      {schoolInitials}
-                    </span>
+          <PageHeader
+            title={selectedSchool.name}
+            subtitle={`${selectedSchool.code ? `${selectedSchool.code} · ` : ''}${
+              selectedSchool.operatingModel === 'MULTI_CAMPUS' ? 'Multi-Campus' : 'Standalone'
+            } · ${meta.subtitle}`}
+            logoUrl={selectedSchool.logoUrl}
+            logoAlt={`${selectedSchool.name} logo`}
+            initials={schoolInitials}
+            actions={
+              schools.length > 1 || (canManage && selectedSchoolId && (section === 'overview' || isEmpty)) ? (
+                <>
+                  {schools.length > 1 && (
+                    <select
+                      aria-label="Select school"
+                      value={selectedSchoolId}
+                      onChange={(e) => setSelectedSchoolId(e.target.value)}
+                      className={PAGE_HEADER_SELECT}
+                    >
+                      {schools.map((s) => (
+                        <option key={s.id} value={s.id} className="text-slate-900 bg-white">
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
                   )}
-                </div>
-                <div className="min-w-0">
-                  <h2 className="font-display text-lg font-bold tracking-tight text-white truncate">
-                    {selectedSchool.name}
-                  </h2>
-                  <p className="mt-0.5 text-xs text-emerald-100/90 truncate">
-                    {selectedSchool.code ? `${selectedSchool.code} · ` : ''}
-                    {selectedSchool.operatingModel === 'MULTI_CAMPUS' ? 'Multi-Campus' : 'Standalone'}
-                    {` · ${meta.subtitle}`}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                {schools.length > 1 && (
-                  <select
-                    aria-label="Select school"
-                    value={selectedSchoolId}
-                    onChange={(e) => setSelectedSchoolId(e.target.value)}
-                    className="h-9 px-3 rounded-lg border border-white/25 bg-white/15 hover:bg-white/20 text-xs font-medium text-white transition-colors focus:outline-none focus:ring-2 focus:ring-white/40"
-                  >
-                    {schools.map((s) => (
-                      <option key={s.id} value={s.id} className="text-slate-900 bg-white">
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                )}
-                {canManage && selectedSchoolId && (section === 'overview' || isEmpty) && (
-                  <button
-                    type="button"
-                    onClick={handleSeedSample}
-                    disabled={seeding}
-                    className="h-9 px-3.5 text-xs font-semibold rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${seeding ? 'animate-spin' : ''}`} />
-                    <span>{seeding ? 'Loading…' : 'Load sample CBE & IGCSE'}</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {section === 'overview' && (
-              <InfoCardStrip
-                embedded
-                loading={isInitialLoading}
-                items={[
-                  {
-                    label: 'Current year',
-                    value: currentYear?.name ?? 'Not set',
-                    valueVariant: 'text',
-                    icon: Calendar,
-                    hint: currentTerm ? `Active: ${currentTerm.name}` : 'No active term',
-                  },
-                  {
-                    label: 'Curricula',
-                    value:
-                      enabledCurricula.length === 0 ? 'None' : enabledCurricula.join(' · '),
-                    valueVariant: 'text',
-                    tone: enabledCurricula.length > 0 ? 'positive' : 'default',
-                    icon: Layers,
-                    hint: `${overview.gradeLevels.length} grade level${overview.gradeLevels.length === 1 ? '' : 's'}`,
-                  },
-                  {
-                    label: 'Classes',
-                    value: overview.classes.length,
-                    icon: GraduationCap,
-                    hint: `${uniqueStreamsCount} stream${uniqueStreamsCount === 1 ? '' : 's'} · ${campuses.length} campus${campuses.length === 1 ? '' : 'es'}`,
-                  },
-                  {
-                    label: 'Subjects',
-                    value: overview.subjects.length,
-                    icon: BookOpen,
-                    hint:
-                      overview.subjects.length > 0
-                        ? `${cbeSubjectsCount} CBE · ${igcseSubjectsCount} IGCSE`
-                        : 'None configured',
-                  },
-                  {
-                    label: 'Enrollments',
-                    value: overview.enrollments.length,
-                    icon: Users,
-                    hint:
-                      overview.enrollments.length > 0
-                        ? `${activeEnrollmentsCount} enrolled`
-                        : 'No placements yet',
-                  },
-                ]}
-              />
-            )}
-          </section>
+                  {canManage && selectedSchoolId && (section === 'overview' || isEmpty) && (
+                    <button
+                      type="button"
+                      onClick={handleSeedSample}
+                      disabled={seeding}
+                      className={PAGE_HEADER_PRIMARY_BTN}
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${seeding ? 'animate-spin' : ''}`} />
+                      <span>{seeding ? 'Loading…' : 'Load sample CBE & IGCSE'}</span>
+                    </button>
+                  )}
+                </>
+              ) : undefined
+            }
+            footer={
+              section === 'overview' ? (
+                <InfoCardStrip
+                  embedded
+                  loading={isInitialLoading}
+                  items={[
+                    {
+                      label: 'Current year',
+                      value: currentYear?.name ?? 'Not set',
+                      valueVariant: 'text',
+                      icon: Calendar,
+                      hint: currentTerm ? `Active: ${currentTerm.name}` : 'No active term',
+                    },
+                    {
+                      label: 'Curricula',
+                      value:
+                        enabledCurricula.length === 0 ? 'None' : enabledCurricula.join(' · '),
+                      valueVariant: 'text',
+                      tone: enabledCurricula.length > 0 ? 'positive' : 'default',
+                      icon: Layers,
+                      hint: `${overview.gradeLevels.length} grade level${overview.gradeLevels.length === 1 ? '' : 's'}`,
+                    },
+                    {
+                      label: 'Classes',
+                      value: overview.classes.length,
+                      icon: GraduationCap,
+                      hint: `${uniqueStreamsCount} stream${uniqueStreamsCount === 1 ? '' : 's'} · ${campuses.length} campus${campuses.length === 1 ? '' : 'es'}`,
+                    },
+                    {
+                      label: 'Subjects',
+                      value: overview.subjects.length,
+                      icon: BookOpen,
+                      hint:
+                        overview.subjects.length > 0
+                          ? `${cbeSubjectsCount} CBE · ${igcseSubjectsCount} IGCSE`
+                          : 'None configured',
+                    },
+                    {
+                      label: 'Enrollments',
+                      value: overview.enrollments.length,
+                      icon: Users,
+                      hint:
+                        overview.enrollments.length > 0
+                          ? `${activeEnrollmentsCount} enrolled`
+                          : 'No placements yet',
+                    },
+                  ]}
+                />
+              ) : undefined
+            }
+          />
 
           {/* Empty state initializer banner */}
           {isEmpty && !loading && (

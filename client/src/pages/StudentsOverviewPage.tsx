@@ -15,6 +15,7 @@ import type {
 } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
+import { PageHeader, PAGE_HEADER_SELECT } from '../components/PageHeader.tsx';
 import { StudentQuickSearch } from '../components/StudentQuickSearch.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
@@ -252,21 +253,28 @@ export function StudentsOverviewPage() {
   if (!activeContext && !isPlatformAdmin) {
     return (
       <AppShell title="Students">
-        <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 text-center">
-          <GraduationCap className="w-8 h-8 text-slate-400 mx-auto" />
-          <h2 className="mt-3 font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-            Select or create a school first
-          </h2>
-          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-            Student records are scoped to a school and campus inside an active organization.
-          </p>
-          <button
-            type="button"
-            onClick={() => navigate('/app/schools')}
-            className="mt-5 px-4 py-2 text-sm font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors"
-          >
-            Go to Schools
-          </button>
+        <div className="space-y-6">
+          <PageHeader
+            title="Students"
+            subtitle="Select or create a school workspace to manage student records."
+            icon={GraduationCap}
+          />
+          <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 text-center">
+            <GraduationCap className="w-8 h-8 text-slate-400 mx-auto" />
+            <h2 className="mt-3 font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+              Select or create a school first
+            </h2>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+              Student records are scoped to a school and campus inside an active organization.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate('/app/schools')}
+              className="mt-5 px-4 py-2 text-sm font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors"
+            >
+              Go to Schools
+            </button>
+          </div>
         </div>
       </AppShell>
     );
@@ -335,103 +343,81 @@ export function StudentsOverviewPage() {
   return (
     <AppShell title="Students">
       <div className="space-y-6">
-        {/* Scoped School Header Banner & Embedded KPI Strip */}
-        <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
-          <div className="px-5 sm:px-6 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-11 h-11 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden">
-                {headerLogoUrl ? (
-                  <img
-                    src={headerLogoUrl}
-                    alt={`${headerDisplayName} logo`}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <span className="font-display text-sm font-bold text-[#1B6E1B] dark:text-[#4ade80]">
-                    {getInitials(headerDisplayName)}
-                  </span>
+        <PageHeader
+          title={headerDisplayName}
+          subtitle={headerSubtitle}
+          logoUrl={headerLogoUrl}
+          logoAlt={`${headerDisplayName} logo`}
+          initials={getInitials(headerDisplayName)}
+          actions={
+            schools.length > 1 || isPlatformAllMode ? (
+              <select
+                id="students-overview-school-select"
+                aria-label="Select school"
+                value={selectedSchoolId}
+                onChange={(e) => setSelectedSchoolId(e.target.value)}
+                className={PAGE_HEADER_SELECT}
+              >
+                {isPlatformAllMode && (
+                  <option value="ALL" className="text-slate-900 bg-white">
+                    All schools (all organizations)
+                  </option>
                 )}
-              </div>
-              <div className="min-w-0">
-                <h2 className="font-display text-lg font-bold tracking-tight text-white truncate">
-                  {headerDisplayName}
-                </h2>
-                <p className="mt-0.5 text-xs text-emerald-100/90 truncate">
-                  {headerSubtitle}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              {(schools.length > 1 || isPlatformAllMode) && (
-                <select
-                  id="students-overview-school-select"
-                  aria-label="Select school"
-                  value={selectedSchoolId}
-                  onChange={(e) => setSelectedSchoolId(e.target.value)}
-                  className="h-9 px-3 rounded-lg border border-white/25 bg-white/15 hover:bg-white/20 text-xs font-medium text-white transition-colors focus:outline-none focus:ring-2 focus:ring-white/40"
-                >
-                  {isPlatformAllMode && (
-                    <option value="ALL" className="text-slate-900 bg-white">
-                      All schools (all organizations)
-                    </option>
-                  )}
-                  {schools.map((s) => (
-                    <option key={s.id} value={s.id} className="text-slate-900 bg-white">
-                      {s.name} ({s.code})
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-          </div>
-
-          <InfoCardStrip
-            embedded
-            loading={isInitialLoading}
-            items={[
-              {
-                label: 'Total students',
-                value: stats.total,
-                icon: Users,
-              },
-              {
-                label: 'Active',
-                value: stats.active,
-                tone: 'positive',
-                icon: UserCheck,
-                hint:
-                  stats.total > 0
-                    ? `${Math.round((stats.active / stats.total) * 100)}% of total`
-                    : undefined,
-              },
-              {
-                label: 'Graduated / Transferred',
-                value: stats.graduated + stats.transferred,
-                icon: GraduationCap,
-              },
-              {
-                label: 'Guardians linked',
-                value: stats.guardiansLinked,
-                icon: ShieldCheck,
-              },
-              ...(!isAllSchools
-                ? [
-                    {
-                      label: 'Assignments',
-                      value: assignmentStats.total,
-                      icon: ClipboardList,
-                      hint:
-                        assignmentStats.total > 0
-                          ? `${assignmentStats.published} published`
-                          : 'None posted yet',
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        </section>
+                {schools.map((s) => (
+                  <option key={s.id} value={s.id} className="text-slate-900 bg-white">
+                    {s.name} ({s.code})
+                  </option>
+                ))}
+              </select>
+            ) : undefined
+          }
+          footer={
+            <InfoCardStrip
+              embedded
+              loading={isInitialLoading}
+              items={[
+                {
+                  label: 'Total students',
+                  value: stats.total,
+                  icon: Users,
+                },
+                {
+                  label: 'Active',
+                  value: stats.active,
+                  tone: 'positive',
+                  icon: UserCheck,
+                  hint:
+                    stats.total > 0
+                      ? `${Math.round((stats.active / stats.total) * 100)}% of total`
+                      : undefined,
+                },
+                {
+                  label: 'Graduated / Transferred',
+                  value: stats.graduated + stats.transferred,
+                  icon: GraduationCap,
+                },
+                {
+                  label: 'Guardians linked',
+                  value: stats.guardiansLinked,
+                  icon: ShieldCheck,
+                },
+                ...(!isAllSchools
+                  ? [
+                      {
+                        label: 'Assignments',
+                        value: assignmentStats.total,
+                        icon: ClipboardList,
+                        hint:
+                          assignmentStats.total > 0
+                            ? `${assignmentStats.published} published`
+                            : 'None posted yet',
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          }
+        />
 
         {/* Find a Student */}
         <section

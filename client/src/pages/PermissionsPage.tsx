@@ -7,6 +7,7 @@ import {
 import type { PermissionRecord, RoleWithPermissions } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
+import { PAGE_HEADER_SECONDARY_BTN, PageHeader } from '../components/PageHeader.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
@@ -218,40 +219,57 @@ export function PermissionsPage() {
   if (!activeContext && !isPlatformAdmin) {
     return (
       <AppShell title="Permissions">
-        <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 text-center">
-          <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-            Select an organization first
-          </h2>
-          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-            Permission policies are customized per organization and stay strictly isolated across organizations.
-          </p>
-          <button
-            type="button"
-            onClick={() => navigate('/app/schools')}
-            className="mt-5 px-4 py-2 text-sm font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white"
-          >
-            Go to Schools
-          </button>
+        <div className="space-y-6">
+          <PageHeader
+            icon={Lock}
+            title="Permission Matrix"
+            subtitle="Inspect and customize granular permissions per role."
+          />
+          <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 text-center">
+            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+              Select an organization first
+            </h2>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+              Permission policies are customized per organization and stay strictly isolated across organizations.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate('/app/schools')}
+              className="mt-5 px-4 py-2 text-sm font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white"
+            >
+              Go to Schools
+            </button>
+          </div>
         </div>
       </AppShell>
     );
   }
 
   return (
-    <AppShell
-      title="Permissions"
-      actions={
-        <button
-          type="button"
-          onClick={() => navigate('/app/roles')}
-          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back to Roles</span>
-        </button>
-      }
-    >
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <AppShell title="Permissions">
+      <div className="space-y-6">
+        <PageHeader
+          icon={Lock}
+          title="Permission Matrix"
+          subtitle="Review and fine-tune role capabilities across governance, academics, students, staff, and audit."
+          meta={[
+            activeContext ? activeContext.organizationName : 'All Organizations',
+            `${roles.length} ${roles.length === 1 ? 'role' : 'roles'}`,
+            `${permissions.length} permissions`,
+          ]}
+          actions={
+            <button
+              type="button"
+              onClick={() => navigate('/app/roles')}
+              className={PAGE_HEADER_SECONDARY_BTN}
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to Roles</span>
+            </button>
+          }
+        />
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Role Picker */}
           <aside className="lg:col-span-4 xl:col-span-3 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
             <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800">
@@ -468,6 +486,7 @@ export function PermissionsPage() {
         onConfirm={handleResetToDefault}
         onCancel={() => setResetConfirmOpen(false)}
       />
+      </div>
     </AppShell>
   );
 }

@@ -15,6 +15,7 @@ import {
 import type { SchoolRecord, StaffWithAssignments } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
+import { PageHeader, PAGE_HEADER_SELECT } from '../components/PageHeader.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
@@ -305,21 +306,28 @@ export function StaffOverviewPage() {
   if (!activeContext && !isPlatformAdmin) {
     return (
       <AppShell title="Staff">
-        <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 text-center">
-          <Briefcase className="w-8 h-8 text-slate-400 mx-auto" />
-          <h2 className="mt-3 font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-            Select or create a school first
-          </h2>
-          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-            Staff records are scoped to a school and campus inside an active organization.
-          </p>
-          <button
-            type="button"
-            onClick={() => navigate('/app/schools')}
-            className="mt-5 px-4 py-2 text-sm font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors"
-          >
-            Go to Schools
-          </button>
+        <div className="space-y-6">
+          <PageHeader
+            title="Staff"
+            subtitle="Select or create a school workspace to manage staff records."
+            icon={Briefcase}
+          />
+          <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 text-center">
+            <Briefcase className="w-8 h-8 text-slate-400 mx-auto" />
+            <h2 className="mt-3 font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+              Select or create a school first
+            </h2>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+              Staff records are scoped to a school and campus inside an active organization.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate('/app/schools')}
+              className="mt-5 px-4 py-2 text-sm font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors"
+            >
+              Go to Schools
+            </button>
+          </div>
         </div>
       </AppShell>
     );
@@ -388,107 +396,85 @@ export function StaffOverviewPage() {
   return (
     <AppShell title="Staff">
       <div className="space-y-6">
-        {/* Scoped School Header Banner & Embedded KPI Strip */}
-        <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
-          <div className="px-5 sm:px-6 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-11 h-11 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden">
-                {headerLogoUrl ? (
-                  <img
-                    src={headerLogoUrl}
-                    alt={`${headerDisplayName} logo`}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <span className="font-display text-sm font-bold text-[#1B6E1B] dark:text-[#4ade80]">
-                    {getInitials(headerDisplayName)}
-                  </span>
+        <PageHeader
+          title={headerDisplayName}
+          subtitle={headerSubtitle}
+          logoUrl={headerLogoUrl}
+          logoAlt={`${headerDisplayName} logo`}
+          initials={getInitials(headerDisplayName)}
+          actions={
+            schools.length > 1 || isPlatformAllMode ? (
+              <select
+                aria-label="Select school"
+                value={selectedSchoolId}
+                onChange={(e) => setSelectedSchoolId(e.target.value)}
+                className={PAGE_HEADER_SELECT}
+              >
+                {isPlatformAllMode && (
+                  <option value="ALL" className="text-slate-900 bg-white">
+                    All schools (all organizations)
+                  </option>
                 )}
-              </div>
-              <div className="min-w-0">
-                <h2 className="font-display text-lg font-bold tracking-tight text-white truncate">
-                  {headerDisplayName}
-                </h2>
-                <p className="mt-0.5 text-xs text-emerald-100/90 truncate">
-                  {headerSubtitle}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              {(schools.length > 1 || isPlatformAllMode) && (
-                <select
-                  aria-label="Select school"
-                  value={selectedSchoolId}
-                  onChange={(e) => setSelectedSchoolId(e.target.value)}
-                  className="h-9 px-3 rounded-lg border border-white/25 bg-white/15 hover:bg-white/20 text-xs font-medium text-white transition-colors focus:outline-none focus:ring-2 focus:ring-white/40"
-                >
-                  {isPlatformAllMode && (
-                    <option value="ALL" className="text-slate-900 bg-white">
-                      All schools (all organizations)
-                    </option>
-                  )}
-                  {schools.map((s) => (
-                    <option key={s.id} value={s.id} className="text-slate-900 bg-white">
-                      {s.name} ({s.code})
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-          </div>
-
-          <InfoCardStrip
-            embedded
-            loading={isInitialLoading}
-            items={[
-              {
-                label: 'Total staff',
-                value: stats.total,
-                icon: Users,
-                hint:
-                  canViewArchived && archivedCount > 0
-                    ? `${archivedCount} archived`
-                    : stats.departments > 0
-                      ? `${stats.departments} dept${stats.departments === 1 ? '' : 's'}`
+                {schools.map((s) => (
+                  <option key={s.id} value={s.id} className="text-slate-900 bg-white">
+                    {s.name} ({s.code})
+                  </option>
+                ))}
+              </select>
+            ) : undefined
+          }
+          footer={
+            <InfoCardStrip
+              embedded
+              loading={isInitialLoading}
+              items={[
+                {
+                  label: 'Total staff',
+                  value: stats.total,
+                  icon: Users,
+                  hint:
+                    canViewArchived && archivedCount > 0
+                      ? `${archivedCount} archived`
+                      : stats.departments > 0
+                        ? `${stats.departments} dept${stats.departments === 1 ? '' : 's'}`
+                        : undefined,
+                },
+                {
+                  label: 'Active',
+                  value: stats.active,
+                  tone: 'positive',
+                  icon: CheckCircle2,
+                  hint:
+                    stats.total > 0
+                      ? `${Math.round((stats.active / stats.total) * 100)}% of total`
                       : undefined,
-              },
-              {
-                label: 'Active',
-                value: stats.active,
-                tone: 'positive',
-                icon: CheckCircle2,
-                hint:
-                  stats.total > 0
-                    ? `${Math.round((stats.active / stats.total) * 100)}% of total`
-                    : undefined,
-              },
-              {
-                label: 'On leave',
-                value: stats.onLeave,
-                tone: stats.onLeave > 0 ? 'warning' : 'default',
-                icon: CalendarClock,
-              },
-              {
-                label: 'Class teachers',
-                value: stats.classTeachers,
-                icon: BookOpen,
-                hint:
-                  stats.total > 0
-                    ? stats.unassigned > 0
-                      ? `${stats.unassigned} unassigned`
-                      : 'All assigned'
-                    : undefined,
-              },
-              {
-                label: 'Assignments',
-                value: stats.totalAssignments,
-                icon: ClipboardList,
-              },
-            ]}
-          />
-        </section>
+                },
+                {
+                  label: 'On leave',
+                  value: stats.onLeave,
+                  tone: stats.onLeave > 0 ? 'warning' : 'default',
+                  icon: CalendarClock,
+                },
+                {
+                  label: 'Class teachers',
+                  value: stats.classTeachers,
+                  icon: BookOpen,
+                  hint:
+                    stats.total > 0
+                      ? stats.unassigned > 0
+                        ? `${stats.unassigned} unassigned`
+                        : 'All assigned'
+                      : undefined,
+                },
+                {
+                  label: 'Assignments',
+                  value: stats.totalAssignments,
+                  icon: ClipboardList,
+                },
+              ]}
+            />
+          }
+        />
 
         {/* Find a Staff Member */}
         <section

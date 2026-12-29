@@ -35,13 +35,26 @@ import type {
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
+import { FieldError } from '../components/FieldError.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
+import {
+  PageHeader,
+  PAGE_HEADER_PRIMARY_BTN,
+  PAGE_HEADER_SECONDARY_BTN,
+} from '../components/PageHeader.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { UserAvatar } from '../components/UserAvatar.tsx';
 import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
+import {
+  clearFieldError,
+  extractApiFieldErrors,
+  fieldClass,
+  inferFieldError,
+  type FieldErrors,
+} from '../lib/formErrors.ts';
 
 type DetailTab = 'overview' | 'memberships' | 'security';
 
@@ -214,6 +227,7 @@ export function UserDetailPage({ userId }: { userId: string }) {
   const [accountStatus, setAccountStatus] = useState<RecordStatus>('ACTIVE');
   const [statusReason, setStatusReason] = useState('');
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileFieldErrors, setProfileFieldErrors] = useState<FieldErrors>({});
   const [savingProfile, setSavingProfile] = useState(false);
 
   // Quick status confirm dialog
@@ -400,10 +414,12 @@ export function UserDetailPage({ userId }: { userId: string }) {
     if (!targetUser) return;
     const trimmedName = fullName.trim();
     if (trimmedName.length < 2) {
-      setProfileError('Full name must be at least 2 characters.');
+      setProfileFieldErrors({ fullName: 'Full name must be at least 2 characters.' });
+      setProfileError(null);
       return;
     }
     setProfileError(null);
+    setProfileFieldErrors({});
     setSavingProfile(true);
     try {
       await apiFetch(`/users/${encodeURIComponent(targetUser.id)}`, {
@@ -418,7 +434,22 @@ export function UserDetailPage({ userId }: { userId: string }) {
       setEditMode(false);
       notify('success', 'User details updated.');
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to save user changes.');
+      const apiFields = extractApiFieldErrors(err);
+      if (Object.keys(apiFields).length > 0) {
+        setProfileFieldErrors(apiFields);
+        return;
+      }
+      const msg = err instanceof Error ? err.message : 'Unable to save user changes.';
+      const inferred = inferFieldError(msg, [
+        { test: /full\s*name|name/i, field: 'fullName' },
+        { test: /status|suspend|deactivate/i, field: 'status' },
+        { test: /reason|note/i, field: 'reason' },
+      ]);
+      if (Object.keys(inferred).length > 0) {
+        setProfileFieldErrors(inferred);
+      } else {
+        setProfileError(msg);
+      }
     } finally {
       setSavingProfile(false);
     }
@@ -583,168 +614,166 @@ export function UserDetailPage({ userId }: { userId: string }) {
       breadcrumb="Users"
     >
       <div className="space-y-6">
-        {/* Top back bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => navigate('/app/users')}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 transition-colors"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Back to Users</span>
-          </button>
-
-          {isSelf && (
-            <button
-              type="button"
-              onClick={() => navigate('/app/profile')}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1B6E1B] hover:text-[#165916] dark:text-[#4ade80] transition-colors"
-            >
-              <span>Open My Profile</span>
-              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          )}
-        </div>
-
         {loading ? (
-          <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden animate-pulse">
-            <div className="h-28 bg-slate-200 dark:bg-slate-800" />
-            <div className="p-6 grid grid-cols-2 lg:grid-cols-4 gap-6">
-              <div className="h-12 rounded bg-slate-100 dark:bg-slate-800" />
-              <div className="h-12 rounded bg-slate-100 dark:bg-slate-800" />
-              <div className="h-12 rounded bg-slate-100 dark:bg-slate-800" />
-              <div className="h-12 rounded bg-slate-100 dark:bg-slate-800" />
+          <div className="space-y-6">
+            <PageHeader
+              title="User Details"
+              subtitle="Loading user account…"
+              backAction={{ label: 'Users', onClick: () => navigate('/app/users') }}
+              icon={Users}
+            />
+            <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden animate-pulse">
+              <div className="p-6 grid grid-cols-2 lg:grid-cols-4 gap-6">
+                <div className="h-12 rounded bg-slate-100 dark:bg-slate-800" />
+                <div className="h-12 rounded bg-slate-100 dark:bg-slate-800" />
+                <div className="h-12 rounded bg-slate-100 dark:bg-slate-800" />
+                <div className="h-12 rounded bg-slate-100 dark:bg-slate-800" />
+              </div>
             </div>
           </div>
         ) : loadError || !targetUser ? (
-          <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 sm:p-10 text-center space-y-4">
-            <span className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400">
-              <AlertTriangle className="w-6 h-6" aria-hidden="true" />
-            </span>
-            <div className="space-y-1 max-w-md mx-auto">
-              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                Unable to load user
-              </h2>
-              <p className="text-sm text-slate-500 dark:text-slate-400">
-                {loadError ?? 'This user account could not be found or is outside your access scope.'}
-              </p>
-            </div>
-            <div className="flex items-center justify-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => navigate('/app/users')}
-                className="h-9 px-4 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors"
-              >
-                Back to Users
-              </button>
-              <button
-                type="button"
-                onClick={() => void fetchUser()}
-                className="h-9 px-4 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white text-xs font-semibold transition-colors"
-              >
-                Retry
-              </button>
+          <div className="space-y-6">
+            <PageHeader
+              title="User Details"
+              subtitle="User account unavailable"
+              backAction={{ label: 'Users', onClick: () => navigate('/app/users') }}
+              icon={Users}
+            />
+            <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 sm:p-10 text-center space-y-4">
+              <span className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400">
+                <AlertTriangle className="w-6 h-6" aria-hidden="true" />
+              </span>
+              <div className="space-y-1 max-w-md mx-auto">
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Unable to load user
+                </h2>
+                <p className="text-sm text-slate-500 dark:text-slate-400">
+                  {loadError ?? 'This user account could not be found or is outside your access scope.'}
+                </p>
+              </div>
+              <div className="flex items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => navigate('/app/users')}
+                  className="h-9 px-4 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors"
+                >
+                  Back to Users
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void fetchUser()}
+                  className="h-9 px-4 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white text-xs font-semibold transition-colors"
+                >
+                  Retry
+                </button>
+              </div>
             </div>
           </div>
         ) : (
           <>
-            {/* Identity Header Banner + Embedded KPI Strip */}
-            <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
-              <div className="px-5 sm:px-6 py-5 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-4 min-w-0">
-                  <UserAvatar
-                    avatarUrl={targetUser.avatarUrl}
-                    fullName={targetUser.fullName}
-                    email={targetUser.email}
-                    sizeClass="w-14 h-14 sm:w-16 sm:h-16 ring-2 ring-white/25"
-                    textClass="text-lg font-semibold"
-                    roundedClass="rounded-full"
-                  />
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight text-white truncate">
-                        {targetUser.fullName}
-                      </h2>
-                      {targetUser.emailVerified && (
-                        <VerifiedBadgeIcon
-                          label="Email verified"
-                          verifiedAt={targetUser.emailVerifiedAt}
-                          className="w-4 h-4 text-emerald-200 shrink-0"
-                        />
-                      )}
-                      {isSelf && (
-                        <span className="text-[11px] font-medium text-emerald-100/90">
-                          (You)
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-emerald-50/90">
-                      <span className="truncate">{targetUser.email}</span>
-                      <span aria-hidden="true" className="text-emerald-200/50">
-                        ·
+            <PageHeader
+              backAction={{ label: 'Users', onClick: () => navigate('/app/users') }}
+              breadcrumbs={[{ label: targetUser.fullName }]}
+              media={
+                <UserAvatar
+                  avatarUrl={targetUser.avatarUrl}
+                  fullName={targetUser.fullName}
+                  email={targetUser.email}
+                  sizeClass="w-14 h-14 sm:w-16 sm:h-16 ring-2 ring-white/25"
+                  textClass="text-lg font-semibold"
+                  roundedClass="rounded-full"
+                />
+              }
+              title={targetUser.fullName}
+              titleSuffix={
+                targetUser.emailVerified || isSelf ? (
+                  <span className="inline-flex items-center gap-2">
+                    {targetUser.emailVerified && (
+                      <VerifiedBadgeIcon
+                        label="Email verified"
+                        verifiedAt={targetUser.emailVerifiedAt}
+                        className="w-4 h-4 text-emerald-200 shrink-0"
+                      />
+                    )}
+                    {isSelf && (
+                      <span className="text-[11px] font-medium text-emerald-100/90">
+                        (You)
                       </span>
-                      <span className="whitespace-nowrap">{getAccountTypeLabel(targetUser)}</span>
-                      {targetUser.userCode && (
-                        <>
-                          <span aria-hidden="true" className="text-emerald-200/50">
-                            ·
-                          </span>
-                          <span className="font-mono tabular-nums whitespace-nowrap">
-                            {targetUser.userCode}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </div>
+                    )}
+                  </span>
+                ) : undefined
+              }
+              meta={[
+                targetUser.email,
+                getAccountTypeLabel(targetUser),
+                targetUser.userCode ? (
+                  <span key="code" className="font-mono tabular-nums">
+                    {targetUser.userCode}
+                  </span>
+                ) : null,
+              ]}
+              actions={
+                isSelf || canEditThisUser ? (
+                  <>
+                    {isSelf && (
+                      <button
+                        type="button"
+                        onClick={() => navigate('/app/profile')}
+                        className={PAGE_HEADER_SECONDARY_BTN}
+                      >
+                        <span>My Profile</span>
+                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    )}
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {canEditThisUser && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('overview');
-                        setEditMode((prev) => {
-                          if (prev) {
-                            setFullName(targetUser.fullName);
-                            setAccountStatus(targetUser.status);
-                            setStatusReason('');
-                            setProfileError(null);
-                          }
-                          return !prev;
-                        });
-                      }}
-                      className="h-9 px-3.5 rounded-lg border border-white/30 bg-white/10 hover:bg-white/20 text-xs font-medium text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-                    >
-                      {editMode ? (
-                        <>
-                          <X className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Cancel edit</span>
-                        </>
-                      ) : (
-                        <>
-                          <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Edit details</span>
-                        </>
-                      )}
-                    </button>
-                  )}
+                    {canEditThisUser && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('overview');
+                          setEditMode((prev) => {
+                            if (prev) {
+                              setFullName(targetUser.fullName);
+                              setAccountStatus(targetUser.status);
+                              setStatusReason('');
+                              setProfileError(null);
+                            }
+                            return !prev;
+                          });
+                        }}
+                        className={PAGE_HEADER_SECONDARY_BTN}
+                      >
+                        {editMode ? (
+                          <>
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Cancel edit</span>
+                          </>
+                        ) : (
+                          <>
+                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Edit details</span>
+                          </>
+                        )}
+                      </button>
+                    )}
 
-                  {canEditThisUser && !isSelf && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setQuickStatusTarget(
-                          targetUser.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE'
-                        )
-                      }
-                      className="h-9 px-3.5 rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-                    >
-                      <span>{targetUser.status === 'ACTIVE' ? 'Suspend' : 'Activate'}</span>
-                    </button>
-                  )}
-                </div>
-              </div>
+                    {canEditThisUser && !isSelf && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setQuickStatusTarget(
+                            targetUser.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE'
+                          )
+                        }
+                        className={PAGE_HEADER_PRIMARY_BTN}
+                      >
+                        <span>{targetUser.status === 'ACTIVE' ? 'Suspend' : 'Activate'}</span>
+                      </button>
+                    )}
+                  </>
+                ) : undefined
+              }
+              footer={
 
               <InfoCardStrip
                 embedded
@@ -792,7 +821,8 @@ export function UserDetailPage({ userId }: { userId: string }) {
                   },
                 ]}
               />
-            </section>
+              }
+            />
 
             {/* Segmented Section Tabs */}
             <div
@@ -845,19 +875,27 @@ export function UserDetailPage({ userId }: { userId: string }) {
 
                   <div className="lg:col-span-8">
                     {editMode && canEditThisUser ? (
-                      <form onSubmit={handleSaveProfile} className="space-y-4 max-w-xl">
+                      <form onSubmit={handleSaveProfile} noValidate className="space-y-4 max-w-xl">
                         <div>
                           <FormFieldLabel htmlFor="detail-full-name" label="Full name" required />
                           <input
                             id="detail-full-name"
                             type="text"
                             value={fullName}
-                            onChange={(e) => setFullName(e.target.value)}
+                            aria-invalid={profileFieldErrors.fullName ? true : undefined}
+                            onChange={(e) => {
+                              setFullName(e.target.value);
+                              setProfileFieldErrors((prev) => clearFieldError(prev, 'fullName'));
+                            }}
                             minLength={2}
                             maxLength={120}
                             required
-                            className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22] transition-colors"
+                            className={fieldClass(
+                              'w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22] transition-colors',
+                              profileFieldErrors.fullName
+                            )}
                           />
+                          <FieldError message={profileFieldErrors.fullName} />
                         </div>
 
                         <div>
@@ -865,14 +903,22 @@ export function UserDetailPage({ userId }: { userId: string }) {
                           <select
                             id="detail-status"
                             value={accountStatus}
+                            aria-invalid={profileFieldErrors.status ? true : undefined}
                             disabled={isSelf}
-                            onChange={(e) => setAccountStatus(e.target.value as RecordStatus)}
-                            className={`${SELECT_CLS} disabled:opacity-60 disabled:cursor-not-allowed`}
+                            onChange={(e) => {
+                              setAccountStatus(e.target.value as RecordStatus);
+                              setProfileFieldErrors((prev) => clearFieldError(prev, 'status'));
+                            }}
+                            className={fieldClass(
+                              `${SELECT_CLS} disabled:opacity-60 disabled:cursor-not-allowed`,
+                              profileFieldErrors.status
+                            )}
                           >
                             <option value="ACTIVE">Active</option>
                             <option value="SUSPENDED">Suspended</option>
                             <option value="INACTIVE">Inactive</option>
                           </select>
+                          <FieldError message={profileFieldErrors.status} />
                           {isSelf && (
                             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                               You cannot suspend or deactivate your own account.
@@ -886,15 +932,23 @@ export function UserDetailPage({ userId }: { userId: string }) {
                             id="detail-reason"
                             type="text"
                             value={statusReason}
-                            onChange={(e) => setStatusReason(e.target.value)}
+                            aria-invalid={profileFieldErrors.reason ? true : undefined}
+                            onChange={(e) => {
+                              setStatusReason(e.target.value);
+                              setProfileFieldErrors((prev) => clearFieldError(prev, 'reason'));
+                            }}
                             maxLength={240}
                             placeholder="Reason for this update"
-                            className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22] transition-colors"
+                            className={fieldClass(
+                              'w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22] transition-colors',
+                              profileFieldErrors.reason
+                            )}
                           />
+                          <FieldError message={profileFieldErrors.reason} />
                         </div>
 
                         {profileError && (
-                          <p className="text-xs text-red-600 dark:text-red-400">{profileError}</p>
+                          <p role="alert" className="text-xs text-red-600 dark:text-red-400">{profileError}</p>
                         )}
 
                         <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -916,6 +970,7 @@ export function UserDetailPage({ userId }: { userId: string }) {
                               setAccountStatus(targetUser.status);
                               setStatusReason('');
                               setProfileError(null);
+                              setProfileFieldErrors({});
                               setEditMode(false);
                             }}
                             className="h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-600 dark:text-slate-300 transition-colors"

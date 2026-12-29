@@ -48,6 +48,7 @@ import {
 } from '../components/DocumentUploader.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
 import { LoadingState } from '../components/LoadingState.tsx';
+import { PAGE_HEADER_SECONDARY_BTN, PageHeader } from '../components/PageHeader.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import {
   APPLICANT_DOCUMENT_TYPES,
@@ -1011,7 +1012,14 @@ export function ApplicationFormPage() {
   if (loadingSchools) {
     return (
       <AppShell title="Application Form">
-        <LoadingState label="Loading schools open for admission…" />
+        <div className="space-y-6">
+          <PageHeader
+            icon={FileText}
+            title="Student Admission Application"
+            subtitle="Complete your application details and upload supporting admission documents."
+          />
+          <LoadingState label="Loading schools open for admission…" />
+        </div>
       </AppShell>
     );
   }
@@ -1020,14 +1028,24 @@ export function ApplicationFormPage() {
     const docCount = submitted.documents?.length ?? 0;
     return (
       <AppShell title="Application Submitted" breadcrumb="Admissions">
-        <div className="max-w-2xl mx-auto">
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-            <div className="bg-[#1B6E1B] dark:bg-[#143d1d] px-6 py-6 text-white">
-              <div className="w-10 h-10 rounded-lg bg-white/15 flex items-center justify-center mb-3">
-                <CheckCircle2 className="w-5 h-5 text-white" />
-              </div>
-              <h2 className="font-display text-xl font-semibold tracking-tight">
-                Application received
+        <div className="space-y-6">
+          <PageHeader
+            icon={CheckCircle2}
+            title="Application submitted"
+            subtitle={`Reference ${submitted.applicationNumber} has been queued for admissions review.`}
+            backAction={{
+              label: isStaffSubmit ? 'Applicants' : 'My Applications',
+              onClick: () => navigate(isStaffSubmit ? '/app/applicants' : '/app/my-applications'),
+            }}
+          />
+          <div className="max-w-2xl mx-auto">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+              <div className="bg-[#1B6E1B] dark:bg-[#143d1d] px-6 py-6 text-white">
+                <div className="w-10 h-10 rounded-lg bg-white/15 flex items-center justify-center mb-3">
+                  <CheckCircle2 className="w-5 h-5 text-white" />
+                </div>
+                <h2 className="font-display text-xl font-semibold tracking-tight">
+                  Application received
               </h2>
               <p className="mt-1 text-sm text-emerald-100/90">
                 Your application is now queued for admissions review. Once approved and enrolled,
@@ -1104,6 +1122,7 @@ export function ApplicationFormPage() {
               </button>
             </div>
           </div>
+          </div>
         </div>
       </AppShell>
     );
@@ -1112,15 +1131,22 @@ export function ApplicationFormPage() {
   if (schools.length === 0) {
     return (
       <AppShell title="Application Form" breadcrumb="Admissions">
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center max-w-xl mx-auto">
-          <Building2 className="w-8 h-8 mx-auto text-slate-400" />
-          <h2 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-            No schools open for applications yet
-          </h2>
-          <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
-            Once an active school and campus are configured in the platform, they will appear here
-            for student applications.
-          </p>
+        <div className="space-y-6">
+          <PageHeader
+            icon={FileText}
+            title="Student Admission Application"
+            subtitle="Complete your application details and upload supporting admission documents."
+          />
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center max-w-xl mx-auto">
+            <Building2 className="w-8 h-8 mx-auto text-slate-400" />
+            <h2 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              No schools open for applications yet
+            </h2>
+            <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+              Once an active school and campus are configured in the platform, they will appear here
+              for student applications.
+            </p>
+          </div>
         </div>
       </AppShell>
     );
@@ -1130,69 +1156,85 @@ export function ApplicationFormPage() {
     <AppShell
       title="Application Form"
       breadcrumb={isStaffSubmit ? 'Admissions · New Entry' : 'Admissions'}
-      actions={
-        <div className="flex items-center gap-2">
-          <div ref={downloadMenuRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setDownloadMenuOpen((v) => !v)}
-              aria-haspopup="menu"
-              aria-expanded={downloadMenuOpen}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Download A4 PDF</span>
-              <span className="sm:hidden">A4 PDF</span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
-            </button>
-            {downloadMenuOpen && (
-              <div
-                role="menu"
-                className="absolute right-0 top-full mt-1.5 w-56 z-40 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg py-1 overflow-hidden"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => handleDownloadPdf('draft')}
-                  className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-                >
-                  <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
-                    Download filled draft
-                  </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Includes details entered so far
-                  </p>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => handleDownloadPdf('blank')}
-                  className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors border-t border-slate-100 dark:border-slate-800"
-                >
-                  <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
-                    Download blank form
-                  </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Printable A4 copy for pen & paper
-                  </p>
-                </button>
-              </div>
-            )}
-          </div>
-          {!isStaffSubmit && (
-            <button
-              type="button"
-              onClick={() => navigate('/app/my-applications')}
-              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-            >
-              My Applications
-            </button>
-          )}
-        </div>
-      }
     >
-      {/* Search Bar */}
-      <div ref={searchBoxRef} className="relative mb-5 max-w-xl">
+      <div className="space-y-6">
+        <PageHeader
+          icon={FileText}
+          title={selectedSchool ? `Apply to ${selectedSchool.name}` : 'Student Admission Application'}
+          subtitle="Provide student biodata, guardian contacts, target grade placement, and supporting admission documents."
+          backAction={
+            isStaffSubmit
+              ? { label: 'Applicants', onClick: () => navigate('/app/applicants') }
+              : undefined
+          }
+          meta={[
+            selectedSchool?.name ?? 'Select a school',
+            `${schools.length} ${schools.length === 1 ? 'school' : 'schools'} open`,
+          ]}
+          actions={
+            <>
+              <div ref={downloadMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setDownloadMenuOpen((v) => !v)}
+                  aria-haspopup="menu"
+                  aria-expanded={downloadMenuOpen}
+                  className={PAGE_HEADER_SECONDARY_BTN}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Download A4 PDF</span>
+                  <span className="sm:hidden">A4 PDF</span>
+                  <ChevronDown className="w-3.5 h-3.5 text-emerald-100/80" />
+                </button>
+                {downloadMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 top-full mt-1.5 w-56 z-40 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg py-1 overflow-hidden text-left"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => handleDownloadPdf('draft')}
+                      className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                    >
+                      <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                        Download filled draft
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        Includes details entered so far
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => handleDownloadPdf('blank')}
+                      className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors border-t border-slate-100 dark:border-slate-800"
+                    >
+                      <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                        Download blank form
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        Printable A4 copy for pen & paper
+                      </p>
+                    </button>
+                  </div>
+                )}
+              </div>
+              {!isStaffSubmit && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/app/my-applications')}
+                  className={PAGE_HEADER_SECONDARY_BTN}
+                >
+                  My Applications
+                </button>
+              )}
+            </>
+          }
+        />
+
+        {/* Search Bar */}
+        <div ref={searchBoxRef} className="relative max-w-xl">
         <Search
           className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
           aria-hidden="true"
@@ -2945,6 +2987,7 @@ export function ApplicationFormPage() {
           setRemoveTarget(null);
         }}
       />
+      </div>
     </AppShell>
   );
 }

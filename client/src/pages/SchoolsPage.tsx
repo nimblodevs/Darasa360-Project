@@ -24,6 +24,11 @@ import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ExportFormat } from '../components/DataTable.tsx';
 import { ICON_ACTION_CLASSES, IconActionButton } from '../components/IconActionButton.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
+import {
+  PageHeader,
+  PAGE_HEADER_SECONDARY_BTN,
+  PAGE_HEADER_SELECT,
+} from '../components/PageHeader.tsx';
 import { AddBranchModal, type SchoolOption } from '../components/AddBranchModal.tsx';
 import {
   SchoolDetailModal,
@@ -385,93 +390,94 @@ export function SchoolsPage() {
   return (
     <AppShell title="Schools">
       {!canViewSchools ? (
-        <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 sm:p-12 text-center">
-          <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex items-center justify-center mx-auto">
-            <Building2 className="w-6 h-6" />
-          </div>
-          <h2 className="mt-4 font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-            Access restricted
-          </h2>
-          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-            Your current role does not have access to view schools.
-          </p>
-          <button
-            type="button"
-            onClick={() => navigate(canViewBranches ? '/app/branches' : '/app/dashboard')}
-            className="mt-6 h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors"
-          >
-            {canViewBranches ? 'Go to branches' : 'Back to overview'}
-          </button>
-        </section>
-      ) : !organizationId && !isPlatformAllMode ? (
-        <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 sm:p-12 text-center">
-          <div className="w-12 h-12 rounded-xl bg-[#228B22]/10 text-[#228B22] dark:text-[#4ade80] flex items-center justify-center mx-auto">
-            <GraduationCap className="w-6 h-6" />
-          </div>
-          <h2 className="mt-4 font-display text-xl font-semibold text-slate-900 dark:text-slate-100">
-            Set up your first school
-          </h2>
-          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-lg mx-auto leading-relaxed">
-            Create an organization for a single school or a school group operating multiple schools. You can add additional branches or campuses anytime.
-          </p>
-          <div className="mt-6 flex items-center justify-center gap-3">
+        <div className="space-y-6">
+          <PageHeader
+            title="Schools"
+            subtitle="Access restricted for your current workspace role."
+            icon={Building2}
+          />
+          <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 sm:p-12 text-center">
+            <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex items-center justify-center mx-auto">
+              <Building2 className="w-6 h-6" />
+            </div>
+            <h2 className="mt-4 font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+              Access restricted
+            </h2>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+              Your current role does not have access to view schools.
+            </p>
             <button
               type="button"
-              onClick={() => navigate('/app/organizations/new')}
-              className="h-10 px-5 text-sm font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+              onClick={() => navigate(canViewBranches ? '/app/branches' : '/app/dashboard')}
+              className="mt-6 h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors"
             >
-              <Plus className="w-4 h-4" />
-              <span>Create organization &amp; school</span>
+              {canViewBranches ? 'Go to branches' : 'Back to overview'}
             </button>
-          </div>
-        </section>
+          </section>
+        </div>
+      ) : !organizationId && !isPlatformAllMode ? (
+        <div className="space-y-6">
+          <PageHeader
+            title="Schools"
+            subtitle="Create an organization workspace before registering your first school."
+            icon={GraduationCap}
+          />
+          <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 sm:p-12 text-center">
+            <div className="w-12 h-12 rounded-xl bg-[#228B22]/10 text-[#228B22] dark:text-[#4ade80] flex items-center justify-center mx-auto">
+              <GraduationCap className="w-6 h-6" />
+            </div>
+            <h2 className="mt-4 font-display text-xl font-semibold text-slate-900 dark:text-slate-100">
+              Set up your first school
+            </h2>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-lg mx-auto leading-relaxed">
+              Create an organization for a single school or a school group operating multiple schools. You can add additional branches or campuses anytime.
+            </p>
+            <div className="mt-6 flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => navigate('/app/organizations/new')}
+                className="h-10 px-5 text-sm font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create organization &amp; school</span>
+              </button>
+            </div>
+          </section>
+        </div>
       ) : (
         <div className="space-y-6">
-          {/* Organization Header & KPI Strip */}
-          <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
-            <div className="px-5 sm:px-6 py-4 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-11 h-11 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden">
-                  {organizationDetails?.logoUrl ? (
-                    <img
-                      src={organizationDetails.logoUrl}
-                      alt={`${orgDisplayName} logo`}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <span className="font-display text-sm font-bold text-[#1B6E1B] dark:text-[#4ade80]">
-                      {getEntityInitials(orgDisplayName)}
-                    </span>
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <h2 className="font-display text-lg font-bold tracking-tight text-white truncate">
-                    {orgDisplayName}
-                  </h2>
-                  <p className="mt-0.5 text-xs text-emerald-100/90">
-                    {isPlatformAllMode
-                      ? 'Manage schools across all organizations, registrations, and contacts'
-                      : activeStructure === 'MULTIPLE'
-                        ? `Multiple schools allowed${organizationDetails?.slug ? ` · /${organizationDetails.slug}` : ''}`
-                        : `Single-school organization${organizationDetails?.slug ? ` · /${organizationDetails.slug}` : ''}`}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <PageHeader
+            title={orgDisplayName}
+            subtitle={
+              isPlatformAllMode
+                ? 'Manage schools across all organizations, registrations, and contacts'
+                : activeStructure === 'MULTIPLE'
+                  ? `Multiple schools allowed${organizationDetails?.slug ? ` · /${organizationDetails.slug}` : ''}`
+                  : `Single-school organization${organizationDetails?.slug ? ` · /${organizationDetails.slug}` : ''}`
+            }
+            logoUrl={organizationDetails?.logoUrl}
+            logoAlt={`${orgDisplayName} logo`}
+            initials={getEntityInitials(orgDisplayName)}
+            actions={
+              <>
                 {Boolean(user?.isPlatformAdmin) && organizationContexts.length > 1 && (
                   <select
                     aria-label="Switch organization"
                     value={organizationId ?? ''}
                     onChange={(e) => {
-                      const target = organizationContexts.find((c) => c.organizationId === e.target.value);
+                      const target = organizationContexts.find(
+                        (c) => c.organizationId === e.target.value
+                      );
                       if (target) void switchContext(target);
                     }}
-                    className="h-9 px-3 rounded-lg border border-white/25 bg-white/15 hover:bg-white/20 text-xs font-medium text-white transition-colors focus:outline-none focus:ring-2 focus:ring-white/40"
+                    className={PAGE_HEADER_SELECT}
                   >
                     {organizationContexts.map((c) => (
-                      <option key={c.organizationId} value={c.organizationId} className="text-slate-900 bg-white">
+                      <option
+                        key={c.organizationId}
+                        value={c.organizationId}
+                        className="text-slate-900 bg-white"
+                      >
                         {c.organizationName}
                       </option>
                     ))}
@@ -480,46 +486,47 @@ export function SchoolsPage() {
                 <button
                   type="button"
                   onClick={() => navigate('/app/organization')}
-                  className="h-9 px-3.5 text-xs font-medium rounded-lg border border-white/30 bg-white/10 hover:bg-white/20 text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-white"
+                  className={PAGE_HEADER_SECONDARY_BTN}
                 >
                   <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>All organizations</span>
                 </button>
-              </div>
-            </div>
-
-            <InfoCardStrip
-              embedded
-              loading={loadingSchools && schools.length === 0}
-              items={[
-                {
-                  label: 'Total schools',
-                  value: stats.total,
-                  icon: GraduationCap,
-                },
-                {
-                  label: 'Active',
-                  value: stats.active,
-                  tone: 'positive',
-                  icon: CheckCircle2,
-                  hint:
-                    stats.total > 0
-                      ? `${Math.round((stats.active / stats.total) * 100)}% of total`
-                      : undefined,
-                },
-                {
-                  label: 'Multi-campus',
-                  value: stats.multiCampus,
-                  icon: GitBranch,
-                },
-                {
-                  label: 'Total branches',
-                  value: stats.totalCampuses,
-                  icon: MapPin,
-                },
-              ]}
-            />
-          </section>
+              </>
+            }
+            footer={
+              <InfoCardStrip
+                embedded
+                loading={loadingSchools && schools.length === 0}
+                items={[
+                  {
+                    label: 'Total schools',
+                    value: stats.total,
+                    icon: GraduationCap,
+                  },
+                  {
+                    label: 'Active',
+                    value: stats.active,
+                    tone: 'positive',
+                    icon: CheckCircle2,
+                    hint:
+                      stats.total > 0
+                        ? `${Math.round((stats.active / stats.total) * 100)}% of total`
+                        : undefined,
+                  },
+                  {
+                    label: 'Multi-campus',
+                    value: stats.multiCampus,
+                    icon: GitBranch,
+                  },
+                  {
+                    label: 'Total branches',
+                    value: stats.totalCampuses,
+                    icon: MapPin,
+                  },
+                ]}
+              />
+            }
+          />
 
           {singleSchoolLimitReached && (
             <div className="border border-amber-300/60 dark:border-amber-700/50 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">

@@ -36,6 +36,7 @@ import type {
 import { AppShell } from '../components/AppShell.tsx';
 import { RequiredAsterisk } from '../components/FormFieldLabel.tsx';
 import { LoadingState } from '../components/LoadingState.tsx';
+import { PAGE_HEADER_SECONDARY_BTN, PageHeader } from '../components/PageHeader.tsx';
 import { TimePicker } from '../components/TimePicker.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
@@ -534,44 +535,47 @@ export function SettingsPage() {
   return (
     <AppShell title="Settings">
       {loading || !data ? (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-          <LoadingState
-            variant="page"
-            label="Loading settings…"
-            description="Fetching configuration for your current role and workspace."
+        <div className="space-y-6">
+          <PageHeader
+            icon={SlidersHorizontal}
+            title="Workspace settings"
+            subtitle="Configure preferences, workspace defaults, localization, finance, and compliance rules."
           />
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+            <LoadingState
+              variant="page"
+              label="Loading settings…"
+              description="Fetching configuration for your current role and workspace."
+            />
+          </div>
         </div>
       ) : (
         <div className="space-y-6">
-          {/* Header Banner */}
-          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-                  Workspace settings
-                </h2>
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#228B22]/10 text-[#1B6E1B] dark:text-[#4ade80] text-[11px] font-medium">
-                  {formatRoleTitle(roleKey)}
-                </span>
-              </div>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                {data.context.campusName
-                  ? `${data.context.schoolName ?? ''} · ${data.context.campusName}`
-                  : data.context.schoolName
-                    ? `${data.context.organizationName ?? ''} · ${data.context.schoolName}`
-                    : data.context.organizationName ?? 'Platform-wide scope'}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => navigate('/app/profile')}
-              className="h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <UserCircle2 className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-              <span>Profile &amp; security</span>
-              <ArrowRight className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-            </button>
-          </section>
+          {/* Unified Header */}
+          <PageHeader
+            icon={SlidersHorizontal}
+            title="Workspace settings"
+            subtitle="Manage personal preferences, localization defaults, finance, and compliance settings."
+            meta={[
+              formatRoleTitle(roleKey),
+              data.context.campusName
+                ? `${data.context.schoolName ?? ''} · ${data.context.campusName}`
+                : data.context.schoolName
+                  ? `${data.context.organizationName ?? ''} · ${data.context.schoolName}`
+                  : data.context.organizationName ?? 'Platform-wide scope',
+            ]}
+            actions={
+              <button
+                type="button"
+                onClick={() => navigate('/app/profile')}
+                className={PAGE_HEADER_SECONDARY_BTN}
+              >
+                <UserCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Profile &amp; security</span>
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            }
+          />
 
           {/* 2-Column Settings Shell */}
           <div className="grid grid-cols-1 lg:grid-cols-[232px_minmax(0,1fr)] gap-6 items-start">

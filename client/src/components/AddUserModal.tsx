@@ -817,49 +817,65 @@ export function AddUserModal({
                     type="text"
                     required
                     aria-required="true"
-                    autoFocus
+                    disabled={Boolean(selectedCandidate)}
+                    autoFocus={!selectedCandidate}
                     placeholder="Jane Wanjiku"
                     value={fullName}
                     onChange={(e) => {
                       setFullName(e.target.value);
                       if (formError) setFormError(null);
                     }}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:border-[#228B22] focus:ring-[#228B22]/25 disabled:bg-slate-50 dark:disabled:bg-slate-900/70 disabled:text-slate-600 dark:disabled:text-slate-300 disabled:border-slate-200 dark:disabled:border-slate-800 disabled:cursor-not-allowed"
                   />
+                  {selectedCandidate && (
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      Synced from the linked person record. Click Change above to edit manually.
+                    </p>
+                  )}
                 </div>
 
-                <VerifiedContactField
-                  id="add-user-email"
-                  label="Email address"
-                  type="email"
-                  value={email}
-                  placeholder="jane@school.ac.ke"
-                  maxLength={255}
-                  required
-                  showVerify={verificationPolicy.requireEmail}
-                  canVerify={emailOtp.canVerify}
-                  verified={emailOtp.verified}
-                  checking={emailOtp.checking}
-                  otpSent={emailOtp.otpSent}
-                  otp={emailOtp.otp}
-                  otpSending={emailOtp.otpSending}
-                  otpVerifying={emailOtp.otpVerifying}
-                  otpError={emailOtp.otpError}
-                  otpPreview={emailOtp.otpPreview}
-                  previewHint="Enter the 6-digit code sent to this email."
-                  cooldownRemaining={emailOtp.cooldownRemaining}
-                  otpAriaLabel="New user email verification code"
-                  verifiedLabel="Verified email address"
-                  otpPanelClassName="max-w-xs"
-                  onChange={(val) => {
-                    emailOtp.handleValueChange(val);
-                    setEmail(val);
-                    if (formError) setFormError(null);
-                  }}
-                  onSendOtp={emailOtp.sendOtp}
-                  onOtpChange={emailOtp.setOtp}
-                  onConfirmOtp={emailOtp.confirmOtp}
-                />
+                <div>
+                  <VerifiedContactField
+                    id="add-user-email"
+                    label="Email address"
+                    type="email"
+                    value={email}
+                    placeholder="jane@school.ac.ke"
+                    maxLength={255}
+                    required
+                    inputDisabled={Boolean(selectedCandidate && (selectedCandidate.email ?? '').trim())}
+                    showVerify={verificationPolicy.requireEmail}
+                    canVerify={emailOtp.canVerify}
+                    verified={emailOtp.verified}
+                    checking={emailOtp.checking}
+                    otpSent={emailOtp.otpSent}
+                    otp={emailOtp.otp}
+                    otpSending={emailOtp.otpSending}
+                    otpVerifying={emailOtp.otpVerifying}
+                    otpError={emailOtp.otpError}
+                    otpPreview={emailOtp.otpPreview}
+                    previewHint="Enter the 6-digit code sent to this email."
+                    cooldownRemaining={emailOtp.cooldownRemaining}
+                    otpAriaLabel="New user email verification code"
+                    verifiedLabel="Verified email address"
+                    otpPanelClassName="max-w-xs"
+                    onChange={(val) => {
+                      emailOtp.handleValueChange(val);
+                      setEmail(val);
+                      if (formError) setFormError(null);
+                    }}
+                    onSendOtp={emailOtp.sendOtp}
+                    onOtpChange={emailOtp.setOtp}
+                    onConfirmOtp={emailOtp.confirmOtp}
+                  />
+                  {selectedCandidate && (
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      {(selectedCandidate.email ?? '').trim()
+                        ? 'Synced from the linked person record. Click Change above to edit manually.'
+                        : 'No email is on file for this linked record — enter an email address for sign-in.'}
+                    </p>
+                  )}
+                </div>
 
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1">

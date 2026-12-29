@@ -9,9 +9,18 @@ import {
   useContactVerificationPolicy,
 } from '../lib/useContactVerification.ts';
 import { FormFieldLabel } from './FormFieldLabel.tsx';
+import { FieldError } from './FieldError.tsx';
 import { LogoUploadAvatar } from './LogoUploadAvatar.tsx';
 import { useToast } from './ToastProvider.tsx';
 import { VerifiedContactField } from './VerifiedContactField.tsx';
+import {
+  clearFieldError,
+  extractApiFieldErrors,
+  fieldClass,
+  focusFirstInvalidField,
+  inferFieldError,
+  type FieldErrors,
+} from '../lib/formErrors.ts';
 
 export type SchoolOption = SchoolRecord & { campusCount: number };
 
@@ -73,6 +82,7 @@ export function AddBranchModal({
   const [useHqContacts, setUseHqContacts] = useState(false);
   const [fetchedHqCampus, setFetchedHqCampus] = useState<CampusRecord | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
   const branchEmailOtp = useContactOtpVerification({
     kind: 'email',
@@ -118,6 +128,7 @@ export function AddBranchModal({
     setPoAddress('');
     setUseHqContacts(false);
     setFetchedHqCampus(null);
+    setFieldErrors({});
     branchEmailOtp.reset();
     branchPhoneOtp.reset();
   }, [open, initialSchoolId, schools]);
@@ -237,8 +248,9 @@ export function AddBranchModal({
     );
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const formEl = e.currentTarget;
     const trimmedName = branchName.trim();
     const trimmedCode = branchCode.trim().toUpperCase();
     const trimmedCounty = county.trim();
@@ -246,52 +258,40 @@ export function AddBranchModal({
     const trimmedLandmark = landmark.trim();
     const trimmedEmail = email.trim().toLowerCase();
     const trimmedPhone = phone.trim();
-    if (!trimmedName || !trimmedCode) {
-      notify('error', 'Enter both a branch name and code.');
-      return;
-    }
-    if (!trimmedCounty) {
-      notify('error', 'Select a county for this branch.');
-      return;
-    }
-    if (!trimmedSubCounty) {
-      notify('error', 'Select a sub-county for this branch.');
-      return;
-    }
-    if (!trimmedLandmark) {
-      notify('error', 'Enter the nearest landmark for this branch.');
-      return;
-    }
-    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      notify('error', 'Enter a valid email address for this branch.');
-      return;
-    }
-    if (!trimmedPhone || !isValidPhoneNumber(trimmedPhone)) {
-      notify('error', 'Enter a valid Kenyan phone number (e.g. 0712 345 678 or +254 712 345 678).');
-      return;
-    }
-    if (verificationPolicy.requireEmail && !branchEmailOtp.verified) {
-      notify('error', 'Verify the branch email address with an OTP code before adding the branch.');
-      return;
-    }
-    if (verificationPolicy.requirePhone && !branchPhoneOtp.verified) {
-      notify('error', 'Verify the branch phone number with an OTP code before adding the branch.');
-      return;
-    }
     const latRaw = latInput.trim();
     const lngRaw = lngInput.trim();
     const latNum = latRaw ? Number(latRaw) : NaN;
     const lngNum = lngRaw ? Number(lngRaw) : NaN;
+
+    const nextErrors: FieldErrors = {};
+    if (!trimmedName) nextErrors.name = 'Enter a branch name.';
+    if (!trimmedCode) nextErrors.code = 'Enter a branch code.';
+    if (!trimmedCounty) nextErrors.county = 'Select a county for this branch.';
+    if (!trimmedSubCounty) nextErrors.subCounty = 'Select a sub-county for this branch.';
+    if (!trimmedLandmark) nextErrors.landmark = 'Enter the nearest landmark for this branch.';
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      nextErrors.email = 'Enter a valid email address for this branch.';
+    } else if (verificationPolicy.requireEmail && !branchEmailOtp.verified) {
+      nextErrors.email = 'Verify the branch email address with an OTP code before continuing.';
+    }
+    if (!trimmedPhone || !isValidPhoneNumber(trimmedPhone)) {
+      nextErrors.phone = 'Enter a valid Kenyan phone number (e.g. 0712 345 678 or +254 712 345 678).';
+    } else if (verificationPolicy.requirePhone && !branchPhoneOtp.verified) {
+      nextErrors.phone = 'Verify the branch phone number with an OTP code before continuing.';
+    }
     if (!latRaw || !Number.isFinite(latNum) || latNum < -90 || latNum > 90) {
-      setLocationError('Latitude is required (between -90 and 90).');
-      notify('error', 'Enter a valid latitude between -90 and 90.');
-      return;
+      nextErrors.latitude = 'Latitude is required (between -90 and 90).';
     }
     if (!lngRaw || !Number.isFinite(lngNum) || lngNum < -180 || lngNum > 180) {
-      setLocationError('Longitude is required (between -180 and 180).');
-      notify('error', 'Enter a valid longitude between -180 and 180.');
+      nextErrors.longitude = 'Longitude is required (between -180 and 180).';
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      setLocationError(null);
+      focusFirstInvalidField(formEl);
       return;
     }
+    setFieldErrors({});
     setLocationError(null);
     const latitude = Number(latNum.toFixed(6));
     const longitude = Number(lngNum.toFixed(6));
@@ -343,7 +343,30 @@ export function AddBranchModal({
       if (upgradedApplied) {
         await onCreated();
       }
-      notify('error', err instanceof Error ? err.message : 'Unable to create branch / campus.');
+      const apiFields = extractApiFieldErrors(err, {
+        phoneNumber: 'phone',
+        nearestLandmark: 'landmark',
+      });
+      if (Object.keys(apiFields).length > 0) {
+        setFieldErrors(apiFields);
+        return;
+      }
+      const msg = err instanceof Error ? err.message : 'Unable to create branch / campus.';
+      const inferred = inferFieldError(msg, [
+        { test: /code/i, field: 'code' },
+        { test: /name/i, field: 'name' },
+        { test: /email/i, field: 'email' },
+        { test: /phone/i, field: 'phone' },
+        { test: /county/i, field: 'county' },
+        { test: /landmark/i, field: 'landmark' },
+        { test: /latitude/i, field: 'latitude' },
+        { test: /longitude/i, field: 'longitude' },
+      ]);
+      if (Object.keys(inferred).length > 0) {
+        setFieldErrors(inferred);
+      } else {
+        notify('error', msg);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -386,7 +409,7 @@ export function AddBranchModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col flex-1 min-h-0">
           <div className="px-6 py-5 space-y-4 overflow-y-auto flex-1">
             {willUpgrade && (
               <div className="rounded-lg border border-[#228B22]/25 bg-[#228B22]/5 px-3.5 py-2 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
@@ -446,19 +469,26 @@ export function AddBranchModal({
                     type="text"
                     required
                     aria-required="true"
+                    aria-invalid={fieldErrors.name ? true : undefined}
                     autoFocus
                     maxLength={100}
                     value={branchName}
                     onChange={(e) => {
                       const nextName = e.target.value;
                       setBranchName(nextName);
+                      setFieldErrors((prev) => clearFieldError(prev, 'name'));
                       if (!codeTouched) {
                         setBranchCode(suggestCampusCode(nextName));
+                        setFieldErrors((prev) => clearFieldError(prev, 'code'));
                       }
                     }}
                     placeholder="e.g. Westlands Branch"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                    className={fieldClass(
+                      'w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]',
+                      fieldErrors.name
+                    )}
                   />
+                  <FieldError message={fieldErrors.name} />
                 </div>
                 <div className={schools.length > 1 ? 'md:col-span-3' : 'md:col-span-4'}>
                   <FormFieldLabel
@@ -471,15 +501,21 @@ export function AddBranchModal({
                     type="text"
                     required
                     aria-required="true"
+                    aria-invalid={fieldErrors.code ? true : undefined}
                     maxLength={24}
                     value={branchCode}
                     onChange={(e) => {
                       setCodeTouched(true);
                       setBranchCode(e.target.value.toUpperCase());
+                      setFieldErrors((prev) => clearFieldError(prev, 'code'));
                     }}
                     placeholder="e.g. WST"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono uppercase text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                    className={fieldClass(
+                      'w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono uppercase text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]',
+                      fieldErrors.code
+                    )}
                   />
+                  <FieldError message={fieldErrors.code} />
                 </div>
               </div>
             </div>
@@ -497,12 +533,17 @@ export function AddBranchModal({
                       id="campus-county-select"
                       required
                       aria-required="true"
+                      aria-invalid={fieldErrors.county ? true : undefined}
                       value={county}
                       onChange={(e) => {
                         setCounty(e.target.value);
                         setSubCounty('');
+                        setFieldErrors((prev) => clearFieldError(clearFieldError(prev, 'county'), 'subCounty'));
                       }}
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      className={fieldClass(
+                        'w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]',
+                        fieldErrors.county
+                      )}
                     >
                       <option value="">Select county</option>
                       {KENYA_COUNTIES.map((c) => (
@@ -511,6 +552,7 @@ export function AddBranchModal({
                         </option>
                       ))}
                     </select>
+                    <FieldError message={fieldErrors.county} />
                   </div>
                   <div>
                     <FormFieldLabel
@@ -522,10 +564,17 @@ export function AddBranchModal({
                       id="campus-sub-county-select"
                       required
                       aria-required="true"
+                      aria-invalid={fieldErrors.subCounty ? true : undefined}
                       value={subCounty}
                       disabled={!county}
-                      onChange={(e) => setSubCounty(e.target.value)}
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 disabled:bg-slate-50 disabled:dark:bg-slate-950/60 disabled:text-slate-400 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      onChange={(e) => {
+                        setSubCounty(e.target.value);
+                        setFieldErrors((prev) => clearFieldError(prev, 'subCounty'));
+                      }}
+                      className={fieldClass(
+                        'w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 disabled:bg-slate-50 disabled:dark:bg-slate-950/60 disabled:text-slate-400 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]',
+                        fieldErrors.subCounty
+                      )}
                     >
                       <option value="">{county ? 'Select sub-county' : 'Select county first'}</option>
                       {subCountyOptions.map((sc) => (
@@ -534,6 +583,7 @@ export function AddBranchModal({
                         </option>
                       ))}
                     </select>
+                    <FieldError message={fieldErrors.subCounty} />
                   </div>
                 </div>
 
@@ -548,12 +598,20 @@ export function AddBranchModal({
                     type="text"
                     required
                     aria-required="true"
+                    aria-invalid={fieldErrors.landmark ? true : undefined}
                     maxLength={160}
                     value={landmark}
-                    onChange={(e) => setLandmark(e.target.value)}
+                    onChange={(e) => {
+                      setLandmark(e.target.value);
+                      setFieldErrors((prev) => clearFieldError(prev, 'landmark'));
+                    }}
                     placeholder="e.g. Opposite Sarit Centre"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                    className={fieldClass(
+                      'w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]',
+                      fieldErrors.landmark
+                    )}
                   />
+                  <FieldError message={fieldErrors.landmark} />
                 </div>
 
                 <div className="space-y-2">
@@ -610,10 +668,15 @@ export function AddBranchModal({
                         required
                         aria-required="true"
                         aria-readonly="true"
+                        aria-invalid={fieldErrors.latitude ? true : undefined}
                         value={latInput}
                         placeholder="Use GPS button"
-                        className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans cursor-default select-text focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        className={fieldClass(
+                          'w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans cursor-default select-text focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]',
+                          fieldErrors.latitude
+                        )}
                       />
+                      <FieldError message={fieldErrors.latitude} />
                     </div>
                     <div>
                       <FormFieldLabel
@@ -628,14 +691,19 @@ export function AddBranchModal({
                         required
                         aria-required="true"
                         aria-readonly="true"
+                        aria-invalid={fieldErrors.longitude ? true : undefined}
                         value={lngInput}
                         placeholder="Use GPS button"
-                        className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans cursor-default select-text focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        className={fieldClass(
+                          'w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans cursor-default select-text focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]',
+                          fieldErrors.longitude
+                        )}
                       />
+                      <FieldError message={fieldErrors.longitude} />
                     </div>
                   </div>
                   {locationError && (
-                    <p className="text-[11px] text-red-600 dark:text-red-400">{locationError}</p>
+                    <FieldError message={locationError} />
                   )}
                 </div>
               </div>
@@ -690,11 +758,13 @@ export function AddBranchModal({
                     if (useHqContacts) setUseHqContacts(false);
                     branchEmailOtp.handleValueChange(val);
                     setEmail(val);
+                    setFieldErrors((prev) => clearFieldError(prev, 'email'));
                   }}
                   onSendOtp={() => void branchEmailOtp.sendOtp()}
                   onOtpChange={branchEmailOtp.setOtp}
                   onConfirmOtp={() => void branchEmailOtp.confirmOtp()}
                 />
+                <FieldError message={fieldErrors.email} />
 
                 <VerifiedContactField
                   id="campus-phone-input"
@@ -725,11 +795,13 @@ export function AddBranchModal({
                     if (useHqContacts) setUseHqContacts(false);
                     branchPhoneOtp.handleValueChange(val);
                     setPhone(val);
+                    setFieldErrors((prev) => clearFieldError(prev, 'phone'));
                   }}
                   onSendOtp={() => void branchPhoneOtp.sendOtp()}
                   onOtpChange={branchPhoneOtp.setOtp}
                   onConfirmOtp={() => void branchPhoneOtp.confirmOtp()}
                 />
+                <FieldError message={fieldErrors.phone} />
 
                 <div>
                   <FormFieldLabel

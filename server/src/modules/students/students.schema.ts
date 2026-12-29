@@ -86,6 +86,7 @@ export const linkGuardianSchema = z.object({
   fullName: z.string().trim().min(2, 'Guardian name is required').max(120),
   phone: z.string().trim().min(7, 'Phone number is required').max(30),
   email: z.string().trim().email('Enter a valid email').max(255).toLowerCase().optional().or(z.literal('')),
+  nationalIdNumber: z.string().trim().max(40).optional().nullable(),
   occupation: z.string().trim().max(80).optional().nullable(),
   relationship: z.enum(['MOTHER', 'FATHER', 'GUARDIAN', 'SPONSOR', 'OTHER']),
   isPrimary: z.boolean().default(false),
@@ -149,9 +150,11 @@ export const guardianStudentLinkInputSchema = z.object({
 
 export const createGuardianSchema = z.object({
   schoolId: z.string().uuid().optional(),
+  staffId: z.string().uuid().optional().nullable(),
   fullName: z.string().trim().min(2, 'Full name is required').max(120),
   phone: z.string().trim().min(7, 'Phone number is required').max(30),
   email: z.string().trim().email('Enter a valid email').max(255).toLowerCase().optional().or(z.literal('')),
+  nationalIdNumber: z.string().trim().max(40).optional().nullable(),
   occupation: z.string().trim().max(80).optional().nullable(),
   studentLinks: z.array(guardianStudentLinkInputSchema).max(25).optional().default([]),
 });
@@ -161,6 +164,7 @@ export const updateGuardianSchema = z
     fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(120).optional(),
     phone: z.string().trim().min(7, 'Phone number is required').max(30).optional(),
     email: z.string().trim().email('Enter a valid email').max(255).toLowerCase().optional().or(z.literal('')).nullable(),
+    nationalIdNumber: z.string().trim().max(40).optional().nullable(),
     occupation: z.string().trim().max(80).optional().nullable(),
     syncAcrossSchools: z.boolean().optional().default(true),
   })
@@ -169,6 +173,7 @@ export const updateGuardianSchema = z
       val.fullName !== undefined ||
       val.phone !== undefined ||
       val.email !== undefined ||
+      val.nationalIdNumber !== undefined ||
       val.occupation !== undefined,
     { message: 'Provide at least one guardian field to update' }
   );
@@ -180,5 +185,10 @@ export const linkStudentSearchQuerySchema = z.object({
   schoolId: z.string().uuid().optional(),
   excludeGuardianId: z.string().uuid().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+
+export const guardianPersonLookupQuerySchema = z.object({
+  search: z.string().trim().max(120).optional().default(''),
+  limit: z.coerce.number().int().min(1).max(30).default(12),
 });
 

@@ -18,6 +18,7 @@ export interface GuardianLinkRecord {
   email: string | null;
   emailVerifiedAt?: string | null;
   phoneVerifiedAt?: string | null;
+  nationalIdNumber?: string | null;
   occupation: string | null;
   relationship: GuardianRelationship;
   isPrimary: boolean;
@@ -145,12 +146,14 @@ export interface GuardianSummary {
   schoolId: string;
   schoolName: string;
   userId: string | null;
+  staffId?: string | null;
   account: GuardianAccountSummary | null;
   fullName: string;
   phone: string;
   email: string | null;
   phoneVerifiedAt: string | null;
   emailVerifiedAt: string | null;
+  nationalIdNumber?: string | null;
   occupation: string | null;
   studentCount: number;
   schoolCount: number;
@@ -222,5 +225,23 @@ export interface UserLookupCandidate {
   alreadyHasAccount: boolean;
   existingUserCode?: string | null;
   existingUserEmail?: string | null;
+}
+
+export interface GuardianPersonLookupOption {
+  entityType: 'STAFF' | 'GUARDIAN';
+  id: string;
+  staffId: string | null;
+  guardianId: string | null;
+  staffNumber: string | null;
+  fullName: string;
+  phone: string | null;
+  email: string | null;
+  nationalIdNumber: string | null;
+  occupation: string | null;
+  schoolId: string;
+  schoolName: string;
+  subtitle: string;
+  linkedStudentCount: number;
+  userId: string | null;
 }
 

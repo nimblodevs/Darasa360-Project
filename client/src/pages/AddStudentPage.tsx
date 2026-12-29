@@ -3,8 +3,11 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Check,
+  ChevronDown,
+  ChevronUp,
   Loader2,
-  UserPlus,
+  Plus,
+  Trash2,
 } from 'lucide-react';
 import type {
   AcademicYearRecord,
@@ -22,13 +25,28 @@ import type {
 import { KENYA_COUNTIES, getSubCountiesForCounty } from '@shared/kenyaLocations.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { DatePicker } from '../components/DatePicker.tsx';
+import { FieldError } from '../components/FieldError.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
+import { PAGE_HEADER_SECONDARY_BTN, PageHeader } from '../components/PageHeader.tsx';
+import {
+  StepWizardFooter,
+  StepWizardNav,
+  type WizardStepItem,
+} from '../components/StepWizardNav.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
+import {
+  clearFieldError,
+  extractApiFieldErrors,
+  focusFirstInvalidField,
+  inferFieldError,
+  type FieldErrors,
+} from '../lib/formErrors.ts';
 import { useRouter } from '../lib/router.tsx';
 
 type ManualEnrollmentSource = 'WALK_IN' | 'TRANSFER';
+type StudentStep = 1 | 2 | 3 | 4 | 5;
 
 interface AcademicsLookupResponse {
   academicYears?: AcademicYearRecord[];
@@ -37,12 +55,46 @@ interface AcademicsLookupResponse {
   classes?: ClassRecord[];
 }
 
+interface GuardianDraft {
+  id: string;
+  fullName: string;
+  relationship: GuardianRelationship;
+  phone: string;
+  email: string;
+  nationalIdNumber: string;
+  occupation: string;
+  isPrimary: boolean;
+  isEmergencyContact: boolean;
+}
+
+let guardianDraftCounter = 0;
+function createGuardianDraft(isFirst: boolean): GuardianDraft {
+  guardianDraftCounter += 1;
+  return {
+    id: `g-${Date.now()}-${guardianDraftCounter}`,
+    fullName: '',
+    relationship: isFirst ? 'MOTHER' : 'FATHER',
+    phone: '',
+    email: '',
+    nationalIdNumber: '',
+    occupation: '',
+    isPrimary: isFirst,
+    isEmergencyContact: true,
+  };
+}
+
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'Unknown'] as const;
 
 const BOARDING_LABELS: Record<BoardingPreference, string> = {
   DAY: 'Day scholar',
   BOARDING: 'Boarding',
   FLEXIBLE: 'Day or boarding',
+};
+
+const MEAL_LABELS: Record<MealPlanPreference, string> = {
+  SCHOOL_LUNCH: 'School lunch program',
+  PACKED_LUNCH: 'Packed lunch from home',
+  NOT_APPLICABLE: 'Not applicable',
 };
 
 const INTAKE_TERM_LABELS: Record<IntakeTerm, string> = {
@@ -119,6 +171,21 @@ function inferTermFromName(name: string | undefined): IntakeTerm | '' {
   return '';
 }
 
+function ReviewRow({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="py-2.5 grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-4 text-xs">
+      <dt className="text-slate-500 dark:text-slate-400">{label}</dt>
+      <dd
+        className={`sm:col-span-2 text-slate-900 dark:text-slate-100 ${
+          mono ? 'font-mono tabular-nums' : 'font-medium'
+        }`}
+      >
+        {value || '—'}
+      </dd>
+    </div>
+  );
+}
+
 export function AddStudentPage() {
   const { user, activeContext, contexts, hasPermission } = useAuth();
   const { navigate } = useRouter();
@@ -127,7 +194,9 @@ export function AddStudentPage() {
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
   const organizationId = activeContext?.organizationId ?? contexts[0]?.organizationId ?? null;
   const canViewApplicants = isPlatformAdmin || hasPermission('application.read');
-  const canManageAcademics = isPlatformAdmin || hasPermission('academic.read');
+
+  const [step, setStep] = useState<StudentStep>(1);
+  const [maxReachedStep, setMaxReachedStep] = useState<StudentStep>(1);
 
   const [schools, setSchools] = useState<SchoolRecord[]>([]);
   const [campuses, setCampuses] = useState<CampusRecord[]>([]);
@@ -137,7 +206,7 @@ export function AddStudentPage() {
   const [loadingAcademics, setLoadingAcademics] = useState(false);
   const [academicsUnavailable, setAcademicsUnavailable] = useState(false);
 
-  // 01. Placement & Enrollment
+  // Step 1: Placement & Enrollment
   const [selectedSchoolId, setSelectedSchoolId] = useState('');
   const [campusId, setCampusId] = useState('');
   const [enrollmentSource, setEnrollmentSource] = useState<ManualEnrollmentSource>('WALK_IN');
@@ -153,7 +222,7 @@ export function AddStudentPage() {
   const [previousGradeCompleted, setPreviousGradeCompleted] = useState('');
   const [reasonForTransfer, setReasonForTransfer] = useState('');
 
-  // 02. Learner Identity
+  // Step 2: Learner Identity
   const [firstName, setFirstName] = useState('');
   const [middleName, setMiddleName] = useState('');
   const [lastName, setLastName] = useState('');
@@ -165,29 +234,65 @@ export function AddStudentPage() {
   const [religion, setReligion] = useState('');
   const [languagesSpoken, setLanguagesSpoken] = useState('English, Kiswahili');
 
-  // 03. Residential Address
+  // Step 3: Residence & Health
   const [county, setCounty] = useState('');
   const [subCounty, setSubCounty] = useState('');
   const [homeAddress, setHomeAddress] = useState('');
-
-  // 04. Health & Learning Support
   const [bloodGroup, setBloodGroup] = useState('');
   const [allergies, setAllergies] = useState('');
   const [specialNeeds, setSpecialNeeds] = useState('');
   const [medicalNotes, setMedicalNotes] = useState('');
 
-  // 05. Optional Parent / Guardian
-  const [linkGuardianNow, setLinkGuardianNow] = useState(false);
-  const [guardianName, setGuardianName] = useState('');
-  const [guardianRelationship, setGuardianRelationship] = useState<GuardianRelationship>('MOTHER');
-  const [guardianPhone, setGuardianPhone] = useState('');
-  const [guardianEmail, setGuardianEmail] = useState('');
-  const [guardianOccupation, setGuardianOccupation] = useState('');
-  const [guardianIsPrimary, setGuardianIsPrimary] = useState(true);
-  const [guardianIsEmergency, setGuardianIsEmergency] = useState(true);
+  // Step 4: Optional Parents / Guardians (supports multiple)
+  const [guardians, setGuardians] = useState<GuardianDraft[]>([]);
+  const [expandedGuardianId, setExpandedGuardianId] = useState<string | null>(null);
+
+  const handleAddGuardian = () => {
+    const draft = createGuardianDraft(guardians.length === 0);
+    setGuardians((prev) => [...prev, draft]);
+    setExpandedGuardianId(draft.id);
+    setFormError(null);
+  };
+
+  const handleUpdateGuardian = <K extends keyof GuardianDraft>(
+    id: string,
+    field: K,
+    value: GuardianDraft[K]
+  ) => {
+    setFieldErrors((prev) => clearFieldError(prev, `guardian.${id}.${String(field)}`));
+    setGuardians((prev) =>
+      prev.map((item) => {
+        if (field === 'isPrimary' && value === true) {
+          return { ...item, isPrimary: item.id === id };
+        }
+        return item.id === id ? { ...item, [field]: value } : item;
+      })
+    );
+  };
+
+  const handleRemoveGuardian = (id: string) => {
+    setGuardians((prev) => {
+      const removed = prev.find((g) => g.id === id);
+      const next = prev.filter((g) => g.id !== id);
+      if (removed?.isPrimary && next.length > 0 && !next.some((g) => g.isPrimary)) {
+        next[0] = { ...next[0], isPrimary: true };
+      }
+      if (expandedGuardianId === id) {
+        setExpandedGuardianId(next[next.length - 1]?.id ?? null);
+      }
+      return next;
+    });
+    setFormError(null);
+  };
+
+  const primaryGuardian = useMemo(
+    () => guardians.find((g) => g.isPrimary) ?? guardians[0] ?? null,
+    [guardians]
+  );
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
   // Load schools
   useEffect(() => {
@@ -219,7 +324,7 @@ export function AddStudentPage() {
     };
   }, [isPlatformAdmin, organizationId, activeContext?.schoolId, notify]);
 
-  // Load campuses & saved academics (grades, streams, active year/term) when school changes
+  // Load campuses & saved academics when school changes
   useEffect(() => {
     if (!selectedSchoolId) {
       setCampuses([]);
@@ -303,8 +408,7 @@ export function AddStudentPage() {
     [gradeLevels, gradeLevel]
   );
 
-  // Saved streams derived from school's active classes (prioritizing selected branch & grade)
-  const { matchingStreams, otherSchoolStreams, allSavedStreams } = useMemo(() => {
+  const { matchingStreams, allSavedStreams } = useMemo(() => {
     const campusClasses =
       campusId && campuses.length > 1
         ? classes.filter((c) => c.campusId === campusId)
@@ -326,17 +430,13 @@ export function AddStudentPage() {
       ? campusClasses.filter((c) => c.gradeLevelId === selectedGradeRecord.id)
       : campusClasses;
     const matched = extractUnique(gradeFiltered);
-    const matchedKeys = new Set(matched.map((s) => s.toLowerCase()));
-    const others = allSaved.filter((s) => !matchedKeys.has(s.toLowerCase()));
 
     return {
       matchingStreams: matched,
-      otherSchoolStreams: others,
       allSavedStreams: allSaved,
     };
   }, [classes, campusId, campuses.length, selectedGradeRecord]);
 
-  // Keep selected stream valid when saved streams load/change
   useEffect(() => {
     if (allSavedStreams.length === 0) return;
     setStream((prev) => {
@@ -379,18 +479,26 @@ export function AddStudentPage() {
     []
   );
 
-  const sectionStatus = useMemo(() => {
+  const stepStatus = useMemo(() => {
     const placementDone = Boolean(selectedSchoolId && gradeLevel.trim() && stream.trim());
     const identityDone = Boolean(firstName.trim() && lastName.trim() && dateOfBirth);
-    const residenceDone = Boolean(county || homeAddress.trim());
-    const healthDone = Boolean(bloodGroup || allergies.trim() || specialNeeds.trim() || medicalNotes.trim());
-    const guardianDone = linkGuardianNow && Boolean(guardianName.trim() && guardianPhone.trim().length >= 7);
+    const careDone = Boolean(
+      county || homeAddress.trim() || bloodGroup || allergies.trim() || specialNeeds.trim() || medicalNotes.trim()
+    );
+    const guardianDone =
+      guardians.length > 0 &&
+      guardians.every(
+        (g) =>
+          g.fullName.trim().length >= 2 &&
+          g.phone.trim().length >= 7 &&
+          (!g.email.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(g.email.trim()))
+      );
     return {
-      placement: placementDone,
-      identity: identityDone,
-      residence: residenceDone,
-      health: healthDone,
-      guardian: guardianDone,
+      1: placementDone,
+      2: identityDone,
+      3: careDone,
+      4: guardianDone,
+      5: placementDone && identityDone,
     };
   }, [
     selectedSchoolId,
@@ -405,65 +513,147 @@ export function AddStudentPage() {
     allergies,
     specialNeeds,
     medicalNotes,
-    linkGuardianNow,
-    guardianName,
-    guardianPhone,
+    guardians,
   ]);
 
-  const scrollToSection = (id: string) => {
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const wizardSteps: WizardStepItem[] = useMemo(
+    () => [
+      { id: 1, label: 'Placement', complete: stepStatus[1] },
+      { id: 2, label: 'Identity', complete: stepStatus[2] },
+      { id: 3, label: 'Residence & health', optional: true, complete: stepStatus[3] },
+      {
+        id: 4,
+        label: guardians.length > 0 ? `Guardians (${guardians.length})` : 'Guardians',
+        optional: true,
+        complete: stepStatus[4],
+      },
+      { id: 5, label: 'Review', complete: false },
+    ],
+    [stepStatus, guardians.length]
+  );
+
+  const getStepErrors = (targetStep: StudentStep): FieldErrors => {
+    const errors: FieldErrors = {};
+    if (targetStep === 1) {
+      if (!selectedSchoolId) errors.schoolId = 'Select a school to enroll this student in.';
+      if (!gradeLevel.trim()) errors.gradeLevel = 'Select or enter the grade level.';
+      if (!stream.trim()) {
+        errors.stream =
+          allSavedStreams.length === 0
+            ? 'No saved streams exist for this school yet. Add a stream in Academics before enrolling.'
+            : 'Select a saved stream for this student.';
+      }
+    } else if (targetStep === 2) {
+      if (!firstName.trim()) errors.firstName = 'First name is required.';
+      if (!lastName.trim()) errors.lastName = 'Last name is required.';
+      if (!dateOfBirth) {
+        errors.dateOfBirth = 'Date of birth is required.';
+      } else if (!calculateAge(dateOfBirth)) {
+        errors.dateOfBirth = 'Enter a valid date of birth that is not in the future.';
+      }
+    } else if (targetStep === 4 && guardians.length > 0) {
+      for (let idx = 0; idx < guardians.length; idx += 1) {
+        const g = guardians[idx];
+        const label = g.fullName.trim() || `Guardian ${idx + 1}`;
+        if (g.fullName.trim().length < 2) {
+          setExpandedGuardianId(g.id);
+          errors[`guardian.${g.id}.fullName`] = 'Enter the guardian full name (at least 2 characters).';
+        }
+        if (g.phone.trim().length < 7) {
+          setExpandedGuardianId(g.id);
+          errors[`guardian.${g.id}.phone`] = `Enter a valid phone number (at least 7 digits) for ${label}.`;
+        }
+        if (g.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(g.email.trim())) {
+          setExpandedGuardianId(g.id);
+          errors[`guardian.${g.id}.email`] = 'Enter a valid email address or leave blank.';
+        }
+      }
+    }
+    return errors;
+  };
+
+  const getStepForField = (fieldKey: string): StudentStep => {
+    if (['firstName', 'middleName', 'lastName', 'dateOfBirth', 'gender', 'nationalNemisUpi', 'birthCertificateNumber'].includes(fieldKey)) {
+      return 2;
+    }
+    if (['county', 'subCounty', 'homeAddress', 'bloodGroup', 'allergies', 'specialNeeds', 'medicalNotes'].includes(fieldKey)) {
+      return 3;
+    }
+    if (fieldKey.startsWith('guardian.')) return 4;
+    return 1;
+  };
+
+  const goToStep = (next: StudentStep) => {
+    if (next === step || submitting) return;
+    setFormError(null);
+
+    // Moving backwards is always allowed.
+    if (next < step) {
+      setStep(next);
+      return;
+    }
+
+    // Moving forwards validates each skipped/current step.
+    for (let s = step; s < next; s += 1) {
+      const errs = getStepErrors(s as StudentStep);
+      if (Object.keys(errs).length > 0) {
+        setStep(s as StudentStep);
+        setFieldErrors(errs);
+        focusFirstInvalidField();
+        return;
+      }
+    }
+
+    setFieldErrors({});
+    setStep(next);
+    setMaxReachedStep((prev) => (next > prev ? next : prev));
+  };
+
+  const handleNext = () => {
+    if (step < 5) {
+      goToStep((step + 1) as StudentStep);
+    }
+  };
+
+  const handleBack = () => {
+    if (step > 1) {
+      setFormError(null);
+      setStep((step - 1) as StudentStep);
+    }
+  };
+
+  const handleFormKeyDown = (e: React.KeyboardEvent<HTMLFormElement>) => {
+    if (
+      e.key === 'Enter' &&
+      step < 5 &&
+      e.target instanceof HTMLElement &&
+      e.target.tagName !== 'TEXTAREA' &&
+      e.target.tagName !== 'BUTTON'
+    ) {
+      e.preventDefault();
+      handleNext();
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (step < 5) {
+      handleNext();
+      return;
+    }
     setFormError(null);
 
-    if (!selectedSchoolId) {
-      setFormError('Select a school to enroll this student in.');
-      scrollToSection('section-placement');
-      return;
-    }
-    if (!gradeLevel.trim()) {
-      setFormError('Select or enter the grade level.');
-      scrollToSection('section-placement');
-      return;
-    }
-    if (!stream.trim()) {
-      setFormError(
-        allSavedStreams.length === 0
-          ? 'No saved streams exist for this school yet. Add a stream in Academics before enrolling.'
-          : 'Select a saved stream for this student.'
-      );
-      scrollToSection('section-placement');
-      return;
-    }
-    if (!firstName.trim() || !lastName.trim()) {
-      setFormError('First name and last name are required.');
-      scrollToSection('section-identity');
-      return;
-    }
-    if (!dateOfBirth) {
-      setFormError('Date of birth is required.');
-      scrollToSection('section-identity');
-      return;
-    }
-    if (linkGuardianNow) {
-      if (guardianName.trim().length < 2) {
-        setFormError('Enter the guardian’s full name or turn off guardian linking for now.');
-        scrollToSection('section-guardian');
-        return;
-      }
-      if (guardianPhone.trim().length < 7) {
-        setFormError('Enter a valid guardian phone number (at least 7 digits).');
-        scrollToSection('section-guardian');
-        return;
-      }
-      if (guardianEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guardianEmail.trim())) {
-        setFormError('Enter a valid guardian email address or leave it blank.');
-        scrollToSection('section-guardian');
+    for (const s of [1, 2, 4] as StudentStep[]) {
+      const errs = getStepErrors(s);
+      if (Object.keys(errs).length > 0) {
+        setStep(s);
+        setFieldErrors(errs);
+        focusFirstInvalidField();
         return;
       }
     }
+
+    setFieldErrors({});
 
     setSubmitting(true);
     try {
@@ -511,42 +701,78 @@ export function AddStudentPage() {
         }
       );
 
-      let guardianWarning: string | null = null;
-      if (linkGuardianNow && guardianName.trim() && guardianPhone.trim()) {
-        try {
-          await apiFetch(`/students/${encodeURIComponent(created.student.id)}/guardians`, {
-            method: 'POST',
-            body: JSON.stringify({
-              fullName: guardianName.trim(),
-              phone: guardianPhone.trim(),
-              email: guardianEmail.trim() || '',
-              occupation: guardianOccupation.trim() || null,
-              relationship: guardianRelationship,
-              isPrimary: guardianIsPrimary,
-              isEmergencyContact: guardianIsEmergency,
-            }),
-          });
-        } catch (gErr) {
-          guardianWarning =
-            gErr instanceof Error ? gErr.message : 'Could not link guardian automatically.';
+      const guardianWarnings: string[] = [];
+      let linkedCount = 0;
+      if (guardians.length > 0) {
+        // Send non-primary guardians first and primary last so backend demotion logic
+        // preserves the user's selected primary guardian.
+        const orderedGuardians = [
+          ...guardians.filter((g) => !g.isPrimary),
+          ...guardians.filter((g) => g.isPrimary),
+        ];
+        for (const g of orderedGuardians) {
+          try {
+            await apiFetch(`/students/${encodeURIComponent(created.student.id)}/guardians`, {
+              method: 'POST',
+              body: JSON.stringify({
+                fullName: g.fullName.trim(),
+                phone: g.phone.trim(),
+                email: g.email.trim() || '',
+                nationalIdNumber: g.nationalIdNumber.trim() || null,
+                occupation: g.occupation.trim() || null,
+                relationship: g.relationship,
+                isPrimary: g.isPrimary,
+                isEmergencyContact: g.isEmergencyContact,
+              }),
+            });
+            linkedCount += 1;
+          } catch (gErr) {
+            const detail =
+              gErr instanceof Error ? gErr.message : 'Could not link guardian automatically.';
+            guardianWarnings.push(`${g.fullName.trim()}: ${detail}`);
+          }
         }
       }
 
-      if (guardianWarning) {
+      if (guardianWarnings.length > 0) {
         notify(
           'success',
-          `Enrolled ${fullName} (${created.student.admissionNumber}). Guardian link skipped: ${guardianWarning}`
+          `Enrolled ${fullName} (${created.student.admissionNumber}). Linked ${linkedCount}/${guardians.length} guardians. Skipped: ${guardianWarnings.join('; ')}`
+        );
+      } else if (linkedCount > 0) {
+        notify(
+          'success',
+          `Enrolled ${fullName} as ${created.student.admissionNumber} with ${linkedCount} ${
+            linkedCount === 1 ? 'guardian' : 'guardians'
+          } linked.`
         );
       } else {
-        notify(
-          'success',
-          `Enrolled ${fullName} as ${created.student.admissionNumber}.`
-        );
+        notify('success', `Enrolled ${fullName} as ${created.student.admissionNumber}.`);
       }
       navigate(`/app/students/${encodeURIComponent(created.student.id)}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to enroll student.';
-      setFormError(msg);
+      const extracted = extractApiFieldErrors(err);
+      const mapped =
+        Object.keys(extracted).length > 0
+          ? extracted
+          : inferFieldError(msg, [
+              { test: /first name/i, field: 'firstName' },
+              { test: /last name/i, field: 'lastName' },
+              { test: /birth|dob/i, field: 'dateOfBirth' },
+              { test: /grade/i, field: 'gradeLevel' },
+              { test: /stream/i, field: 'stream' },
+              { test: /school/i, field: 'schoolId' },
+              { test: /nemis|upi/i, field: 'nationalNemisUpi' },
+            ]);
+      const keys = Object.keys(mapped);
+      if (keys.length > 0) {
+        setFieldErrors(mapped);
+        setStep(getStepForField(keys[0]));
+        focusFirstInvalidField();
+      } else {
+        setFormError(msg);
+      }
       notify('error', msg);
     } finally {
       setSubmitting(false);
@@ -557,73 +783,101 @@ export function AddStudentPage() {
     <AppShell
       title="Add Student"
       breadcrumb="Students / Add Student"
-      actions={
-        <div className="flex items-center gap-2">
-          {canViewApplicants && (
-            <button
-              type="button"
-              onClick={() => navigate('/app/applicants')}
-              className="hidden sm:inline-flex h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-            >
-              <span>Applicants</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => navigate('/app/students/list')}
-            className="h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Student list</span>
-          </button>
-        </div>
-      }
     >
       {loadingSchools ? (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-14 text-center">
-          <Loader2 className="w-6 h-6 animate-spin text-[#228B22] mx-auto mb-2" />
-          <p className="text-sm text-slate-500 dark:text-slate-400">Loading enrollment form…</p>
+        <div className="space-y-6">
+          <PageHeader
+            initials={initials}
+            title="Enroll a student"
+            subtitle="Complete the guided steps below to register and place a student."
+            backAction={{ label: 'Students', onClick: () => navigate('/app/students/list') }}
+          />
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-14 text-center">
+            <Loader2 className="w-6 h-6 animate-spin text-[#228B22] mx-auto mb-2" />
+            <p className="text-sm text-slate-500 dark:text-slate-400">Loading enrollment wizard…</p>
+          </div>
         </div>
       ) : schools.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 text-center max-w-xl mx-auto">
-          <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-            No schools available
-          </h2>
-          <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
-            Create or switch to a school before enrolling students manually.
-          </p>
+        <div className="space-y-6">
+          <PageHeader
+            initials={initials}
+            title="Enroll a student"
+            subtitle="Complete the guided steps below to register and place a student."
+            backAction={{ label: 'Students', onClick: () => navigate('/app/students/list') }}
+          />
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 text-center max-w-xl mx-auto">
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              No schools available
+            </h2>
+            <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+              Create or switch to a school before enrolling students manually.
+            </p>
+          </div>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="space-y-6">
-          {/* Calm Editorial Header Strip */}
-          <header className="pb-5 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-            <div className="max-w-2xl">
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Direct Enrollment · Walk-in &amp; Assisted Intake
-              </p>
-              <h2 className="mt-1 font-display text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 text-balance">
-                Enroll a student directly
-              </h2>
-              <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                Register walk-in or staff-assisted students without an online application.
-                Admission number and admission date are assigned automatically on save.
-              </p>
-            </div>
-            {canViewApplicants && (
-              <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400 shrink-0">
-                <span>Already applied online?</span>
+        <form onSubmit={handleSubmit} onKeyDown={handleFormKeyDown} noValidate className="space-y-6">
+          {/* Unified Identity Hero Header + Step Navigation */}
+          <PageHeader
+            initials={initials}
+            mediaSize="lg"
+            backAction={{
+              label: 'Students',
+              onClick: () => navigate('/app/students/list'),
+            }}
+            breadcrumbs={[{ label: 'Add Student' }]}
+            title={fullName || 'Enroll a student'}
+            subtitle="Complete the guided steps below. Admission number and admission date are assigned automatically on save."
+            meta={[
+              selectedSchool?.name,
+              selectedCampus?.name,
+              gradeLevel.trim()
+                ? `${gradeLevel.trim()}${stream.trim() ? ` ${stream.trim()}` : ''}`
+                : undefined,
+              `Step ${step} of ${wizardSteps.length}`,
+            ]}
+            aside={
+              !canViewApplicants
+                ? {
+                    label: 'Auto-generated admission number',
+                    value: 'Direct enrollment',
+                  }
+                : undefined
+            }
+            actions={
+              <>
+                {canViewApplicants && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/app/applicants')}
+                    className={PAGE_HEADER_SECONDARY_BTN}
+                  >
+                    <span>Enroll from applicants</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => navigate('/app/applicants')}
-                  className="font-semibold text-[#1B6E1B] dark:text-[#4ade80] hover:underline inline-flex items-center gap-1 whitespace-nowrap"
+                  onClick={() => navigate('/app/students/list')}
+                  className={PAGE_HEADER_SECONDARY_BTN}
                 >
-                  <span>Enroll from applicant details</span>
-                  <ArrowUpRight className="w-3.5 h-3.5" />
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Student list</span>
                 </button>
+              </>
+            }
+            footer={
+              <div className="px-5 sm:px-6 pt-3 pb-3 bg-white dark:bg-slate-900">
+                <StepWizardNav
+                  ariaLabel="Student enrollment steps"
+                  steps={wizardSteps}
+                  currentStep={step}
+                  maxReachedStep={maxReachedStep}
+                  disabled={submitting}
+                  onSelectStep={(id) => goToStep(id as StudentStep)}
+                />
               </div>
-            )}
-          </header>
+            }
+          />
 
           {formError && (
             <div
@@ -635,824 +889,1162 @@ export function AddStudentPage() {
           )}
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Main Enrollment Flow */}
-            <div className="lg:col-span-8 space-y-6">
-              {/* 01. Placement & Enrollment */}
-              <section
-                id="section-placement"
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 scroll-mt-6"
+            {/* Active Step Panel */}
+            <div className="lg:col-span-8">
+              <div
+                key={step}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden animate-darasa-fade-in"
               >
-                <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      01. Placement &amp; enrollment
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      School, branch, grade, saved stream, intake cycle, and learner preferences.
-                    </p>
-                  </div>
-                  {/* Interactive Enrollment Type Segmented Control */}
-                  <div
-                    role="group"
-                    aria-label="Enrollment type"
-                    className="inline-flex items-center p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80"
-                  >
-                    {(
-                      [
-                        { value: 'WALK_IN', label: 'Walk-in / assisted' },
-                        { value: 'TRANSFER', label: 'Transfer student' },
-                      ] as const
-                    ).map((opt) => {
-                      const active = enrollmentSource === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => setEnrollmentSource(opt.value)}
-                          className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors ${
-                            active
-                              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="p-6 space-y-6">
-                  {/* School & Branch */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <FormFieldLabel htmlFor="stu-school" label="School" required />
-                      <select
-                        id="stu-school"
-                        value={selectedSchoolId}
-                        onChange={(e) => setSelectedSchoolId(e.target.value)}
-                        required
-                        className={INPUT_CLASS}
+                {/* Step 1: Placement */}
+                {step === 1 && (
+                  <>
+                    <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                          Placement &amp; enrollment
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          Choose the school, branch, grade level, saved stream, and intake cycle.
+                        </p>
+                      </div>
+                      <div
+                        role="group"
+                        aria-label="Enrollment type"
+                        className="inline-flex items-center p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80"
                       >
-                        {schools.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.name} ({s.code})
-                          </option>
-                        ))}
-                      </select>
+                        {(
+                          [
+                            { value: 'WALK_IN', label: 'Walk-in' },
+                            { value: 'TRANSFER', label: 'Transfer' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = enrollmentSource === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => setEnrollmentSource(opt.value)}
+                              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors ${
+                                active
+                                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
 
-                    {campuses.length > 1 ? (
-                      <div>
-                        <FormFieldLabel htmlFor="stu-campus" label="Branch / campus" required />
-                        <select
-                          id="stu-campus"
-                          value={campusId}
-                          onChange={(e) => setCampusId(e.target.value)}
-                          required
-                          className={INPUT_CLASS}
-                        >
-                          {campuses.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    ) : (
-                      <div>
-                        <FormFieldLabel htmlFor="stu-campus-single" label="Branch / campus" />
-                        <input
-                          id="stu-campus-single"
-                          type="text"
-                          readOnly
-                          value={selectedCampus?.name ?? 'Main Campus'}
-                          className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 text-sm text-slate-600 dark:text-slate-300 cursor-default focus:outline-none"
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Grade, Saved Stream, Boarding */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div>
-                      <FormFieldLabel htmlFor="stu-grade" label="Grade level" required />
-                      {gradeLevels.length > 0 ? (
-                        <select
-                          id="stu-grade"
-                          value={gradeLevel}
-                          onChange={(e) => setGradeLevel(e.target.value)}
-                          required
-                          className={INPUT_CLASS}
-                        >
-                          <option value="">Select grade</option>
-                          {gradeLevels.map((g) => (
-                            <option key={g.id} value={g.name}>
-                              {g.name}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input
-                          id="stu-grade"
-                          required
-                          value={gradeLevel}
-                          onChange={(e) => setGradeLevel(e.target.value)}
-                          placeholder="e.g. Grade 4"
-                          className={INPUT_CLASS}
-                        />
-                      )}
-                    </div>
-
-                    <div>
-                      <div className="flex items-baseline justify-between gap-2 mb-1.5">
-                        <label
-                          htmlFor="stu-stream"
-                          className="text-xs font-medium text-slate-700 dark:text-slate-300"
-                        >
-                          Stream
-                          <span className="ml-0.5 text-red-600 dark:text-red-400 font-semibold">*</span>
-                        </label>
-                        {canManageAcademics && (
-                          <button
-                            type="button"
-                            onClick={() => navigate('/app/academics/streams')}
-                            className="text-[11px] font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline whitespace-nowrap"
+                    <div className="p-6 space-y-6">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <FormFieldLabel htmlFor="stu-school" label="School" required />
+                          <select
+                            id="stu-school"
+                            value={selectedSchoolId}
+                            aria-invalid={Boolean(fieldErrors.schoolId)}
+                            onChange={(e) => {
+                              setSelectedSchoolId(e.target.value);
+                              setFieldErrors((p) => clearFieldError(p, 'schoolId'));
+                            }}
+                            required
+                            className={INPUT_CLASS}
                           >
-                            Manage streams
-                          </button>
+                            {schools.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.name} ({s.code})
+                              </option>
+                            ))}
+                          </select>
+                          <FieldError message={fieldErrors.schoolId} />
+                        </div>
+
+                        {campuses.length > 1 ? (
+                          <div>
+                            <FormFieldLabel htmlFor="stu-campus" label="Branch / campus" required />
+                            <select
+                              id="stu-campus"
+                              value={campusId}
+                              onChange={(e) => setCampusId(e.target.value)}
+                              required
+                              className={INPUT_CLASS}
+                            >
+                              {campuses.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        ) : (
+                          <div>
+                            <FormFieldLabel htmlFor="stu-campus-single" label="Branch / campus" />
+                            <input
+                              id="stu-campus-single"
+                              type="text"
+                              readOnly
+                              value={selectedCampus?.name ?? 'Main Campus'}
+                              className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 text-sm text-slate-600 dark:text-slate-300 cursor-default focus:outline-none"
+                            />
+                          </div>
                         )}
                       </div>
-                      {loadingAcademics ? (
-                        <div className="h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 flex items-center gap-2 text-xs text-slate-500">
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>Loading streams…</span>
-                        </div>
-                      ) : allSavedStreams.length > 0 ? (
-                        <select
-                          id="stu-stream"
-                          value={stream}
-                          onChange={(e) => setStream(e.target.value)}
-                          required
-                          className={INPUT_CLASS}
-                        >
-                          <option value="">Select saved stream</option>
-                          {matchingStreams.length > 0 && otherSchoolStreams.length > 0 ? (
-                            <>
-                              <optgroup label="Assigned to selected grade">
-                                {matchingStreams.map((s) => (
-                                  <option key={`m-${s}`} value={s}>
-                                    {s}
-                                  </option>
-                                ))}
-                              </optgroup>
-                              <optgroup label="Other saved streams">
-                                {otherSchoolStreams.map((s) => (
-                                  <option key={`o-${s}`} value={s}>
-                                    {s}
-                                  </option>
-                                ))}
-                              </optgroup>
-                            </>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div>
+                          <FormFieldLabel htmlFor="stu-grade" label="Grade level" required />
+                          {gradeLevels.length > 0 ? (
+                            <select
+                              id="stu-grade"
+                              value={gradeLevel}
+                              aria-invalid={Boolean(fieldErrors.gradeLevel)}
+                              onChange={(e) => {
+                                setGradeLevel(e.target.value);
+                                setFieldErrors((p) => clearFieldError(p, 'gradeLevel'));
+                              }}
+                              required
+                              className={INPUT_CLASS}
+                            >
+                              <option value="">Select grade</option>
+                              {gradeLevels.map((g) => (
+                                <option key={g.id} value={g.name}>
+                                  {g.name}
+                                </option>
+                              ))}
+                            </select>
                           ) : (
-                            allSavedStreams.map((s) => (
-                              <option key={s} value={s}>
-                                {s}
-                              </option>
-                            ))
+                            <input
+                              id="stu-grade"
+                              required
+                              aria-invalid={Boolean(fieldErrors.gradeLevel)}
+                              value={gradeLevel}
+                              onChange={(e) => {
+                                setGradeLevel(e.target.value);
+                                setFieldErrors((p) => clearFieldError(p, 'gradeLevel'));
+                              }}
+                              placeholder="e.g. Grade 4"
+                              className={INPUT_CLASS}
+                            />
                           )}
-                        </select>
-                      ) : academicsUnavailable ? (
-                        <input
-                          id="stu-stream"
-                          required
-                          value={stream}
-                          onChange={(e) => setStream(e.target.value)}
-                          placeholder="Enter stream name"
-                          className={INPUT_CLASS}
-                        />
-                      ) : (
-                        <select
-                          id="stu-stream"
-                          value=""
-                          disabled
-                          className={`${INPUT_CLASS} disabled:opacity-65`}
-                        >
-                          <option value="">No saved streams yet</option>
-                        </select>
-                      )}
-                      {!loadingAcademics && !academicsUnavailable && allSavedStreams.length === 0 && (
-                        <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">
-                          Add streams in Academics → Streams first to assign this learner.
-                        </p>
-                      )}
-                    </div>
+                          <FieldError message={fieldErrors.gradeLevel} />
+                        </div>
 
-                    <div>
-                      <FormFieldLabel htmlFor="stu-boarding" label="Day / boarding" optional />
-                      <select
-                        id="stu-boarding"
-                        value={boardingPreference}
-                        onChange={(e) =>
-                          setBoardingPreference(e.target.value as BoardingPreference | '')
-                        }
-                        className={INPUT_CLASS}
-                      >
-                        <option value="">No preference</option>
-                        <option value="DAY">Day scholar</option>
-                        <option value="BOARDING">Boarding</option>
-                        <option value="FLEXIBLE">Day or boarding (flexible)</option>
-                      </select>
-                    </div>
-                  </div>
+                        <div>
+                          <FormFieldLabel htmlFor="stu-stream" label="Stream" required />
+                          {loadingAcademics ? (
+                            <div className="h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 flex items-center gap-2 text-xs text-slate-500">
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>Loading streams…</span>
+                            </div>
+                          ) : allSavedStreams.length > 0 ? (
+                            <select
+                              id="stu-stream"
+                              value={stream}
+                              aria-invalid={Boolean(fieldErrors.stream)}
+                              onChange={(e) => {
+                                setStream(e.target.value);
+                                setFieldErrors((p) => clearFieldError(p, 'stream'));
+                              }}
+                              required
+                              className={INPUT_CLASS}
+                            >
+                              <option value="">Select stream</option>
+                              {allSavedStreams.map((s) => (
+                                <option key={s} value={s}>
+                                  {s}
+                                </option>
+                              ))}
+                            </select>
+                          ) : academicsUnavailable ? (
+                            <input
+                              id="stu-stream"
+                              required
+                              aria-invalid={Boolean(fieldErrors.stream)}
+                              value={stream}
+                              onChange={(e) => {
+                                setStream(e.target.value);
+                                setFieldErrors((p) => clearFieldError(p, 'stream'));
+                              }}
+                              placeholder="Enter stream name"
+                              className={INPUT_CLASS}
+                            />
+                          ) : (
+                            <select
+                              id="stu-stream"
+                              value=""
+                              disabled
+                              aria-invalid={Boolean(fieldErrors.stream)}
+                              className={`${INPUT_CLASS} disabled:opacity-65`}
+                            >
+                              <option value="">No saved streams yet</option>
+                            </select>
+                          )}
+                          <FieldError message={fieldErrors.stream} />
+                          {!loadingAcademics && !academicsUnavailable && allSavedStreams.length === 0 && (
+                            <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">
+                              Add streams in Academics first to assign this learner.
+                            </p>
+                          )}
+                        </div>
 
-                  {/* Intake Cycle & Meal Plan */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div>
-                      <FormFieldLabel htmlFor="stu-intake-year" label="Intake year" optional />
-                      <input
-                        id="stu-intake-year"
-                        type="text"
-                        inputMode="numeric"
-                        placeholder="e.g. 2027"
-                        value={intakeYear}
-                        onChange={(e) => setIntakeYear(e.target.value)}
-                        className={`${INPUT_CLASS} font-mono tabular-nums`}
-                      />
-                    </div>
-                    <div>
-                      <FormFieldLabel htmlFor="stu-intake-term" label="Intake term" optional />
-                      <select
-                        id="stu-intake-term"
-                        value={intakeTerm}
-                        onChange={(e) => setIntakeTerm(e.target.value as IntakeTerm | '')}
-                        className={INPUT_CLASS}
-                      >
-                        <option value="">Select term</option>
-                        <option value="TERM_1">Term 1</option>
-                        <option value="TERM_2">Term 2</option>
-                        <option value="TERM_3">Term 3</option>
-                      </select>
-                    </div>
-                    <div>
-                      <FormFieldLabel htmlFor="stu-meal" label="Meal plan" optional />
-                      <select
-                        id="stu-meal"
-                        value={mealPlanPreference}
-                        onChange={(e) =>
-                          setMealPlanPreference(e.target.value as MealPlanPreference | '')
-                        }
-                        className={INPUT_CLASS}
-                      >
-                        <option value="">No preference</option>
-                        <option value="SCHOOL_LUNCH">School lunch program</option>
-                        <option value="PACKED_LUNCH">Packed lunch from home</option>
-                        <option value="NOT_APPLICABLE">Not applicable</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  {/* Prior Schooling & Student Preferences */}
-                  <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <FormFieldLabel htmlFor="stu-prev-school" label="Previous school" optional />
-                        <input
-                          id="stu-prev-school"
-                          type="text"
-                          value={previousSchool}
-                          onChange={(e) => setPreviousSchool(e.target.value)}
-                          placeholder="Name of last school attended"
-                          className={INPUT_CLASS}
-                        />
+                        <div>
+                          <FormFieldLabel htmlFor="stu-boarding" label="Day / boarding" optional />
+                          <select
+                            id="stu-boarding"
+                            value={boardingPreference}
+                            onChange={(e) =>
+                              setBoardingPreference(e.target.value as BoardingPreference | '')
+                            }
+                            className={INPUT_CLASS}
+                          >
+                            <option value="">No preference</option>
+                            <option value="DAY">Day scholar</option>
+                            <option value="BOARDING">Boarding</option>
+                          </select>
+                        </div>
                       </div>
-                      <div>
-                        <FormFieldLabel
-                          htmlFor="stu-prev-grade"
-                          label="Previous grade completed"
-                          optional
-                        />
-                        <input
-                          id="stu-prev-grade"
-                          type="text"
-                          value={previousGradeCompleted}
-                          onChange={(e) => setPreviousGradeCompleted(e.target.value)}
-                          placeholder="e.g. Grade 3"
-                          className={INPUT_CLASS}
-                        />
-                      </div>
-                    </div>
 
-                    {enrollmentSource === 'TRANSFER' && (
-                      <div>
-                        <FormFieldLabel
-                          htmlFor="stu-transfer-reason"
-                          label="Reason for transfer"
-                          optional
-                        />
-                        <textarea
-                          id="stu-transfer-reason"
-                          rows={2}
-                          maxLength={500}
-                          value={reasonForTransfer}
-                          onChange={(e) => setReasonForTransfer(e.target.value)}
-                          placeholder="e.g. Family relocation, curriculum transition, sibling enrolled…"
-                          className={TEXTAREA_CLASS}
-                        />
-                      </div>
-                    )}
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
-                      <div>
-                        <FormFieldLabel
-                          htmlFor="stu-cocurricular"
-                          label="Co-curricular interests"
-                          optional
-                        />
-                        <input
-                          id="stu-cocurricular"
-                          type="text"
-                          value={coCurricularInterests}
-                          onChange={(e) => setCoCurricularInterests(e.target.value)}
-                          placeholder="e.g. Football, Music, Robotics, Debate"
-                          className={INPUT_CLASS}
-                        />
-                      </div>
-                      <div className="pb-2.5">
-                        <label
-                          htmlFor="stu-transport"
-                          className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer"
-                        >
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div>
+                          <FormFieldLabel htmlFor="stu-intake-year" label="Intake year" optional />
                           <input
-                            id="stu-transport"
-                            type="checkbox"
-                            checked={transportRequired}
-                            onChange={(e) => setTransportRequired(e.target.checked)}
-                            className="rounded border-slate-300 dark:border-slate-600 text-[#228B22] focus:ring-[#228B22]"
+                            id="stu-intake-year"
+                            type="text"
+                            inputMode="numeric"
+                            placeholder="e.g. 2027"
+                            value={intakeYear}
+                            onChange={(e) => setIntakeYear(e.target.value)}
+                            className={`${INPUT_CLASS} font-mono tabular-nums`}
                           />
-                          School transport / bus service required
-                        </label>
+                        </div>
+                        <div>
+                          <FormFieldLabel htmlFor="stu-intake-term" label="Intake term" optional />
+                          <select
+                            id="stu-intake-term"
+                            value={intakeTerm}
+                            onChange={(e) => setIntakeTerm(e.target.value as IntakeTerm | '')}
+                            className={INPUT_CLASS}
+                          >
+                            <option value="">Select term</option>
+                            <option value="TERM_1">Term 1</option>
+                            <option value="TERM_2">Term 2</option>
+                            <option value="TERM_3">Term 3</option>
+                          </select>
+                        </div>
+                        <div>
+                          <FormFieldLabel htmlFor="stu-meal" label="Meal plan" optional />
+                          <select
+                            id="stu-meal"
+                            value={mealPlanPreference}
+                            onChange={(e) =>
+                              setMealPlanPreference(e.target.value as MealPlanPreference | '')
+                            }
+                            className={INPUT_CLASS}
+                          >
+                            <option value="">No preference</option>
+                            <option value="SCHOOL_LUNCH">School lunch program</option>
+                            <option value="PACKED_LUNCH">Packed lunch from home</option>
+                            <option value="NOT_APPLICABLE">Not applicable</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div>
+                            <FormFieldLabel htmlFor="stu-prev-school" label="Previous school" optional />
+                            <input
+                              id="stu-prev-school"
+                              type="text"
+                              value={previousSchool}
+                              onChange={(e) => setPreviousSchool(e.target.value)}
+                              placeholder="Name of last school attended"
+                              className={INPUT_CLASS}
+                            />
+                          </div>
+                          <div>
+                            <FormFieldLabel
+                              htmlFor="stu-prev-grade"
+                              label="Previous grade completed"
+                              optional
+                            />
+                            <input
+                              id="stu-prev-grade"
+                              type="text"
+                              value={previousGradeCompleted}
+                              onChange={(e) => setPreviousGradeCompleted(e.target.value)}
+                              placeholder="e.g. Grade 3"
+                              className={INPUT_CLASS}
+                            />
+                          </div>
+                        </div>
+
+                        {enrollmentSource === 'TRANSFER' && (
+                          <div>
+                            <FormFieldLabel
+                              htmlFor="stu-transfer-reason"
+                              label="Reason for transfer"
+                              optional
+                            />
+                            <textarea
+                              id="stu-transfer-reason"
+                              rows={2}
+                              maxLength={500}
+                              value={reasonForTransfer}
+                              onChange={(e) => setReasonForTransfer(e.target.value)}
+                              placeholder="e.g. Family relocation, curriculum transition, sibling enrolled…"
+                              className={TEXTAREA_CLASS}
+                            />
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                          <div>
+                            <FormFieldLabel
+                              htmlFor="stu-cocurricular"
+                              label="Co-curricular interests"
+                              optional
+                            />
+                            <input
+                              id="stu-cocurricular"
+                              type="text"
+                              value={coCurricularInterests}
+                              onChange={(e) => setCoCurricularInterests(e.target.value)}
+                              placeholder="e.g. Football, Music, Robotics, Debate"
+                              className={INPUT_CLASS}
+                            />
+                          </div>
+                          <div className="pb-2.5">
+                            <label
+                              htmlFor="stu-transport"
+                              className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer"
+                            >
+                              <input
+                                id="stu-transport"
+                                type="checkbox"
+                                checked={transportRequired}
+                                onChange={(e) => setTransportRequired(e.target.checked)}
+                                className="rounded border-slate-300 dark:border-slate-600 text-[#228B22] focus:ring-[#228B22]"
+                              />
+                              <span>School transport / bus service required</span>
+                            </label>
+                          </div>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </div>
-              </section>
+                  </>
+                )}
 
-              {/* 02. Learner Identity */}
-              <section
-                id="section-identity"
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 scroll-mt-6"
-              >
-                <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800">
-                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    02. Learner identity
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Official student details displayed on rosters, ID cards, and academic reports.
-                  </p>
-                </div>
-
-                <div className="p-6 space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div>
-                      <FormFieldLabel htmlFor="stu-first" label="First name" required />
-                      <input
-                        id="stu-first"
-                        required
-                        value={firstName}
-                        onChange={(e) => setFirstName(e.target.value)}
-                        placeholder="Amani"
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-                    <div>
-                      <FormFieldLabel htmlFor="stu-middle" label="Middle name" optional />
-                      <input
-                        id="stu-middle"
-                        value={middleName}
-                        onChange={(e) => setMiddleName(e.target.value)}
-                        placeholder="Wanjiru"
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-                    <div>
-                      <FormFieldLabel htmlFor="stu-last" label="Last name" required />
-                      <input
-                        id="stu-last"
-                        required
-                        value={lastName}
-                        onChange={(e) => setLastName(e.target.value)}
-                        placeholder="Kamau"
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div>
-                      <FormFieldLabel label="Date of birth" required />
-                      <DatePicker
-                        required
-                        value={dateOfBirth}
-                        ariaLabel="Date of birth"
-                        onChange={setDateOfBirth}
-                      />
-                    </div>
-                    <div>
-                      <FormFieldLabel htmlFor="stu-age" label="Age" />
-                      <input
-                        id="stu-age"
-                        type="text"
-                        readOnly
-                        value={studentAge}
-                        title={studentAgeDetail}
-                        aria-describedby="stu-age-hint"
-                        className={READONLY_CLASS}
-                      />
-                      <p
-                        id="stu-age-hint"
-                        className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums"
-                      >
-                        {studentAgeDetail}
+                {/* Step 2: Identity */}
+                {step === 2 && (
+                  <>
+                    <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800">
+                      <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                        Learner identity
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Official details displayed on class rosters, student ID cards, and academic reports.
                       </p>
                     </div>
-                    <div>
-                      <FormFieldLabel htmlFor="stu-gender" label="Gender" required />
-                      <select
-                        id="stu-gender"
-                        value={gender}
-                        onChange={(e) => setGender(e.target.value as Gender)}
-                        className={INPUT_CLASS}
-                      >
-                        <option value="FEMALE">Female</option>
-                        <option value="MALE">Male</option>
-                        <option value="OTHER">Other</option>
-                      </select>
-                    </div>
-                  </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div>
-                      <FormFieldLabel htmlFor="stu-nemis" label="NEMIS / UPI" optional />
-                      <input
-                        id="stu-nemis"
-                        value={nationalNemisUpi}
-                        onChange={(e) => setNationalNemisUpi(e.target.value)}
-                        placeholder="e.g. NEM-482910"
-                        className={`${INPUT_CLASS} font-mono tabular-nums`}
-                      />
-                    </div>
-                    <div>
-                      <FormFieldLabel
-                        htmlFor="stu-birth-cert"
-                        label="Birth certificate no."
-                        optional
-                      />
-                      <input
-                        id="stu-birth-cert"
-                        value={birthCertificateNumber}
-                        onChange={(e) => setBirthCertificateNumber(e.target.value)}
-                        placeholder="Entry / serial number"
-                        className={`${INPUT_CLASS} font-mono tabular-nums`}
-                      />
-                    </div>
-                    <div>
-                      <FormFieldLabel htmlFor="stu-nationality" label="Nationality" optional />
-                      <input
-                        id="stu-nationality"
-                        value={nationality}
-                        onChange={(e) => setNationality(e.target.value)}
-                        placeholder="e.g. Kenyan"
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <FormFieldLabel htmlFor="stu-religion" label="Religion" optional />
-                      <input
-                        id="stu-religion"
-                        value={religion}
-                        onChange={(e) => setReligion(e.target.value)}
-                        placeholder="Optional"
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-                    <div>
-                      <FormFieldLabel
-                        htmlFor="stu-languages"
-                        label="Languages spoken"
-                        optional
-                      />
-                      <input
-                        id="stu-languages"
-                        value={languagesSpoken}
-                        onChange={(e) => setLanguagesSpoken(e.target.value)}
-                        placeholder="e.g. English, Kiswahili"
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-              {/* 03. Residential Address */}
-              <section
-                id="section-residence"
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 scroll-mt-6"
-              >
-                <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800">
-                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    03. Residential address
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Home location used for bus routing, correspondence, and emergency outreach.
-                  </p>
-                </div>
-
-                <div className="p-6 space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <FormFieldLabel htmlFor="stu-county" label="County" optional />
-                      <select
-                        id="stu-county"
-                        value={county}
-                        onChange={(e) => {
-                          setCounty(e.target.value);
-                          setSubCounty('');
-                        }}
-                        className={INPUT_CLASS}
-                      >
-                        <option value="">Select county</option>
-                        {KENYA_COUNTIES.map((c) => (
-                          <option key={c.code} value={c.name}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <FormFieldLabel htmlFor="stu-sub-county" label="Sub-county" optional />
-                      <select
-                        id="stu-sub-county"
-                        value={subCounty}
-                        disabled={!county}
-                        onChange={(e) => setSubCounty(e.target.value)}
-                        className={`${INPUT_CLASS} disabled:opacity-60`}
-                      >
-                        <option value="">
-                          {county ? 'Select sub-county' : 'Select county first'}
-                        </option>
-                        {subCountiesForCounty.map((sc) => (
-                          <option key={sc} value={sc}>
-                            {sc}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                  <div>
-                    <FormFieldLabel
-                      htmlFor="stu-home-address"
-                      label="Home address / estate"
-                      optional
-                    />
-                    <input
-                      id="stu-home-address"
-                      type="text"
-                      value={homeAddress}
-                      onChange={(e) => setHomeAddress(e.target.value)}
-                      placeholder="Estate, road, apartment, or P.O. Box"
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-                </div>
-              </section>
-
-              {/* 04. Health & Learning Support */}
-              <section
-                id="section-health"
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 scroll-mt-6"
-              >
-                <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800">
-                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    04. Health &amp; learning support
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Key medical, dietary, or classroom accommodation notes for staff care.
-                  </p>
-                </div>
-
-                <div className="p-6 space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div>
-                      <FormFieldLabel htmlFor="stu-blood" label="Blood group" optional />
-                      <select
-                        id="stu-blood"
-                        value={bloodGroup}
-                        onChange={(e) => setBloodGroup(e.target.value)}
-                        className={INPUT_CLASS}
-                      >
-                        <option value="">Select blood group</option>
-                        {BLOOD_GROUPS.map((bg) => (
-                          <option key={bg} value={bg}>
-                            {bg}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <FormFieldLabel htmlFor="stu-allergies" label="Known allergies" optional />
-                      <input
-                        id="stu-allergies"
-                        value={allergies}
-                        onChange={(e) => setAllergies(e.target.value)}
-                        placeholder="Food, medication, or environmental"
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-                    <div>
-                      <FormFieldLabel
-                        htmlFor="stu-special-needs"
-                        label="Special needs / support"
-                        optional
-                      />
-                      <input
-                        id="stu-special-needs"
-                        value={specialNeeds}
-                        onChange={(e) => setSpecialNeeds(e.target.value)}
-                        placeholder="Accessibility, sensory, or IEP"
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <FormFieldLabel
-                      htmlFor="stu-medical"
-                      label="Medical or learning support notes"
-                      optional
-                    />
-                    <textarea
-                      id="stu-medical"
-                      rows={3}
-                      maxLength={500}
-                      value={medicalNotes}
-                      onChange={(e) => setMedicalNotes(e.target.value)}
-                      placeholder="Ongoing medication, dietary restrictions, or emergency medical guidance…"
-                      className={TEXTAREA_CLASS}
-                    />
-                  </div>
-                </div>
-              </section>
-
-              {/* 05. Parent / Guardian (Optional Quick Link) */}
-              <section
-                id="section-guardian"
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 scroll-mt-6"
-              >
-                <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">
-                  <div>
-                    <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      05. Primary parent / guardian
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Optionally link a parent or guardian now. Additional contacts can be added on the student profile.
-                    </p>
-                  </div>
-                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer shrink-0">
-                    <input
-                      type="checkbox"
-                      checked={linkGuardianNow}
-                      onChange={(e) => setLinkGuardianNow(e.target.checked)}
-                      className="rounded border-slate-300 dark:border-slate-600 text-[#228B22] focus:ring-[#228B22]"
-                    />
-                    <span>Link now</span>
-                  </label>
-                </div>
-
-                {linkGuardianNow ? (
-                  <div className="p-6 space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <FormFieldLabel
-                          htmlFor="stu-g-name"
-                          label="Full name"
-                          required
-                        />
-                        <input
-                          id="stu-g-name"
-                          value={guardianName}
-                          onChange={(e) => setGuardianName(e.target.value)}
-                          placeholder="e.g. Jane Wanjiku"
-                          className={INPUT_CLASS}
-                        />
+                    <div className="p-6 space-y-5">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div>
+                          <FormFieldLabel htmlFor="stu-first" label="First name" required />
+                          <input
+                            id="stu-first"
+                            required
+                            aria-invalid={Boolean(fieldErrors.firstName)}
+                            value={firstName}
+                            onChange={(e) => {
+                              setFirstName(e.target.value);
+                              setFieldErrors((p) => clearFieldError(p, 'firstName'));
+                            }}
+                            placeholder="Amani"
+                            className={INPUT_CLASS}
+                          />
+                          <FieldError message={fieldErrors.firstName} />
+                        </div>
+                        <div>
+                          <FormFieldLabel htmlFor="stu-middle" label="Middle name" optional />
+                          <input
+                            id="stu-middle"
+                            value={middleName}
+                            onChange={(e) => setMiddleName(e.target.value)}
+                            placeholder="Wanjiru"
+                            className={INPUT_CLASS}
+                          />
+                        </div>
+                        <div>
+                          <FormFieldLabel htmlFor="stu-last" label="Last name" required />
+                          <input
+                            id="stu-last"
+                            required
+                            aria-invalid={Boolean(fieldErrors.lastName)}
+                            value={lastName}
+                            onChange={(e) => {
+                              setLastName(e.target.value);
+                              setFieldErrors((p) => clearFieldError(p, 'lastName'));
+                            }}
+                            placeholder="Kamau"
+                            className={INPUT_CLASS}
+                          />
+                          <FieldError message={fieldErrors.lastName} />
+                        </div>
                       </div>
-                      <div>
-                        <FormFieldLabel
-                          htmlFor="stu-g-rel"
-                          label="Relationship"
-                          required
-                        />
-                        <select
-                          id="stu-g-rel"
-                          value={guardianRelationship}
-                          onChange={(e) =>
-                            setGuardianRelationship(e.target.value as GuardianRelationship)
-                          }
-                          className={INPUT_CLASS}
-                        >
-                          <option value="MOTHER">Mother</option>
-                          <option value="FATHER">Father</option>
-                          <option value="GUARDIAN">Guardian</option>
-                          <option value="SPONSOR">Sponsor</option>
-                          <option value="OTHER">Other</option>
-                        </select>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div>
+                          <FormFieldLabel label="Date of birth" required />
+                          <DatePicker
+                            required
+                            value={dateOfBirth}
+                            ariaLabel="Date of birth"
+                            onChange={(val) => {
+                              setDateOfBirth(val);
+                              setFieldErrors((p) => clearFieldError(p, 'dateOfBirth'));
+                            }}
+                          />
+                          <FieldError message={fieldErrors.dateOfBirth} />
+                        </div>
+                        <div>
+                          <FormFieldLabel htmlFor="stu-age" label="Age" />
+                          <input
+                            id="stu-age"
+                            type="text"
+                            readOnly
+                            value={studentAge}
+                            title={studentAgeDetail}
+                            aria-describedby="stu-age-hint"
+                            className={READONLY_CLASS}
+                          />
+                          <p
+                            id="stu-age-hint"
+                            className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums"
+                          >
+                            {studentAgeDetail}
+                          </p>
+                        </div>
+                        <div>
+                          <FormFieldLabel htmlFor="stu-gender" label="Gender" required />
+                          <select
+                            id="stu-gender"
+                            value={gender}
+                            onChange={(e) => setGender(e.target.value as Gender)}
+                            className={INPUT_CLASS}
+                          >
+                            <option value="FEMALE">Female</option>
+                            <option value="MALE">Male</option>
+                            <option value="OTHER">Other</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                          <div>
+                            <FormFieldLabel htmlFor="stu-nemis" label="NEMIS / UPI" optional />
+                            <input
+                              id="stu-nemis"
+                              value={nationalNemisUpi}
+                              onChange={(e) => setNationalNemisUpi(e.target.value)}
+                              placeholder="e.g. NEM-482910"
+                              className={`${INPUT_CLASS} font-mono tabular-nums`}
+                            />
+                          </div>
+                          <div>
+                            <FormFieldLabel
+                              htmlFor="stu-birth-cert"
+                              label="Birth certificate no."
+                              optional
+                            />
+                            <input
+                              id="stu-birth-cert"
+                              value={birthCertificateNumber}
+                              onChange={(e) => setBirthCertificateNumber(e.target.value)}
+                              placeholder="Entry / serial number"
+                              className={`${INPUT_CLASS} font-mono tabular-nums`}
+                            />
+                          </div>
+                          <div>
+                            <FormFieldLabel htmlFor="stu-nationality" label="Nationality" optional />
+                            <input
+                              id="stu-nationality"
+                              value={nationality}
+                              onChange={(e) => setNationality(e.target.value)}
+                              placeholder="e.g. Kenyan"
+                              className={INPUT_CLASS}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div>
+                            <FormFieldLabel htmlFor="stu-religion" label="Religion" optional />
+                            <input
+                              id="stu-religion"
+                              value={religion}
+                              onChange={(e) => setReligion(e.target.value)}
+                              placeholder="Optional"
+                              className={INPUT_CLASS}
+                            />
+                          </div>
+                          <div>
+                            <FormFieldLabel
+                              htmlFor="stu-languages"
+                              label="Languages spoken"
+                              optional
+                            />
+                            <input
+                              id="stu-languages"
+                              value={languagesSpoken}
+                              onChange={(e) => setLanguagesSpoken(e.target.value)}
+                              placeholder="e.g. English, Kiswahili"
+                              className={INPUT_CLASS}
+                            />
+                          </div>
+                        </div>
                       </div>
                     </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                      <div>
-                        <FormFieldLabel
-                          htmlFor="stu-g-phone"
-                          label="Phone number"
-                          required
-                        />
-                        <input
-                          id="stu-g-phone"
-                          type="tel"
-                          value={guardianPhone}
-                          onChange={(e) => setGuardianPhone(e.target.value)}
-                          placeholder="+254 712 345 678"
-                          className={`${INPUT_CLASS} font-mono tabular-nums`}
-                        />
-                      </div>
-                      <div>
-                        <FormFieldLabel
-                          htmlFor="stu-g-email"
-                          label="Email address"
-                          optional
-                        />
-                        <input
-                          id="stu-g-email"
-                          type="email"
-                          value={guardianEmail}
-                          onChange={(e) => setGuardianEmail(e.target.value)}
-                          placeholder="parent@example.com"
-                          className={INPUT_CLASS}
-                        />
-                      </div>
-                      <div>
-                        <FormFieldLabel
-                          htmlFor="stu-g-occ"
-                          label="Occupation"
-                          optional
-                        />
-                        <input
-                          id="stu-g-occ"
-                          value={guardianOccupation}
-                          onChange={(e) => setGuardianOccupation(e.target.value)}
-                          placeholder="Optional"
-                          className={INPUT_CLASS}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-6 pt-1">
-                      <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={guardianIsPrimary}
-                          onChange={(e) => setGuardianIsPrimary(e.target.checked)}
-                          className="rounded border-slate-300 dark:border-slate-600 text-[#228B22] focus:ring-[#228B22]"
-                        />
-                        <span>Primary guardian</span>
-                      </label>
-                      <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={guardianIsEmergency}
-                          onChange={(e) => setGuardianIsEmergency(e.target.checked)}
-                          className="rounded border-slate-300 dark:border-slate-600 text-[#228B22] focus:ring-[#228B22]"
-                        />
-                        <span>Emergency contact</span>
-                      </label>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="px-6 py-4 text-xs text-slate-500 dark:text-slate-400">
-                    Skipped for now — you can link one or more parents/guardians on the student profile immediately after enrollment.
-                  </div>
+                  </>
                 )}
-              </section>
+
+                {/* Step 3: Residence & Health */}
+                {step === 3 && (
+                  <>
+                    <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800">
+                      <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                        Residence &amp; health support
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Optional home address for routing and medical or learning accommodation notes for staff care.
+                      </p>
+                    </div>
+
+                    <div className="p-6 space-y-6">
+                      <div className="space-y-4">
+                        <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          Residential address
+                        </h4>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div>
+                            <FormFieldLabel htmlFor="stu-county" label="County" optional />
+                            <select
+                              id="stu-county"
+                              value={county}
+                              onChange={(e) => {
+                                setCounty(e.target.value);
+                                setSubCounty('');
+                              }}
+                              className={INPUT_CLASS}
+                            >
+                              <option value="">Select county</option>
+                              {KENYA_COUNTIES.map((c) => (
+                                <option key={c.code} value={c.name}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <FormFieldLabel htmlFor="stu-sub-county" label="Sub-county" optional />
+                            <select
+                              id="stu-sub-county"
+                              value={subCounty}
+                              disabled={!county}
+                              onChange={(e) => setSubCounty(e.target.value)}
+                              className={`${INPUT_CLASS} disabled:opacity-60`}
+                            >
+                              <option value="">
+                                {county ? 'Select sub-county' : 'Select county first'}
+                              </option>
+                              {subCountiesForCounty.map((sc) => (
+                                <option key={sc} value={sc}>
+                                  {sc}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                        <div>
+                          <FormFieldLabel
+                            htmlFor="stu-home-address"
+                            label="Home address / estate"
+                            optional
+                          />
+                          <input
+                            id="stu-home-address"
+                            type="text"
+                            value={homeAddress}
+                            onChange={(e) => setHomeAddress(e.target.value)}
+                            placeholder="Estate, road, apartment, or P.O. Box"
+                            className={INPUT_CLASS}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="pt-6 border-t border-slate-100 dark:border-slate-800 space-y-4">
+                        <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          Health &amp; learning support
+                        </h4>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                          <div>
+                            <FormFieldLabel htmlFor="stu-blood" label="Blood group" optional />
+                            <select
+                              id="stu-blood"
+                              value={bloodGroup}
+                              onChange={(e) => setBloodGroup(e.target.value)}
+                              className={INPUT_CLASS}
+                            >
+                              <option value="">Select blood group</option>
+                              {BLOOD_GROUPS.map((bg) => (
+                                <option key={bg} value={bg}>
+                                  {bg}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <FormFieldLabel htmlFor="stu-allergies" label="Known allergies" optional />
+                            <input
+                              id="stu-allergies"
+                              value={allergies}
+                              onChange={(e) => setAllergies(e.target.value)}
+                              placeholder="Food, medication, or environmental"
+                              className={INPUT_CLASS}
+                            />
+                          </div>
+                          <div>
+                            <FormFieldLabel
+                              htmlFor="stu-special-needs"
+                              label="Special needs / support"
+                              optional
+                            />
+                            <input
+                              id="stu-special-needs"
+                              value={specialNeeds}
+                              onChange={(e) => setSpecialNeeds(e.target.value)}
+                              placeholder="Accessibility, sensory, or IEP"
+                              className={INPUT_CLASS}
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <FormFieldLabel
+                            htmlFor="stu-medical"
+                            label="Medical or learning support notes"
+                            optional
+                          />
+                          <textarea
+                            id="stu-medical"
+                            rows={3}
+                            maxLength={500}
+                            value={medicalNotes}
+                            onChange={(e) => setMedicalNotes(e.target.value)}
+                            placeholder="Ongoing medication, dietary restrictions, or emergency medical guidance…"
+                            className={TEXTAREA_CLASS}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {/* Step 4: Parents & Guardians (supports multiple) */}
+                {step === 4 && (
+                  <>
+                    <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
+                      <div>
+                        <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                          Parents &amp; guardians
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                          {guardians.length === 0
+                            ? 'Optional — add one or more parents, guardians, or sponsors now, or skip and link later.'
+                            : `${guardians.length} ${guardians.length === 1 ? 'contact' : 'contacts'} added · Designate one primary contact and any emergency contacts.`}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleAddGuardian}
+                        className="h-9 px-3.5 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{guardians.length === 0 ? 'Add guardian' : 'Add another'}</span>
+                      </button>
+                    </div>
+
+                    {guardians.length === 0 ? (
+                      <div className="px-6 py-12 text-center space-y-2">
+                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          No parents or guardians added yet
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
+                          Add the learner&apos;s mother, father, legal guardian, or sponsor now so emergency contacts and school notices are ready on day one — or skip and link them later.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                        {guardians.map((g, idx) => {
+                          const isExpanded = expandedGuardianId === g.id;
+                          const displayName = g.fullName.trim() || `Guardian ${idx + 1}`;
+                          const metaParts = [
+                            RELATIONSHIP_LABELS[g.relationship],
+                            g.phone.trim() || 'No phone yet',
+                            g.isPrimary ? 'Primary' : '',
+                            g.isEmergencyContact ? 'Emergency' : '',
+                          ].filter(Boolean);
+
+                          return (
+                            <div key={g.id} className="bg-white dark:bg-slate-900">
+                              {/* Summary Header Row */}
+                              <div className="px-6 py-4 flex items-center justify-between gap-4">
+                                <button
+                                  type="button"
+                                  aria-expanded={isExpanded}
+                                  onClick={() =>
+                                    setExpandedGuardianId(isExpanded ? null : g.id)
+                                  }
+                                  className="min-w-0 flex-1 text-left flex items-center gap-3 group"
+                                >
+                                  <span className="w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 text-xs font-mono tabular-nums font-semibold text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
+                                    {String(idx + 1).padStart(2, '0')}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate group-hover:text-[#1B6E1B] dark:group-hover:text-[#4ade80] transition-colors">
+                                      {displayName}
+                                    </p>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                                      {metaParts.map((part, pIdx) => (
+                                        <React.Fragment key={`${g.id}-m-${pIdx}`}>
+                                          {pIdx > 0 && <span className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>}
+                                          <span
+                                            className={
+                                              part === 'Primary'
+                                                ? 'font-semibold text-[#1B6E1B] dark:text-[#4ade80]'
+                                                : part === 'Emergency'
+                                                  ? 'font-medium text-slate-700 dark:text-slate-300'
+                                                  : ''
+                                            }
+                                          >
+                                            {part}
+                                          </span>
+                                        </React.Fragment>
+                                      ))}
+                                    </p>
+                                  </div>
+                                </button>
+
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedGuardianId(isExpanded ? null : g.id)
+                                    }
+                                    className="h-8 px-2.5 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                                  >
+                                    <span>{isExpanded ? 'Collapse' : 'Edit'}</span>
+                                    {isExpanded ? (
+                                      <ChevronUp className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <ChevronDown className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove ${displayName}`}
+                                    onClick={() => handleRemoveGuardian(g.id)}
+                                    className="h-8 w-8 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-950/40 inline-flex items-center justify-center transition-colors"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Expanded Editor */}
+                              {isExpanded && (
+                                <div className="px-6 pb-6 pt-2 border-t border-slate-100 dark:border-slate-800/80 space-y-5 bg-slate-50/40 dark:bg-slate-950/30">
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    <div>
+                                      <FormFieldLabel
+                                        htmlFor={`stu-g-name-${g.id}`}
+                                        label="Full name"
+                                        required
+                                      />
+                                      <input
+                                        id={`stu-g-name-${g.id}`}
+                                        aria-invalid={Boolean(fieldErrors[`guardian.${g.id}.fullName`])}
+                                        value={g.fullName}
+                                        onChange={(e) =>
+                                          handleUpdateGuardian(g.id, 'fullName', e.target.value)
+                                        }
+                                        placeholder="e.g. Jane Wanjiku"
+                                        className={INPUT_CLASS}
+                                      />
+                                      <FieldError message={fieldErrors[`guardian.${g.id}.fullName`]} />
+                                    </div>
+                                    <div>
+                                      <FormFieldLabel
+                                        htmlFor={`stu-g-rel-${g.id}`}
+                                        label="Relationship"
+                                        required
+                                      />
+                                      <select
+                                        id={`stu-g-rel-${g.id}`}
+                                        value={g.relationship}
+                                        onChange={(e) =>
+                                          handleUpdateGuardian(
+                                            g.id,
+                                            'relationship',
+                                            e.target.value as GuardianRelationship
+                                          )
+                                        }
+                                        className={INPUT_CLASS}
+                                      >
+                                        <option value="MOTHER">Mother</option>
+                                        <option value="FATHER">Father</option>
+                                        <option value="GUARDIAN">Guardian</option>
+                                        <option value="SPONSOR">Sponsor</option>
+                                        <option value="OTHER">Other</option>
+                                      </select>
+                                    </div>
+                                  </div>
+
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    <div>
+                                      <FormFieldLabel
+                                        htmlFor={`stu-g-phone-${g.id}`}
+                                        label="Phone number"
+                                        required
+                                      />
+                                      <input
+                                        id={`stu-g-phone-${g.id}`}
+                                        type="tel"
+                                        aria-invalid={Boolean(fieldErrors[`guardian.${g.id}.phone`])}
+                                        value={g.phone}
+                                        onChange={(e) =>
+                                          handleUpdateGuardian(g.id, 'phone', e.target.value)
+                                        }
+                                        placeholder="+254 712 345 678"
+                                        className={`${INPUT_CLASS} font-mono tabular-nums`}
+                                      />
+                                      <FieldError message={fieldErrors[`guardian.${g.id}.phone`]} />
+                                    </div>
+                                    <div>
+                                      <FormFieldLabel
+                                        htmlFor={`stu-g-email-${g.id}`}
+                                        label="Email address"
+                                        optional
+                                      />
+                                      <input
+                                        id={`stu-g-email-${g.id}`}
+                                        type="email"
+                                        aria-invalid={Boolean(fieldErrors[`guardian.${g.id}.email`])}
+                                        value={g.email}
+                                        onChange={(e) =>
+                                          handleUpdateGuardian(g.id, 'email', e.target.value)
+                                        }
+                                        placeholder="parent@example.com"
+                                        className={INPUT_CLASS}
+                                      />
+                                      <FieldError message={fieldErrors[`guardian.${g.id}.email`]} />
+                                    </div>
+                                    <div>
+                                      <FormFieldLabel
+                                        htmlFor={`stu-g-id-${g.id}`}
+                                        label="ID number"
+                                        optional
+                                      />
+                                      <input
+                                        id={`stu-g-id-${g.id}`}
+                                        maxLength={40}
+                                        value={g.nationalIdNumber}
+                                        onChange={(e) =>
+                                          handleUpdateGuardian(g.id, 'nationalIdNumber', e.target.value)
+                                        }
+                                        placeholder="e.g. 28491032"
+                                        className={`${INPUT_CLASS} font-mono tabular-nums`}
+                                      />
+                                    </div>
+                                    <div>
+                                      <FormFieldLabel
+                                        htmlFor={`stu-g-occ-${g.id}`}
+                                        label="Occupation"
+                                        optional
+                                      />
+                                      <input
+                                        id={`stu-g-occ-${g.id}`}
+                                        value={g.occupation}
+                                        onChange={(e) =>
+                                          handleUpdateGuardian(g.id, 'occupation', e.target.value)
+                                        }
+                                        placeholder="Optional"
+                                        className={INPUT_CLASS}
+                                      />
+                                    </div>
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 pt-1">
+                                    <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                                      <input
+                                        type="radio"
+                                        name="primary-guardian-selection"
+                                        checked={g.isPrimary}
+                                        onChange={() =>
+                                          handleUpdateGuardian(g.id, 'isPrimary', true)
+                                        }
+                                        className="border-slate-300 dark:border-slate-600 text-[#228B22] focus:ring-[#228B22]"
+                                      />
+                                      <span>Primary guardian</span>
+                                    </label>
+                                    <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={g.isEmergencyContact}
+                                        onChange={(e) =>
+                                          handleUpdateGuardian(
+                                            g.id,
+                                            'isEmergencyContact',
+                                            e.target.checked
+                                          )
+                                        }
+                                        className="rounded border-slate-300 dark:border-slate-600 text-[#228B22] focus:ring-[#228B22]"
+                                      />
+                                      <span>Emergency contact</span>
+                                    </label>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {/* Step 5: Review & Confirm */}
+                {step === 5 && (
+                  <>
+                    <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800">
+                      <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                        Review &amp; enroll
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Confirm the learner details before creating the official student record.
+                      </p>
+                    </div>
+
+                    <div className="px-6 py-2 divide-y divide-slate-200 dark:divide-slate-800">
+                      {/* Placement summary */}
+                      <section className="py-5">
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            01. Placement &amp; enrollment
+                          </h4>
+                          <button
+                            type="button"
+                            onClick={() => goToStep(1)}
+                            className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline"
+                          >
+                            Edit
+                          </button>
+                        </div>
+                        <dl className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                          <ReviewRow label="School" value={selectedSchool ? `${selectedSchool.name} (${selectedSchool.code})` : ''} />
+                          <ReviewRow label="Branch / campus" value={selectedCampus?.name ?? 'Main Campus'} />
+                          <ReviewRow label="Enrollment type" value={enrollmentSource === 'TRANSFER' ? 'Transfer student' : 'Walk-in / assisted'} />
+                          <ReviewRow label="Grade & stream" value={[gradeLevel, stream].filter(Boolean).join(' · ')} />
+                          <ReviewRow
+                            label="Intake cycle"
+                            value={[intakeYear, intakeTerm ? INTAKE_TERM_LABELS[intakeTerm] : ''].filter(Boolean).join(' · ')}
+                            mono
+                          />
+                          <ReviewRow
+                            label="Boarding & meals"
+                            value={[
+                              boardingPreference ? BOARDING_LABELS[boardingPreference] : '',
+                              mealPlanPreference ? MEAL_LABELS[mealPlanPreference] : '',
+                              transportRequired ? 'Transport required' : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          />
+                          {(previousSchool.trim() || previousGradeCompleted.trim()) && (
+                            <ReviewRow
+                              label="Previous schooling"
+                              value={[previousSchool.trim(), previousGradeCompleted.trim()].filter(Boolean).join(' · ')}
+                            />
+                          )}
+                          {enrollmentSource === 'TRANSFER' && reasonForTransfer.trim() && (
+                            <ReviewRow label="Transfer reason" value={reasonForTransfer.trim()} />
+                          )}
+                          {coCurricularInterests.trim() && (
+                            <ReviewRow label="Co-curricular" value={coCurricularInterests.trim()} />
+                          )}
+                        </dl>
+                      </section>
+
+                      {/* Identity summary */}
+                      <section className="py-5">
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            02. Learner identity
+                          </h4>
+                          <button
+                            type="button"
+                            onClick={() => goToStep(2)}
+                            className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline"
+                          >
+                            Edit
+                          </button>
+                        </div>
+                        <dl className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                          <ReviewRow label="Full name" value={fullName} />
+                          <ReviewRow label="Date of birth" value={`${dateOfBirth} · ${studentAge}`} mono />
+                          <ReviewRow label="Gender" value={GENDER_LABELS[gender]} />
+                          <ReviewRow label="Admission no." value="Assigned automatically on save" mono />
+                          <ReviewRow label="Admission date" value={`${todayFormatted} · System`} mono />
+                          {(nationalNemisUpi.trim() || birthCertificateNumber.trim()) && (
+                            <ReviewRow
+                              label="Identifiers"
+                              value={[
+                                nationalNemisUpi.trim() ? `NEMIS: ${nationalNemisUpi.trim()}` : '',
+                                birthCertificateNumber.trim() ? `Birth cert: ${birthCertificateNumber.trim()}` : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                              mono
+                            />
+                          )}
+                          <ReviewRow
+                            label="Background"
+                            value={[nationality.trim(), religion.trim(), languagesSpoken.trim()]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          />
+                        </dl>
+                      </section>
+
+                      {/* Residence & Health summary */}
+                      <section className="py-5">
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            03. Residence &amp; health
+                          </h4>
+                          <button
+                            type="button"
+                            onClick={() => goToStep(3)}
+                            className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline"
+                          >
+                            Edit
+                          </button>
+                        </div>
+                        <dl className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                          <ReviewRow
+                            label="Location"
+                            value={[subCounty, county].filter(Boolean).join(', ') || 'Not specified'}
+                          />
+                          <ReviewRow label="Home address" value={homeAddress.trim() || 'Not specified'} />
+                          <ReviewRow label="Blood group" value={bloodGroup || 'Not specified'} mono={Boolean(bloodGroup)} />
+                          <ReviewRow
+                            label="Allergies & support"
+                            value={
+                              [allergies.trim(), specialNeeds.trim()].filter(Boolean).join(' · ') ||
+                              'None noted'
+                            }
+                          />
+                          {medicalNotes.trim() && (
+                            <ReviewRow label="Medical notes" value={medicalNotes.trim()} />
+                          )}
+                        </dl>
+                      </section>
+
+                      {/* Guardians summary */}
+                      <section className="py-5">
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                            04. Parents &amp; guardians
+                            {guardians.length > 0 ? ` (${guardians.length})` : ''}
+                          </h4>
+                          <button
+                            type="button"
+                            onClick={() => goToStep(4)}
+                            className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] hover:underline"
+                          >
+                            Edit
+                          </button>
+                        </div>
+                        {guardians.length > 0 ? (
+                          <div className="divide-y divide-slate-200/80 dark:divide-slate-800">
+                            {guardians.map((g, idx) => (
+                              <dl
+                                key={g.id}
+                                className="py-2 first:pt-0 last:pb-0 divide-y divide-slate-100 dark:divide-slate-800/60"
+                              >
+                                <ReviewRow
+                                  label={`Guardian ${idx + 1}`}
+                                  value={[
+                                    g.fullName.trim() || '—',
+                                    RELATIONSHIP_LABELS[g.relationship],
+                                    g.isPrimary ? 'Primary' : '',
+                                    g.isEmergencyContact ? 'Emergency' : '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                />
+                                <ReviewRow label="Phone" value={g.phone.trim() || '—'} mono />
+                                {g.email.trim() && (
+                                  <ReviewRow label="Email" value={g.email.trim()} />
+                                )}
+                                {g.nationalIdNumber.trim() && (
+                                  <ReviewRow label="ID number" value={g.nationalIdNumber.trim()} mono />
+                                )}
+                                {g.occupation.trim() && (
+                                  <ReviewRow label="Occupation" value={g.occupation.trim()} />
+                                )}
+                              </dl>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-xs text-slate-500 dark:text-slate-400 py-1">
+                            Skipped for now — can be linked on the student profile after enrollment.
+                          </p>
+                        )}
+                      </section>
+                    </div>
+                  </>
+                )}
+
+                <StepWizardFooter
+                  currentStep={step}
+                  totalSteps={5}
+                  isFirstStep={step === 1}
+                  isLastStep={step === 5}
+                  nextLabel={step === 4 ? 'Review details' : 'Continue'}
+                  submitLabel={submitting ? 'Enrolling…' : 'Enroll student'}
+                  submittingLabel="Enrolling student…"
+                  submitting={submitting}
+                  submitDisabled={!selectedSchoolId}
+                  helperText={
+                    step === 3 || step === 4
+                      ? 'Optional step — you can continue without filling this out.'
+                      : undefined
+                  }
+                  onBack={handleBack}
+                  onNext={handleNext}
+                  onCancel={() => navigate('/app/students/list')}
+                />
+              </div>
             </div>
 
-            {/* Sticky Live Preview & Readiness Rail */}
+            {/* Sticky Live Preview & Step Progress Rail */}
             <aside className="lg:col-span-4 space-y-4 lg:sticky lg:top-6">
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-                {/* Identity Summary Header */}
                 <div className="p-6 border-b border-slate-100 dark:border-slate-800 flex items-center gap-3.5">
-                  <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-display font-bold text-base flex items-center justify-center shrink-0">
+                  <div className="w-12 h-12 rounded-xl bg-[#228B22]/10 dark:bg-[#4ade80]/15 text-[#1B6E1B] dark:text-[#4ade80] font-display font-bold text-base flex items-center justify-center shrink-0">
                     {initials}
                   </div>
                   <div className="min-w-0">
@@ -1467,7 +2059,6 @@ export function AddStudentPage() {
                   </div>
                 </div>
 
-                {/* Unboxed Summary Key-Values */}
                 <dl className="px-6 divide-y divide-slate-100 dark:divide-slate-800 text-xs">
                   <div className="py-3 flex items-center justify-between gap-3">
                     <dt className="text-slate-500 dark:text-slate-400">School</dt>
@@ -1482,27 +2073,9 @@ export function AddStudentPage() {
                     </dd>
                   </div>
                   <div className="py-3 flex items-center justify-between gap-3">
-                    <dt className="text-slate-500 dark:text-slate-400">Enrollment type</dt>
-                    <dd className="font-medium text-slate-900 dark:text-slate-100">
-                      {enrollmentSource === 'TRANSFER' ? 'Transfer' : 'Walk-in / assisted'}
-                    </dd>
-                  </div>
-                  <div className="py-3 flex items-center justify-between gap-3">
                     <dt className="text-slate-500 dark:text-slate-400">Admission no.</dt>
                     <dd className="font-mono font-semibold text-[#1B6E1B] dark:text-[#4ade80]">
                       Auto-generated
-                    </dd>
-                  </div>
-                  <div className="py-3 flex items-center justify-between gap-3">
-                    <dt className="text-slate-500 dark:text-slate-400">Admission date</dt>
-                    <dd className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                      {todayFormatted} · System
-                    </dd>
-                  </div>
-                  <div className="py-3 flex items-center justify-between gap-3">
-                    <dt className="text-slate-500 dark:text-slate-400">Gender &amp; age</dt>
-                    <dd className="text-slate-900 dark:text-slate-100 tabular-nums">
-                      {GENDER_LABELS[gender]} · {studentAge}
                     </dd>
                   </div>
                   <div className="py-3 flex items-center justify-between gap-3">
@@ -1512,76 +2085,51 @@ export function AddStudentPage() {
                       {intakeTerm ? ` · ${INTAKE_TERM_LABELS[intakeTerm]}` : ''}
                     </dd>
                   </div>
-                  <div className="py-3 flex items-center justify-between gap-3">
-                    <dt className="text-slate-500 dark:text-slate-400">Boarding</dt>
-                    <dd className="text-slate-900 dark:text-slate-100">
-                      {boardingPreference ? BOARDING_LABELS[boardingPreference] : '—'}
-                    </dd>
-                  </div>
-                  {linkGuardianNow && guardianName.trim() && (
+                  {guardians.length > 0 && (
                     <div className="py-3 flex items-center justify-between gap-3">
-                      <dt className="text-slate-500 dark:text-slate-400">Guardian</dt>
-                      <dd className="text-slate-900 dark:text-slate-100 text-right truncate">
-                        {guardianName.trim()} · {RELATIONSHIP_LABELS[guardianRelationship]}
+                      <dt className="text-slate-500 dark:text-slate-400">
+                        {guardians.length === 1 ? 'Guardian' : 'Guardians'}
+                      </dt>
+                      <dd className="text-slate-900 dark:text-slate-100 text-right truncate tabular-nums">
+                        {primaryGuardian?.fullName.trim() || `${guardians.length} added`}
+                        {guardians.length > 1 ? ` +${guardians.length - 1}` : ''}
                       </dd>
                     </div>
                   )}
                 </dl>
 
-                {/* Interactive Section Jump List */}
-                <div className="px-6 py-4 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                {/* Step Checklist */}
+                <div className="px-6 py-4 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
                   <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-2">
-                    Sections
+                    Steps
                   </p>
-                  {(
-                    [
-                      { id: 'section-placement', label: '01. Placement & stream', done: sectionStatus.placement, req: true },
-                      { id: 'section-identity', label: '02. Learner identity', done: sectionStatus.identity, req: true },
-                      { id: 'section-residence', label: '03. Residential address', done: sectionStatus.residence, req: false },
-                      { id: 'section-health', label: '04. Health & support', done: sectionStatus.health, req: false },
-                      { id: 'section-guardian', label: '05. Primary guardian', done: sectionStatus.guardian, req: false },
-                    ] as const
-                  ).map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => scrollToSection(item.id)}
-                      className="w-full flex items-center justify-between gap-2 py-1 text-left text-xs text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors"
-                    >
-                      <span className="truncate">{item.label}</span>
-                      {item.done ? (
-                        <Check className="w-3.5 h-3.5 text-[#228B22] dark:text-[#4ade80] shrink-0" />
-                      ) : (
-                        <span className="text-[11px] text-slate-400 dark:text-slate-500 shrink-0">
-                          {item.req ? 'Required' : 'Optional'}
+                  {wizardSteps.map((item, idx) => {
+                    const isCurrent = item.id === step;
+                    const done = Boolean(item.complete);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => goToStep(item.id as StudentStep)}
+                        className={`w-full flex items-center justify-between gap-2 py-1.5 px-2 -mx-2 rounded-md text-left text-xs transition-colors ${
+                          isCurrent
+                            ? 'bg-[#228B22]/8 dark:bg-[#4ade80]/10 text-slate-900 dark:text-slate-100 font-semibold'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                        }`}
+                      >
+                        <span className="truncate tabular-nums">
+                          {idx + 1}. {item.label}
                         </span>
-                      )}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Single Primary Action */}
-                <div className="px-6 pb-6 pt-2 space-y-2">
-                  <button
-                    type="submit"
-                    disabled={submitting || !selectedSchoolId}
-                    className="w-full h-10 px-4 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white text-xs font-semibold disabled:opacity-55 disabled:cursor-not-allowed transition-colors inline-flex items-center justify-center gap-1.5"
-                  >
-                    {submitting ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <UserPlus className="w-4 h-4" />
-                    )}
-                    <span>{submitting ? 'Enrolling student…' : 'Enroll student'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/app/students/list')}
-                    disabled={submitting}
-                    className="w-full h-9 px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-                  >
-                    Cancel
-                  </button>
+                        {done && item.id < 5 ? (
+                          <Check className="w-3.5 h-3.5 text-[#228B22] dark:text-[#4ade80] shrink-0" />
+                        ) : (
+                          <span className="text-[11px] font-normal text-slate-400 dark:text-slate-500 shrink-0">
+                            {isCurrent ? 'Current' : item.optional ? 'Optional' : item.id === 5 ? 'Final' : 'Required'}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </aside>

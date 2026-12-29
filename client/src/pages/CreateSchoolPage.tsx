@@ -34,6 +34,7 @@ import {
   type UploadedDocumentFile,
 } from '../components/DocumentUploader.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
+import { PAGE_HEADER_SECONDARY_BTN, PageHeader } from '../components/PageHeader.tsx';
 import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
@@ -1517,21 +1518,45 @@ export function CreateSchoolPage() {
   const activeStepMeta = WIZARD_STEPS[currentStep - 1];
 
   return (
-    <AppShell
-      title="Create school"
-      breadcrumb="Schools"
-      actions={
-        <button
-          type="button"
-          onClick={() => navigate('/app/schools')}
-          className="h-9 px-3.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back to schools</span>
-        </button>
-      }
-    >
-      {!selectedOrganizationId ? (
+    <AppShell title="Create school" breadcrumb="Schools">
+      <div className="space-y-6">
+        <PageHeader
+          icon={School}
+          title="Create a new school"
+          subtitle="Configure school identity, operating model, campuses, and registration documents."
+          backAction={{
+            label: 'Back to schools',
+            onClick: () => navigate('/app/schools'),
+          }}
+          breadcrumbs={[
+            { label: orgName || 'Workspace' },
+            { label: 'Create school' },
+          ]}
+          meta={[
+            selectedOrganizationId ? activeStepMeta?.label : undefined,
+            selectedOrganizationId ? `Step ${currentStep} of ${WIZARD_STEPS.length}` : undefined,
+          ]}
+          aside={
+            selectedOrganizationId && !singleSchoolLimitReached
+              ? {
+                  label: 'Wizard progress',
+                  value: `${completedStepsCount} / ${WIZARD_STEPS.length} complete`,
+                }
+              : undefined
+          }
+          actions={
+            <button
+              type="button"
+              onClick={() => navigate('/app/schools')}
+              className={PAGE_HEADER_SECONDARY_BTN}
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>All schools</span>
+            </button>
+          }
+        />
+
+        {!selectedOrganizationId ? (
         <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 sm:p-12 text-center">
           <div className="w-12 h-12 rounded-xl bg-[#228B22]/10 text-[#228B22] dark:text-[#4ade80] flex items-center justify-center mx-auto">
             <Building2 className="w-6 h-6" />
@@ -3190,6 +3215,7 @@ export function CreateSchoolPage() {
       )}
 
       <DocumentPreviewModal document={previewDoc} onClose={() => setPreviewDoc(null)} />
+      </div>
     </AppShell>
   );
 }

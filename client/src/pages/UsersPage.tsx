@@ -38,6 +38,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef, type ExportFormat } from '../components/DataTable.tsx';
 import { ICON_ACTION_CLASSES, IconActionButton } from '../components/IconActionButton.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
+import { PageHeader, PAGE_HEADER_PRIMARY_BTN } from '../components/PageHeader.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { UserAvatar } from '../components/UserAvatar.tsx';
 import { UserDetailModal } from '../components/UserDetailModal.tsx';
@@ -1269,67 +1270,105 @@ export function UsersPage({
       breadcrumb="Users"
     >
       <div className="space-y-6">
-        <section className="rounded-xl bg-[#1B6E1B] dark:bg-[#143d1d] px-5 py-5 sm:px-6 sm:py-6 text-white">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-4 min-w-0">
-              <div className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-                <Users className="w-6 h-6 text-white" />
-              </div>
-              <div className="min-w-0">
-                <h2 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-white">
-                  {showUsersTab ? 'Users List' : 'School Memberships'}
-                </h2>
-                <p className="text-xs sm:text-sm text-white/80 mt-0.5">{heroDescription}</p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {showUsersTab ? (
-          <>
-            <InfoCardStrip
-              loading={usersQuery.isLoading}
-              items={[
-                {
-                  label: 'Total users',
-                  value: userStats.total,
-                  icon: Users,
-                  tone: 'default',
-                },
-                {
-                  label: 'Active',
-                  value: userStats.active,
-                  icon: CheckCircle2,
-                  tone: 'positive',
-                },
-                callerScope === 'PLATFORM'
-                  ? {
-                      label: 'Platform admins',
-                      value: userStats.admins,
-                      icon: Shield,
-                      tone: 'positive',
-                    }
-                  : callerScope === 'ORGANIZATION'
+        <PageHeader
+          title={showUsersTab ? 'Users List' : 'School Memberships'}
+          subtitle={heroDescription}
+          icon={Users}
+          actions={
+            canAddUsers ? (
+              <button
+                type="button"
+                onClick={() => navigate('/app/users/new')}
+                className={PAGE_HEADER_PRIMARY_BTN}
+              >
+                <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Add user</span>
+              </button>
+            ) : undefined
+          }
+          footer={
+            showUsersTab ? (
+              <InfoCardStrip
+                embedded
+                loading={usersQuery.isLoading}
+                items={[
+                  {
+                    label: 'Total users',
+                    value: userStats.total,
+                    icon: Users,
+                    tone: 'default',
+                  },
+                  {
+                    label: 'Active',
+                    value: userStats.active,
+                    icon: CheckCircle2,
+                    tone: 'positive',
+                  },
+                  callerScope === 'PLATFORM'
                     ? {
-                        label: 'Org admins',
-                        value: userStats.orgAdmins,
+                        label: 'Platform admins',
+                        value: userStats.admins,
                         icon: Shield,
                         tone: 'positive',
                       }
-                    : {
-                        label: 'Email verified',
-                        value: userStats.emailVerified,
-                        icon: BadgeCheck,
-                        tone: 'positive',
-                      },
-                {
-                  label: '2FA enabled',
-                  value: userStats.twoFactorCount,
-                  icon: ShieldCheck,
-                  tone: 'positive',
-                },
-              ]}
-            />
+                    : callerScope === 'ORGANIZATION'
+                      ? {
+                          label: 'Org admins',
+                          value: userStats.orgAdmins,
+                          icon: Shield,
+                          tone: 'positive',
+                        }
+                      : {
+                          label: 'Email verified',
+                          value: userStats.emailVerified,
+                          icon: BadgeCheck,
+                          tone: 'positive',
+                        },
+                  {
+                    label: '2FA enabled',
+                    value: userStats.twoFactorCount,
+                    icon: ShieldCheck,
+                    tone: 'positive',
+                  },
+                ]}
+              />
+            ) : (
+              <InfoCardStrip
+                embedded
+                loading={membershipsLoading}
+                items={[
+                  {
+                    label: 'Memberships',
+                    value: membershipStats.total,
+                    icon: Users,
+                    tone: 'default',
+                  },
+                  {
+                    label: 'School-wide',
+                    value: membershipStats.schoolWide,
+                    icon: Layers,
+                    tone: 'positive',
+                  },
+                  {
+                    label: 'Branch-scoped',
+                    value: membershipStats.branchScoped,
+                    icon: GitBranch,
+                    tone: 'warning',
+                  },
+                  {
+                    label: 'Assigned roles',
+                    value: membershipStats.totalRolesAssigned,
+                    icon: Shield,
+                    tone: 'positive',
+                  },
+                ]}
+              />
+            )
+          }
+        />
+
+        {showUsersTab ? (
+          <>
 
             <DataTable
               title={userTableMeta.title}
@@ -1474,35 +1513,6 @@ export function UsersPage({
           </>
         ) : (
           <>
-            <InfoCardStrip
-              loading={membershipsLoading}
-              items={[
-                {
-                  label: 'Memberships',
-                  value: membershipStats.total,
-                  icon: Users,
-                  tone: 'default',
-                },
-                {
-                  label: 'School-wide',
-                  value: membershipStats.schoolWide,
-                  icon: Layers,
-                  tone: 'positive',
-                },
-                {
-                  label: 'Branch-scoped',
-                  value: membershipStats.branchScoped,
-                  icon: GitBranch,
-                  tone: 'warning',
-                },
-                {
-                  label: 'Assigned roles',
-                  value: membershipStats.totalRolesAssigned,
-                  icon: Shield,
-                  tone: 'positive',
-                },
-              ]}
-            />
 
             <DataTable
               title="School memberships"

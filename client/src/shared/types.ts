@@ -392,6 +392,7 @@ export interface GuardianLinkRecord {
   email: string | null;
   emailVerifiedAt?: string | null;
   phoneVerifiedAt?: string | null;
+  nationalIdNumber?: string | null;
   occupation: string | null;
   relationship: GuardianRelationship;
   isPrimary: boolean;
@@ -972,6 +973,10 @@ export interface StaffDocumentRecord {
   uploadedAt: string;
 }
 
+export type StaffCategory = 'TEACHING' | 'NON_TEACHING' | 'ADMINISTRATION' | 'SUPPORT';
+
+export type StaffGender = 'FEMALE' | 'MALE' | 'OTHER';
+
 export interface StaffProfileRecord {
   id: string;
   organizationId: string;
@@ -981,13 +986,31 @@ export interface StaffProfileRecord {
   userId: string | null;
   staffNumber: string;
   fullName: string;
+  gender?: StaffGender | null;
+  dateOfBirth?: string | null;
+  nationalIdNumber?: string | null;
+  nationality?: string | null;
   email: string;
   phone: string | null;
+  alternativePhone?: string | null;
   emailVerifiedAt?: string | null;
   phoneVerifiedAt?: string | null;
+  staffCategory?: StaffCategory | null;
   department: string | null;
   designation: string;
   employmentType: EmploymentType;
+  tscNumber?: string | null;
+  kraPin?: string | null;
+  highestQualification?: string | null;
+  hireDate?: string | null;
+  contractEndDate?: string | null;
+  reportingTo?: string | null;
+  county?: string | null;
+  subCounty?: string | null;
+  homeAddress?: string | null;
+  emergencyContactName?: string | null;
+  emergencyContactRelationship?: string | null;
+  emergencyContactPhone?: string | null;
   status: StaffStatus;
   medicalNotes?: string | null;
   documents?: StaffDocumentRecord[];
@@ -1537,12 +1560,14 @@ export interface GuardianSummary {
   schoolId: string;
   schoolName: string;
   userId: string | null;
+  staffId?: string | null;
   account: GuardianAccountSummary | null;
   fullName: string;
   phone: string;
   email: string | null;
   phoneVerifiedAt: string | null;
   emailVerifiedAt: string | null;
+  nationalIdNumber?: string | null;
   occupation: string | null;
   studentCount: number;
   schoolCount: number;
@@ -1614,6 +1639,24 @@ export interface UserLookupCandidate {
   alreadyHasAccount: boolean;
   existingUserCode?: string | null;
   existingUserEmail?: string | null;
+}
+
+export interface GuardianPersonLookupOption {
+  entityType: 'STAFF' | 'GUARDIAN';
+  id: string;
+  staffId: string | null;
+  guardianId: string | null;
+  staffNumber: string | null;
+  fullName: string;
+  phone: string | null;
+  email: string | null;
+  nationalIdNumber: string | null;
+  occupation: string | null;
+  schoolId: string;
+  schoolName: string;
+  subtitle: string;
+  linkedStudentCount: number;
+  userId: string | null;
 }
 
 

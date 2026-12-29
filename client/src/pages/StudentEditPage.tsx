@@ -18,10 +18,20 @@ import type {
 import { AppShell } from '../components/AppShell.tsx';
 import { DatePicker } from '../components/DatePicker.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
+import { FieldError } from '../components/FieldError.tsx';
+import { PageHeader, PAGE_HEADER_PRIMARY_BTN } from '../components/PageHeader.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
+import {
+  clearFieldError,
+  extractApiFieldErrors,
+  fieldClass,
+  focusFirstInvalidField,
+  inferFieldError,
+  type FieldErrors,
+} from '../lib/formErrors.ts';
 
 type StudentDetailRecord = StudentWithGuardians & {
   organizationName?: string;
@@ -110,6 +120,7 @@ export function StudentEditPage({ studentId }: { studentId: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
   const [form, setForm] = useState<StudentEditFormState>({
     firstName: '',
@@ -171,25 +182,22 @@ export function StudentEditPage({ studentId }: { studentId: string }) {
   const fullName = student ? formatFullName(student) : 'Student';
   const todayIso = new Date().toISOString().slice(0, 10);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!student || readOnly) return;
-    if (!form.firstName.trim() || !form.lastName.trim()) {
-      notify('error', 'First name and last name are required.');
+    const formEl = e.currentTarget;
+    const nextErrors: FieldErrors = {};
+    if (!form.firstName.trim()) nextErrors.firstName = 'First name is required.';
+    if (!form.lastName.trim()) nextErrors.lastName = 'Last name is required.';
+    if (!form.dateOfBirth) nextErrors.dateOfBirth = 'Date of birth is required.';
+    if (!form.gradeLevel.trim()) nextErrors.gradeLevel = 'Grade level is required.';
+    if (!form.stream.trim()) nextErrors.stream = 'Stream is required.';
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      focusFirstInvalidField(formEl);
       return;
     }
-    if (!form.dateOfBirth) {
-      notify('error', 'Date of birth is required.');
-      return;
-    }
-    if (!form.gradeLevel.trim()) {
-      notify('error', 'Grade level is required.');
-      return;
-    }
-    if (!form.stream.trim()) {
-      notify('error', 'Stream is required.');
-      return;
-    }
+    setFieldErrors({});
 
     setSaving(true);
     try {
@@ -220,7 +228,30 @@ export function StudentEditPage({ studentId }: { studentId: string }) {
       notify('success', 'Student record updated.');
       navigate(detailPath);
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to update student.');
+      const apiFields = extractApiFieldErrors(err);
+      if (Object.keys(apiFields).length > 0) {
+        setFieldErrors(apiFields);
+        focusFirstInvalidField(formEl);
+        return;
+      }
+      const msg = err instanceof Error ? err.message : 'Unable to update student.';
+      const inferred = inferFieldError(msg, [
+        { test: /first\s*name/i, field: 'firstName' },
+        { test: /middle\s*name/i, field: 'middleName' },
+        { test: /last\s*name|surname/i, field: 'lastName' },
+        { test: /birth|dob/i, field: 'dateOfBirth' },
+        { test: /grade/i, field: 'gradeLevel' },
+        { test: /stream/i, field: 'stream' },
+        { test: /nemis|upi/i, field: 'nationalNemisUpi' },
+        { test: /campus|branch/i, field: 'campusId' },
+        { test: /medical/i, field: 'medicalNotes' },
+      ]);
+      if (Object.keys(inferred).length > 0) {
+        setFieldErrors(inferred);
+        focusFirstInvalidField(formEl);
+      } else {
+        notify('error', msg);
+      }
     } finally {
       setSaving(false);
     }
@@ -242,7 +273,13 @@ export function StudentEditPage({ studentId }: { studentId: string }) {
           </div>
         </div>
       ) : error || !student ? (
-        <div className="px-4 sm:px-5 lg:px-6 pt-6">
+        <div className="px-4 sm:px-5 lg:px-6 pt-4 space-y-6">
+          <PageHeader
+            title="Edit Student"
+            subtitle="Student record unavailable"
+            backAction={{ label: 'Students', onClick: () => navigate('/app/students') }}
+            icon={Users}
+          />
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center">
             <Users className="w-8 h-8 text-slate-400 mx-auto" />
             <h2 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -262,104 +299,49 @@ export function StudentEditPage({ studentId }: { studentId: string }) {
         </div>
       ) : (
         <div className="px-4 sm:px-5 lg:px-6 pt-4 pb-10 space-y-6">
-          {/* Header Banner */}
-          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-            <div
-              className={`px-5 sm:px-6 py-4 sm:py-5 border-b ${
-                isArchived
-                  ? 'bg-slate-700 dark:bg-slate-800 border-slate-600 dark:border-slate-700'
-                  : 'bg-[#1B6E1B] dark:bg-[#143d1d] border-[#165916] dark:border-[#1e5229]'
-              }`}
-            >
-              <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-emerald-100/85">
-                <button
-                  type="button"
-                  onClick={() => navigate('/app/students')}
-                  className="inline-flex items-center gap-1 font-medium text-white/95 hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Students</span>
-                </button>
-                <span aria-hidden="true" className="text-emerald-200/60">
-                  /
-                </span>
-                <button
-                  type="button"
-                  onClick={() => navigate(detailPath)}
-                  className="text-white/90 hover:text-white hover:underline underline-offset-4 truncate max-w-[200px] sm:max-w-xs"
-                >
-                  {fullName}
-                </button>
-                <span aria-hidden="true" className="text-emerald-200/60">
-                  /
-                </span>
-                <span className="text-emerald-100/90 font-medium">Edit</span>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-4 min-w-0">
-                  <div className="w-14 h-14 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0">
-                    <span
-                      className={`font-display text-lg font-bold ${
-                        isArchived
-                          ? 'text-slate-700 dark:text-slate-300'
-                          : 'text-[#1B6E1B] dark:text-[#4ade80]'
-                      }`}
-                    >
-                      {getInitials(fullName)}
+          <PageHeader
+            variant={isArchived ? 'archived' : 'brand'}
+            backAction={{ label: 'Students', onClick: () => navigate('/app/students') }}
+            breadcrumbs={[
+              { label: fullName, onClick: () => navigate(detailPath) },
+              { label: 'Edit' },
+            ]}
+            initials={getInitials(fullName)}
+            mediaSize="lg"
+            title={`Edit ${fullName}`}
+            meta={[
+              <span key="adm" className="font-mono tabular-nums">{student.admissionNumber}</span>,
+              `${student.gradeLevel}${student.stream ? ` ${student.stream}` : ''}`,
+              isArchived ? 'Archived' : STATUS_LABEL[student.status],
+              student.campusName,
+            ]}
+            actions={
+              <button
+                type="button"
+                onClick={() => navigate(detailPath)}
+                className={PAGE_HEADER_PRIMARY_BTN}
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>View profile</span>
+              </button>
+            }
+            footer={
+              isArchived ? (
+                <div className="px-5 sm:px-6 py-3 bg-slate-50 dark:bg-slate-800/60 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-700 dark:text-slate-300">
+                  <div className="flex items-center gap-2">
+                    <Archive className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                    <span>
+                      This student record was archived on{' '}
+                      <span className="font-mono tabular-nums">{formatDateTime(student.deletedAt)}</span>{' '}
+                      and is read-only. Reactivate the record from the profile page to make edits.
                     </span>
                   </div>
-                  <div className="min-w-0">
-                    <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
-                      Edit {fullName}
-                    </h2>
-                    <p className="mt-1 text-xs text-emerald-100/90 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span className="font-mono tabular-nums">{student.admissionNumber}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {student.gradeLevel}
-                        {student.stream ? ` ${student.stream}` : ''}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{isArchived ? 'Archived' : STATUS_LABEL[student.status]}</span>
-                      {student.campusName && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{student.campusName}</span>
-                        </>
-                      )}
-                    </p>
-                  </div>
                 </div>
+              ) : undefined
+            }
+          />
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => navigate(detailPath)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>View profile</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {isArchived && (
-              <div className="px-5 sm:px-6 py-3 bg-slate-50 dark:bg-slate-800/60 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-700 dark:text-slate-300">
-                <div className="flex items-center gap-2">
-                  <Archive className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
-                  <span>
-                    This student record was archived on{' '}
-                    <span className="font-mono tabular-nums">{formatDateTime(student.deletedAt)}</span>{' '}
-                    and is read-only. Reactivate the record from the profile page to make edits.
-                  </span>
-                </div>
-              </div>
-            )}
-          </section>
-
-          <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+          <form onSubmit={handleSubmit} noValidate className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
             <div className="lg:col-span-2 space-y-6">
               {/* Personal Information */}
               <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
@@ -379,24 +361,40 @@ export function StudentEditPage({ studentId }: { studentId: string }) {
                         id="se-first"
                         type="text"
                         required
+                        aria-invalid={fieldErrors.firstName ? true : undefined}
                         disabled={readOnly}
                         maxLength={80}
                         value={form.firstName}
-                        onChange={(e) => setForm((f) => ({ ...f, firstName: e.target.value }))}
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                        onChange={(e) => {
+                          setForm((f) => ({ ...f, firstName: e.target.value }));
+                          setFieldErrors((prev) => clearFieldError(prev, 'firstName'));
+                        }}
+                        className={fieldClass(
+                          'w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]',
+                          fieldErrors.firstName
+                        )}
                       />
+                      <FieldError message={fieldErrors.firstName} />
                     </div>
                     <div>
                       <FormFieldLabel htmlFor="se-middle" label="Middle name" optional />
                       <input
                         id="se-middle"
                         type="text"
+                        aria-invalid={fieldErrors.middleName ? true : undefined}
                         disabled={readOnly}
                         maxLength={80}
                         value={form.middleName}
-                        onChange={(e) => setForm((f) => ({ ...f, middleName: e.target.value }))}
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                        onChange={(e) => {
+                          setForm((f) => ({ ...f, middleName: e.target.value }));
+                          setFieldErrors((prev) => clearFieldError(prev, 'middleName'));
+                        }}
+                        className={fieldClass(
+                          'w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]',
+                          fieldErrors.middleName
+                        )}
                       />
+                      <FieldError message={fieldErrors.middleName} />
                     </div>
                     <div>
                       <FormFieldLabel htmlFor="se-last" label="Last name" required />
@@ -404,17 +402,25 @@ export function StudentEditPage({ studentId }: { studentId: string }) {
                         id="se-last"
                         type="text"
                         required
+                        aria-invalid={fieldErrors.lastName ? true : undefined}
                         disabled={readOnly}
                         maxLength={80}
                         value={form.lastName}
-                        onChange={(e) => setForm((f) => ({ ...f, lastName: e.target.value }))}
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                        onChange={(e) => {
+                          setForm((f) => ({ ...f, lastName: e.target.value }));
+                          setFieldErrors((prev) => clearFieldError(prev, 'lastName'));
+                        }}
+                        className={fieldClass(
+                          'w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]',
+                          fieldErrors.lastName
+                        )}
                       />
+                      <FieldError message={fieldErrors.lastName} />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
+                    <div data-field-error-anchor={fieldErrors.dateOfBirth ? 'true' : undefined}>
                       <FormFieldLabel label="Date of birth" required />
                       <DatePicker
                         required
@@ -422,8 +428,12 @@ export function StudentEditPage({ studentId }: { studentId: string }) {
                         max={todayIso}
                         value={form.dateOfBirth}
                         ariaLabel="Date of birth"
-                        onChange={(val) => setForm((f) => ({ ...f, dateOfBirth: val }))}
+                        onChange={(val) => {
+                          setForm((f) => ({ ...f, dateOfBirth: val }));
+                          setFieldErrors((prev) => clearFieldError(prev, 'dateOfBirth'));
+                        }}
                       />
+                      <FieldError message={fieldErrors.dateOfBirth} />
                     </div>
                     <div>
                       <FormFieldLabel htmlFor="se-gender" label="Gender" required />
@@ -463,12 +473,20 @@ export function StudentEditPage({ studentId }: { studentId: string }) {
                         id="se-grade"
                         type="text"
                         required
+                        aria-invalid={fieldErrors.gradeLevel ? true : undefined}
                         disabled={readOnly}
                         maxLength={40}
                         value={form.gradeLevel}
-                        onChange={(e) => setForm((f) => ({ ...f, gradeLevel: e.target.value }))}
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                        onChange={(e) => {
+                          setForm((f) => ({ ...f, gradeLevel: e.target.value }));
+                          setFieldErrors((prev) => clearFieldError(prev, 'gradeLevel'));
+                        }}
+                        className={fieldClass(
+                          'w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]',
+                          fieldErrors.gradeLevel
+                        )}
                       />
+                      <FieldError message={fieldErrors.gradeLevel} />
                     </div>
                     <div>
                       <FormFieldLabel htmlFor="se-stream" label="Stream" required />
@@ -476,12 +494,20 @@ export function StudentEditPage({ studentId }: { studentId: string }) {
                         id="se-stream"
                         type="text"
                         required
+                        aria-invalid={fieldErrors.stream ? true : undefined}
                         disabled={readOnly}
                         maxLength={40}
                         value={form.stream}
-                        onChange={(e) => setForm((f) => ({ ...f, stream: e.target.value }))}
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                        onChange={(e) => {
+                          setForm((f) => ({ ...f, stream: e.target.value }));
+                          setFieldErrors((prev) => clearFieldError(prev, 'stream'));
+                        }}
+                        className={fieldClass(
+                          'w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]',
+                          fieldErrors.stream
+                        )}
                       />
+                      <FieldError message={fieldErrors.stream} />
                     </div>
                     <div>
                       <FormFieldLabel htmlFor="se-status" label="Status" required />
@@ -509,25 +535,38 @@ export function StudentEditPage({ studentId }: { studentId: string }) {
                       <input
                         id="se-nemis"
                         type="text"
+                        aria-invalid={fieldErrors.nationalNemisUpi ? true : undefined}
                         disabled={readOnly}
                         maxLength={32}
                         value={form.nationalNemisUpi}
-                        onChange={(e) =>
-                          setForm((f) => ({ ...f, nationalNemisUpi: e.target.value }))
-                        }
+                        onChange={(e) => {
+                          setForm((f) => ({ ...f, nationalNemisUpi: e.target.value }));
+                          setFieldErrors((prev) => clearFieldError(prev, 'nationalNemisUpi'));
+                        }}
                         placeholder="e.g. A1B2C3D4"
-                        className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                        className={fieldClass(
+                          'w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]',
+                          fieldErrors.nationalNemisUpi
+                        )}
                       />
+                      <FieldError message={fieldErrors.nationalNemisUpi} />
                     </div>
                     {isMultiCampus ? (
                       <div>
                         <FormFieldLabel htmlFor="se-campus" label="Campus" required />
                         <select
                           id="se-campus"
+                          aria-invalid={fieldErrors.campusId ? true : undefined}
                           disabled={readOnly}
                           value={form.campusId}
-                          onChange={(e) => setForm((f) => ({ ...f, campusId: e.target.value }))}
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                          onChange={(e) => {
+                            setForm((f) => ({ ...f, campusId: e.target.value }));
+                            setFieldErrors((prev) => clearFieldError(prev, 'campusId'));
+                          }}
+                          className={fieldClass(
+                            'w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]',
+                            fieldErrors.campusId
+                          )}
                         >
                           {campuses.map((c) => (
                             <option key={c.id} value={c.id}>
@@ -535,6 +574,7 @@ export function StudentEditPage({ studentId }: { studentId: string }) {
                             </option>
                           ))}
                         </select>
+                        <FieldError message={fieldErrors.campusId} />
                       </div>
                     ) : (
                       <div>
@@ -573,13 +613,21 @@ export function StudentEditPage({ studentId }: { studentId: string }) {
                   <textarea
                     id="se-medical"
                     rows={4}
+                    aria-invalid={fieldErrors.medicalNotes ? true : undefined}
                     disabled={readOnly}
                     maxLength={MEDICAL_NOTES_MAX}
                     value={form.medicalNotes}
-                    onChange={(e) => setForm((f) => ({ ...f, medicalNotes: e.target.value }))}
+                    onChange={(e) => {
+                      setForm((f) => ({ ...f, medicalNotes: e.target.value }));
+                      setFieldErrors((prev) => clearFieldError(prev, 'medicalNotes'));
+                    }}
                     placeholder="Allergies, accessibility considerations, or emergency guidance..."
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                    className={fieldClass(
+                      'w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]',
+                      fieldErrors.medicalNotes
+                    )}
                   />
+                  <FieldError message={fieldErrors.medicalNotes} />
                 </div>
               </section>
 

@@ -2222,6 +2222,7 @@ export class AdmissionsService {
               fullName: g.fullName,
               phone: g.phone,
               email: g.email,
+              nationalIdNumber: g.nationalId ?? null,
               occupation: g.occupation,
               createdAt: now,
               updatedAt: now,

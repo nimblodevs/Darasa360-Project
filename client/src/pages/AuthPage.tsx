@@ -7,15 +7,22 @@ import {
   Eye,
   EyeOff,
   Loader2,
-  Moon,
-  Sun,
 } from 'lucide-react';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
-import { BrandLogo } from '../components/BrandLogo.tsx';
+import { PublicHeader } from '../components/PublicHeader.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
+import { FieldError } from '../components/FieldError.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { ApiClientError } from '../lib/api.ts';
+import {
+  clearFieldError,
+  extractApiFieldErrors,
+  fieldClass,
+  focusFirstInvalidField,
+  inferFieldError,
+  type FieldErrors,
+} from '../lib/formErrors.ts';
 
 const HERO_IMAGE_PATH = '/src/assets/images/darasa_campus_hero_1798277403482.jpg';
 
@@ -30,8 +37,6 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
     lastConfirmedEmail,
     clearLastConfirmedEmail,
     loading,
-    theme,
-    toggleTheme,
   } = useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
@@ -41,6 +46,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   const [fullName, setFullName] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [heroFailed, setHeroFailed] = useState(false);
 
   const isRegister = mode === 'register';
@@ -68,19 +74,44 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
 
   const switchMode = (next: 'login' | 'register') => {
     setError(null);
+    setFieldErrors({});
     if (next === 'register') {
       clearLastConfirmedEmail();
     }
     navigate(next === 'register' ? '/register' : '/login');
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const form = e.currentTarget;
     setError(null);
+
+    const nextErrors: FieldErrors = {};
+    const trimmedEmail = email.trim();
+    if (isRegister && fullName.trim().length < 2) {
+      nextErrors.fullName = 'Enter your full name.';
+    }
+    if (!trimmedEmail) {
+      nextErrors.email = isRegister ? 'Enter your email address.' : 'Enter your email or username.';
+    } else if (isRegister && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      nextErrors.email = 'Enter a valid email address.';
+    }
+    if (!password) {
+      nextErrors.password = 'Enter your password.';
+    } else if (isRegister && !allPasswordRulesMet) {
+      nextErrors.password = 'Password must meet all requirements below.';
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      focusFirstInvalidField(form);
+      return;
+    }
+    setFieldErrors({});
+
     try {
       if (isRegister) {
         const pending = await register({
-          email: email.trim(),
+          email: trimmedEmail,
           password,
           fullName: fullName.trim(),
         });
@@ -94,7 +125,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
         return;
       }
 
-      const outcome = await login(email.trim(), password);
+      const outcome = await login(trimmedEmail, password);
       if (outcome.status === 'two_factor_required') {
         navigate('/2fa', true);
         return;
@@ -122,12 +153,29 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
       );
     } catch (err) {
       if (err instanceof ApiClientError && err.code === 'EMAIL_NOT_VERIFIED') {
-        setPendingVerificationEmail(email.trim());
+        setPendingVerificationEmail(trimmedEmail);
         notify('error', 'Please confirm your email address before signing in.');
         navigate('/verify-email');
         return;
       }
-      setError(err instanceof Error ? err.message : 'Authentication failed. Please try again.');
+      const message = err instanceof Error ? err.message : 'Authentication failed. Please try again.';
+      const apiFields = extractApiFieldErrors(err);
+      if (Object.keys(apiFields).length > 0) {
+        setFieldErrors(apiFields);
+        focusFirstInvalidField(form);
+        return;
+      }
+      const inferred = inferFieldError(message, [
+        { test: /full\s*name|name/i, field: 'fullName' },
+        { test: /email|account.*exist|already registered|not found|user/i, field: 'email' },
+        { test: /password|credential/i, field: 'password' },
+      ]);
+      if (Object.keys(inferred).length > 0) {
+        setFieldErrors(inferred);
+        focusFirstInvalidField(form);
+      } else {
+        setError(message);
+      }
     }
   };
 
@@ -163,17 +211,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
       />
 
       {/* Minimal top bar */}
-      <header className="relative z-10 flex items-center justify-between gap-8 px-6 sm:px-10 pt-6 pb-2">
-        <BrandLogo size={26} tone="light" />
-        <button
-          type="button"
-          onClick={toggleTheme}
-          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-          className="h-10 w-10 rounded-lg border border-white/25 bg-black/25 backdrop-blur-sm text-white hover:bg-black/40 inline-flex items-center justify-center transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white shrink-0"
-        >
-          {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-        </button>
-      </header>
+      <PublicHeader />
 
       {/* Single seamless centered authentication surface */}
       <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 sm:px-6 py-8 sm:py-12">
@@ -243,7 +281,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} noValidate className="space-y-4">
             {isRegister && (
               <div>
                 <FormFieldLabel
@@ -257,12 +295,17 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
                   type="text"
                   required
                   aria-required="true"
+                  aria-invalid={fieldErrors.fullName ? true : undefined}
                   autoComplete="name"
                   value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
+                  onChange={(e) => {
+                    setFullName(e.target.value);
+                    setFieldErrors((prev) => clearFieldError(prev, 'fullName'));
+                  }}
                   placeholder="Amina Mohamed"
-                  className={INPUT_CLASS}
+                  className={fieldClass(INPUT_CLASS, fieldErrors.fullName)}
                 />
+                <FieldError message={fieldErrors.fullName} />
               </div>
             )}
 
@@ -278,12 +321,17 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
                 type={isRegister ? 'email' : 'text'}
                 required
                 aria-required="true"
+                aria-invalid={fieldErrors.email ? true : undefined}
                 autoComplete={isRegister ? 'email' : 'username'}
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setFieldErrors((prev) => clearFieldError(prev, 'email'));
+                }}
                 placeholder="name@school.ac.ke"
-                className={INPUT_CLASS}
+                className={fieldClass(INPUT_CLASS, fieldErrors.email)}
               />
+              <FieldError message={fieldErrors.email} />
             </div>
 
             <div>
@@ -299,11 +347,15 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
                   type={showPassword ? 'text' : 'password'}
                   required
                   aria-required="true"
+                  aria-invalid={fieldErrors.password ? true : undefined}
                   autoComplete={isRegister ? 'new-password' : 'current-password'}
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    setFieldErrors((prev) => clearFieldError(prev, 'password'));
+                  }}
                   placeholder={isRegister ? 'Create a strong password' : 'Enter your password'}
-                  className={`${INPUT_CLASS} pr-11`}
+                  className={fieldClass(`${INPUT_CLASS} pr-11`, fieldErrors.password)}
                 />
                 <button
                   type="button"
@@ -314,6 +366,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
+              <FieldError message={fieldErrors.password} />
 
               {isRegister && !allPasswordRulesMet && (
                 <div className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5">

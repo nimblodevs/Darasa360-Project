@@ -33,13 +33,22 @@ import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable } from '../components/DataTable.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
+import { FieldError } from '../components/FieldError.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
+import { PageHeader, PAGE_HEADER_SECONDARY_BTN } from '../components/PageHeader.tsx';
 import { readAndNormalizeLogo } from '../components/LogoUploadAvatar.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { UserAvatar } from '../components/UserAvatar.tsx';
 import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
 import { apiFetch, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
+import {
+  clearFieldError,
+  extractApiFieldErrors,
+  fieldClass,
+  inferFieldError,
+  type FieldErrors,
+} from '../lib/formErrors.ts';
 
 type ProfileTab = 'profile' | 'security' | 'sessions';
 type SessionFilter = 'ALL' | 'ACTIVE' | 'REVOKED';
@@ -270,6 +279,9 @@ export function UserProfilePage() {
   const [showConfirmPw, setShowConfirmPw] = useState(false);
   const [pwBusy, setPwBusy] = useState(false);
   const [pwError, setPwError] = useState<string | null>(null);
+  const [pwFieldErrors, setPwFieldErrors] = useState<FieldErrors>({});
+  const [profileFieldError, setProfileFieldError] = useState<string | null>(null);
+  const [twoFaFieldErrors, setTwoFaFieldErrors] = useState<FieldErrors>({});
 
   // 2FA state
   const [selectedMethod, setSelectedMethod] = useState<TwoFactorMethod | null>(null);
@@ -342,12 +354,15 @@ export function UserProfilePage() {
   const allPwRulesMet = passwordRules.every((r) => r.met);
   const pwMatches = newPassword.length > 0 && newPassword === confirmPassword;
   const pwDiffers = currentPassword.length === 0 || newPassword !== currentPassword;
-  const canSubmitPassword =
-    !pwBusy && currentPassword.length > 0 && allPwRulesMet && pwMatches && pwDiffers;
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (fullName.trim().length < 2) {
+      setProfileFieldError('Full name must be at least 2 characters.');
+      return;
+    }
     if (!profileDirty) return;
+    setProfileFieldError(null);
     setSaving(true);
     try {
       const res = await apiFetch<{ user: SafeUser }>('/users/me', {
@@ -357,7 +372,7 @@ export function UserProfilePage() {
       updateUserLocal(res.user);
       notify('success', 'Profile updated.');
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to update profile.');
+      setProfileFieldError(err instanceof Error ? err.message : 'Unable to update profile.');
     } finally {
       setSaving(false);
     }
@@ -427,22 +442,25 @@ export function UserProfilePage() {
     e.preventDefault();
     setPwError(null);
 
+    const nextErrors: FieldErrors = {};
     if (!currentPassword) {
-      setPwError('Enter your current password.');
-      return;
+      nextErrors.currentPassword = 'Enter your current password.';
     }
     if (!allPwRulesMet) {
-      setPwError('Your new password must meet all requirements below.');
+      nextErrors.newPassword = 'Your new password must meet all requirements below.';
+    } else if (!pwDiffers) {
+      nextErrors.newPassword = 'Choose a password different from your current password.';
+    }
+    if (!confirmPassword) {
+      nextErrors.confirmPassword = 'Confirm your new password.';
+    } else if (!pwMatches) {
+      nextErrors.confirmPassword = 'New password and confirmation do not match.';
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setPwFieldErrors(nextErrors);
       return;
     }
-    if (!pwDiffers) {
-      setPwError('Choose a password different from your current password.');
-      return;
-    }
-    if (!pwMatches) {
-      setPwError('New password and confirmation do not match.');
-      return;
-    }
+    setPwFieldErrors({});
 
     setPwBusy(true);
     try {
@@ -456,8 +474,22 @@ export function UserProfilePage() {
       setConfirmPassword('');
       notify('success', 'Password updated successfully.');
     } catch (err) {
+      const apiFields = extractApiFieldErrors(err);
+      if (Object.keys(apiFields).length > 0) {
+        setPwFieldErrors(apiFields);
+        return;
+      }
       const msg = err instanceof Error ? err.message : 'Unable to update password.';
-      setPwError(msg);
+      const inferred = inferFieldError(msg, [
+        { test: /current|old|incorrect|wrong/i, field: 'currentPassword' },
+        { test: /confirm|match/i, field: 'confirmPassword' },
+        { test: /new password|different|character|weak/i, field: 'newPassword' },
+      ]);
+      if (Object.keys(inferred).length > 0) {
+        setPwFieldErrors(inferred);
+      } else {
+        setPwError(msg);
+      }
     } finally {
       setPwBusy(false);
     }
@@ -547,6 +579,11 @@ export function UserProfilePage() {
   const handleVerify2FA = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedMethod) return;
+    if (verifyCode.trim().length !== 6) {
+      setTwoFaFieldErrors({ verifyCode: 'Enter the full 6-digit verification code.' });
+      return;
+    }
+    setTwoFaFieldErrors({});
     setTwoFactorBusy(true);
     try {
       const res = await apiFetch<{ user: SafeUser; recoveryCodes: string[] }>('/auth/2fa/verify', {
@@ -558,7 +595,9 @@ export function UserProfilePage() {
       handleResetTwoFactorSetup();
       notify('success', 'Two-factor authentication enabled.');
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Invalid verification code.');
+      setTwoFaFieldErrors({
+        verifyCode: err instanceof Error ? err.message : 'Invalid verification code.',
+      });
     } finally {
       setTwoFactorBusy(false);
     }
@@ -566,6 +605,11 @@ export function UserProfilePage() {
 
   const handleDisable2FA = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!disablePassword) {
+      setTwoFaFieldErrors({ disablePassword: 'Enter your current password to disable 2FA.' });
+      return;
+    }
+    setTwoFaFieldErrors({});
     setTwoFactorBusy(true);
     try {
       const res = await apiFetch<{ user: SafeUser }>('/auth/2fa/disable', {
@@ -577,7 +621,9 @@ export function UserProfilePage() {
       setRecoveryCodes(null);
       notify('success', 'Two-factor authentication disabled.');
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to disable 2FA.');
+      setTwoFaFieldErrors({
+        disablePassword: err instanceof Error ? err.message : 'Unable to disable 2FA.',
+      });
     } finally {
       setTwoFactorBusy(false);
     }
@@ -659,54 +705,34 @@ export function UserProfilePage() {
           }}
         />
 
-        {/* Single-Elevation Identity Banner + Overview Strip */}
-        <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
-          <div className="px-5 sm:px-6 py-5 bg-[#1B6E1B] dark:bg-[#143d1d] border-b border-[#165916] dark:border-[#1e5229] flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-4 min-w-0">
-              <UserAvatar
-                avatarUrl={user?.avatarUrl}
-                fullName={fullName || user?.fullName}
-                email={user?.email}
-                sizeClass="w-14 h-14 sm:w-16 sm:h-16 ring-2 ring-white/25"
-                textClass="text-lg font-semibold"
-                roundedClass="rounded-full"
+        <PageHeader
+          media={
+            <UserAvatar
+              avatarUrl={user?.avatarUrl}
+              fullName={fullName || user?.fullName}
+              email={user?.email}
+              sizeClass="w-14 h-14 sm:w-16 sm:h-16 ring-2 ring-white/25"
+              textClass="text-lg font-semibold"
+              roundedClass="rounded-full"
+            />
+          }
+          title={user?.fullName || 'Your profile'}
+          titleSuffix={
+            user?.emailVerified ? (
+              <VerifiedBadgeIcon
+                label="Email verified"
+                verifiedAt={user.emailVerifiedAt}
+                className="w-4 h-4 text-emerald-200 shrink-0"
               />
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 min-w-0">
-                  <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight text-white truncate">
-                    {user?.fullName || 'Your profile'}
-                  </h2>
-                  {user?.emailVerified && (
-                    <VerifiedBadgeIcon
-                      label="Email verified"
-                      verifiedAt={user.emailVerifiedAt}
-                      className="w-4 h-4 text-emerald-200 shrink-0"
-                    />
-                  )}
-                </div>
-                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-emerald-50/90">
-                  <span className="truncate">{user?.email}</span>
-                  <span aria-hidden="true" className="text-emerald-200/50">
-                    ·
-                  </span>
-                  <span className="whitespace-nowrap">{activeRoleLabel}</span>
-                  {workspaceScopeLabel && (
-                    <>
-                      <span aria-hidden="true" className="text-emerald-200/50">
-                        ·
-                      </span>
-                      <span className="truncate">{workspaceScopeLabel}</span>
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
-
+            ) : undefined
+          }
+          meta={[user?.email, activeRoleLabel, workspaceScopeLabel]}
+          actions={
             <button
               type="button"
               disabled={avatarBusy}
               onClick={() => avatarInputRef.current?.click()}
-              className="h-9 px-4 rounded-lg border border-white/30 bg-white/10 hover:bg-white/20 text-xs font-medium text-white inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-white"
+              className={PAGE_HEADER_SECONDARY_BTN}
             >
               {avatarBusy ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -715,57 +741,58 @@ export function UserProfilePage() {
               )}
               <span>{user?.avatarUrl ? 'Change photo' : 'Upload photo'}</span>
             </button>
-          </div>
-
-          <InfoCardStrip
-            embedded
-            items={[
-              {
-                label: 'Account status',
-                value: humanizeStatus(user?.status),
-                valueVariant: 'text',
-                tone: accountStatusTone,
-                icon: UserCheck,
-                hint: user?.createdAt ? `Since ${formatMonthYear(user.createdAt)}` : undefined,
-              },
-              {
-                label: 'Email verification',
-                value: user?.emailVerified ? 'Verified' : 'Pending',
-                valueVariant: 'text',
-                tone: user?.emailVerified ? 'positive' : 'warning',
-                icon: MailCheck,
-                hint: user?.emailVerifiedAt
-                  ? `Verified ${formatShortDate(user.emailVerifiedAt)}`
-                  : 'Confirm your email address',
-              },
-              {
-                label: 'Two-factor auth',
-                value: user?.twoFactorEnabled ? 'Enabled' : 'Off',
-                valueVariant: 'text',
-                tone: user?.twoFactorEnabled ? 'positive' : 'default',
-                icon: user?.twoFactorEnabled ? ShieldCheck : ShieldOff,
-                hint: user?.twoFactorEnabled
-                  ? user.twoFactorMethod === 'EMAIL_OTP'
-                    ? 'Email OTP active'
-                    : 'Authenticator active'
-                  : 'Open Security to enable',
-                active: activeTab === 'security',
-                onClick: () => handleTabChange('security'),
-              },
-              {
-                label: 'Active sessions',
-                value: loadingSessions ? '—' : activeSessions.length,
-                icon: Laptop,
-                hint:
-                  otherActiveSessions.length > 0
-                    ? `${otherActiveSessions.length} other device${otherActiveSessions.length === 1 ? '' : 's'}`
-                    : 'Only this device',
-                active: activeTab === 'sessions',
-                onClick: () => handleTabChange('sessions'),
-              },
-            ]}
-          />
-        </section>
+          }
+          footer={
+            <InfoCardStrip
+              embedded
+              items={[
+                {
+                  label: 'Account status',
+                  value: humanizeStatus(user?.status),
+                  valueVariant: 'text',
+                  tone: accountStatusTone,
+                  icon: UserCheck,
+                  hint: user?.createdAt ? `Since ${formatMonthYear(user.createdAt)}` : undefined,
+                },
+                {
+                  label: 'Email verification',
+                  value: user?.emailVerified ? 'Verified' : 'Pending',
+                  valueVariant: 'text',
+                  tone: user?.emailVerified ? 'positive' : 'warning',
+                  icon: MailCheck,
+                  hint: user?.emailVerifiedAt
+                    ? `Verified ${formatShortDate(user.emailVerifiedAt)}`
+                    : 'Confirm your email address',
+                },
+                {
+                  label: 'Two-factor auth',
+                  value: user?.twoFactorEnabled ? 'Enabled' : 'Off',
+                  valueVariant: 'text',
+                  tone: user?.twoFactorEnabled ? 'positive' : 'default',
+                  icon: user?.twoFactorEnabled ? ShieldCheck : ShieldOff,
+                  hint: user?.twoFactorEnabled
+                    ? user.twoFactorMethod === 'EMAIL_OTP'
+                      ? 'Email OTP active'
+                      : 'Authenticator active'
+                    : 'Open Security to enable',
+                  active: activeTab === 'security',
+                  onClick: () => handleTabChange('security'),
+                },
+                {
+                  label: 'Active sessions',
+                  value: loadingSessions ? '—' : activeSessions.length,
+                  icon: Laptop,
+                  hint:
+                    otherActiveSessions.length > 0
+                      ? `${otherActiveSessions.length} other device${otherActiveSessions.length === 1 ? '' : 's'}`
+                      : 'Only this device',
+                  active: activeTab === 'sessions',
+                  onClick: () => handleTabChange('sessions'),
+                },
+              ]}
+            />
+          }
+        />
 
         {/* Segmented Section Tabs */}
         <div
@@ -863,7 +890,7 @@ export function UserProfilePage() {
                   </div>
                 </div>
 
-                <form onSubmit={handleSaveProfile} className="space-y-4 max-w-xl">
+                <form onSubmit={handleSaveProfile} noValidate className="space-y-4 max-w-xl">
                   <div>
                     <FormFieldLabel htmlFor="profile-name" label="Full name" required />
                     <input
@@ -871,12 +898,20 @@ export function UserProfilePage() {
                       type="text"
                       required
                       aria-required="true"
+                      aria-invalid={profileFieldError ? true : undefined}
                       minLength={2}
                       maxLength={120}
                       value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      className="w-full h-10 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] transition-colors"
+                      onChange={(e) => {
+                        setFullName(e.target.value);
+                        if (profileFieldError) setProfileFieldError(null);
+                      }}
+                      className={fieldClass(
+                        'w-full h-10 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22] transition-colors',
+                        profileFieldError
+                      )}
                     />
+                    <FieldError message={profileFieldError} />
                   </div>
                   <div className="flex items-center gap-3 pt-1">
                     <button
@@ -1101,9 +1136,9 @@ export function UserProfilePage() {
                 </p>
               </div>
 
-              <form onSubmit={handleChangePassword} className="lg:col-span-8 space-y-4 max-w-xl">
+              <form onSubmit={handleChangePassword} noValidate className="lg:col-span-8 space-y-4 max-w-xl">
                 {pwError && (
-                  <p className="px-3.5 py-2.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/70 text-xs text-red-700 dark:text-red-300">
+                  <p role="alert" className="px-3.5 py-2.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/70 text-xs text-red-700 dark:text-red-300">
                     {pwError}
                   </p>
                 )}
@@ -1117,13 +1152,18 @@ export function UserProfilePage() {
                       autoComplete="current-password"
                       required
                       aria-required="true"
+                      aria-invalid={pwFieldErrors.currentPassword ? true : undefined}
                       value={currentPassword}
                       onChange={(e) => {
                         setCurrentPassword(e.target.value);
+                        setPwFieldErrors((prev) => clearFieldError(prev, 'currentPassword'));
                         setPwError(null);
                       }}
                       placeholder="Enter current password"
-                      className="w-full h-10 pl-3.5 pr-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                      className={fieldClass(
+                        'w-full h-10 pl-3.5 pr-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]',
+                        pwFieldErrors.currentPassword
+                      )}
                     />
                     <button
                       type="button"
@@ -1134,6 +1174,7 @@ export function UserProfilePage() {
                       {showCurrentPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
+                  <FieldError message={pwFieldErrors.currentPassword} />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1146,13 +1187,18 @@ export function UserProfilePage() {
                         autoComplete="new-password"
                         required
                         aria-required="true"
+                        aria-invalid={pwFieldErrors.newPassword || (!pwDiffers && newPassword.length > 0) ? true : undefined}
                         value={newPassword}
                         onChange={(e) => {
                           setNewPassword(e.target.value);
+                          setPwFieldErrors((prev) => clearFieldError(prev, 'newPassword'));
                           setPwError(null);
                         }}
                         placeholder="Create new password"
-                        className="w-full h-10 pl-3.5 pr-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        className={fieldClass(
+                          'w-full h-10 pl-3.5 pr-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]',
+                          pwFieldErrors.newPassword || (!pwDiffers && newPassword.length > 0 ? 'x' : undefined)
+                        )}
                       />
                       <button
                         type="button"
@@ -1163,6 +1209,14 @@ export function UserProfilePage() {
                         {showNewPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
                     </div>
+                    <FieldError
+                      message={
+                        pwFieldErrors.newPassword ??
+                        (!pwDiffers && newPassword.length > 0
+                          ? 'New password must be different from your current password.'
+                          : null)
+                      }
+                    />
                   </div>
 
                   <div>
@@ -1174,13 +1228,18 @@ export function UserProfilePage() {
                         autoComplete="new-password"
                         required
                         aria-required="true"
+                        aria-invalid={pwFieldErrors.confirmPassword || (confirmPassword.length > 0 && !pwMatches) ? true : undefined}
                         value={confirmPassword}
                         onChange={(e) => {
                           setConfirmPassword(e.target.value);
+                          setPwFieldErrors((prev) => clearFieldError(prev, 'confirmPassword'));
                           setPwError(null);
                         }}
                         placeholder="Re-enter new password"
-                        className="w-full h-10 pl-3.5 pr-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                        className={fieldClass(
+                          'w-full h-10 pl-3.5 pr-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]',
+                          pwFieldErrors.confirmPassword || (confirmPassword.length > 0 && !pwMatches ? 'x' : undefined)
+                        )}
                       />
                       <button
                         type="button"
@@ -1191,6 +1250,14 @@ export function UserProfilePage() {
                         {showConfirmPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
                     </div>
+                    <FieldError
+                      message={
+                        pwFieldErrors.confirmPassword ??
+                        (confirmPassword.length > 0 && !pwMatches
+                          ? 'New password and confirmation do not match.'
+                          : null)
+                      }
+                    />
                   </div>
                 </div>
 
@@ -1214,21 +1281,10 @@ export function UserProfilePage() {
                   ))}
                 </div>
 
-                {!pwDiffers && newPassword.length > 0 && (
-                  <p className="text-xs text-amber-700 dark:text-amber-400">
-                    New password must be different from your current password.
-                  </p>
-                )}
-                {confirmPassword.length > 0 && !pwMatches && (
-                  <p className="text-xs text-red-600 dark:text-red-400">
-                    New password and confirmation do not match.
-                  </p>
-                )}
-
                 <div className="pt-1">
                   <button
                     type="submit"
-                    disabled={!canSubmitPassword}
+                    disabled={pwBusy}
                     className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#228B22]"
                   >
                     {pwBusy ? 'Updating password…' : 'Update password'}
@@ -1349,7 +1405,7 @@ export function UserProfilePage() {
                       </div>
                     </div>
 
-                    <form onSubmit={handleVerify2FA} className="space-y-3 max-w-sm">
+                    <form onSubmit={handleVerify2FA} noValidate className="space-y-3 max-w-sm">
                       <div>
                         <FormFieldLabel
                           htmlFor="twofa-verify-code"
@@ -1363,12 +1419,20 @@ export function UserProfilePage() {
                           autoComplete="one-time-code"
                           required
                           aria-required="true"
+                          aria-invalid={twoFaFieldErrors.verifyCode ? true : undefined}
                           maxLength={6}
                           value={verifyCode}
-                          onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                          onChange={(e) => {
+                            setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                            setTwoFaFieldErrors((prev) => clearFieldError(prev, 'verifyCode'));
+                          }}
                           placeholder="123456"
-                          className="w-full h-10 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums tracking-widest focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                          className={fieldClass(
+                            'w-full h-10 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums tracking-widest focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]',
+                            twoFaFieldErrors.verifyCode
+                          )}
                         />
+                        <FieldError message={twoFaFieldErrors.verifyCode} />
                       </div>
                       <div className="flex items-center gap-2">
                         <button
@@ -1432,7 +1496,7 @@ export function UserProfilePage() {
                       </div>
                     </div>
 
-                    <form onSubmit={handleVerify2FA} className="space-y-3 max-w-sm">
+                    <form onSubmit={handleVerify2FA} noValidate className="space-y-3 max-w-sm">
                       <div>
                         <FormFieldLabel
                           htmlFor="twofa-email-verify-code"
@@ -1446,12 +1510,20 @@ export function UserProfilePage() {
                           autoComplete="one-time-code"
                           required
                           aria-required="true"
+                          aria-invalid={twoFaFieldErrors.verifyCode ? true : undefined}
                           maxLength={6}
                           value={verifyCode}
-                          onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                          onChange={(e) => {
+                            setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                            setTwoFaFieldErrors((prev) => clearFieldError(prev, 'verifyCode'));
+                          }}
                           placeholder="123456"
-                          className="w-full h-10 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums tracking-widest focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                          className={fieldClass(
+                            'w-full h-10 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums tracking-widest focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]',
+                            twoFaFieldErrors.verifyCode
+                          )}
                         />
+                        <FieldError message={twoFaFieldErrors.verifyCode} />
                       </div>
                       <div className="flex items-center gap-2">
                         <button
@@ -1509,7 +1581,7 @@ export function UserProfilePage() {
                 )}
 
                 {user?.twoFactorEnabled && (
-                  <form onSubmit={handleDisable2FA} className="space-y-3 max-w-md">
+                  <form onSubmit={handleDisable2FA} noValidate className="space-y-3 max-w-md">
                     <FormFieldLabel
                       htmlFor="twofa-disable-pwd"
                       label="Confirm your current password to turn off 2FA"
@@ -1522,10 +1594,17 @@ export function UserProfilePage() {
                           type={showDisablePw ? 'text' : 'password'}
                           required
                           aria-required="true"
+                          aria-invalid={twoFaFieldErrors.disablePassword ? true : undefined}
                           value={disablePassword}
-                          onChange={(e) => setDisablePassword(e.target.value)}
+                          onChange={(e) => {
+                            setDisablePassword(e.target.value);
+                            setTwoFaFieldErrors((prev) => clearFieldError(prev, 'disablePassword'));
+                          }}
                           placeholder="Current password"
-                          className="w-full h-10 pl-3.5 pr-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]"
+                          className={fieldClass(
+                            'w-full h-10 pl-3.5 pr-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:outline-none focus:ring-2 focus:ring-[#228B22]/35 focus:border-[#228B22]',
+                            twoFaFieldErrors.disablePassword
+                          )}
                         />
                         <button
                           type="button"
@@ -1538,12 +1617,13 @@ export function UserProfilePage() {
                       </div>
                       <button
                         type="submit"
-                        disabled={twoFactorBusy || !disablePassword}
+                        disabled={twoFactorBusy}
                         className="h-10 px-4 rounded-lg border border-red-300 dark:border-red-800 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-50 transition-colors"
                       >
                         Disable 2FA
                       </button>
                     </div>
+                    <FieldError message={twoFaFieldErrors.disablePassword} />
                   </form>
                 )}
               </div>

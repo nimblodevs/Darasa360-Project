@@ -45,6 +45,7 @@ import {
 } from '../components/DocumentUploader.tsx';
 import { FormFieldLabel as FieldLabel } from '../components/FormFieldLabel.tsx';
 import { LogoUploadAvatar } from '../components/LogoUploadAvatar.tsx';
+import { PAGE_HEADER_SECONDARY_BTN, PageHeader } from '../components/PageHeader.tsx';
 import { UserAvatar } from '../components/UserAvatar.tsx';
 import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
 import {
@@ -2063,31 +2064,39 @@ export function CreateOrganizationPage() {
   const showEmailError = Boolean(!orgEmailOtp.available || (step1Touched.email && !orgEmailValid));
 
   const pageContent = (
-    <div className="max-w-[1280px] mx-auto">
+    <div className="max-w-[1280px] mx-auto space-y-6">
       {/* Intro & Stepper */}
-      <header className="mb-6">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-          <div>
-            {isFirstOrgOnboarding && (
-              <p className="text-xs font-medium text-[#1B6E1B] dark:text-[#4ade80] mb-1">
-                Welcome{user?.fullName ? `, ${user.fullName}` : ''}
-                <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
-                Final setup step
-              </p>
-            )}
-            <h2 className="font-display text-2xl sm:text-[28px] font-bold tracking-tight text-slate-900 dark:text-slate-100 [text-wrap:balance]">
-              {isFirstOrgOnboarding ? 'Create your first organization' : 'New organization'}
-            </h2>
-            <p className="mt-1 text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
-              Set up your organization identity, choose single or multi-school governance, and optionally provision your initial school(s).
-            </p>
-          </div>
-        </div>
-
-        <nav
-          aria-label="Organization setup steps"
-          className="mt-5 flex items-center gap-6 border-b border-slate-200 dark:border-slate-800 text-xs overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
+      <PageHeader
+        icon={Building2}
+        mediaSize="lg"
+        eyebrow={
+          isFirstOrgOnboarding
+            ? `Welcome${user?.fullName ? `, ${user.fullName}` : ''} · Final setup step`
+            : 'Workspace Setup'
+        }
+        title={isFirstOrgOnboarding ? 'Create your first organization' : 'New organization'}
+        subtitle="Set up your organization identity, choose single or multi-school governance, and optionally provision your initial school(s)."
+        meta={[
+          `Step ${step} of ${setupSchoolsNow ? 4 : 3}`,
+          structure === 'SINGLE' ? 'Single-school model' : 'Multi-school group',
+        ]}
+        actions={
+          !isFirstOrgOnboarding ? (
+            <button
+              type="button"
+              onClick={() => navigate('/app/schools')}
+              className={PAGE_HEADER_SECONDARY_BTN}
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to schools</span>
+            </button>
+          ) : undefined
+        }
+        footer={
+          <nav
+            aria-label="Organization setup steps"
+            className="px-5 sm:px-6 pt-3.5 bg-white dark:bg-slate-900 flex items-center gap-6 text-xs overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
           <button
             type="button"
             aria-current={step === 1 ? 'step' : undefined}
@@ -2212,7 +2221,8 @@ export function CreateOrganizationPage() {
             <span>Organization identity</span>
           </button>
         </nav>
-      </header>
+        }
+      />
 
       {/* Main 2-Column Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -4724,16 +4734,6 @@ export function CreateOrganizationPage() {
     <AppShell
       title="Create organization"
       breadcrumb="Schools"
-      actions={
-        <button
-          type="button"
-          onClick={() => navigate('/app/schools')}
-          className="h-9 px-3.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back to schools</span>
-        </button>
-      }
     >
       {pageContent}
       <DocumentPreviewModal document={previewDoc} onClose={() => setPreviewDoc(null)} />

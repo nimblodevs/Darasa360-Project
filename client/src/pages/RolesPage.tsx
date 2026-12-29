@@ -11,7 +11,12 @@ import type { PermissionRecord, RoleWithPermissions } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataTable, type ColumnDef } from '../components/DataTable.tsx';
-import { InfoCard } from '../components/InfoCard.tsx';
+import { InfoCardStrip } from '../components/InfoCard.tsx';
+import {
+  PAGE_HEADER_PRIMARY_BTN,
+  PAGE_HEADER_SECONDARY_BTN,
+  PageHeader,
+} from '../components/PageHeader.tsx';
 import { RoleFormModal } from '../components/RoleFormModal.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch } from '../lib/api.ts';
@@ -233,61 +238,82 @@ export function RolesPage() {
   if (!activeContext && !isPlatformAdmin) {
     return (
       <AppShell title="Roles">
-        <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 text-center">
-          <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-            Select an organization first
-          </h2>
-          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-            Role definitions are scoped inside your active organization.
-          </p>
-          <button
-            type="button"
-            onClick={() => navigate('/app/schools')}
-            className="mt-5 px-4 py-2 text-sm font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white"
-          >
-            Go to Schools
-          </button>
+        <div className="space-y-6">
+          <PageHeader
+            icon={KeyRound}
+            title="Roles & Access Profiles"
+            subtitle="Configure built-in and custom role permissions per organization."
+          />
+          <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-8 text-center">
+            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+              Select an organization first
+            </h2>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+              Role definitions are scoped inside your active organization.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate('/app/schools')}
+              className="mt-5 px-4 py-2 text-sm font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white"
+            >
+              Go to Schools
+            </button>
+          </div>
         </div>
       </AppShell>
     );
   }
 
   return (
-    <AppShell
-      title="Roles"
-      actions={
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => navigate('/app/permissions')}
-            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
-          >
-            <span>Permissions</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-          {canManageRoles && Boolean(organizationId) && (
-            <button
-              type="button"
-              onClick={() => navigate('/app/roles/new')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Create role</span>
-            </button>
-          )}
-        </div>
-      }
-    >
-      {/* Summary Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <InfoCard label="Total Roles" value={roles.length} />
-        <InfoCard label="Custom Roles" value={customRolesCount} tone="positive" />
-        <InfoCard label="Role Assignments" value={totalAssignments} />
-        <InfoCard label="Permissions Catalog" value={totalPermissions} />
-      </div>
+    <AppShell title="Roles">
+      <div className="space-y-6">
+        <PageHeader
+          icon={KeyRound}
+          title="Roles & Access Profiles"
+          subtitle="Built-in system roles and custom permission profiles scoped to your workspace."
+          meta={[
+            activeContext ? activeContext.organizationName : 'All Organizations',
+            `${roles.length} ${roles.length === 1 ? 'role' : 'roles'}`,
+            `${totalPermissions} permissions cataloged`,
+          ]}
+          actions={
+            <>
+              <button
+                type="button"
+                onClick={() => navigate('/app/permissions')}
+                className={`hidden sm:inline-flex ${PAGE_HEADER_SECONDARY_BTN}`}
+              >
+                <span>Permissions</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+              {canManageRoles && Boolean(organizationId) && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/app/roles/new')}
+                  className={PAGE_HEADER_PRIMARY_BTN}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Create role</span>
+                </button>
+              )}
+            </>
+          }
+          footer={
+            <InfoCardStrip
+              embedded
+              loading={loading}
+              items={[
+                { label: 'Total Roles', value: roles.length },
+                { label: 'Custom Roles', value: customRolesCount, tone: 'positive' },
+                { label: 'Role Assignments', value: totalAssignments },
+                { label: 'Permissions Catalog', value: totalPermissions },
+              ]}
+            />
+          }
+        />
 
-      {/* Main Roles Table */}
-      <div className="mt-5">
+        {/* Main Roles Table */}
+        <div>
         <DataTable
           title="Roles directory"
           description="Built-in system roles and custom roles configured for your organization."
@@ -355,6 +381,7 @@ export function RolesPage() {
         onConfirm={handleDeleteRole}
         onCancel={() => setDeleteTarget(null)}
       />
+      </div>
     </AppShell>
   );
 }

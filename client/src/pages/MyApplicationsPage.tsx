@@ -15,6 +15,7 @@ import {
   type DocumentPreviewItem,
 } from '../components/DocumentPreviewModal.tsx';
 import { LoadingState } from '../components/LoadingState.tsx';
+import { PAGE_HEADER_PRIMARY_BTN, PageHeader } from '../components/PageHeader.tsx';
 import { RecordDocumentsPanel } from '../components/RecordDocumentsPanel.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import {
@@ -112,31 +113,46 @@ export function MyApplicationsPage() {
   if (loading) {
     return (
       <AppShell title="My Applications" breadcrumb="Admissions">
-        <LoadingState label="Loading your applications…" />
+        <div className="space-y-6">
+          <PageHeader
+            icon={GraduationCap}
+            title="My Applications"
+            subtitle="Track submitted admission applications, interview schedules, and supporting documents."
+          />
+          <LoadingState label="Loading your applications…" />
+        </div>
       </AppShell>
     );
   }
 
   return (
-    <AppShell
-      title="My Applications"
-      breadcrumb="Admissions"
-      actions={
-        <button
-          type="button"
-          onClick={() => navigate('/app/apply')}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors whitespace-nowrap shrink-0"
-        >
-          <FilePlus2 className="w-3.5 h-3.5" />
-          <span>New application</span>
-        </button>
-      }
-    >
-      {applications.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center max-w-xl mx-auto">
-          <Inbox className="w-8 h-8 mx-auto text-slate-400" />
-          <h2 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-            No applications submitted yet
+    <AppShell title="My Applications" breadcrumb="Admissions">
+      <div className="space-y-6">
+        <PageHeader
+          icon={GraduationCap}
+          title="My Applications"
+          subtitle="Track admission status, scheduled interviews, and supporting documents in one place."
+          meta={[
+            `${applications.length} ${applications.length === 1 ? 'application' : 'applications'}`,
+            selected ? selected.applicationNumber : undefined,
+          ]}
+          actions={
+            <button
+              type="button"
+              onClick={() => navigate('/app/apply')}
+              className={PAGE_HEADER_PRIMARY_BTN}
+            >
+              <FilePlus2 className="w-3.5 h-3.5" />
+              <span>New application</span>
+            </button>
+          }
+        />
+
+        {applications.length === 0 ? (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center max-w-xl mx-auto">
+            <Inbox className="w-8 h-8 mx-auto text-slate-400" />
+            <h2 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              No applications submitted yet
           </h2>
           <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
             Complete the Application Form and attach your supporting documents to apply for a
@@ -342,6 +358,7 @@ export function MyApplicationsPage() {
       )}
 
       <DocumentPreviewModal document={previewDoc} onClose={() => setPreviewDoc(null)} />
+      </div>
     </AppShell>
   );
 }

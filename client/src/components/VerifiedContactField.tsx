@@ -24,6 +24,7 @@ export interface VerifiedContactFieldProps {
   availabilityError?: string | null;
   fieldError?: string;
   disabled?: boolean;
+  inputDisabled?: boolean;
   inputClassName?: string;
   otpPanelClassName?: string;
   otpAriaLabel: string;
@@ -35,7 +36,7 @@ export interface VerifiedContactFieldProps {
 }
 
 const BASE_INPUT =
-  'w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition-colors';
+  'w-full h-10 px-3 rounded-lg border bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition-colors disabled:bg-slate-50 dark:disabled:bg-slate-900/70 disabled:text-slate-600 dark:disabled:text-slate-300 disabled:border-slate-200 dark:disabled:border-slate-800 disabled:cursor-not-allowed';
 const NORMAL_INPUT =
   'border-slate-300 dark:border-slate-700 focus:border-[#228B22] focus:ring-[#228B22]/25';
 const ERROR_INPUT =
@@ -64,6 +65,7 @@ export function VerifiedContactField({
   availabilityError = null,
   fieldError,
   disabled = false,
+  inputDisabled = false,
   inputClassName = '',
   otpPanelClassName = '',
   otpAriaLabel,
@@ -85,6 +87,7 @@ export function VerifiedContactField({
           type={type}
           required={required}
           aria-required={required}
+          disabled={inputDisabled}
           maxLength={maxLength}
           aria-invalid={Boolean(effectiveError)}
           value={value}

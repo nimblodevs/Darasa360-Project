@@ -119,6 +119,19 @@ export class StaffController {
     return { staff: items, ...(archivedCount !== undefined ? { archivedCount } : {}) };
   }
 
+  @Get('schools/:schoolId/staff/next-number')
+  getNextStaffNumber(@Param('schoolId') schoolId: string, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    return { nextStaffNumber: this.staff.previewNextStaffNumber(schoolId) };
+  }
+
   @Get('schools/:schoolId/staff/export')
   async exportStaff(
     @Param('schoolId') schoolId: string,
@@ -343,13 +356,226 @@ export class StaffController {
     const organization = this.db.tables.organizations.find(
       (o) => o.id === member.organizationId && o.deletedAt === null
     );
+    const staffEmailKey = member.email?.trim().toLowerCase() ?? '';
+    const linkedUser =
+      (member.userId
+        ? this.db.tables.users.find((u) => u.id === member.userId && u.deletedAt === null)
+        : null) ??
+      (staffEmailKey
+        ? this.db.tables.users.find(
+            (u) => u.deletedAt === null && u.email.trim().toLowerCase() === staffEmailKey
+          )
+        : null) ??
+      null;
+    const account = linkedUser
+      ? {
+          id: linkedUser.id,
+          userCode: linkedUser.userCode ?? null,
+          fullName: linkedUser.fullName,
+          email: linkedUser.email,
+          status: linkedUser.status,
+        }
+      : null;
+    const { linkedStudents, linkedGuardianId } = this.resolveStaffLinkedStudents(
+      ctx,
+      member,
+      linkedUser?.id ?? member.userId ?? null
+    );
     return {
       staff: {
         ...member,
         schoolName: school?.name,
         organizationName: organization?.name,
+        account,
+        linkedStudents,
+        linkedGuardianId,
       },
     };
+  }
+
+  private normalizePhoneKey(phone: string | null | undefined): string {
+    if (!phone) return '';
+    const digits = phone.replace(/\D/g, '');
+    if (digits.length < 7) return '';
+    return digits.length >= 9 ? digits.slice(-9) : digits;
+  }
+
+  private resolveStaffLinkedStudents(
+    ctx: ReturnType<typeof getAuthContext>,
+    member: {
+      id: string;
+      schoolId: string;
+      userId: string | null;
+      email: string | null | undefined;
+      phone: string | null | undefined;
+      alternativePhone?: string | null;
+      nationalIdNumber?: string | null;
+    },
+    resolvedUserId: string | null
+  ) {
+    const scopeMap = new Map<
+      string,
+      { organizationId: string; allowedCampusIds: string[] | null }
+    >();
+    const activeSchools = this.db.withRls(
+      { currentOrganizationId: null, currentUserId: ctx.userId, systemBypass: true },
+      () =>
+        this.db.tables.schools.filter(
+          (s) =>
+            s.deletedAt === null &&
+            (ctx.isPlatformAdmin || !ctx.organizationId || s.organizationId === ctx.organizationId)
+        )
+    );
+    for (const s of activeSchools) {
+      if (ctx.isPlatformAdmin) {
+        scopeMap.set(s.id, { organizationId: s.organizationId, allowedCampusIds: null });
+        continue;
+      }
+      try {
+        const resolved = resolveSchoolScopeAndPermission(
+          ctx,
+          s.id,
+          'student.read',
+          this.authz,
+          this.memberships
+        );
+        scopeMap.set(s.id, {
+          organizationId: resolved.organizationId,
+          allowedCampusIds: resolved.allowedCampusIds,
+        });
+      } catch {
+        // School outside caller student.read scope — skip cleanly.
+      }
+    }
+
+    if (scopeMap.size === 0) {
+      return { linkedStudents: [], linkedGuardianId: null };
+    }
+
+    const emailKey = (member.email ?? '').trim().toLowerCase();
+    const idKey = (member.nationalIdNumber ?? '').trim().replace(/[^a-z0-9]/gi, '').toLowerCase();
+    const phoneKeys = new Set<string>();
+    const primaryPhoneKey = this.normalizePhoneKey(member.phone);
+    if (primaryPhoneKey) phoneKeys.add(primaryPhoneKey);
+    const altPhoneKey = this.normalizePhoneKey(member.alternativePhone);
+    if (altPhoneKey) phoneKeys.add(altPhoneKey);
+
+    return this.db.withRls(
+      { currentOrganizationId: null, currentUserId: ctx.userId, systemBypass: true },
+      () => {
+        const matchedGuardians = this.db.tables.guardians.filter((g) => {
+          if (g.deletedAt !== null) return false;
+          if (g.staffId && g.staffId === member.id) return true;
+          if (resolvedUserId && g.userId && g.userId === resolvedUserId) return true;
+          const gEmail = (g.email ?? '').trim().toLowerCase();
+          if (emailKey && gEmail && gEmail === emailKey) return true;
+          const gPhone = this.normalizePhoneKey(g.phone);
+          if (gPhone && phoneKeys.has(gPhone)) return true;
+          const gIdKey = (g.nationalIdNumber ?? '').trim().replace(/[^a-z0-9]/gi, '').toLowerCase();
+          if (idKey.length >= 4 && gIdKey === idKey) return true;
+          return false;
+        });
+
+        if (matchedGuardians.length === 0) {
+          return { linkedStudents: [], linkedGuardianId: null };
+        }
+
+        const matchedGuardianIds = new Set(matchedGuardians.map((g) => g.id));
+        const orgById = new Map(
+          this.db.tables.organizations.filter((o) => o.deletedAt === null).map((o) => [o.id, o])
+        );
+        const schoolById = new Map(
+          this.db.tables.schools.filter((s) => s.deletedAt === null).map((s) => [s.id, s])
+        );
+        const campusById = new Map(
+          this.db.tables.campuses.filter((c) => c.deletedAt === null).map((c) => [c.id, c])
+        );
+        const studentById = new Map(
+          this.db.tables.students.filter((s) => s.deletedAt === null).map((s) => [s.id, s])
+        );
+
+        const linkedStudents: Array<{
+          linkId: string;
+          guardianRowId: string;
+          studentId: string;
+          admissionNumber: string;
+          fullName: string;
+          gradeLevel: string;
+          stream: string | null;
+          status: string;
+          schoolId: string;
+          schoolName: string;
+          campusId: string;
+          campusName: string;
+          organizationId: string;
+          organizationName: string;
+          isSameSchool: boolean;
+          relationship: string;
+          isPrimary: boolean;
+          isEmergencyContact: boolean;
+          linkedAt: string;
+        }> = [];
+        const seenStudentIds = new Set<string>();
+
+        for (const sg of this.db.tables.studentGuardians) {
+          if (sg.deletedAt !== null || !matchedGuardianIds.has(sg.guardianId)) continue;
+          const scope = scopeMap.get(sg.schoolId);
+          if (!scope) continue;
+          const student = studentById.get(sg.studentId);
+          if (!student || seenStudentIds.has(student.id)) continue;
+          if (
+            scope.allowedCampusIds !== null &&
+            !scope.allowedCampusIds.includes(student.campusId)
+          ) {
+            continue;
+          }
+          seenStudentIds.add(student.id);
+
+          const studentSchool = schoolById.get(student.schoolId);
+          const studentOrg = orgById.get(student.organizationId);
+          const studentCampus = campusById.get(student.campusId);
+
+          linkedStudents.push({
+            linkId: sg.id,
+            guardianRowId: sg.guardianId,
+            studentId: student.id,
+            admissionNumber: student.admissionNumber,
+            fullName: [student.firstName, student.middleName, student.lastName]
+              .filter(Boolean)
+              .join(' '),
+            gradeLevel: student.gradeLevel,
+            stream: student.stream,
+            status: student.status,
+            schoolId: student.schoolId,
+            schoolName: studentSchool?.name ?? 'School',
+            campusId: student.campusId,
+            campusName: studentCampus?.name ?? 'Campus',
+            organizationId: student.organizationId,
+            organizationName: studentOrg?.name ?? 'Organization',
+            isSameSchool: student.schoolId === member.schoolId,
+            relationship: sg.relationship,
+            isPrimary: sg.isPrimary,
+            isEmergencyContact: sg.isEmergencyContact,
+            linkedAt: sg.createdAt,
+          });
+        }
+
+        linkedStudents.sort((a, b) => {
+          if (a.isSameSchool !== b.isSameSchool) return a.isSameSchool ? -1 : 1;
+          return a.fullName.localeCompare(b.fullName);
+        });
+
+        const visibleGuardian =
+          matchedGuardians.find((g) => g.schoolId === member.schoolId && scopeMap.has(g.schoolId)) ??
+          matchedGuardians.find((g) => scopeMap.has(g.schoolId)) ??
+          null;
+
+        return {
+          linkedStudents,
+          linkedGuardianId: linkedStudents.length > 0 ? (visibleGuardian?.id ?? null) : null,
+        };
+      }
+    );
   }
 
   @Patch('staff/:staffId')

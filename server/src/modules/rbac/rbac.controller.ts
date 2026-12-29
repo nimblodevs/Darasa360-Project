@@ -805,7 +805,15 @@ export class RbacController {
         for (const st of this.db.tables.staffProfiles) {
           if (st.deletedAt !== null || !isCampusAllowed(st.schoolId, st.campusId)) continue;
           if (
-            !matches([st.fullName, st.email, st.phone, st.staffNumber, st.designation, st.department])
+            !matches([
+              st.fullName,
+              st.email,
+              st.phone,
+              st.staffNumber,
+              st.nationalIdNumber,
+              st.designation,
+              st.department,
+            ])
           ) {
             continue;
           }
@@ -902,7 +910,7 @@ export class RbacController {
           const dedupeKey = `${g.userId ?? ''}|${(g.email ?? '').trim().toLowerCase()}|${g.phone.replace(/\D/g, '').slice(-9)}`;
           if (dedupeKey !== '||' && seenGuardianKeys.has(dedupeKey)) continue;
           const childNames = childNamesByGuardianId.get(g.id) ?? [];
-          if (!matches([g.fullName, g.email, g.phone, g.occupation, ...childNames])) {
+          if (!matches([g.fullName, g.email, g.phone, g.nationalIdNumber, g.occupation, ...childNames])) {
             continue;
           }
           if (dedupeKey !== '||') seenGuardianKeys.add(dedupeKey);

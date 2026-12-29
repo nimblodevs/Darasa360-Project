@@ -17,12 +17,22 @@ import type {
 } from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
+import { FieldError } from '../components/FieldError.tsx';
+import { PageHeader, PAGE_HEADER_PRIMARY_BTN } from '../components/PageHeader.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
 import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
+import {
+  clearFieldError,
+  extractApiFieldErrors,
+  fieldClass,
+  focusFirstInvalidField,
+  inferFieldError,
+  type FieldErrors,
+} from '../lib/formErrors.ts';
 import {
   useContactOtpVerification,
   useContactVerificationPolicy,
@@ -36,6 +46,7 @@ type StaffDetailRecord = StaffWithAssignments & {
 interface StaffEditFormState {
   fullName: string;
   phone: string;
+  nationalIdNumber: string;
   department: string;
   designation: string;
   employmentType: EmploymentType;
@@ -88,6 +99,7 @@ function toFormState(record: StaffDetailRecord): StaffEditFormState {
   return {
     fullName: record.fullName,
     phone: record.phone ?? '',
+    nationalIdNumber: record.nationalIdNumber ?? '',
     department: record.department ?? '',
     designation: record.designation,
     employmentType: record.employmentType,
@@ -107,10 +119,12 @@ export function StaffEditPage({ staffId }: { staffId: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
   const [form, setForm] = useState<StaffEditFormState>({
     fullName: '',
     phone: '',
+    nationalIdNumber: '',
     department: '',
     designation: '',
     employmentType: 'PERMANENT',
@@ -181,27 +195,33 @@ export function StaffEditPage({ staffId }: { staffId: string }) {
     return JSON.stringify(form) !== JSON.stringify(initialForm);
   }, [form, initialForm]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!staff || readOnly) return;
+    const formEl = e.currentTarget;
+    const nextErrors: FieldErrors = {};
     if (!form.fullName.trim()) {
-      notify('error', 'Full name is required.');
-      return;
+      nextErrors.fullName = 'Full name is required.';
     }
     if (!form.designation.trim()) {
-      notify('error', 'Designation is required.');
-      return;
+      nextErrors.designation = 'Designation is required.';
     }
     if (phoneRequiresOtp) {
-      notify('error', 'Please verify the updated phone number before saving.');
+      nextErrors.phone = 'Please verify the updated phone number before saving.';
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      focusFirstInvalidField(formEl);
       return;
     }
+    setFieldErrors({});
 
     setSaving(true);
     try {
       const payload: Record<string, unknown> = {
         fullName: form.fullName.trim(),
         phone: form.phone.trim() || null,
+        nationalIdNumber: form.nationalIdNumber.trim() || null,
         department: form.department.trim() || null,
         designation: form.designation.trim(),
         employmentType: form.employmentType,
@@ -224,7 +244,28 @@ export function StaffEditPage({ staffId }: { staffId: string }) {
       notify('success', 'Staff profile updated.');
       navigate(detailPath);
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to update staff profile.');
+      const apiFields = extractApiFieldErrors(err);
+      if (Object.keys(apiFields).length > 0) {
+        setFieldErrors(apiFields);
+        focusFirstInvalidField(formEl);
+        return;
+      }
+      const msg = err instanceof Error ? err.message : 'Unable to update staff profile.';
+      const inferred = inferFieldError(msg, [
+        { test: /full\s*name|name/i, field: 'fullName' },
+        { test: /phone|mobile/i, field: 'phone' },
+        { test: /id\s*number|national\s*id/i, field: 'nationalIdNumber' },
+        { test: /designation|title|role/i, field: 'designation' },
+        { test: /department/i, field: 'department' },
+        { test: /campus|branch/i, field: 'campusId' },
+        { test: /medical/i, field: 'medicalNotes' },
+      ]);
+      if (Object.keys(inferred).length > 0) {
+        setFieldErrors(inferred);
+        focusFirstInvalidField(formEl);
+      } else {
+        notify('error', msg);
+      }
     } finally {
       setSaving(false);
     }
@@ -246,7 +287,13 @@ export function StaffEditPage({ staffId }: { staffId: string }) {
           </div>
         </div>
       ) : error || !staff ? (
-        <div className="px-4 sm:px-5 lg:px-6 pt-6">
+        <div className="px-4 sm:px-5 lg:px-6 pt-4 space-y-6">
+          <PageHeader
+            title="Edit Staff"
+            subtitle="Staff profile unavailable"
+            backAction={{ label: 'Staff', onClick: () => navigate('/app/staff') }}
+            icon={Briefcase}
+          />
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center">
             <Briefcase className="w-8 h-8 text-slate-400 mx-auto" />
             <h2 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -266,107 +313,50 @@ export function StaffEditPage({ staffId }: { staffId: string }) {
         </div>
       ) : (
         <div className="px-4 sm:px-5 lg:px-6 pt-4 pb-10 space-y-6">
-          {/* Header Banner */}
-          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-            <div
-              className={`px-5 sm:px-6 py-4 sm:py-5 border-b ${
-                isArchived
-                  ? 'bg-slate-700 dark:bg-slate-800 border-slate-600 dark:border-slate-700'
-                  : 'bg-[#1B6E1B] dark:bg-[#143d1d] border-[#165916] dark:border-[#1e5229]'
-              }`}
-            >
-              <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-emerald-100/85">
-                <button
-                  type="button"
-                  onClick={() => navigate('/app/staff')}
-                  className="inline-flex items-center gap-1 font-medium text-white/95 hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Staff</span>
-                </button>
-                <span aria-hidden="true" className="text-emerald-200/60">
-                  /
-                </span>
-                <button
-                  type="button"
-                  onClick={() => navigate(detailPath)}
-                  className="text-white/90 hover:text-white hover:underline underline-offset-4 truncate max-w-[200px] sm:max-w-xs"
-                >
-                  {staff.fullName}
-                </button>
-                <span aria-hidden="true" className="text-emerald-200/60">
-                  /
-                </span>
-                <span className="text-emerald-100/90 font-medium">Edit</span>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-4 min-w-0">
-                  <div className="w-14 h-14 rounded-xl bg-white/95 dark:bg-slate-900 ring-1 ring-white/25 flex items-center justify-center shrink-0">
-                    <span
-                      className={`font-display text-lg font-bold ${
-                        isArchived
-                          ? 'text-slate-700 dark:text-slate-300'
-                          : 'text-[#1B6E1B] dark:text-[#4ade80]'
-                      }`}
-                    >
-                      {getInitials(staff.fullName)}
+          <PageHeader
+            variant={isArchived ? 'archived' : 'brand'}
+            backAction={{ label: 'Staff', onClick: () => navigate('/app/staff') }}
+            breadcrumbs={[
+              { label: staff.fullName, onClick: () => navigate(detailPath) },
+              { label: 'Edit' },
+            ]}
+            initials={getInitials(staff.fullName)}
+            mediaSize="lg"
+            title={`Edit ${staff.fullName}`}
+            meta={[
+              <span key="no" className="font-mono tabular-nums">{staff.staffNumber}</span>,
+              staff.designation,
+              staff.department,
+              isArchived ? 'Archived' : STATUS_LABEL[staff.status],
+              staff.campusName,
+            ]}
+            actions={
+              <button
+                type="button"
+                onClick={() => navigate(detailPath)}
+                className={PAGE_HEADER_PRIMARY_BTN}
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>View profile</span>
+              </button>
+            }
+            footer={
+              isArchived ? (
+                <div className="px-5 sm:px-6 py-3 bg-slate-50 dark:bg-slate-800/60 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-700 dark:text-slate-300">
+                  <div className="flex items-center gap-2">
+                    <Archive className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                    <span>
+                      This staff profile was archived on{' '}
+                      <span className="font-mono tabular-nums">{formatDateTime(staff.deletedAt)}</span>{' '}
+                      and is read-only. Reactivate the record from the profile page to make edits.
                     </span>
                   </div>
-                  <div className="min-w-0">
-                    <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
-                      Edit {staff.fullName}
-                    </h2>
-                    <p className="mt-1 text-xs text-emerald-100/90 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span className="font-mono tabular-nums">{staff.staffNumber}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{staff.designation}</span>
-                      {staff.department && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{staff.department}</span>
-                        </>
-                      )}
-                      <span aria-hidden="true">·</span>
-                      <span>{isArchived ? 'Archived' : STATUS_LABEL[staff.status]}</span>
-                      {staff.campusName && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{staff.campusName}</span>
-                        </>
-                      )}
-                    </p>
-                  </div>
                 </div>
+              ) : undefined
+            }
+          />
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => navigate(detailPath)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-white text-[#1B6E1B] hover:bg-emerald-50 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>View profile</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {isArchived && (
-              <div className="px-5 sm:px-6 py-3 bg-slate-50 dark:bg-slate-800/60 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-700 dark:text-slate-300">
-                <div className="flex items-center gap-2">
-                  <Archive className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
-                  <span>
-                    This staff profile was archived on{' '}
-                    <span className="font-mono tabular-nums">{formatDateTime(staff.deletedAt)}</span>{' '}
-                    and is read-only. Reactivate the record from the profile page to make edits.
-                  </span>
-                </div>
-              </div>
-            )}
-          </section>
-
-          <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+          <form onSubmit={handleSubmit} noValidate className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
             <div className="lg:col-span-2 space-y-6">
               {/* Identity & Contact */}
               <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
@@ -386,12 +376,20 @@ export function StaffEditPage({ staffId }: { staffId: string }) {
                         id="ste-name"
                         type="text"
                         required
+                        aria-invalid={fieldErrors.fullName ? true : undefined}
                         disabled={readOnly}
                         maxLength={120}
                         value={form.fullName}
-                        onChange={(e) => setForm((f) => ({ ...f, fullName: e.target.value }))}
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                        onChange={(e) => {
+                          setForm((f) => ({ ...f, fullName: e.target.value }));
+                          setFieldErrors((prev) => clearFieldError(prev, 'fullName'));
+                        }}
+                        className={fieldClass(
+                          'w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]',
+                          fieldErrors.fullName
+                        )}
                       />
+                      <FieldError message={fieldErrors.fullName} />
                     </div>
                     <div>
                       <FormFieldLabel htmlFor="ste-email" label="Email address" />
@@ -462,12 +460,36 @@ export function StaffEditPage({ staffId }: { staffId: string }) {
                       onChange={(val) => {
                         phoneOtp.handleValueChange(val);
                         setForm((f) => ({ ...f, phone: val }));
+                        setFieldErrors((prev) => clearFieldError(prev, 'phone'));
                       }}
                       onSendOtp={phoneOtp.sendOtp}
                       onOtpChange={phoneOtp.setOtp}
                       onConfirmOtp={phoneOtp.confirmOtp}
                     />
                   )}
+                  <FieldError message={fieldErrors.phone} />
+
+                  <div className="max-w-sm">
+                    <FormFieldLabel htmlFor="ste-national-id" label="ID number" optional />
+                    <input
+                      id="ste-national-id"
+                      type="text"
+                      aria-invalid={fieldErrors.nationalIdNumber ? true : undefined}
+                      disabled={readOnly}
+                      maxLength={40}
+                      value={form.nationalIdNumber}
+                      onChange={(e) => {
+                        setForm((f) => ({ ...f, nationalIdNumber: e.target.value }));
+                        setFieldErrors((prev) => clearFieldError(prev, 'nationalIdNumber'));
+                      }}
+                      placeholder="e.g. 28491032"
+                      className={fieldClass(
+                        'w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]',
+                        fieldErrors.nationalIdNumber
+                      )}
+                    />
+                    <FieldError message={fieldErrors.nationalIdNumber} />
+                  </div>
                 </div>
               </section>
 
@@ -489,25 +511,41 @@ export function StaffEditPage({ staffId }: { staffId: string }) {
                         id="ste-designation"
                         type="text"
                         required
+                        aria-invalid={fieldErrors.designation ? true : undefined}
                         disabled={readOnly}
                         maxLength={80}
                         value={form.designation}
-                        onChange={(e) => setForm((f) => ({ ...f, designation: e.target.value }))}
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                        onChange={(e) => {
+                          setForm((f) => ({ ...f, designation: e.target.value }));
+                          setFieldErrors((prev) => clearFieldError(prev, 'designation'));
+                        }}
+                        className={fieldClass(
+                          'w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]',
+                          fieldErrors.designation
+                        )}
                       />
+                      <FieldError message={fieldErrors.designation} />
                     </div>
                     <div>
                       <FormFieldLabel htmlFor="ste-dept" label="Department" optional />
                       <input
                         id="ste-dept"
                         type="text"
+                        aria-invalid={fieldErrors.department ? true : undefined}
                         disabled={readOnly}
                         maxLength={80}
                         value={form.department}
-                        onChange={(e) => setForm((f) => ({ ...f, department: e.target.value }))}
+                        onChange={(e) => {
+                          setForm((f) => ({ ...f, department: e.target.value }));
+                          setFieldErrors((prev) => clearFieldError(prev, 'department'));
+                        }}
                         placeholder="e.g. Sciences, Languages"
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                        className={fieldClass(
+                          'w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]',
+                          fieldErrors.department
+                        )}
                       />
+                      <FieldError message={fieldErrors.department} />
                     </div>
                   </div>
 
@@ -559,10 +597,17 @@ export function StaffEditPage({ staffId }: { staffId: string }) {
                         <FormFieldLabel htmlFor="ste-campus" label="Campus" required />
                         <select
                           id="ste-campus"
+                          aria-invalid={fieldErrors.campusId ? true : undefined}
                           disabled={readOnly}
                           value={form.campusId}
-                          onChange={(e) => setForm((f) => ({ ...f, campusId: e.target.value }))}
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                          onChange={(e) => {
+                            setForm((f) => ({ ...f, campusId: e.target.value }));
+                            setFieldErrors((prev) => clearFieldError(prev, 'campusId'));
+                          }}
+                          className={fieldClass(
+                            'w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]',
+                            fieldErrors.campusId
+                          )}
                         >
                           {campuses.map((c) => (
                             <option key={c.id} value={c.id}>
@@ -570,6 +615,7 @@ export function StaffEditPage({ staffId }: { staffId: string }) {
                             </option>
                           ))}
                         </select>
+                        <FieldError message={fieldErrors.campusId} />
                       </div>
                     ) : (
                       <div>
@@ -608,13 +654,21 @@ export function StaffEditPage({ staffId }: { staffId: string }) {
                   <textarea
                     id="ste-medical"
                     rows={4}
+                    aria-invalid={fieldErrors.medicalNotes ? true : undefined}
                     disabled={readOnly}
                     maxLength={MEDICAL_NOTES_MAX}
                     value={form.medicalNotes}
-                    onChange={(e) => setForm((f) => ({ ...f, medicalNotes: e.target.value }))}
+                    onChange={(e) => {
+                      setForm((f) => ({ ...f, medicalNotes: e.target.value }));
+                      setFieldErrors((prev) => clearFieldError(prev, 'medicalNotes'));
+                    }}
                     placeholder="Allergies, accessibility considerations, or emergency guidance..."
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]"
+                    className={fieldClass(
+                      'w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#228B22]',
+                      fieldErrors.medicalNotes
+                    )}
                   />
+                  <FieldError message={fieldErrors.medicalNotes} />
                 </div>
               </section>
 
