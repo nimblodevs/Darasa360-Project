@@ -57,7 +57,21 @@ import {
   AttendanceService,
   ATTENDANCE_CONTRACT,
 } from '../modules/attendance/index.ts';
+import {
+  BulkReportPdfWorker,
+  ExamsRepository,
+  ExamsService,
+  EXAMS_CONTRACT,
+  ReportCardPdfService,
+  ReportCardStorageService,
+} from '../modules/exams/index.ts';
 import { MailService, MAIL_CONTRACT } from '../modules/mail/index.ts';
+import {
+  SIGNATURES_CONTRACT,
+  SignaturesRepository,
+  SignaturesService,
+  SignatureStorageService,
+} from '../modules/signatures/index.ts';
 import { DarasaDatabase } from './db.ts';
 import { SlidingWindowRateLimiter } from './rateLimiter.ts';
 import {
@@ -69,6 +83,7 @@ import { seedExpandedModuleData } from './seedExpanded.ts';
 import { seedFinanceDataIfEmpty } from './seedFinance.ts';
 import { seedParentDataIfEmpty } from './seedParent.ts';
 import { seedAttendanceDataIfEmpty } from './seedAttendance.ts';
+import { seedExamsDataIfEmpty } from './seedExams.ts';
 import { PostgresClient } from '../database/postgres.client.ts';
 
 const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -110,11 +125,19 @@ export interface DarasaRuntime {
   parentPdf: ParentPdfService;
   parentWorker: ParentWorkerService;
   parent: ParentService;
+  examsRepository: ExamsRepository;
+  examsPdf: ReportCardPdfService;
+  examsWorker: BulkReportPdfWorker;
+  exams: ExamsService;
+  examsVerifyLimiter: SlidingWindowRateLimiter;
   attendanceRepository: AttendanceRepository;
   attendanceWorker: AttendanceAlertsWorker;
   attendance: AttendanceService;
   staff: StaffService;
   mail: MailService;
+  signaturesRepository: SignaturesRepository;
+  signaturesStorage: SignatureStorageService;
+  signatures: SignaturesService;
   authIpLimiter: SlidingWindowRateLimiter;
   loginAccountLimiter: SlidingWindowRateLimiter;
   authContextResolver: AuthContextResolver;
@@ -170,10 +193,17 @@ export function createDarasaRuntime(): DarasaRuntime {
   }
   const billing = new BillingService(db, organizations, academics, audit, events);
   billing.registerEventHandlers();
+  const signaturesRepository = new SignaturesRepository(db);
+  const signaturesStorage = new SignatureStorageService(config, serverRoot);
+  const signatures = new SignaturesService(signaturesRepository, signaturesStorage, audit);
   const financeRepository = new FinanceRepository(db);
   const financeChannels = new FinanceChannelsService(financeRepository, config);
   const financeInvoicing = new FinanceInvoicingService(financeRepository);
-  const financeReconciliation = new FinanceReconciliationService(financeRepository, financeChannels);
+  const financeReconciliation = new FinanceReconciliationService(
+    financeRepository,
+    financeChannels,
+    (schoolId, userId) => signatures.findActiveSignatureForUser(schoolId, userId)
+  );
   const financeAdjustments = new FinanceAdjustmentsService(financeRepository);
   const financePdf = new FinancePdfService(financeRepository, config);
   const financeReporting = new FinanceReportingService(financeRepository);
@@ -209,6 +239,32 @@ export function createDarasaRuntime(): DarasaRuntime {
     parentPdf,
     financeInvoicing
   );
+  const examsRepository = new ExamsRepository(db);
+  const examsPdf = new ReportCardPdfService(config);
+  const examsStorage = new ReportCardStorageService(config, serverRoot);
+  const examsWorker = new BulkReportPdfWorker(examsRepository, examsPdf, examsStorage);
+  const exams = new ExamsService(
+    examsRepository,
+    examsPdf,
+    examsStorage,
+    examsWorker,
+    financeRepository,
+    financeInvoicing,
+    audit,
+    {
+      findActiveForUser: (schoolId, userId) => signatures.findActiveSignatureForUser(schoolId, userId),
+      resolveImmutablePng: (schoolId, signatureId) => signatures.resolveImmutableSignaturePng(schoolId, signatureId),
+    }
+  );
+  if (cfg.nodeEnv !== 'production') {
+    seedExamsDataIfEmpty({
+      db,
+      examsRepo: examsRepository,
+      examsPdf,
+      financeInvoicing,
+    });
+  }
+  const examsVerifyLimiter = new SlidingWindowRateLimiter(60_000, 30);
   const attendanceRepository = new AttendanceRepository(db);
   const attendanceWorker = new AttendanceAlertsWorker(attendanceRepository);
   if (cfg.nodeEnv !== 'test') {
@@ -273,12 +329,20 @@ export function createDarasaRuntime(): DarasaRuntime {
     parentRepository,
     parentPdf,
     parentWorker,
-    parent,
+    parent: parent,
+    examsRepository,
+    examsPdf,
+    examsWorker,
+    exams,
+    examsVerifyLimiter,
     attendanceRepository,
     attendanceWorker,
     attendance,
     staff,
     mail,
+    signaturesRepository,
+    signaturesStorage,
+    signatures,
     authIpLimiter,
     loginAccountLimiter,
     authContextResolver,
@@ -323,10 +387,18 @@ export class CoreModule {
       { provide: TOKENS.PARENT, useValue: runtime.parent },
       { provide: TOKENS.PARENT_WORKER, useValue: runtime.parentWorker },
       { provide: TOKENS.PARENT_PDF, useValue: runtime.parentPdf },
+      { provide: TOKENS.EXAMS, useValue: runtime.exams },
+      { provide: TOKENS.EXAMS_REPOSITORY, useValue: runtime.examsRepository },
+      { provide: TOKENS.EXAMS_PDF, useValue: runtime.examsPdf },
+      { provide: TOKENS.EXAMS_WORKER, useValue: runtime.examsWorker },
+      { provide: TOKENS.EXAMS_VERIFY_LIMITER, useValue: runtime.examsVerifyLimiter },
       { provide: TOKENS.ATTENDANCE, useValue: runtime.attendance },
       { provide: TOKENS.ATTENDANCE_WORKER, useValue: runtime.attendanceWorker },
       { provide: TOKENS.STAFF, useValue: runtime.staff },
       { provide: TOKENS.MAIL, useValue: runtime.mail },
+      { provide: TOKENS.SIGNATURES, useValue: runtime.signatures },
+      { provide: TOKENS.SIGNATURES_REPOSITORY, useValue: runtime.signaturesRepository },
+      { provide: TOKENS.SIGNATURES_STORAGE, useValue: runtime.signaturesStorage },
       { provide: TOKENS.AUTH_IP_LIMITER, useValue: runtime.authIpLimiter },
       { provide: TOKENS.LOGIN_ACCOUNT_LIMITER, useValue: runtime.loginAccountLimiter },
       { provide: AUTH_CONTEXT_RESOLVER, useValue: runtime.authContextResolver },
@@ -344,9 +416,11 @@ export class CoreModule {
       { provide: BILLING_CONTRACT, useValue: runtime.billing },
       { provide: FINANCE_CONTRACT, useValue: runtime.financeInvoicing },
       { provide: PARENT_CONTRACT, useValue: runtime.parent },
+      { provide: EXAMS_CONTRACT, useValue: runtime.exams },
       { provide: ATTENDANCE_CONTRACT, useValue: runtime.attendance },
       { provide: STAFF_CONTRACT, useValue: runtime.staff },
       { provide: MAIL_CONTRACT, useValue: runtime.mail },
+      { provide: SIGNATURES_CONTRACT, useValue: runtime.signatures },
     ];
 
     return {
@@ -386,10 +460,18 @@ export class CoreModule {
         TOKENS.PARENT,
         TOKENS.PARENT_WORKER,
         TOKENS.PARENT_PDF,
+        TOKENS.EXAMS,
+        TOKENS.EXAMS_REPOSITORY,
+        TOKENS.EXAMS_PDF,
+        TOKENS.EXAMS_WORKER,
+        TOKENS.EXAMS_VERIFY_LIMITER,
         TOKENS.ATTENDANCE,
         TOKENS.ATTENDANCE_WORKER,
         TOKENS.STAFF,
         TOKENS.MAIL,
+        TOKENS.SIGNATURES,
+        TOKENS.SIGNATURES_REPOSITORY,
+        TOKENS.SIGNATURES_STORAGE,
         TOKENS.AUTH_IP_LIMITER,
         TOKENS.LOGIN_ACCOUNT_LIMITER,
         AUTH_CONTEXT_RESOLVER,
@@ -407,9 +489,11 @@ export class CoreModule {
         BILLING_CONTRACT,
         FINANCE_CONTRACT,
         PARENT_CONTRACT,
+        EXAMS_CONTRACT,
         ATTENDANCE_CONTRACT,
         STAFF_CONTRACT,
         MAIL_CONTRACT,
+        SIGNATURES_CONTRACT,
       ],
     };
   }

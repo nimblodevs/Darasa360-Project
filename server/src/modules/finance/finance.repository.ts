@@ -66,6 +66,8 @@ export class FinanceRepository {
       quietHoursStart: '20:00',
       quietHoursEnd: '06:30',
       currency: 'KES',
+      requireFeeClearanceForReportCard: false,
+      feeClearanceThreshold: 0,
       updatedAt: new Date().toISOString(),
     };
   }

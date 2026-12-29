@@ -37,6 +37,7 @@ import { FieldError } from '../components/FieldError.tsx';
 import { InfoCardStrip } from '../components/InfoCard.tsx';
 import { PageHeader, PAGE_HEADER_SECONDARY_BTN } from '../components/PageHeader.tsx';
 import { readAndNormalizeLogo } from '../components/LogoUploadAvatar.tsx';
+import { SignatureStudio } from '../components/SignatureStudio.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { UserAvatar } from '../components/UserAvatar.tsx';
 import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
@@ -50,7 +51,7 @@ import {
   type FieldErrors,
 } from '../lib/formErrors.ts';
 
-type ProfileTab = 'profile' | 'security' | 'sessions';
+type ProfileTab = 'profile' | 'security' | 'signature' | 'sessions';
 type SessionFilter = 'ALL' | 'ACTIVE' | 'REVOKED';
 
 const NAIROBI_TZ = 'Africa/Nairobi';
@@ -236,7 +237,7 @@ type RevokeConfirmState =
 function readInitialTabFromUrl(): ProfileTab {
   try {
     const t = new URLSearchParams(window.location.search).get('tab');
-    if (t === 'security' || t === 'sessions') return t;
+    if (t === 'security' || t === 'signature' || t === 'sessions') return t;
     return 'profile';
   } catch {
     return 'profile';
@@ -251,10 +252,32 @@ export function UserProfilePage() {
     contexts,
     switchContext,
     updateUserLocal,
+    hasPermission,
   } = useAuth();
   const { notify } = useToast();
 
+  const canManageOwnSignature = Boolean(
+    activeContext?.schoolId &&
+      (user?.isPlatformAdmin ||
+        hasPermission('signature.self.manage') ||
+        hasPermission('signature.manage') ||
+        [
+          'platform_admin',
+          'organization_admin',
+          'school_admin',
+          'campus_admin',
+          'academic_head',
+          'bursar',
+          'teacher',
+          'admissions_officer',
+          'hr_officer',
+          'nurse',
+        ].includes((activeRoleKey ?? '').toLowerCase()))
+  );
+
   const [activeTab, setActiveTab] = useState<ProfileTab>(readInitialTabFromUrl);
+  const effectiveTab: ProfileTab =
+    activeTab === 'signature' && !canManageOwnSignature ? 'profile' : activeTab;
 
   const handleTabChange = (nextTab: ProfileTab) => {
     setActiveTab(nextTab);
@@ -803,13 +826,14 @@ export function UserProfilePage() {
             [
               { id: 'profile', label: 'Profile' },
               { id: 'security', label: 'Security' },
+              ...(canManageOwnSignature ? [{ id: 'signature' as const, label: 'Signature' }] : []),
               {
                 id: 'sessions',
                 label: loadingSessions ? 'Sessions' : `Sessions (${activeSessions.length})`,
               },
             ] as const
           ).map((tab) => {
-            const active = activeTab === tab.id;
+            const active = effectiveTab === tab.id;
             return (
               <button
                 key={tab.id}
@@ -828,6 +852,9 @@ export function UserProfilePage() {
             );
           })}
         </div>
+
+        {/* Tab: Digital Signature */}
+        {effectiveTab === 'signature' && canManageOwnSignature && <SignatureStudio />}
 
         {/* Tab 1: Profile */}
         {activeTab === 'profile' && (

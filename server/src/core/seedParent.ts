@@ -182,12 +182,203 @@ export function seedParentDataIfEmpty(input: {
         }
       }
 
+      // Ensure parent2 and parent3 portal accounts + guardian records + student links exist
+      const parentRole = db.tables.roles.find((r) => r.key === 'parent');
+      const seededParentSpecs = [
+        {
+          email: `parent2@${domain}`,
+          fullName:
+            school.code === 'ARA'
+              ? 'Daniel Odhiambo'
+              : school.code === 'GWP'
+                ? 'Esther Wanjiru'
+                : 'Hassan Abdullahi',
+          phone: '+254722814390',
+          nationalId: '28194052',
+          preferredLanguage: 'en' as const,
+          studentOffset: 2,
+          relationship: 'father' as const,
+          canViewFinance: true,
+        },
+        {
+          email: `parent3@${domain}`,
+          fullName:
+            school.code === 'ARA'
+              ? 'Miriam Chepkoech'
+              : school.code === 'GWP'
+                ? 'George Muthomi'
+                : 'Lilian Akinyi',
+          phone: '+254718903412',
+          nationalId: '30491827',
+          preferredLanguage: 'sw' as const,
+          studentOffset: 3,
+          relationship: 'guardian' as const,
+          canViewFinance: false,
+        },
+      ];
+
+      const activeStudents = db.tables.students.filter(
+        (s) => s.schoolId === school.id && s.deletedAt === null && s.status === 'ACTIVE'
+      );
+
+      for (const spec of seededParentSpecs) {
+        let pUser = db.tables.users.find(
+          (u) => u.email.toLowerCase() === spec.email.toLowerCase() && u.deletedAt === null
+        );
+        if (!pUser) {
+          pUser = db.insertUser({
+            id: generateUuid(),
+            email: spec.email,
+            passwordHash: demoPasswordHash,
+            fullName: spec.fullName,
+            status: 'ACTIVE',
+            isPlatformAdmin: false,
+            emailVerified: true,
+            emailVerifiedAt: daysAgoIso(25),
+            emailVerificationTokenHash: null,
+            emailVerificationExpiresAt: null,
+            twoFactorEnabled: false,
+            twoFactorMethod: null,
+            twoFactorSecretEncrypted: null,
+            twoFactorEmailOtpHash: null,
+            twoFactorEmailOtpExpiresAt: null,
+            twoFactorRecoveryCodesHash: [],
+            createdAt: daysAgoIso(25),
+            updatedAt: daysAgoIso(25),
+            deletedAt: null,
+          });
+          inserted += 1;
+        }
+        if (parentRole) {
+          const hasParentMem = db.tables.schoolMemberships.some(
+            (m) => m.schoolId === school.id && m.userId === pUser!.id && m.deletedAt === null
+          );
+          if (!hasParentMem) {
+            const mem = db.insertSchoolMembership({
+              id: generateUuid(),
+              organizationId: school.organizationId,
+              schoolId: school.id,
+              userId: pUser.id,
+              scope: 'SCHOOL',
+              status: 'ACTIVE',
+              createdAt: daysAgoIso(25),
+              updatedAt: daysAgoIso(25),
+              deletedAt: null,
+            });
+            db.insertMembershipRole({
+              id: generateUuid(),
+              schoolMembershipId: mem.id,
+              roleId: parentRole.id,
+              grantedBy: null,
+              grantedAt: daysAgoIso(25),
+            });
+            inserted += 1;
+          }
+        }
+        if (
+          !db.tables.parentProfiles.some(
+            (p) => p.schoolId === school.id && p.userId === pUser!.id
+          )
+        ) {
+          db.upsertParentProfile({
+            userId: pUser.id,
+            schoolId: school.id,
+            organizationId: school.organizationId,
+            nationalIdEncrypted: encryptSecret(spec.nationalId, encryptionKey),
+            preferredLanguage: spec.preferredLanguage,
+            notificationPreferences: {
+              sms: true,
+              push: true,
+              email: true,
+              quietHours: false,
+            },
+            createdAt: daysAgoIso(20),
+            updatedAt: nowIso,
+          });
+          inserted += 1;
+        }
+        const targetStu =
+          activeStudents[spec.studentOffset % Math.max(1, activeStudents.length)];
+        if (
+          targetStu &&
+          !db.tables.parentStudentLinks.some(
+            (l) =>
+              l.schoolId === school.id &&
+              l.parentUserId === pUser!.id &&
+              l.studentId === targetStu.id
+          )
+        ) {
+          db.insertParentStudentLink({
+            id: generateUuid(),
+            organizationId: school.organizationId,
+            schoolId: school.id,
+            parentUserId: pUser.id,
+            studentId: targetStu.id,
+            relationship: spec.relationship,
+            isPrimaryContact: true,
+            canViewAcademics: true,
+            canViewFinance: spec.canViewFinance,
+            isAuthorizedPickup: true,
+            status: 'active',
+            linkedBy: null,
+            verifiedAt: daysAgoIso(18),
+            createdAt: daysAgoIso(18),
+            updatedAt: nowIso,
+          });
+          inserted += 1;
+        }
+        let guardianRec = db.tables.guardians.find(
+          (g) =>
+            g.schoolId === school.id &&
+            g.deletedAt === null &&
+            (g.userId === pUser!.id || g.email?.toLowerCase() === spec.email.toLowerCase())
+        );
+        if (!guardianRec) {
+          guardianRec = db.insertGuardian({
+            id: generateUuid(),
+            organizationId: school.organizationId,
+            schoolId: school.id,
+            userId: pUser.id,
+            fullName: spec.fullName,
+            phone: spec.phone,
+            email: spec.email,
+            nationalIdNumber: spec.nationalId,
+            occupation: spec.relationship === 'father' ? 'Civil Engineer' : 'Pharmacist',
+            createdAt: daysAgoIso(20),
+            updatedAt: nowIso,
+            deletedAt: null,
+          });
+          inserted += 1;
+        }
+        if (
+          targetStu &&
+          !db.tables.studentGuardians.some(
+            (sg) =>
+              sg.schoolId === school.id &&
+              sg.studentId === targetStu.id &&
+              sg.guardianId === guardianRec!.id &&
+              sg.deletedAt === null
+          )
+        ) {
+          db.insertStudentGuardian({
+            id: generateUuid(),
+            organizationId: school.organizationId,
+            schoolId: school.id,
+            studentId: targetStu.id,
+            guardianId: guardianRec.id,
+            relationship: spec.relationship === 'father' ? 'FATHER' : 'GUARDIAN',
+            isPrimary: true,
+            isEmergencyContact: true,
+            createdAt: daysAgoIso(20),
+            deletedAt: null,
+          });
+          inserted += 1;
+        }
+      }
+
       // Ensure parent1 has at least 2 active linked children (siblings — multi-campus when school has 2+ campuses)
       const parent1User = db.tables.users.find(
         (u) => u.email.toLowerCase() === `parent1@${domain}` && u.deletedAt === null
-      );
-      const activeStudents = db.tables.students.filter(
-        (s) => s.schoolId === school.id && s.deletedAt === null && s.status === 'ACTIVE'
       );
       if (parent1User && activeStudents.length >= 2) {
         const currentLinks = db.tables.parentStudentLinks.filter(
@@ -321,163 +512,322 @@ export function seedParentDataIfEmpty(input: {
         }
       }
 
-      // 5) Seed Leave Requests & Authorized Pickups for parent1
-      if (parent1User) {
-        const p1Links = db.tables.parentStudentLinks.filter(
-          (l) => l.schoolId === school.id && l.parentUserId === parent1User.id && l.status === 'active'
-        );
-        const firstChild = p1Links[0]
-          ? db.tables.students.find((s) => s.id === p1Links[0].studentId)
-          : null;
+      // 5) Seed Leave Requests & Authorized Pickups across multiple linked parents & children
+      const schoolLinks = db.tables.parentStudentLinks.filter(
+        (l) => l.schoolId === school.id && l.status === 'active'
+      );
+      const staffReviewer = db.tables.users.find(
+        (u) =>
+          (u.email.toLowerCase().includes('principal@') ||
+            u.email.toLowerCase().includes('campus@')) &&
+          u.email.toLowerCase().endsWith(`@${domain}`)
+      );
 
-        if (
-          firstChild &&
-          !db.tables.parentLeaveRequests.some((lr) => lr.schoolId === school.id)
-        ) {
+      if (schoolLinks.length > 0) {
+        const leaveFixtures = [
+          {
+            linkIdx: 0,
+            leaveType: 'early_pickup' as const,
+            startOffset: 1,
+            endOffset: 1,
+            reason: 'Dental clinic follow-up at 2:30 PM in Westlands.',
+            status: 'pending' as const,
+            reviewNotes: null,
+            daysAgo: 1,
+          },
+          {
+            linkIdx: 1,
+            leaveType: 'sick_leave' as const,
+            startOffset: 0,
+            endOffset: 1,
+            reason: 'Mild fever and pediatric checkup requested by guardian.',
+            status: 'pending' as const,
+            reviewNotes: null,
+            daysAgo: 0,
+          },
+          {
+            linkIdx: 2,
+            leaveType: 'family_event' as const,
+            startOffset: 4,
+            endOffset: 5,
+            reason: 'Attending elder sister university graduation ceremony in Eldoret.',
+            status: 'approved' as const,
+            reviewNotes: 'Approved by Dean of Students; catch-up notes assigned via portal.',
+            daysAgo: 3,
+          },
+          {
+            linkIdx: 0,
+            leaveType: 'sick_leave' as const,
+            startOffset: -6,
+            endOffset: -5,
+            reason: 'Scheduled orthodontic brace adjustment and recovery.',
+            status: 'approved' as const,
+            reviewNotes: 'Medical appointment verified with school nurse.',
+            daysAgo: 7,
+          },
+          {
+            linkIdx: 3,
+            leaveType: 'other' as const,
+            startOffset: 2,
+            endOffset: 6,
+            reason: 'Extended mid-week travel during continuous assessment week.',
+            status: 'rejected' as const,
+            reviewNotes: 'Kindly reschedule outside scheduled assessment week unless urgent.',
+            daysAgo: 2,
+          },
+        ];
+
+        for (const lf of leaveFixtures) {
+          const link = schoolLinks[lf.linkIdx % schoolLinks.length];
+          const stu = db.tables.students.find((s) => s.id === link.studentId);
+          if (!stu) continue;
+          const dup = db.tables.parentLeaveRequests.some(
+            (lr) =>
+              lr.schoolId === school.id &&
+              lr.studentId === stu.id &&
+              lr.reason === lf.reason
+          );
+          if (dup) continue;
           db.insertParentLeaveRequest({
             id: generateUuid(),
             organizationId: school.organizationId,
             schoolId: school.id,
-            campusId: firstChild.campusId,
-            studentId: firstChild.id,
-            parentUserId: parent1User.id,
-            leaveType: 'early_pickup',
-            startDate: dateYmdOffset(1),
-            endDate: dateYmdOffset(1),
-            reason: 'Dental clinic follow-up at 2:30 PM in Westlands.',
+            campusId: stu.campusId,
+            studentId: stu.id,
+            parentUserId: link.parentUserId,
+            leaveType: lf.leaveType,
+            startDate: dateYmdOffset(lf.startOffset),
+            endDate: dateYmdOffset(lf.endOffset),
+            reason: lf.reason,
             attachmentUrl: null,
-            status: 'pending',
-            reviewedBy: null,
-            reviewedAt: null,
-            reviewNotes: null,
-            createdAt: daysAgoIso(1),
-            updatedAt: daysAgoIso(1),
+            status: lf.status,
+            reviewedBy: lf.status === 'pending' ? null : staffReviewer?.id ?? null,
+            reviewedAt: lf.status === 'pending' ? null : daysAgoIso(Math.max(0, lf.daysAgo - 1)),
+            reviewNotes: lf.reviewNotes,
+            createdAt: daysAgoIso(lf.daysAgo),
+            updatedAt: daysAgoIso(lf.daysAgo),
           });
           inserted += 1;
         }
 
-        if (
-          firstChild &&
-          !db.tables.authorizedPickups.some((ap) => ap.schoolId === school.id)
-        ) {
-          db.insertAuthorizedPickup({
-            id: generateUuid(),
-            organizationId: school.organizationId,
-            schoolId: school.id,
-            studentId: firstChild.id,
-            registeredByParentId: parent1User.id,
+        const pickupFixtures = [
+          {
+            linkIdx: 0,
             fullName: 'Beatrice Wambui',
             relationship: 'Aunt',
             phone: '+254712345678',
-            nationalIdEncrypted: encryptSecret('31849201', encryptionKey),
-            nationalIdLast4: '9201',
-            photoUrl: null,
+            nid: '31849201',
             validUntil: null,
             isActive: true,
-            createdAt: daysAgoIso(14),
-            updatedAt: daysAgoIso(14),
-          });
+            daysAgo: 14,
+          },
+          {
+            linkIdx: 0,
+            fullName: 'Peter Kamau (Driver - Expired)',
+            relationship: 'Family Driver',
+            phone: '+254733998877',
+            nid: '22104455',
+            validUntil: daysAgoIso(2),
+            isActive: false,
+            daysAgo: 30,
+          },
+          {
+            linkIdx: 1,
+            fullName: 'Samuel Njoroge',
+            relationship: 'Uncle',
+            phone: '+254721654987',
+            nid: '27410833',
+            validUntil: null,
+            isActive: true,
+            daysAgo: 10,
+          },
+          {
+            linkIdx: 2,
+            fullName: 'Mercy Chebet (Carpool)',
+            relationship: 'Neighbor / Carpool',
+            phone: '+254714887210',
+            nid: '34920118',
+            validUntil: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+            isActive: true,
+            daysAgo: 5,
+          },
+          {
+            linkIdx: 3,
+            fullName: 'Kelvin Otieno',
+            relationship: 'Elder Brother',
+            phone: '+254790112233',
+            nid: '38219044',
+            validUntil: null,
+            isActive: true,
+            daysAgo: 8,
+          },
+        ];
+
+        for (const pf of pickupFixtures) {
+          const link = schoolLinks[pf.linkIdx % schoolLinks.length];
+          const stu = db.tables.students.find((s) => s.id === link.studentId);
+          if (!stu) continue;
+          const last4 = pf.nid.slice(-4);
+          const dup = db.tables.authorizedPickups.some(
+            (ap) =>
+              ap.schoolId === school.id &&
+              ap.studentId === stu.id &&
+              ap.nationalIdLast4 === last4
+          );
+          if (dup) continue;
           db.insertAuthorizedPickup({
             id: generateUuid(),
             organizationId: school.organizationId,
             schoolId: school.id,
-            studentId: firstChild.id,
-            registeredByParentId: parent1User.id,
-            fullName: 'Peter Kamau (Driver - Expired)',
-            relationship: 'Family Driver',
-            phone: '+254733998877',
-            nationalIdEncrypted: encryptSecret('22104455', encryptionKey),
-            nationalIdLast4: '4455',
+            studentId: stu.id,
+            registeredByParentId: link.parentUserId,
+            fullName: pf.fullName,
+            relationship: pf.relationship,
+            phone: pf.phone,
+            nationalIdEncrypted: encryptSecret(pf.nid, encryptionKey),
+            nationalIdLast4: last4,
             photoUrl: null,
-            validUntil: daysAgoIso(2),
-            isActive: false,
-            createdAt: daysAgoIso(30),
-            updatedAt: daysAgoIso(2),
+            validUntil: pf.validUntil,
+            isActive: pf.isActive,
+            createdAt: daysAgoIso(pf.daysAgo),
+            updatedAt: daysAgoIso(pf.daysAgo),
           });
           inserted += 1;
         }
       }
 
-      // 6) Seed School Circulars & Trip Consent Announcements
-      const hasAnnouncements = db.tables.announcements.some((a) => a.schoolId === school.id);
-      if (!hasAnnouncements) {
-        const principal = db.tables.users.find((u) => u.email.endsWith(`@${domain}`));
-        const firstGrade = db.tables.gradeLevels.find(
-          (g) => g.schoolId === school.id && g.deletedAt === null
-        );
-        const publishedBy = principal?.id ?? parent1User?.id ?? generateUuid();
+      // 6) Seed School Circulars & Trip Consent Announcements (idempotent by title)
+      const principal = db.tables.users.find((u) => u.email.endsWith(`@${domain}`));
+      const firstGrade = db.tables.gradeLevels.find(
+        (g) => g.schoolId === school.id && g.deletedAt === null
+      );
+      const publishedBy = principal?.id ?? parent1User?.id ?? generateUuid();
 
-        const tripAnn = db.insertAnnouncement({
-          id: generateUuid(),
-          organizationId: school.organizationId,
-          schoolId: school.id,
-          campusId: null,
-          targetGradeId: null,
+      const circularSpecs = [
+        {
           title: 'Term 2 Educational Science Museum & National Park Trip Consent',
           body: 'Learners will depart campus at 7:45 AM EAT and return by 4:00 PM EAT. Kindly sign your digital guardian consent below before Friday.',
-          category: 'trip_consent',
+          category: 'trip_consent' as const,
+          campusId: null,
+          targetGradeId: null,
           requiresAcknowledgment: true,
           consentDeadline: dateYmdOffset(5) + 'T17:00:00Z',
-          publishedBy,
-          publishedAt: daysAgoIso(3),
-          createdAt: daysAgoIso(3),
-          updatedAt: daysAgoIso(3),
-        });
-        db.insertAnnouncement({
-          id: generateUuid(),
-          organizationId: school.organizationId,
-          schoolId: school.id,
-          campusId: campuses[0].id,
-          targetGradeId: null,
+          daysAgo: 3,
+        },
+        {
           title: `${campuses[0].name} Saturday Academic Clinic & Parent Consultation`,
           body: 'Subject teachers will be available from 8:30 AM to 12:30 PM to review mid-term CBC portfolios and progress.',
-          category: 'academic',
+          category: 'academic' as const,
+          campusId: campuses[0].id,
+          targetGradeId: null,
           requiresAcknowledgment: true,
           consentDeadline: dateYmdOffset(3) + 'T17:00:00Z',
-          publishedBy,
-          publishedAt: daysAgoIso(2),
-          createdAt: daysAgoIso(2),
-          updatedAt: daysAgoIso(2),
-        });
-        if (firstGrade) {
-          db.insertAnnouncement({
+          daysAgo: 2,
+        },
+        ...(firstGrade
+          ? [
+              {
+                title: `${firstGrade.name} Practical Lab Kit Reminder`,
+                body: 'Ensure learners bring a labelled clear geometry set and apron for next week’s integrated science practical assessment.',
+                category: 'general' as const,
+                campusId: null,
+                targetGradeId: firstGrade.id,
+                requiresAcknowledgment: false,
+                consentDeadline: null,
+                daysAgo: 1,
+              },
+            ]
+          : []),
+        {
+          title: 'Term 2 Fee Payment & M-Pesa Paybill Schedule Notice',
+          body: 'Midterm fee statements are now live in the Parent Portal. Quote your learner admission number as the M-Pesa account reference for instant receipting.',
+          category: 'fee_notice' as const,
+          campusId: null,
+          targetGradeId: null,
+          requiresAcknowledgment: false,
+          consentDeadline: null,
+          daysAgo: 4,
+        },
+        {
+          title: 'Early Afternoon Dismissal Advisory — Inter-School Athletics Traffic',
+          body: 'School buses will depart 30 minutes early this Thursday due to municipal road closures around the athletics stadium. Please confirm pickup readiness.',
+          category: 'urgent' as const,
+          campusId: campuses[0].id,
+          targetGradeId: null,
+          requiresAcknowledgment: true,
+          consentDeadline: dateYmdOffset(2) + 'T14:00:00Z',
+          daysAgo: 1,
+        },
+      ];
+
+      const seededAnnouncements: Array<{ id: string; requiresAcknowledgment: boolean }> = [];
+      for (const cs of circularSpecs) {
+        let existingAnn = db.tables.announcements.find(
+          (a) => a.schoolId === school.id && a.title === cs.title
+        );
+        if (!existingAnn) {
+          existingAnn = db.insertAnnouncement({
             id: generateUuid(),
             organizationId: school.organizationId,
             schoolId: school.id,
-            campusId: null,
-            targetGradeId: firstGrade.id,
-            title: `${firstGrade.name} Practical Lab Kit Reminder`,
-            body: 'Ensure learners bring a labelled clear geometry set and apron for next week’s integrated science practical assessment.',
-            category: 'general',
-            requiresAcknowledgment: false,
-            consentDeadline: null,
+            campusId: cs.campusId,
+            targetGradeId: cs.targetGradeId,
+            title: cs.title,
+            body: cs.body,
+            category: cs.category,
+            requiresAcknowledgment: cs.requiresAcknowledgment,
+            consentDeadline: cs.consentDeadline,
             publishedBy,
-            publishedAt: daysAgoIso(1),
-            createdAt: daysAgoIso(1),
-            updatedAt: daysAgoIso(1),
+            publishedAt: daysAgoIso(cs.daysAgo),
+            createdAt: daysAgoIso(cs.daysAgo),
+            updatedAt: daysAgoIso(cs.daysAgo),
           });
+          inserted += 1;
         }
+        seededAnnouncements.push({
+          id: existingAnn.id,
+          requiresAcknowledgment: existingAnn.requiresAcknowledgment,
+        });
+      }
 
-        // Pre-acknowledge one item on second child if parent1 has 2 children to demonstrate status
-        if (parent1User) {
-          const p1Links = db.tables.parentStudentLinks.filter(
-            (l) => l.schoolId === school.id && l.parentUserId === parent1User.id && l.status === 'active'
+      // Seed consent acknowledgments across multiple parents & students
+      const consentAnns = seededAnnouncements.filter((a) => a.requiresAcknowledgment);
+      if (consentAnns.length > 0 && schoolLinks.length > 0) {
+        const ackTargets = [
+          { annIdx: 0, linkIdx: 1, consentGranted: true },
+          { annIdx: 0, linkIdx: 2, consentGranted: true },
+          { annIdx: 0, linkIdx: 3, consentGranted: false },
+          { annIdx: 1, linkIdx: 0, consentGranted: true },
+          { annIdx: 1, linkIdx: 2, consentGranted: true },
+          { annIdx: 2, linkIdx: 1, consentGranted: true },
+        ];
+        for (const t of ackTargets) {
+          const ann = consentAnns[t.annIdx % consentAnns.length];
+          const link = schoolLinks[t.linkIdx % schoolLinks.length];
+          const pUser = db.tables.users.find((u) => u.id === link.parentUserId);
+          if (!pUser) continue;
+          const existsAck = db.tables.announcementAcknowledgments.some(
+            (ack) =>
+              ack.schoolId === school.id &&
+              ack.announcementId === ann.id &&
+              ack.parentUserId === pUser.id &&
+              ack.studentId === link.studentId
           );
-          if (p1Links[1]) {
+          if (!existsAck) {
             db.upsertAnnouncementAcknowledgment({
               id: generateUuid(),
               organizationId: school.organizationId,
               schoolId: school.id,
-              announcementId: tripAnn.id,
-              parentUserId: parent1User.id,
-              studentId: p1Links[1].studentId,
-              consentGranted: true,
-              signedByName: parent1User.fullName,
+              announcementId: ann.id,
+              parentUserId: pUser.id,
+              studentId: link.studentId,
+              consentGranted: t.consentGranted,
+              signedByName: pUser.fullName,
               acknowledgedAt: daysAgoIso(1),
             });
+            inserted += 1;
           }
         }
-        inserted += 3;
       }
     }
   });

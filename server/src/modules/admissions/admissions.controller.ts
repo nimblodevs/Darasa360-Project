@@ -90,7 +90,7 @@ export class AdmissionsController {
     @Req() req: AuthFastifyRequest
   ) {
     const ctx = getAuthContext(req);
-    this.authz.assertAnyPermission(ctx, ['application.self.read', 'application.self.submit', 'application.update', 'application.review']);
+    this.authz.assertAnyPermission(ctx, ['application.self.read', 'application.self.submit', 'application.create', 'application.review']);
     const document = applicantDocumentSchema.parse(body);
     const applicant = this.admissions.addMyDocument({
       applicantId,
@@ -110,7 +110,7 @@ export class AdmissionsController {
     @Req() req: AuthFastifyRequest
   ) {
     const ctx = getAuthContext(req);
-    this.authz.assertAnyPermission(ctx, ['application.self.read', 'application.self.submit', 'application.update', 'application.review']);
+    this.authz.assertAnyPermission(ctx, ['application.self.read', 'application.self.submit', 'application.create', 'application.review']);
     const applicant = this.admissions.removeMyDocument({
       applicantId,
       documentId,

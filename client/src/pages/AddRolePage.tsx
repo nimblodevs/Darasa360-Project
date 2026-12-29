@@ -10,7 +10,11 @@ import {
   ShieldPlus,
   X,
 } from 'lucide-react';
-import type { PermissionRecord, RoleWithPermissions } from '@shared/types.ts';
+import {
+  PERMISSION_RESOURCE_LABELS,
+  type PermissionRecord,
+  type RoleWithPermissions,
+} from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { FieldError } from '../components/FieldError.tsx';
 import { FormFieldLabel } from '../components/FormFieldLabel.tsx';
@@ -36,22 +40,7 @@ function toRoleKey(name: string): string {
     .slice(0, 48);
 }
 
-const RESOURCE_LABEL: Record<string, string> = {
-  platform: 'Platform Governance',
-  organization: 'Organization',
-  school: 'Schools',
-  campus: 'Campuses',
-  membership: 'Memberships & Users',
-  rbac: 'Roles & Permissions',
-  guardian: 'Parents & Guardians',
-  student: 'Students',
-  application: 'Admissions',
-  academic: 'Academics',
-  staff: 'Staff & Teachers',
-  audit: 'Audit & Compliance',
-  settings: 'Settings & Policies',
-  finance: 'Finance (Upcoming)',
-};
+const RESOURCE_LABEL: Record<string, string> = PERMISSION_RESOURCE_LABELS;
 
 function formatResourceLabel(resource: string): string {
   return (

@@ -123,7 +123,9 @@ export class RbacController {
   private buildRoleItemsForCtx(ctx: RequestAuthContext): PlatformRoleItem[] {
     const scope = this.getCallerRoleScope(ctx);
     const activeMembershipIds = new Set(
-      this.db.tables.schoolMemberships.filter((m) => m.deletedAt === null).map((m) => m.id)
+      this.db.tables.schoolMemberships
+        .filter((m) => m.deletedAt === null && (scope === 'PLATFORM' || m.organizationId === ctx.organizationId))
+        .map((m) => m.id)
     );
     const organizationsById = new Map(
       this.db.tables.organizations.filter((t) => t.deletedAt === null).map((t) => [t.id, t])
@@ -412,7 +414,7 @@ export class RbacController {
         'Only organization or platform administrators can manage custom roles and organization permission templates.'
       );
     }
-    this.authz.assertAnyPermission(ctx, ['rbac.manage', 'membership.role.assign']);
+    this.authz.assertPermission(ctx, 'rbac.manage');
   }
 
   @Post('rbac/roles')
@@ -1597,6 +1599,39 @@ export class RbacController {
       const nextScope = body.scope ?? existing.scope;
       const nextStatus = body.status ?? existing.status;
 
+      if (callerScope === 'CAMPUS') {
+        if (existing.scope !== 'CAMPUS' || nextScope !== 'CAMPUS') {
+          throw new ApiError(
+            403,
+            'FORBIDDEN_SCOPE',
+            'Branch administrators can only manage branch-scoped memberships.'
+          );
+        }
+        const allowedCampusIds = this.getAllowedCampusIdsForCtx(ctx, existing.schoolId);
+        if (allowedCampusIds) {
+          const existingCampuses = this.db.tables.campusMemberships
+            .filter((cm) => cm.schoolMembershipId === existing.id && cm.deletedAt === null)
+            .map((cm) => cm.campusId);
+          if (!existingCampuses.some((cid) => allowedCampusIds.has(cid))) {
+            throw new ApiError(
+              403,
+              'FORBIDDEN_SCOPE',
+              'Branch administrators can only manage memberships assigned to their branch.'
+            );
+          }
+          if (
+            body.campusIds !== undefined &&
+            (body.campusIds.length === 0 || body.campusIds.some((cid) => !allowedCampusIds.has(cid)))
+          ) {
+            throw new ApiError(
+              403,
+              'FORBIDDEN_SCOPE',
+              'Branch administrators can only assign memberships to their own branch.'
+            );
+          }
+        }
+      }
+
       const updated = this.db.updateSchoolMembership(existing.id, {
         organizationId: targetSchool.organizationId,
         schoolId: targetSchool.id,
@@ -1640,11 +1675,22 @@ export class RbacController {
               'Only platform administrators can assign the Platform Administrator role.'
             );
           }
-          if (callerScope === 'SCHOOL' && r.key === 'organization_admin') {
+          if (callerScope !== 'PLATFORM' && callerScope !== 'ORGANIZATION' && r.key === 'organization_admin') {
             throw new ApiError(
               403,
               'FORBIDDEN_SCOPE',
               'Only organization administrators can assign the Organization Administrator role.'
+            );
+          }
+          if (
+            callerScope === 'CAMPUS' &&
+            r.scopeDefault !== 'CAMPUS' &&
+            !['student', 'parent', 'user'].includes(r.key)
+          ) {
+            throw new ApiError(
+              403,
+              'FORBIDDEN_SCOPE',
+              'Branch administrators can only assign branch-scoped roles.'
             );
           }
           return r;
@@ -1767,6 +1813,39 @@ export class RbacController {
         'Only organization administrators can assign the Organization Administrator role.'
       );
     }
+    if (!ctx.isPlatformAdmin && ctx.scope === 'CAMPUS') {
+      if (membership.scope !== 'CAMPUS') {
+        throw new ApiError(
+          403,
+          'FORBIDDEN_SCOPE',
+          'Branch administrators can only manage roles on branch-scoped memberships.'
+        );
+      }
+      const allowedCampusIds = this.getAllowedCampusIdsForCtx(ctx, membership.schoolId);
+      if (allowedCampusIds) {
+        const inCampus = this.db.tables.campusMemberships.some(
+          (cm) => cm.schoolMembershipId === membership.id && cm.deletedAt === null && allowedCampusIds.has(cm.campusId)
+        );
+        if (!inCampus) {
+          throw new ApiError(
+            403,
+            'FORBIDDEN_SCOPE',
+            'Branch administrators can only manage memberships assigned to their branch.'
+          );
+        }
+      }
+      if (
+        targetRole &&
+        targetRole.scopeDefault !== 'CAMPUS' &&
+        !['student', 'parent', 'user'].includes(targetRole.key)
+      ) {
+        throw new ApiError(
+          403,
+          'FORBIDDEN_SCOPE',
+          'Branch administrators can only assign branch-scoped roles.'
+        );
+      }
+    }
 
     const role = this.db.transaction(() =>
       this.rbac.assignRole({
@@ -1809,6 +1888,39 @@ export class RbacController {
         'FORBIDDEN_SCOPE',
         'Only organization administrators can remove the Organization Administrator role.'
       );
+    }
+    if (!ctx.isPlatformAdmin && ctx.scope === 'CAMPUS') {
+      if (membership.scope !== 'CAMPUS') {
+        throw new ApiError(
+          403,
+          'FORBIDDEN_SCOPE',
+          'Branch administrators can only manage roles on branch-scoped memberships.'
+        );
+      }
+      const allowedCampusIds = this.getAllowedCampusIdsForCtx(ctx, membership.schoolId);
+      if (allowedCampusIds) {
+        const inCampus = this.db.tables.campusMemberships.some(
+          (cm) => cm.schoolMembershipId === membership.id && cm.deletedAt === null && allowedCampusIds.has(cm.campusId)
+        );
+        if (!inCampus) {
+          throw new ApiError(
+            403,
+            'FORBIDDEN_SCOPE',
+            'Branch administrators can only manage memberships assigned to their branch.'
+          );
+        }
+      }
+      if (
+        targetRole &&
+        targetRole.scopeDefault !== 'CAMPUS' &&
+        !['student', 'parent', 'user'].includes(targetRole.key)
+      ) {
+        throw new ApiError(
+          403,
+          'FORBIDDEN_SCOPE',
+          'Branch administrators can only remove branch-scoped roles.'
+        );
+      }
     }
 
     this.db.transaction(() =>

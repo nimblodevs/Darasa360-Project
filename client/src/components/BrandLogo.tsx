@@ -58,7 +58,7 @@ export function BrandLogo({
         >
           Darasa
           <span className={isLight ? 'text-[#86efac]' : 'text-[#228B22] dark:text-[#4ade80]'}>
-            360
+            360°
           </span>
         </span>
       )}

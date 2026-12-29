@@ -46,7 +46,7 @@ export function RolesPage() {
   const canManageRoles =
     isPlatformAdmin ||
     (Boolean((serverContext?.scope ?? activeContext?.scope) === 'ORGANIZATION') &&
-      (hasPermission('rbac.manage') || hasPermission('membership.role.assign')));
+      hasPermission('rbac.manage'));
   const totalPermissions = permissionsCatalog.length;
 
   const loadRoles = useCallback(async () => {

@@ -30,10 +30,16 @@ export interface AllocationOutcome {
   allocationsCount: number;
 }
 
+export type ActiveSignatureLookup = (
+  schoolId: string,
+  userId: string
+) => { id: string; sha256Hex: string } | null;
+
 export class FinanceReconciliationService {
   constructor(
     private readonly repo: FinanceRepository,
-    private readonly channels: FinanceChannelsService
+    private readonly channels: FinanceChannelsService,
+    private readonly resolveActiveSignature?: ActiveSignatureLookup
   ) {}
 
   /**
@@ -168,6 +174,7 @@ export class FinanceReconciliationService {
 
     return this.repo.transaction(() => {
       const receiptNumber = this.repo.nextReceiptNumber(actor.schoolId);
+      const pinnedSig = this.resolveActiveSignature?.(actor.schoolId, actor.userId) ?? null;
       const payment = this.repo.insertPayment({
         id: generateUuid(),
         organizationId: actor.organizationId,
@@ -189,6 +196,8 @@ export class FinanceReconciliationService {
         reversalReason: null,
         reversedAt: null,
         reversedBy: null,
+        signatureId: pinnedSig?.id ?? null,
+        signatureSha256Hex: pinnedSig?.sha256Hex ?? null,
         createdAt: new Date().toISOString(),
       });
 
@@ -431,11 +440,17 @@ export class FinanceReconciliationService {
 
     return this.repo.transaction(() => {
       const receiptNumber = this.repo.nextReceiptNumber(actor.schoolId);
+      const pinnedSig =
+        payment.signatureId
+          ? { id: payment.signatureId, sha256Hex: payment.signatureSha256Hex ?? null }
+          : (this.resolveActiveSignature?.(actor.schoolId, actor.userId) ?? null);
       const updated = this.repo.updatePayment(actor.schoolId, paymentId, {
         studentId: student.id,
         campusId: targetCampusId,
         receiptNumber,
         status: 'reconciled',
+        signatureId: pinnedSig?.id ?? null,
+        signatureSha256Hex: pinnedSig?.sha256Hex ?? null,
       })!;
       const allocation = this.allocatePaymentToStudentInvoices({
         organizationId: actor.organizationId,

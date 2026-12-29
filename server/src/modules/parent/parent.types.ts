@@ -82,6 +82,16 @@ export interface ReportCardRecord {
   classTeacherComment: string | null;
   principalComment: string | null;
   subjectResults: ReportCardSubjectResult[];
+  examCycleId?: string | null;
+  classSectionId?: string | null;
+  verificationHash?: string | null;
+  pdfFileKey?: string | null;
+  templateVersionRendered?: number | null;
+  templateVersion?: number | null;
+  pageCount?: number | null;
+  signatureId?: string | null;
+  signatureSha256Hex?: string | null;
+  signedByUserId?: string | null;
   publishedAt: string | null;
   createdAt: string;
   updatedAt: string;

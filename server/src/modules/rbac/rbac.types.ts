@@ -97,6 +97,11 @@ export const SYSTEM_PERMISSIONS: Array<{
   { key: 'attendance.override', resource: 'attendance', action: 'override', description: 'Override locked historical attendance registers and record gate late check-ins' },
   { key: 'attendance.monitor.read', resource: 'attendance', action: 'monitor.read', description: 'Monitor live daily roll-call completion, chronic absenteeism, and term CSV exports' },
   { key: 'attendance.self.read', resource: 'attendance', action: 'self.read', description: 'View own student attendance calendar and summary' },
+  { key: 'exams.read', resource: 'exams', action: 'read', description: 'View exam cycles, published report cards, and stream print bundle status' },
+  { key: 'exams.manage', resource: 'exams', action: 'manage', description: 'Configure report card templates, fee clearance settings, and generate bulk print bundles' },
+  { key: 'exams.fee_clearance.bypass', resource: 'exams', action: 'fee_clearance.bypass', description: 'Grant or revoke student fee clearance waivers for report card access' },
+  { key: 'signature.self.manage', resource: 'signature', action: 'self.manage', description: 'Preview, upload, rotate, and revoke own official digital signature' },
+  { key: 'signature.manage', resource: 'signature', action: 'manage', description: 'View, upload, and revoke staff digital signatures within authorized scope' },
 ];
 
 export const SYSTEM_ROLES: Array<{
@@ -169,6 +174,11 @@ export const SYSTEM_ROLES: Array<{
       'attendance.take',
       'attendance.override',
       'attendance.monitor.read',
+      'exams.read',
+      'exams.manage',
+      'exams.fee_clearance.bypass',
+      'signature.self.manage',
+      'signature.manage',
     ],
   },
   {
@@ -232,6 +242,11 @@ export const SYSTEM_ROLES: Array<{
       'attendance.take',
       'attendance.override',
       'attendance.monitor.read',
+      'exams.read',
+      'exams.manage',
+      'exams.fee_clearance.bypass',
+      'signature.self.manage',
+      'signature.manage',
     ],
   },
   {
@@ -292,6 +307,11 @@ export const SYSTEM_ROLES: Array<{
       'attendance.take',
       'attendance.override',
       'attendance.monitor.read',
+      'exams.read',
+      'exams.manage',
+      'exams.fee_clearance.bypass',
+      'signature.self.manage',
+      'signature.manage',
     ],
   },
   {
@@ -339,6 +359,10 @@ export const SYSTEM_ROLES: Array<{
       'attendance.take',
       'attendance.override',
       'attendance.monitor.read',
+      'exams.read',
+      'exams.manage',
+      'signature.self.manage',
+      'signature.manage',
     ],
   },
   {
@@ -360,6 +384,9 @@ export const SYSTEM_ROLES: Array<{
       'attendance.settings.read',
       'attendance.take',
       'attendance.monitor.read',
+      'exams.read',
+      'exams.manage',
+      'signature.self.manage',
     ],
   },
   {
@@ -381,6 +408,7 @@ export const SYSTEM_ROLES: Array<{
       'placement.manage',
       'guardian.read',
       'guardian.manage',
+      'signature.self.manage',
     ],
   },
   {
@@ -398,6 +426,8 @@ export const SYSTEM_ROLES: Array<{
       'parent.leave.review',
       'attendance.settings.read',
       'attendance.take',
+      'exams.read',
+      'signature.self.manage',
     ],
   },
   {
@@ -414,6 +444,7 @@ export const SYSTEM_ROLES: Array<{
       'staff.read',
       'attendance.settings.read',
       'attendance.override',
+      'signature.self.manage',
     ],
   },
   {
@@ -430,6 +461,7 @@ export const SYSTEM_ROLES: Array<{
       'finance.manage',
       'settings.finance.read',
       'settings.finance.manage',
+      'signature.self.manage',
     ],
   },
   {
@@ -449,6 +481,7 @@ export const SYSTEM_ROLES: Array<{
       'student.medical.manage',
       'membership.read',
       'membership.create',
+      'signature.self.manage',
     ],
   },
   {
@@ -472,6 +505,7 @@ export const SYSTEM_ROLES: Array<{
       'finance.read',
       'settings.finance.read',
       'settings.compliance.read',
+      'exams.read',
     ],
   },
   {

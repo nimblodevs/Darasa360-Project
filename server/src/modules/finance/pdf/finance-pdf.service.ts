@@ -337,6 +337,12 @@ export class FinancePdfService {
     }
 
     lines.push('---');
+    if (payment.signatureId) {
+      lines.push(`Authorized Signature ID (Immutable): ${payment.signatureId}`);
+      if (payment.signatureSha256Hex) {
+        lines.push(`Signature SHA-256: ${payment.signatureSha256Hex.slice(0, 32)}...`);
+      }
+    }
     lines.push(`Verification Hash: ${verificationHash}`);
     lines.push(`Verify URL: /api/v1/verify/receipt/${receiptNo}?sig=${verificationHash}`);
 

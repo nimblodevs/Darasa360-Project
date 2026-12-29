@@ -13,6 +13,7 @@ import { AssignmentsModule } from './modules/assignments/assignments.module.ts';
 import { BillingModule } from './modules/billing/billing.module.ts';
 import { FinanceModule } from './modules/finance/finance.module.ts';
 import { ParentModule } from './modules/parent/parent.module.ts';
+import { ExamsModule } from './modules/exams/exams.module.ts';
 import { AttendanceModule } from './modules/attendance/attendance.module.ts';
 import { AuthModule } from './modules/auth/auth.module.ts';
 import { AuthzModule } from './modules/authz/authz.module.ts';
@@ -29,6 +30,7 @@ import { StudentsModule } from './modules/students/students.module.ts';
 import { AdmissionsModule } from './modules/admissions/admissions.module.ts';
 import { SystemModule } from './modules/system/system.module.ts';
 import { OrganizationsModule } from './modules/organizations/organizations.module.ts';
+import { SignaturesModule } from './modules/signatures/signatures.module.ts';
 import { SwaggerModuleConfig } from './swagger/swagger.module.ts';
 
 @Module({})
@@ -70,8 +72,10 @@ export class AppModule {
         BillingModule,
         FinanceModule,
         ParentModule,
+        ExamsModule,
         AttendanceModule,
         StaffModule,
+        SignaturesModule,
       ],
     };
   }

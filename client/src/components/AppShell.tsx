@@ -132,7 +132,29 @@ function isNavItemActive(item: NavItem, path: string): boolean {
     );
   }
   if (item.path === '/app/applicants') {
-    return path === '/app/applicants' || path === '/app/students/applicants';
+    return (
+      path === '/app/applicants' ||
+      path === '/app/students/applicants' ||
+      /^\/app\/applicants\/[^/]+$/.test(path) ||
+      /^\/app\/students\/applicants\/[^/]+$/.test(path)
+    );
+  }
+  if (item.path === '/app/students/list') {
+    return (
+      path === '/app/students/list' ||
+      (/^\/app\/students\/(?!list$|new$|details$|applicants$|assignments$)[^/]+(\/edit)?$/.test(
+        path
+      ))
+    );
+  }
+  if (item.path === '/app/staff/list') {
+    return (
+      path === '/app/staff/list' ||
+      /^\/app\/staff\/(?!list$|new$|details$|assignments$)[^/]+(\/edit)?$/.test(path)
+    );
+  }
+  if (item.path === '/app/guardians') {
+    return path === '/app/guardians' || /^\/app\/guardians\/(?!new$)[^/]+$/.test(path);
   }
   return (
     path === item.path ||
@@ -217,6 +239,22 @@ const NAV_ITEMS: NavItem[] = [
     section: 'operations',
     indent: true,
     parentPath: '/app/attendance',
+  },
+  {
+    label: 'Exams & Marks',
+    path: '/app/exams',
+    icon: ClipboardList,
+    section: 'operations',
+    anyPermissions: ['exams.read', 'exams.manage', 'exams.fee_clearance.bypass'],
+  },
+  {
+    label: 'Report Card Bundles',
+    path: '/app/report-cards',
+    icon: FileText,
+    section: 'operations',
+    anyPermissions: ['exams.manage', 'exams.fee_clearance.bypass'],
+    indent: true,
+    parentPath: '/app/exams',
   },
   {
     label: 'Finance & Fees',
@@ -440,13 +478,19 @@ const NAV_ITEMS: NavItem[] = [
     parentPath: '/app/students',
   },
   {
+    label: 'Parents',
+    path: '/app/parents',
+    icon: UserRound,
+    section: 'operations',
+  },
+  {
     label: 'Parents & Guardians',
     path: '/app/guardians',
     icon: Users,
     section: 'operations',
     permission: 'guardian.read',
     indent: true,
-    parentPath: '/app/students',
+    parentPath: '/app/parents',
   },
   {
     label: 'Add Guardian',
@@ -455,14 +499,16 @@ const NAV_ITEMS: NavItem[] = [
     section: 'operations',
     permission: 'guardian.manage',
     indent: true,
-    parentPath: '/app/students',
+    parentPath: '/app/parents',
   },
   {
     label: 'Parent Portal Links',
     path: '/app/parents/management',
-    icon: Users,
+    icon: KeyRound,
     section: 'operations',
     anyPermissions: ['parent.link.manage'],
+    indent: true,
+    parentPath: '/app/parents',
   },
   {
     label: 'Leave Notes Queue',
@@ -470,6 +516,8 @@ const NAV_ITEMS: NavItem[] = [
     icon: CalendarCheck2,
     section: 'operations',
     anyPermissions: ['parent.leave.review'],
+    indent: true,
+    parentPath: '/app/parents',
   },
   {
     label: 'Gate Pickups Desk',
@@ -477,6 +525,8 @@ const NAV_ITEMS: NavItem[] = [
     icon: UserCheck,
     section: 'operations',
     anyPermissions: ['parent.pickup.verify'],
+    indent: true,
+    parentPath: '/app/parents',
   },
   {
     label: 'School Circulars',
@@ -484,6 +534,8 @@ const NAV_ITEMS: NavItem[] = [
     icon: Megaphone,
     section: 'operations',
     anyPermissions: ['parent.announcement.manage'],
+    indent: true,
+    parentPath: '/app/parents',
   },
   {
     label: 'Staff',
@@ -1292,6 +1344,106 @@ export function AppShell({
           hasPermission('attendance.take')
       );
     }
+    if (item.path === '/app/exams') {
+      if (user?.isPlatformAdmin) return true;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity) return false;
+      const hasExamStaffRole = activeContext.roleKeys?.some((r) =>
+        [
+          'school_admin',
+          'campus_admin',
+          'organization_admin',
+          'academic_head',
+          'teacher',
+          'platform_admin',
+        ].includes(r.toLowerCase())
+      );
+      return Boolean(
+        hasExamStaffRole ||
+          hasPermission('exams.read') ||
+          hasPermission('exams.manage') ||
+          hasPermission('exams.fee_clearance.bypass')
+      );
+    }
+    if (item.path === '/app/report-cards') {
+      if (user?.isPlatformAdmin) return true;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity) return false;
+      const hasExamAdminRole = activeContext.roleKeys?.some((r) =>
+        [
+          'school_admin',
+          'campus_admin',
+          'organization_admin',
+          'academic_head',
+          'platform_admin',
+        ].includes(r.toLowerCase())
+      );
+      return Boolean(
+        hasExamAdminRole ||
+          hasPermission('exams.manage') ||
+          hasPermission('exams.fee_clearance.bypass')
+      );
+    }
+    if (item.path === '/app/parents') {
+      if (user?.isPlatformAdmin) return true;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity) {
+        return false;
+      }
+      const roleKeys = activeContext.roleKeys?.map((r) => r.toLowerCase()) ?? [];
+      return Boolean(
+        hasPermission('guardian.read') ||
+          hasPermission('guardian.manage') ||
+          hasPermission('parent.link.manage') ||
+          hasPermission('parent.leave.review') ||
+          hasPermission('parent.pickup.verify') ||
+          hasPermission('parent.announcement.manage') ||
+          roleKeys.some((r) =>
+            ['school_admin', 'campus_admin', 'organization_admin', 'teacher'].includes(r)
+          )
+      );
+    }
+    if (item.path === '/app/parents/management') {
+      if (user?.isPlatformAdmin) return true;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent) return false;
+      return Boolean(
+        hasPermission('parent.link.manage') ||
+          activeContext.roleKeys?.some((r) =>
+            ['school_admin', 'campus_admin', 'organization_admin'].includes(r.toLowerCase())
+          )
+      );
+    }
+    if (item.path === '/app/leave-requests') {
+      if (user?.isPlatformAdmin) return true;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent) return false;
+      return Boolean(
+        hasPermission('parent.leave.review') ||
+          activeContext.roleKeys?.some((r) =>
+            ['school_admin', 'campus_admin', 'teacher', 'organization_admin'].includes(
+              r.toLowerCase()
+            )
+          )
+      );
+    }
+    if (item.path === '/app/gate-pickups') {
+      if (user?.isPlatformAdmin) return true;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent) return false;
+      return Boolean(
+        hasPermission('parent.pickup.verify') ||
+          activeContext.roleKeys?.some((r) =>
+            ['school_admin', 'campus_admin', 'gate_security', 'organization_admin'].includes(
+              r.toLowerCase()
+            )
+          )
+      );
+    }
+    if (item.path === '/app/announcements') {
+      if (user?.isPlatformAdmin) return true;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent) return false;
+      return Boolean(
+        hasPermission('parent.announcement.manage') ||
+          activeContext.roleKeys?.some((r) =>
+            ['school_admin', 'campus_admin', 'organization_admin'].includes(r.toLowerCase())
+          )
+      );
+    }
     if (item.path === '/app/dashboard') {
       return !isSelfUser && !isSelfStudent && !isSelfParent && !isGateSecurity;
     }
@@ -1312,7 +1464,7 @@ export function AppShell({
         Boolean(
           activeContext &&
             activeContext.scope === 'ORGANIZATION' &&
-            (hasPermission('rbac.manage') || hasPermission('membership.role.assign'))
+            hasPermission('rbac.manage')
         )
       );
     }
@@ -1971,13 +2123,13 @@ export function AppShell({
         >
           <button
             type="button"
-            aria-label={isRail ? 'Darasa360 Home' : undefined}
+            aria-label={isRail ? 'Darasa360° Home' : undefined}
             onMouseEnter={
-              isRail ? (e) => showRailTooltip(e.currentTarget, 'Darasa360', 'Go to home') : undefined
+              isRail ? (e) => showRailTooltip(e.currentTarget, 'Darasa360°', 'Go to home') : undefined
             }
             onMouseLeave={isRail ? hideRailTooltip : undefined}
             onFocus={
-              isRail ? (e) => showRailTooltip(e.currentTarget, 'Darasa360', 'Go to home') : undefined
+              isRail ? (e) => showRailTooltip(e.currentTarget, 'Darasa360°', 'Go to home') : undefined
             }
             onBlur={isRail ? hideRailTooltip : undefined}
             onClick={() => {

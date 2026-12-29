@@ -255,6 +255,8 @@ export interface DarasaSchemaState {
   attendanceRecords: AttendanceRecordItem[];
   attendanceAuditLogs: AttendanceAuditLogRecord[];
   finance?: unknown;
+  exams?: unknown;
+  signatures?: unknown;
   settings?: DbSettingsStore;
 }
 
@@ -4034,11 +4036,12 @@ export class DarasaDatabase {
   }
 
   public upsertReportCard(row: ReportCardRecord): ReportCardRecord {
+    const rowCycleKey = row.examCycleId?.trim() || row.academicTermId;
     const idx = this.state.reportCards.findIndex(
       (r) =>
         r.schoolId === row.schoolId &&
         r.studentId === row.studentId &&
-        r.academicTermId === row.academicTermId
+        (r.examCycleId?.trim() || r.academicTermId) === rowCycleKey
     );
     if (idx === -1) {
       this.state.reportCards.push(row);

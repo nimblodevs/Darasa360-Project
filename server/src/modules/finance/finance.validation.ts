@@ -359,6 +359,8 @@ export const updateFinanceSettingsSchema = z.object({
   quietHoursStart: z.string().regex(/^\d{2}:\d{2}$/).optional(),
   quietHoursEnd: z.string().regex(/^\d{2}:\d{2}$/).optional(),
   currency: z.string().trim().min(3).max(6).optional(),
+  requireFeeClearanceForReportCard: z.boolean().optional(),
+  feeClearanceThreshold: nonNegativeMoneySchema.optional(),
 });
 
 export const optionalVoteheadSubscriptionSchema = z.object({

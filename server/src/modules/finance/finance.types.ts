@@ -172,6 +172,8 @@ export interface SchoolFinanceSettingsRecord {
   quietHoursStart: string;
   quietHoursEnd: string;
   currency: string;
+  requireFeeClearanceForReportCard?: boolean;
+  feeClearanceThreshold?: number;
   updatedAt: string;
 }
 
@@ -275,6 +277,8 @@ export interface FeePaymentRecord {
   reversalReason: string | null;
   reversedAt: string | null;
   reversedBy: string | null;
+  signatureId?: string | null;
+  signatureSha256Hex?: string | null;
   createdAt: string;
 }
 

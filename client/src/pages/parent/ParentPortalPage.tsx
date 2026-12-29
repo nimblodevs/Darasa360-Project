@@ -1144,7 +1144,18 @@ export function ParentPortalPage({ section }: { section: ParentPortalSection }) 
                               <p className="text-xs text-slate-500">
                                 Overall: <strong>{rc.overallGrade}</strong>
                                 {rc.overallScore !== null ? ` (${rc.overallScore}%)` : ''} · Signature{' '}
-                                <span className="font-mono">{rc.verificationHash}</span>
+                                {rc.verificationHash ? (
+                                  <a
+                                    href={`/verify-report/${encodeURIComponent(rc.verificationHash)}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="font-mono text-[#1B6E1B] hover:underline"
+                                  >
+                                    {rc.verificationHash}
+                                  </a>
+                                ) : (
+                                  <span className="font-mono">—</span>
+                                )}
                               </p>
                             </div>
                             <button

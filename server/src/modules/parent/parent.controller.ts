@@ -34,6 +34,7 @@ import {
   updateParentProfileSchema,
 } from './parent.schema.ts';
 import type { ParentService } from './parent.service.ts';
+import type { ExamsService } from '../exams/index.ts';
 
 const uuidParamSchema = z.string().uuid('Valid UUID identifier required.');
 
@@ -48,7 +49,10 @@ function parseUuidParam(value: string, label: string): string {
 @Controller('v1')
 @UseGuards(JwtAuthGuard)
 export class ParentController {
-  constructor(@Inject(TOKENS.PARENT) private readonly parent: ParentService) {}
+  constructor(
+    @Inject(TOKENS.PARENT) private readonly parent: ParentService,
+    @Inject(TOKENS.EXAMS) private readonly exams: ExamsService
+  ) {}
 
   // =========================================================================
   // Phase 1: Admin Linking & Parent Self-Service
@@ -149,28 +153,47 @@ export class ParentController {
   @Get('parent/children/:studentId/report-cards')
   listChildReportCards(@Param('studentId') studentId: string, @Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
-    return this.parent.listChildReportCards(ctx, parseUuidParam(studentId, 'student'));
+    const result = this.parent.listChildReportCards(ctx, parseUuidParam(studentId, 'student'));
+    return {
+      reportCards: result.reportCards.map((rc) => ({
+        ...rc,
+        verificationHash: this.exams.ensureReportCardHashForListing(rc),
+      })),
+    };
   }
 
   @Get('parent/children/:studentId/report-cards/:reportCardId/pdf')
-  downloadChildReportCardPdf(
+  async downloadChildReportCardPdf(
     @Param('studentId') studentId: string,
     @Param('reportCardId') reportCardId: string,
     @Req() req: AuthFastifyRequest,
     @Res() reply: FastifyReply
   ) {
     const ctx = getAuthContext(req);
-    const { buffer, filename, verificationHash } = this.parent.downloadChildReportCardPdf(
-      ctx,
-      parseUuidParam(studentId, 'student'),
-      parseUuidParam(reportCardId, 'reportCard')
-    );
+    const parsedStudentId = parseUuidParam(studentId, 'student');
+    const result = await this.exams.getOrRenderReportCardPdf(ctx, {
+      studentId: parsedStudentId,
+      reportCardId: parseUuidParam(reportCardId, 'reportCard'),
+    });
     reply
       .header('Content-Type', 'application/pdf')
-      .header('Content-Disposition', `attachment; filename="${filename}"`)
-      .header('X-Report-Signature', verificationHash)
-      .header('X-Content-Type-Options', 'nosniff')
-      .send(buffer);
+      .header('Content-Disposition', `attachment; filename="${result.filename}"`)
+      .header('X-Report-Signature', result.verificationHash)
+      .header('X-Report-Cache', result.cacheStatus)
+      .header('X-Report-Template-Version', String(result.templateVersion))
+      .header('X-Content-Type-Options', 'nosniff');
+
+    if (result.feeClearance.bypassed) {
+      reply.header('X-Fee-Clearance-Bypassed', 'true');
+      if (result.feeClearance.bypassSource) {
+        reply.header('X-Fee-Clearance-Source', result.feeClearance.bypassSource);
+      }
+      if (result.actorRole === 'school_admin' || result.actorRole === 'campus_admin') {
+        reply.header('X-Fee-Outstanding-Balance', String(result.feeClearance.outstandingBalance));
+      }
+    }
+
+    reply.send(result.buffer);
   }
 
   // =========================================================================

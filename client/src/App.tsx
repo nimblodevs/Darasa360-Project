@@ -40,6 +40,7 @@ import { ApplicantDetailPage } from './pages/ApplicantDetailPage.tsx';
 import { ApplicationFormPage } from './pages/ApplicationFormPage.tsx';
 import { MyApplicationsPage } from './pages/MyApplicationsPage.tsx';
 import { MyStudentProfilePage } from './pages/MyStudentProfilePage.tsx';
+import { ParentsOverviewPage } from './pages/ParentsOverviewPage.tsx';
 import { GuardiansPage } from './pages/GuardiansPage.tsx';
 import { AddGuardianPage } from './pages/AddGuardianPage.tsx';
 import { GuardianDetailPage } from './pages/GuardianDetailPage.tsx';
@@ -59,6 +60,9 @@ import { GatePickupVerifyPage } from './pages/parent/GatePickupVerifyPage.tsx';
 import { AnnouncementsAdminPage } from './pages/parent/AnnouncementsAdminPage.tsx';
 import { AttendanceHubPage } from './pages/attendance/AttendanceHubPage.tsx';
 import { MyAttendancePage } from './pages/attendance/MyAttendancePage.tsx';
+import { ExamMarksPage } from './pages/ExamMarksPage.tsx';
+import { ReportCardBundlesPage } from './pages/ReportCardBundlesPage.tsx';
+import { VerifyReportCardPage } from './pages/VerifyReportCardPage.tsx';
 
 function AppRoutes() {
   const { user, activeContext, activeRoleKey, contexts, contextsLoaded, hasPermission } = useAuth();
@@ -178,7 +182,7 @@ function AppRoutes() {
       return Boolean(
         activeContext &&
           activeContext.scope === 'ORGANIZATION' &&
-          (hasPermission('rbac.manage') || hasPermission('membership.role.assign'))
+          hasPermission('rbac.manage')
       );
     }
     if (routePath === '/app/guardians/new') {
@@ -239,6 +243,23 @@ function AppRoutes() {
             hasPermission('parent.self.portal') ||
             (activeContext?.schoolId && !isSelfStudent && !isSelfUser && !isGateSecurity)
         );
+      case '/app/parents': {
+        if (!activeContext || isSelfStudent || isSelfParent || isSelfUser || isGateSecurity) {
+          return false;
+        }
+        const roleKeys = activeContext.roleKeys?.map((r) => r.toLowerCase()) ?? [];
+        return Boolean(
+          hasPermission('guardian.read') ||
+            hasPermission('guardian.manage') ||
+            hasPermission('parent.link.manage') ||
+            hasPermission('parent.leave.review') ||
+            hasPermission('parent.pickup.verify') ||
+            hasPermission('parent.announcement.manage') ||
+            roleKeys.some((r) =>
+              ['school_admin', 'campus_admin', 'organization_admin', 'teacher'].includes(r)
+            )
+        );
+      }
       case '/app/parents/management':
         return Boolean(
           activeContext &&
@@ -283,6 +304,48 @@ function AppRoutes() {
                 ['school_admin', 'campus_admin', 'organization_admin'].includes(r.toLowerCase())
               ))
         );
+      case '/app/exams':
+        return Boolean(
+          activeContext &&
+            !isSelfStudent &&
+            !isSelfParent &&
+            !isSelfUser &&
+            !isGateSecurity &&
+            (isPlatformAdmin ||
+              hasPermission('exams.read') ||
+              hasPermission('exams.manage') ||
+              hasPermission('exams.fee_clearance.bypass') ||
+              activeContext.roleKeys?.some((r) =>
+                [
+                  'school_admin',
+                  'campus_admin',
+                  'organization_admin',
+                  'academic_head',
+                  'teacher',
+                  'platform_admin',
+                ].includes(r.toLowerCase())
+              ))
+        );
+      case '/app/report-cards':
+        return Boolean(
+          activeContext &&
+            !isSelfStudent &&
+            !isSelfParent &&
+            !isSelfUser &&
+            !isGateSecurity &&
+            (isPlatformAdmin ||
+              hasPermission('exams.manage') ||
+              hasPermission('exams.fee_clearance.bypass') ||
+              activeContext.roleKeys?.some((r) =>
+                [
+                  'school_admin',
+                  'campus_admin',
+                  'organization_admin',
+                  'academic_head',
+                  'platform_admin',
+                ].includes(r.toLowerCase())
+              ))
+        );
       case '/app/profile':
         return true;
       case '/app/isolation':
@@ -311,6 +374,9 @@ function AppRoutes() {
       case '/app/permissions':
         return Boolean(
           activeContext &&
+            !isSelfUser &&
+            !isSelfStudent &&
+            !isSelfParent &&
             (hasPermission('rbac.read') ||
               hasPermission('rbac.manage') ||
               hasPermission('membership.role.assign'))
@@ -370,6 +436,7 @@ function AppRoutes() {
             !isSelfUser &&
             !isSelfStudent &&
             !isSelfParent &&
+            !isGateSecurity &&
             (hasPermission('attendance.take') ||
               activeContext.roleKeys?.some((r) =>
                 [
@@ -389,6 +456,7 @@ function AppRoutes() {
             !isSelfUser &&
             !isSelfStudent &&
             !isSelfParent &&
+            !isGateSecurity &&
             (hasPermission('attendance.monitor.read') ||
               activeContext.roleKeys?.some((r) =>
                 [
@@ -424,6 +492,7 @@ function AppRoutes() {
             !isSelfUser &&
             !isSelfStudent &&
             !isSelfParent &&
+            !isGateSecurity &&
             (hasPermission('attendance.settings.read') ||
               hasPermission('attendance.settings.manage') ||
               hasPermission('attendance.take') ||
@@ -449,10 +518,19 @@ function AppRoutes() {
     }
   };
 
+  const verifyReportMatch = path.match(/^\/verify-report\/([^/]+)$/);
+  const verifyReportHash = verifyReportMatch ? decodeURIComponent(verifyReportMatch[1]) : null;
   const isAuthRoute =
-    path === '/login' || path === '/register' || path === '/verify-email' || path === '/2fa';
+    path === '/login' ||
+    path === '/register' ||
+    path === '/verify-email' ||
+    path === '/2fa' ||
+    Boolean(verifyReportHash);
 
   useEffect(() => {
+    if (verifyReportHash) {
+      return;
+    }
     if (!user && !isAuthRoute) {
       navigate('/login', true);
       return;
@@ -539,6 +617,10 @@ function AppRoutes() {
     canViewBranches,
     hasPermission,
   ]);
+
+  if (verifyReportHash) {
+    return <VerifyReportCardPage verificationHash={verifyReportHash} />;
+  }
 
   if (!user) {
     if (path === '/verify-email') {
@@ -641,7 +723,7 @@ function AppRoutes() {
       Boolean(
         activeContext &&
           activeContext.scope === 'ORGANIZATION' &&
-          (hasPermission('rbac.manage') || hasPermission('membership.role.assign'))
+          hasPermission('rbac.manage')
       ))
   ) {
     return <AddRolePage />;
@@ -706,6 +788,10 @@ function AppRoutes() {
       return <AttendanceHubPage section="analytics" />;
     case '/app/attendance/settings':
       return <AttendanceHubPage section="settings" />;
+    case '/app/exams':
+      return <ExamMarksPage />;
+    case '/app/report-cards':
+      return <ReportCardBundlesPage />;
     case '/app/organization':
       return <OrganizationOverviewPage />;
     case '/app/organization/list':
@@ -778,6 +864,8 @@ function AppRoutes() {
       return <StudentsPage />;
     case '/app/students/assignments':
       return <StudentAssignmentsPage />;
+    case '/app/parents':
+      return <ParentsOverviewPage />;
     case '/app/guardians':
       return <GuardiansPage />;
     case '/app/staff':

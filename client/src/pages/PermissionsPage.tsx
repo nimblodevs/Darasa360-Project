@@ -4,7 +4,12 @@ import {
   Lock,
   RotateCcw,
 } from 'lucide-react';
-import type { PermissionRecord, RoleWithPermissions } from '@shared/types.ts';
+import {
+  PERMISSION_RESOURCE_LABELS,
+  PERMISSION_RESOURCE_ORDER,
+  type PermissionRecord,
+  type RoleWithPermissions,
+} from '@shared/types.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { PAGE_HEADER_SECONDARY_BTN, PageHeader } from '../components/PageHeader.tsx';
@@ -13,39 +18,8 @@ import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 
-const RESOURCE_LABEL: Record<string, string> = {
-  platform: 'Platform Governance',
-  organization: 'Organization',
-  school: 'Schools',
-  campus: 'Campuses',
-  membership: 'Memberships & Users',
-  rbac: 'Roles & Permissions',
-  guardian: 'Parents & Guardians',
-  student: 'Students',
-  application: 'Admissions',
-  academic: 'Academics',
-  staff: 'Staff & Teachers',
-  audit: 'Audit & Compliance',
-  settings: 'Settings & Policies',
-  finance: 'Finance (Upcoming)',
-};
-
-const RESOURCE_ORDER = [
-  'platform',
-  'organization',
-  'school',
-  'campus',
-  'membership',
-  'rbac',
-  'guardian',
-  'student',
-  'application',
-  'academic',
-  'staff',
-  'audit',
-  'settings',
-  'finance',
-];
+const RESOURCE_LABEL: Record<string, string> = PERMISSION_RESOURCE_LABELS;
+const RESOURCE_ORDER: readonly string[] = PERMISSION_RESOURCE_ORDER;
 
 function getInitialRoleIdFromUrl(): string | null {
   try {
@@ -76,8 +50,7 @@ export function PermissionsPage() {
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
   const isOrganizationAdmin = isPlatformAdmin || (serverContext?.scope ?? activeContext?.scope) === 'ORGANIZATION';
   const canEdit =
-    isPlatformAdmin ||
-    (isOrganizationAdmin && (hasPermission('rbac.manage') || hasPermission('membership.role.assign')));
+    isPlatformAdmin || (isOrganizationAdmin && hasPermission('rbac.manage'));
 
   const loadData = useCallback(async () => {
     setLoading(true);

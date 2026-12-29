@@ -1594,6 +1594,15 @@ export class FinanceInvoicingService {
     };
   }
 
+  public getStudentOutstandingBalance(schoolId: string, studentId: string): number {
+    const invoices = this.repo.store.studentInvoices.filter(
+      (i) => i.schoolId === schoolId && i.studentId === studentId && i.status !== 'voided'
+    );
+    const totalInvoiced = invoices.reduce((acc, inv) => addMoney(acc, inv.totalAmount), 0);
+    const totalPaid = invoices.reduce((acc, inv) => addMoney(acc, inv.amountPaid), 0);
+    return fromCents(Math.max(0, toCents(subtractMoney(totalInvoiced, totalPaid))));
+  }
+
   public hydrateFeeStructure(schoolId: string, id: string): FeeStructureWithItems {
     const header = this.repo.findFeeStructureById(schoolId, id);
     if (!header) throw new ApiError(404, 'FEE_STRUCTURE_NOT_FOUND', 'Fee structure not found.');
