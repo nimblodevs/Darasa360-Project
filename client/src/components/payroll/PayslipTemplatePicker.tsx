@@ -21,7 +21,7 @@ const TEMPLATES: TemplateMeta[] = [
   {
     key: 'EXECUTIVE_GRID',
     name: 'Executive Grid',
-    tagline: 'Employee details, stacked Earnings & Deductions, PAYE & YTD',
+    tagline: 'Employee details, Earnings (incl. Taxable Pay), Deductions (incl. PAYE) & Net Pay',
     bestFor: 'Digital statements',
   },
   {
@@ -169,7 +169,7 @@ function MiniWireframe({ templateKey }: { templateKey: PayslipTemplateKey }) {
       </div>
     );
   }
-  // EXECUTIVE_GRID default (stacked Earnings -> Deductions -> Net Pay -> PAYE -> YTD)
+  // EXECUTIVE_GRID default (stacked Earnings+Taxable -> Deductions+PAYE -> Net Pay -> Footer)
   return (
     <div className="h-32 w-full rounded-md bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
       <div className="h-1.5 bg-[#1B6E1B]" />
@@ -185,13 +185,13 @@ function MiniWireframe({ templateKey }: { templateKey: PayslipTemplateKey }) {
           <div className="border-r border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50" />
           <div className="bg-slate-50/70 dark:bg-slate-900/50" />
         </div>
-        <div className="h-3.5 rounded-[2px] border border-slate-200 dark:border-slate-700 border-t-[#1B6E1B] bg-slate-50/50 dark:bg-slate-900/40" />
-        <div className="h-4 rounded-[2px] border border-slate-200 dark:border-slate-700 border-t-red-600/80 bg-slate-50/50 dark:bg-slate-900/40" />
-        <div className="h-2.5 rounded-[2px] bg-[#1B6E1B]/12 border border-[#1B6E1B]/35" />
-        <div className="h-3 rounded-[2px] border border-slate-200 dark:border-slate-700 grid grid-cols-2">
-          <div className="border-r border-slate-200 dark:border-slate-700" />
+        <div className="h-6 rounded-[2px] border border-slate-200 dark:border-slate-700 border-t-[#1B6E1B] flex flex-col justify-end overflow-hidden">
+          <div className="h-2.5 border-t border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/60" />
         </div>
-        <div className="h-2 rounded-[2px] bg-slate-100 dark:bg-slate-800/80" />
+        <div className="h-6 rounded-[2px] border border-slate-200 dark:border-slate-700 border-t-red-600/80 flex flex-col justify-end overflow-hidden">
+          <div className="h-2.5 border-t border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/60" />
+        </div>
+        <div className="h-3 rounded-[2px] bg-[#1B6E1B]/12 border border-[#1B6E1B]/35" />
         <div className="mt-auto flex justify-between items-center pt-0.5">
           <div className="h-px w-10 bg-slate-400" />
           <div className="h-2.5 w-2.5 bg-slate-200 dark:bg-slate-700" />

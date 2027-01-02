@@ -19,7 +19,7 @@ import {
 } from './payslip-templates.ts';
 
 export { PAYSLIP_TEMPLATE_CATALOG };
-export const PAYSLIP_TEMPLATE_VERSION = 5;
+export const PAYSLIP_TEMPLATE_VERSION = 6;
 export const DEFAULT_P9A_REF_NO = 'CIT/1037/2/2003/3';
 
 export interface PayslipYtdSummary {
@@ -246,9 +246,9 @@ export class PayslipPdfEngine {
   }
 
   /**
-   * Renders Executive A4 Portrait Official Payslip (Template v5).
-   * Flow: masthead, 8-field employee profile, stacked full-width Earnings then Deductions,
-   * Net Pay reconciliation bar, Taxable Pay & PAYE Computation, YTD Summary strip, and QR footer.
+   * Renders Executive A4 Portrait Official Payslip (Template v6).
+   * Flow: masthead, 8-field employee profile, stacked full-width Earnings (incl. Taxable Pay
+   * computation) then Deductions (incl. PAYE computation), Net Pay reconciliation bar, and QR footer.
    */
   public async renderPayslipPdf(input: {
     schoolName: string;
@@ -280,7 +280,7 @@ export class PayslipPdfEngine {
           return renderFormalVoucherPdf(renderInput);
       }
     }
-    const { schoolName, settings, run, entry, bankName, schoolMeta, ytd } = input;
+    const { schoolName, settings, run, entry, bankName, schoolMeta } = input;
     const doc = await PDFDocument.create();
     const page = doc.addPage([595.28, 841.89]); // A4 portrait
     const font = await doc.embedFont(StandardFonts.Helvetica);
@@ -308,7 +308,6 @@ export class PayslipPdfEngine {
     const rightX = mx + cw;
 
     const periodLabel = `${MONTH_NAMES[run.periodMonth - 1] ?? run.periodMonth} ${run.periodYear}`;
-    const shortMonth = (MONTH_NAMES[run.periodMonth - 1] ?? '').slice(0, 3);
     const payDateLabel = formatShortDate(run.paidAt ?? run.approvedAt ?? run.createdAt);
 
     // ------------------------------------------------------------------
@@ -501,7 +500,7 @@ export class PayslipPdfEngine {
     }
 
     // ------------------------------------------------------------------
-    // 3. STACKED FULL-WIDTH EARNINGS, THEN DEDUCTIONS TABLES
+    // 3. STACKED FULL-WIDTH EARNINGS (incl. Taxable Pay), THEN DEDUCTIONS (incl. PAYE)
     // ------------------------------------------------------------------
     const earnings: Array<[string, number, boolean?]> = (
       [
@@ -517,10 +516,6 @@ export class PayslipPdfEngine {
           .map((i): [string, number] => [i.label, i.amountCents]),
       ] as Array<[string, number]>
     ).filter(([, amt]) => amt > 0);
-
-    if (entry.nonCashBenefitsCents > 0) {
-      earnings.push(['Non-Cash Benefit (Taxable Info)*', entry.nonCashBenefitsCents, true]);
-    }
 
     const isRbaTier2 =
       (entry.nssfTier2Destination ?? (settings.nssfTier2ContractedOut ? 'RBA_SCHEME' : 'NSSF')) ===
@@ -545,11 +540,10 @@ export class PayslipPdfEngine {
       ] as Array<[string, number]>
     ).filter(([, amt]) => amt > 0);
 
-    // Pre-calculate PAYE card height & footer reserve so stacked tables adapt cleanly to 1 A4 page
-    const taxableRows: Array<[string, string, boolean?]> = [
-      ['Cash Gross Pay', kes(entry.grossPayCents)],
+    // Taxable Pay rows embedded directly inside the Earnings card (below Total Gross Pay)
+    const taxableSubRows: Array<[string, string, boolean?]> = [
       ...(entry.nonCashBenefitsCents > 0
-        ? ([['Add: Non-Cash Benefits (Info)', kes(entry.nonCashBenefitsCents)]] as Array<[string, string]>)
+        ? ([['Add: Non-Cash Benefits (Taxable Info)*', kes(entry.nonCashBenefitsCents)]] as Array<[string, string]>)
         : []),
       ['Less: Allowable Pension (NSSF + RBA)', `(${kes(entry.allowablePensionCents)})`],
       ['Less: SHIF / SHA & Housing Levy', `(${kes(entry.shifEmployeeCents + entry.housingLevyEmployeeCents)})`],
@@ -562,7 +556,8 @@ export class PayslipPdfEngine {
       ['Taxable (Chargeable) Pay', kes(entry.taxableIncomeCents), true],
     ];
 
-    const taxReliefRows: Array<[string, string, boolean?]> = [
+    // PAYE Computation rows embedded directly inside the Deductions card (below Total Deductions)
+    const payeSubRows: Array<[string, string, boolean?]> = [
       ['Taxable (Chargeable) Pay', kes(entry.taxableIncomeCents)],
       ['Gross Tax Charged (PAYE Bands)', kes(entry.grossPayeCents)],
       ['Less: Monthly Personal Relief', `(${kes(entry.personalReliefCents)})`],
@@ -575,36 +570,38 @@ export class PayslipPdfEngine {
     const footH = 72;
     const footBottom = 40;
     const footTop = footBottom + footH;
-    const ytdReserve = ytd ? 62 : 0; // 46pt strip + min margins
-    const netH = 38;
-    const aMaxRows = Math.max(taxableRows.length, taxReliefRows.length);
-    const aRowH = aMaxRows > 7 ? 11.8 : 13.0;
-    const aHdrH = 17;
-    const aCardH = aHdrH + aMaxRows * aRowH + 10;
-
+    const netH = 42;
     const tblHdrH = 18;
-    const tblTotH = 19;
+    const tblTotH = 20;
+    const subHdrH = 15;
     const nonCashNoteH = entry.nonCashBenefitsCents > 0 ? 11 : 0;
-    const earnTop = profBottom - 12;
-    const stackedGap = 10;
+    const earnTop = profBottom - 14;
+    const stackedGap = 12;
+    const bottomGapToFoot = 14;
     const earnRowCount = Math.max(earnings.length, 1);
     const dedRowCount = Math.max(deductions.length, 1);
+    const totalSubRows = taxableSubRows.length + payeSubRows.length;
+
     const fixedBelowProf =
-      12 + // gap to earnings
+      14 + // gap to earnings
       tblHdrH +
       tblTotH +
+      subHdrH +
       stackedGap +
       tblHdrH +
       tblTotH +
+      subHdrH +
       nonCashNoteH +
-      10 +
+      12 + // gap to net pay
       netH +
-      11 +
-      aCardH +
-      ytdReserve;
-    const availForRows = Math.max(120, profBottom - footTop - fixedBelowProf);
-    const tblRowH = Math.min(16.2, Math.max(10.5, availForRows / (earnRowCount + dedRowCount)));
-    const tblTextSize = tblRowH < 12 ? 6.8 : 7.4;
+      bottomGapToFoot;
+
+    const rawAvail = Math.max(180, profBottom - footTop - fixedBelowProf);
+    const subRowH = Math.min(14.5, Math.max(10.5, (rawAvail * 0.42) / Math.max(1, totalSubRows)));
+    const availForMainRows = Math.max(100, rawAvail - totalSubRows * subRowH);
+    const tblRowH = Math.min(20.0, Math.max(10.5, availForMainRows / (earnRowCount + dedRowCount)));
+    const tblTextSize = tblRowH < 12 ? 6.8 : 7.5;
+    const subTextSize = subRowH < 11.8 ? 6.4 : 6.9;
 
     const drawStackedTable = (
       topY: number,
@@ -614,12 +611,19 @@ export class PayslipPdfEngine {
       totalLabel: string,
       totalAmtCents: number,
       rows: Array<[string, number, boolean?]>,
-      minRows: number
+      minRows: number,
+      subSection: {
+        title: string;
+        rows: Array<[string, string, boolean?]>;
+        highlightFinal?: boolean;
+      }
     ): number => {
       const count = Math.max(rows.length, minRows);
       const bodyH = count * tblRowH;
-      const height = tblHdrH + bodyH + tblTotH;
+      const subBodyH = subHdrH + subSection.rows.length * subRowH + 2;
+      const height = tblHdrH + bodyH + tblTotH + subBodyH;
       const bottomY = topY - height;
+      const totalBottomY = topY - tblHdrH - bodyH - tblTotH;
 
       page.drawRectangle({
         x: mx,
@@ -639,10 +643,10 @@ export class PayslipPdfEngine {
         thickness: 1.4,
         color: accent,
       });
-      page.drawText(title, { x: mx + 10, y: topY - 12.0, size: 7.0, font: fontBold, color: accent });
+      page.drawText(title, { x: mx + 10, y: topY - 12.0, size: 7.1, font: fontBold, color: accent });
       drawRightText(page, 'AMOUNT (KES)', rightX - 10, topY - 12.0, fontBold, 6.2, muted);
 
-      // Rows
+      // Main rows
       for (let i = 0; i < count; i += 1) {
         const ry = topY - tblHdrH - (i + 1) * tblRowH;
         if (i % 2 === 1) {
@@ -667,16 +671,71 @@ export class PayslipPdfEngine {
         drawRightText(page, kes(amt), rightX - 10, textY, usedFont, tblTextSize, textColor);
       }
 
-      // Totals footer row
-      page.drawRectangle({ x: mx + 0.5, y: bottomY + 0.5, width: cw - 1, height: tblTotH - 0.5, color: totalTint });
+      // Totals row
+      page.drawRectangle({ x: mx + 0.5, y: totalBottomY, width: cw - 1, height: tblTotH, color: totalTint });
       page.drawLine({
-        start: { x: mx, y: bottomY + tblTotH },
-        end: { x: rightX, y: bottomY + tblTotH },
+        start: { x: mx, y: totalBottomY + tblTotH },
+        end: { x: rightX, y: totalBottomY + tblTotH },
         thickness: 0.8,
         color: accent,
       });
-      page.drawText(totalLabel, { x: mx + 10, y: bottomY + 6.4, size: 7.4, font: fontBold, color: ink });
-      drawRightText(page, kes(totalAmtCents), rightX - 10, bottomY + 6.4, fontBold, 7.9, accent);
+      page.drawLine({
+        start: { x: mx, y: totalBottomY },
+        end: { x: rightX, y: totalBottomY },
+        thickness: 0.65,
+        color: lineStrong,
+      });
+      page.drawText(totalLabel, { x: mx + 10, y: totalBottomY + 6.8, size: 7.5, font: fontBold, color: ink });
+      drawRightText(page, kes(totalAmtCents), rightX - 10, totalBottomY + 6.8, fontBold, 8.0, accent);
+
+      // Embedded Taxable Pay / PAYE Computation sub-section inside the table card
+      const subHdrBottomY = totalBottomY - subHdrH;
+      page.drawRectangle({ x: mx + 0.5, y: subHdrBottomY, width: cw - 1, height: subHdrH, color: subtle });
+      page.drawText(subSection.title, {
+        x: mx + 10,
+        y: subHdrBottomY + 4.8,
+        size: 6.2,
+        font: fontBold,
+        color: slate,
+      });
+      page.drawLine({
+        start: { x: mx + 8, y: subHdrBottomY },
+        end: { x: rightX - 8, y: subHdrBottomY },
+        thickness: 0.4,
+        color: line,
+      });
+
+      subSection.rows.forEach(([lbl, val, isBold], idx) => {
+        const ry = subHdrBottomY - (idx + 1) * subRowH;
+        if (isBold) {
+          page.drawRectangle({ x: mx + 0.5, y: ry - 1, width: cw - 1, height: subRowH + 1, color: subtle });
+          page.drawLine({
+            start: { x: mx + 8, y: ry + subRowH },
+            end: { x: rightX - 8, y: ry + subRowH },
+            thickness: 0.45,
+            color: lineStrong,
+          });
+        } else if (idx < subSection.rows.length - 1) {
+          page.drawLine({
+            start: { x: mx + 12, y: ry },
+            end: { x: rightX - 8, y: ry },
+            thickness: 0.25,
+            color: line,
+          });
+        }
+        const usedFont = isBold ? fontBold : font;
+        const labelColor = isBold ? ink : slate;
+        const valColor = isBold && subSection.highlightFinal ? accent : labelColor;
+        const textY = ry + (subRowH - subTextSize) / 2 + 0.9;
+        page.drawText(fitText(lbl, usedFont, subTextSize, cw - 130), {
+          x: mx + 14,
+          y: textY,
+          size: subTextSize,
+          font: usedFont,
+          color: labelColor,
+        });
+        drawRightText(page, val, rightX - 10, textY, usedFont, subTextSize, valColor);
+      });
 
       return bottomY;
     };
@@ -689,7 +748,12 @@ export class PayslipPdfEngine {
       'TOTAL GROSS PAY',
       entry.grossPayCents,
       earnings,
-      1
+      1,
+      {
+        title: `TAXABLE PAY COMPUTATION (${run.periodYear})`,
+        rows: taxableSubRows,
+        highlightFinal: false,
+      }
     );
 
     const dedBottom = drawStackedTable(
@@ -700,7 +764,12 @@ export class PayslipPdfEngine {
       'TOTAL DEDUCTIONS',
       entry.totalDeductionsCents,
       deductions,
-      1
+      1,
+      {
+        title: `PAYE TAX COMPUTATION (${run.periodYear})`,
+        rows: payeSubRows,
+        highlightFinal: true,
+      }
     );
 
     let cursorY = dedBottom;
@@ -715,7 +784,7 @@ export class PayslipPdfEngine {
     // ------------------------------------------------------------------
     // 4. NET PAY RECONCILIATION BAR + AMOUNT IN WORDS
     // ------------------------------------------------------------------
-    const netBottom = cursorY - 10 - netH;
+    const netBottom = cursorY - 12 - netH;
     page.drawRectangle({
       x: mx,
       y: netBottom,
@@ -727,124 +796,19 @@ export class PayslipPdfEngine {
     });
     page.drawRectangle({ x: mx, y: netBottom, width: 4, height: netH, color: forest });
 
-    page.drawText('NET PAY', { x: mx + 14, y: netBottom + 24.5, size: 8.2, font: fontBold, color: forest });
+    page.drawText('NET PAY', { x: mx + 14, y: netBottom + 27.0, size: 8.4, font: fontBold, color: forest });
     page.drawText(
       `Gross ${kes(entry.grossPayCents)}  -  Deductions ${kes(entry.totalDeductionsCents)}  •  Paid ${payDateLabel} (${entry.payableDays}/${entry.totalPeriodDays} days)`,
-      { x: mx + 60, y: netBottom + 24.5, size: 7.0, font, color: slate }
+      { x: mx + 62, y: netBottom + 27.0, size: 7.0, font, color: slate }
     );
-    drawRightText(page, `KES ${kes(entry.netPayCents)}`, rightX - 12, netBottom + 22.0, fontBold, 13.0, forest);
+    drawRightText(page, `KES ${kes(entry.netPayCents)}`, rightX - 12, netBottom + 24.0, fontBold, 13.5, forest);
 
     const wordsLine = fitText(`Amount in words: ${amountInWordsKes(entry.netPayCents)}`, fontOblique, 6.8, cw - 28);
-    page.drawText(wordsLine, { x: mx + 14, y: netBottom + 9.0, size: 6.8, font: fontOblique, color: slate });
+    page.drawText(wordsLine, { x: mx + 14, y: netBottom + 10.0, size: 6.8, font: fontOblique, color: slate });
 
     // ------------------------------------------------------------------
-    // 5. TAXABLE PAY & PAYE COMPUTATION (NO EMPLOYER COSTS)
+    // 5. ANCHORED AUTHORIZED SIGNATORY & QR VERIFICATION FOOTER CARD
     // ------------------------------------------------------------------
-    const aTop = netBottom - 11;
-    const aBottom = aTop - aCardH;
-    const aSplitX = mx + cw / 2;
-
-    page.drawRectangle({
-      x: mx,
-      y: aBottom,
-      width: cw,
-      height: aCardH,
-      color: white,
-      borderColor: lineStrong,
-      borderWidth: 0.65,
-    });
-    page.drawRectangle({ x: mx, y: aTop - aHdrH, width: cw, height: aHdrH, color: headerBg });
-    page.drawLine({ start: { x: mx, y: aTop - aHdrH }, end: { x: rightX, y: aTop - aHdrH }, thickness: 0.6, color: lineStrong });
-    page.drawLine({ start: { x: aSplitX, y: aTop - aHdrH }, end: { x: aSplitX, y: aBottom }, thickness: 0.5, color: line });
-
-    page.drawText(`TAXABLE PAY & PAYE COMPUTATION (${run.periodYear})`, {
-      x: mx + 10,
-      y: aTop - 11.0,
-      size: 6.5,
-      font: fontBold,
-      color: slate,
-    });
-    drawRightText(page, 'AMOUNT (KES)', rightX - 10, aTop - 11.0, fontBold, 6.0, muted);
-
-    const drawSubRows = (
-      sx: number,
-      sw: number,
-      rows: Array<[string, string, boolean?]>
-    ) => {
-      rows.forEach(([lbl, val, isBold], idx) => {
-        const ry = aTop - aHdrH - 4 - (idx + 1) * aRowH;
-        if (isBold) {
-          page.drawLine({
-            start: { x: sx + 8, y: ry + aRowH - 0.5 },
-            end: { x: sx + sw - 8, y: ry + aRowH - 0.5 },
-            thickness: 0.45,
-            color: lineStrong,
-          });
-        }
-        const f = isBold ? fontBold : font;
-        const c = isBold ? ink : slate;
-        page.drawText(fitText(lbl, f, 6.9, sw - 78), { x: sx + 10, y: ry + 3.2, size: 6.9, font: f, color: c });
-        drawRightText(page, val, sx + sw - 10, ry + 3.2, f, 6.9, isBold && lbl.includes('Net PAYE') ? forest : c);
-      });
-    };
-
-    drawSubRows(mx, cw / 2, taxableRows);
-    drawSubRows(aSplitX, cw / 2, taxReliefRows);
-
-    // ------------------------------------------------------------------
-    // 6. YEAR-TO-DATE (YTD) CUMULATIVE SUMMARY STRIP
-    // ------------------------------------------------------------------
-    if (ytd && aBottom >= footTop + 50) {
-      const ytdH = 46;
-      const freeSpace = aBottom - footTop;
-      const ytdBottom = footBottom + footH + Math.max(8, Math.min(26, (freeSpace - ytdH) / 2));
-      const ytdTop = ytdBottom + ytdH;
-      const ytdHdrH = 15.0;
-
-      page.drawRectangle({
-        x: mx,
-        y: ytdBottom,
-        width: cw,
-        height: ytdH,
-        color: subtle,
-        borderColor: lineStrong,
-        borderWidth: 0.65,
-      });
-      page.drawRectangle({ x: mx, y: ytdTop - ytdHdrH, width: cw, height: ytdHdrH, color: headerBg });
-      page.drawLine({ start: { x: mx, y: ytdTop - ytdHdrH }, end: { x: rightX, y: ytdTop - ytdHdrH }, thickness: 0.5, color: lineStrong });
-      page.drawText(
-        `YEAR-TO-DATE SUMMARY  •  ${ytd.year} CUMULATIVE THROUGH ${shortMonth.toUpperCase()} (${ytd.monthsPaidCount} ${ytd.monthsPaidCount === 1 ? 'MONTH' : 'MONTHS'})`,
-        { x: mx + 9, y: ytdTop - 10.0, size: 6.2, font: fontBold, color: slate }
-      );
-
-      const ytdCols: Array<[string, string, boolean?]> = [
-        ['YTD GROSS', kes(ytd.grossPayCents)],
-        ['YTD TAXABLE', kes(ytd.taxableIncomeCents)],
-        ['YTD PAYE', kes(ytd.payeCents)],
-        ['YTD NSSF', kes(ytd.nssfCents)],
-        ['YTD SHIF', kes(ytd.shifCents)],
-        ['YTD AHL', kes(ytd.ahlCents)],
-        ['YTD NET PAY', kes(ytd.netPayCents), true],
-      ];
-      const yColW = cw / ytdCols.length;
-      ytdCols.forEach(([lbl, val, isHighlight], idx) => {
-        const ycx = mx + idx * yColW;
-        if (idx > 0) {
-          page.drawLine({ start: { x: ycx, y: ytdTop - ytdHdrH }, end: { x: ycx, y: ytdBottom }, thickness: 0.4, color: line });
-        }
-        page.drawText(lbl, { x: ycx + 6, y: ytdBottom + 19.5, size: 5.5, font: fontBold, color: isHighlight ? forest : muted });
-        let vs = 7.0;
-        while (vs > 5.4 && fontBold.widthOfTextAtSize(val, vs) > yColW - 10) {
-          vs -= 0.3;
-        }
-        page.drawText(val, { x: ycx + 6, y: ytdBottom + 7.5, size: vs, font: fontBold, color: isHighlight ? forest : ink });
-      });
-    }
-
-    // ------------------------------------------------------------------
-    // 8. ANCHORED AUTHORIZED SIGNATORY & QR VERIFICATION FOOTER CARD
-    // ------------------------------------------------------------------
-    // Footer card dimensions defined above for dynamic YTD positioning
 
     page.drawRectangle({
       x: mx,

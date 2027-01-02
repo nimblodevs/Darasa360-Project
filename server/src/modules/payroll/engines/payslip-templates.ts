@@ -20,8 +20,8 @@ export const PAYSLIP_TEMPLATE_CATALOG: PayslipTemplateMeta[] = [
   {
     key: 'EXECUTIVE_GRID',
     name: 'Executive Grid',
-    tagline: 'Stacked Earnings & Deductions with PAYE & YTD',
-    description: 'Branded masthead, 8-field employee info, full-width Earnings followed by Deductions, Net Pay, Taxable Pay & PAYE computation, YTD summary, and QR verification.',
+    tagline: 'Stacked Earnings & Deductions with inline PAYE',
+    description: 'Branded masthead, 8-field employee info, full-width Earnings (including Taxable Pay computation) followed by Deductions (including PAYE computation), Net Pay, and QR verification.',
     bestFor: 'Digital distribution & board-ready statements',
   },
   {
