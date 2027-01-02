@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import type { BankEftTemplate, KenyaBankInfo, PayrollEntryRecord } from '../payroll.types.ts';
+import { prorateAmountCents } from './proration.engine.ts';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const banksJsonPath = path.resolve(currentDir, '..', 'data', 'kenya-banks.json');
@@ -251,7 +252,20 @@ export function generateItaxP10MacroCsvs(
   for (const e of entries) {
     const customAllowances = e.lineItems
       .filter((i) => i.type === 'ALLOWANCE' && i.isTaxable)
-      .reduce((acc, i) => acc + i.amountCents, 0);
+      .reduce(
+        (acc, i) =>
+          acc +
+          (i.isProratable && e.totalPeriodDays > 0
+            ? prorateAmountCents(i.amountCents, {
+                totalPeriodDays: e.totalPeriodDays,
+                employedDays: e.employedDays,
+                unpaidLeaveDays: e.unpaidLeaveDays,
+                payableDays: e.payableDays,
+                isProrated: e.isProrated,
+              })
+            : i.amountCents),
+        0
+      );
     const otherAllowances = e.proratedOtherAllowancesCents + e.bonusCents + customAllowances;
     const totalCashPay =
       e.proratedBasicSalaryCents +

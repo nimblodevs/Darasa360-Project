@@ -17,6 +17,7 @@ import {
   PayrollRepository,
   PayrollService,
   PayrollStorageService,
+  PAYSLIP_TEMPLATE_VERSION,
   PayslipPdfEngine,
   PayslipWorker,
   generateNssfSf24Csv,
@@ -82,7 +83,13 @@ function buildHarness() {
     ledger.postSystemJournal(input);
   const payroll = new PayrollService(payrollRepo, storage, audit, events, postGL);
   const disbursement = new PayrollDisbursementService(payrollRepo, storage, audit, events, postGL);
-  const reconciliation = new PayrollReconciliationService(payrollRepo, audit, events, postGL);
+  const reconciliation = new PayrollReconciliationService(
+    payrollRepo,
+    audit,
+    events,
+    postGL,
+    (sId, accountCode) => ledger.getAccountNetBalanceCents(sId, accountCode)
+  );
   const p9 = new KraP9Service(payrollRepo, pdf);
   const worker = new PayslipWorker(payrollRepo, pdf, storage, events);
 
@@ -551,5 +558,221 @@ describe('Payroll E2E Lifecycle & Security Verification', () => {
 
     // Short / invalid QR verification hashes rejected
     assert.throws(() => h.payroll.verifyPublicPayslip('short'));
+  });
+
+  it('supports custom line items (allowance, pre-tax, post-tax), balanced GL 2140/2110, P9A, and PDF v7', async () => {
+    const h = buildHarness();
+    // Give Alice high voluntary pension so employer RBA match triggers excessEmployerPensionBenefitCents
+    h.payroll.upsertProfile(h.hrCtx, h.staffA, {
+      basicSalaryCents: 12_000_000,
+      housingAllowanceCents: 2_000_000,
+      transportAllowanceCents: 1_000_000,
+      otherAllowancesCents: 0,
+      isResident: true,
+      isPrimaryEmployee: true,
+      hasDisabilityExemption: false,
+      nssfNumber: '2011111111',
+      shaNumber: 'SH11111111',
+      paymentChannel: 'BANK',
+      bankCode: '01',
+      bankBranchCode: '01100',
+      bankAccountNumber: '1100007465',
+      voluntaryPensionCents: 2_500_000,
+      employerRbaMatchCents: 400_000,
+      postRetirementMedicalFundCents: 0,
+      mortgageInterestCents: 0,
+      qualifyingInsurancePremiumCents: 0,
+      monthlyHelbCents: 0,
+      monthlySaccoCents: 0,
+      isActive: true,
+    });
+
+    const draft = h.payroll.createRun(h.hrCtx, { periodYear: 2026, periodMonth: 8 });
+    const alice = draft.entries.find((e) => e.staffId === h.staffA)!;
+    assert.ok((alice.excessEmployerPensionBenefitCents ?? 0) > 0);
+
+    // Add custom allowance, pre-tax deduction, post-tax deduction, plus a removable item
+    const addedAllow = h.payroll.addLineItem(h.hrCtx, draft.run.id, alice.id, {
+      label: 'Acting Head Allowance',
+      type: 'ALLOWANCE',
+      amountCents: 500_000,
+      isTaxable: true,
+      isProratable: true,
+    });
+    const addedItemId = addedAllow.entry.lineItems[0].id;
+    assert.equal(addedAllow.entry.lineItems[0].code, 'ACTING_HEAD_ALLOWANCE');
+
+    h.payroll.addLineItem(h.hrCtx, draft.run.id, alice.id, {
+      code: 'RBA_AVC',
+      label: 'Additional Voluntary Pension',
+      type: 'DEDUCTION',
+      amountCents: 200_000,
+      isTaxable: false,
+      isPreTax: true,
+      isProratable: false,
+    });
+    h.payroll.addLineItem(h.hrCtx, draft.run.id, alice.id, {
+      code: 'WELFARE',
+      label: 'Staff Welfare Fund',
+      type: 'DEDUCTION',
+      amountCents: 150_000,
+      isTaxable: false,
+      isPreTax: false,
+      isProratable: false,
+    });
+    const removable = h.payroll.addLineItem(h.hrCtx, draft.run.id, alice.id, {
+      label: 'Temporary Bonus',
+      type: 'ALLOWANCE',
+      amountCents: 100_000,
+      isTaxable: true,
+      isProratable: false,
+    });
+    const tempId = removable.entry.lineItems.find((li) => li.label === 'Temporary Bonus')!.id;
+    const afterRemove = h.payroll.removeLineItem(h.hrCtx, draft.run.id, alice.id, tempId);
+    assert.equal(afterRemove.entry.lineItems.length, 3);
+    assert.ok(afterRemove.entry.lineItems.some((li) => li.id === addedItemId));
+
+    h.payroll.submitRun(h.hrCtx, draft.run.id);
+    h.payroll.approveRun(h.adminCtx, draft.run.id);
+    h.payroll.markRunPaid(h.adminCtx, draft.run.id, 'KCB-AUG-2026');
+
+    const tb = h.ledger.getTrialBalance(h.adminCtx, {});
+    assert.equal(tb.isBalanced, true);
+    assert.equal(tb.differenceCents, 0);
+
+    // Reconciliation expected RBA_PENSION includes pre-tax custom deduction (200,000)
+    const recon = h.reconciliation.getReconciliationSummary(h.adminCtx, draft.run.id);
+    const rbaRow = recon.statutoryRows.find((r) => r.authority === 'RBA_PENSION')!;
+    const updatedAlice = h.payrollRepo.findEntryById(h.schoolId, alice.id)!;
+    assert.equal(
+      rbaRow.expectedCents,
+      updatedAlice.voluntaryPensionCents + updatedAlice.employerRbaMatchCents + 200_000
+    );
+
+    // PDF v7 renders cleanly and P9A reflects excess employer pension benefit
+    assert.equal(PAYSLIP_TEMPLATE_VERSION, 7);
+    assert.equal(await h.worker.processEntry(h.schoolId, alice.id), true);
+    const p9Rows = h.p9.getAnnualSummary(h.adminCtx, 2026);
+    const aliceP9 = p9Rows.find((r) => r.staffId === h.staffA)!;
+    assert.equal(
+      aliceP9.totalGrossCents,
+      updatedAlice.grossPayCents +
+        updatedAlice.nonCashBenefitsCents +
+        (updatedAlice.excessEmployerPensionBenefitCents ?? 0)
+    );
+    const p9Pdf = await h.p9.renderStaffP9aPdf(h.adminCtx, 2026, h.staffA);
+    assert.equal(p9Pdf.buffer.subarray(0, 4).toString('ascii'), '%PDF');
+  });
+
+  it('posts a balanced mirror GL REVERSAL journal when voiding an APPROVED run', () => {
+    const h = buildHarness();
+    const draft = h.payroll.createRun(h.hrCtx, { periodYear: 2026, periodMonth: 9 });
+    h.payroll.submitRun(h.hrCtx, draft.run.id);
+    h.payroll.approveRun(h.adminCtx, draft.run.id, 'Approve before void');
+
+    assert.ok(h.ledger.getAccountNetBalanceCents(h.schoolId, '2110') > 0); // credit liability active
+
+    const voided = h.payroll.voidRun(h.adminCtx, draft.run.id, 'Duplicate payroll run');
+    assert.equal(voided.status, 'VOIDED');
+
+    const tb = h.ledger.getTrialBalance(h.adminCtx, {});
+    assert.equal(tb.isBalanced, true);
+    assert.equal(tb.differenceCents, 0);
+    assert.equal(h.ledger.getAccountNetBalanceCents(h.schoolId, '2110'), 0);
+  });
+
+  it('syncs updated bank/M-Pesa details onto bounced entry when reissuing with useUpdatedProfileBankDetails', () => {
+    const h = buildHarness();
+    const draft = h.payroll.createRun(h.hrCtx, { periodYear: 2026, periodMonth: 10 });
+    const bob = draft.entries.find((e) => e.staffId === h.staffB)!;
+    h.payroll.submitRun(h.hrCtx, draft.run.id);
+    h.payroll.approveRun(h.adminCtx, draft.run.id);
+    h.payroll.markRunPaid(h.adminCtx, draft.run.id, 'KCB-OCT-2026');
+
+    const bounced = h.disbursement.markEntryBounced(h.adminCtx, draft.run.id, bob.id, {
+      reason: 'Closed account',
+      bankReturnReference: 'RET-2026-991',
+    });
+    assert.equal(bounced.disbursementStatus, 'BOUNCED');
+    assert.equal(bounced.bankReturnReference, 'RET-2026-991');
+
+    // HR updates Bob's profile to a new M-Pesa number
+    h.payroll.upsertProfile(h.hrCtx, h.staffB, {
+      basicSalaryCents: 10_000_000,
+      housingAllowanceCents: 1_500_000,
+      transportAllowanceCents: 500_000,
+      otherAllowancesCents: 0,
+      isResident: true,
+      isPrimaryEmployee: true,
+      hasDisabilityExemption: false,
+      nssfNumber: '2022222222',
+      shaNumber: 'SH22222222',
+      paymentChannel: 'MPESA',
+      mpesaPhone: '+254712345678',
+      voluntaryPensionCents: 0,
+      employerRbaMatchCents: 0,
+      postRetirementMedicalFundCents: 0,
+      mortgageInterestCents: 0,
+      qualifyingInsurancePremiumCents: 0,
+      monthlyHelbCents: 0,
+      monthlySaccoCents: 0,
+      isActive: true,
+    });
+
+    const reissued = h.disbursement.reissueEntryPayment(h.adminCtx, draft.run.id, bob.id, {
+      reissueReference: 'MPESA-OCT-REISSUE',
+      useUpdatedProfileBankDetails: true,
+    });
+    assert.equal(reissued.disbursementStatus, 'REISSUED');
+    assert.equal(reissued.paymentChannel, 'MPESA');
+    assert.equal(reissued.mpesaPhoneMasked?.endsWith('5678'), true);
+    assert.equal(reissued.bankAccountMasked, null);
+  });
+
+  it('requires acknowledgeBouncedLiability to finalize reconciliation with open bounced entries', () => {
+    const h = buildHarness();
+    const draft = h.payroll.createRun(h.hrCtx, { periodYear: 2026, periodMonth: 11 });
+    const bob = draft.entries.find((e) => e.staffId === h.staffB)!;
+    h.payroll.submitRun(h.hrCtx, draft.run.id);
+    h.payroll.approveRun(h.adminCtx, draft.run.id);
+    h.payroll.markRunPaid(h.adminCtx, draft.run.id, 'KCB-NOV-2026');
+
+    h.disbursement.markEntryBounced(h.adminCtx, draft.run.id, bob.id, {
+      reason: 'Dormant account',
+      bankReturnReference: 'RET-NOV-01',
+    });
+
+    const summary = h.reconciliation.getReconciliationSummary(h.adminCtx, draft.run.id);
+    assert.equal(summary.reconciliationStatus, 'VARIANCE_FLAGGED');
+    assert.equal(summary.bouncedOpenCount, 1);
+    assert.equal(summary.bouncedNetPayTotalCents, bob.netPayCents);
+    for (const row of summary.statutoryRows) {
+      h.reconciliation.recordRemittance(h.adminCtx, draft.run.id, {
+        authority: row.authority,
+        amountCents: row.expectedCents,
+        referenceNumber: `PRN-${row.authority}-NOV`,
+        paidDate: '2026-12-05',
+      });
+    }
+    const summaryAfterRemit = h.reconciliation.getReconciliationSummary(h.adminCtx, draft.run.id);
+    assert.equal(summaryAfterRemit.totalVarianceCents, 0);
+    assert.equal(summaryAfterRemit.reconciliationStatus, 'VARIANCE_FLAGGED');
+
+    // Blocked without acknowledgement
+    assert.throws(
+      () => h.reconciliation.finalizeReconciliation(h.adminCtx, draft.run.id),
+      { code: 'OPEN_BOUNCED_ENTRIES' }
+    );
+
+    // Allowed with explicit acknowledgement
+    const finalized = h.reconciliation.finalizeReconciliation(h.adminCtx, draft.run.id, {
+      acknowledgeBouncedLiability: true,
+      signOffNotes: 'Pending updated bank mandate from staff',
+    });
+    assert.equal(finalized.isReconciled, true);
+    assert.equal(
+      h.reconciliation.getReconciliationSummary(h.adminCtx, draft.run.id).reconciliationStatus,
+      'RECONCILED'
+    );
   });
 });

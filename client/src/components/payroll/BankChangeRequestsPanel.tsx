@@ -131,7 +131,7 @@ export function BankChangeRequestsPanel({
                   <span className="font-semibold text-slate-900 dark:text-white">
                     {r.paymentChannel === 'MPESA'
                       ? `M-Pesa ${r.mpesaPhoneMasked}`
-                      : `${r.bankName || r.bankCode} ${r.bankAccountMasked}`}
+                      : `${r.bankName || r.bankCode || 'Bank'}${r.bankCode || r.bankBranchCode ? ` (${r.bankCode ?? '—'} / ${r.bankBranchCode ?? '—'})` : ''} · ${r.bankAccountMasked}`}
                   </span>
                 </div>
                 <div className="text-slate-500">Reason: {r.reason}</div>

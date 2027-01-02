@@ -33,6 +33,11 @@ import { OrganizationsModule } from './modules/organizations/organizations.modul
 import { SignaturesModule } from './modules/signatures/signatures.module.ts';
 import { LedgerModule } from './modules/ledger/ledger.module.ts';
 import { PayrollModule } from './modules/payroll/payroll.module.ts';
+import { TransportModule } from './modules/transport/transport.module.ts';
+import { VisitorsModule } from './modules/visitors/visitors.module.ts';
+import { LibraryModule } from './modules/library/library.module.ts';
+import { InventoryModule } from './modules/inventory/inventory.module.ts';
+import { ProcurementModule } from './modules/procurement/procurement.module.ts';
 import { SwaggerModuleConfig } from './swagger/swagger.module.ts';
 
 @Module({})
@@ -80,6 +85,11 @@ export class AppModule {
         SignaturesModule,
         LedgerModule,
         PayrollModule,
+        TransportModule,
+        VisitorsModule,
+        LibraryModule,
+        InventoryModule,
+        ProcurementModule,
       ],
     };
   }

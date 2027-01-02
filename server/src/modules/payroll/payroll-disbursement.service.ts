@@ -101,12 +101,15 @@ export class PayrollDisbursementService {
     ctx: AuthzContext,
     runId: string,
     entryId: string,
-    reason: string
+    reasonOrInput:
+      | string
+      | { reason: string; bankReturnReference?: string | null; bouncedAt?: string }
   ): Omit<PayrollEntryRecord, 'bankAccountEncrypted' | 'mpesaPhoneEncrypted'> {
     assertPayrollApprove(ctx);
     const { organizationId, schoolId } = requireSchoolContext(ctx);
     const run = this.repo.findRunById(schoolId, runId);
     if (!run) throw new ApiError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run not found.');
+    assertPayrollCampusAccess(ctx, run.campusId);
     if (run.status !== 'PAID') {
       throw new ApiError(409, 'RUN_NOT_PAID', 'Only entries on a PAID payroll run can be marked as bounced.');
     }
@@ -119,7 +122,13 @@ export class PayrollDisbursementService {
       throw new ApiError(409, 'ALREADY_BOUNCED', 'This entry is already marked as bounced.');
     }
 
-    const now = new Date().toISOString();
+    const reason = typeof reasonOrInput === 'string' ? reasonOrInput : reasonOrInput.reason;
+    const bankReturnReference =
+      typeof reasonOrInput === 'string' ? null : (reasonOrInput.bankReturnReference ?? null);
+    const now =
+      (typeof reasonOrInput === 'string' ? undefined : reasonOrInput.bouncedAt) ??
+      new Date().toISOString();
+
     const updated = this.repo.transaction(() => {
       if (entry.payslipStorageKey) {
         this.storage.deletePdf(entry.payslipStorageKey);
@@ -130,6 +139,7 @@ export class PayrollDisbursementService {
         bouncedAt: now,
         bouncedBy: ctx.userId,
         bounceReason: reason,
+        bankReturnReference,
         payslipStatus: 'REVOKED',
         payslipStorageKey: null,
         payslipError: null,
@@ -144,7 +154,7 @@ export class PayrollDisbursementService {
           sourceType: 'PAYROLL_BOUNCE',
           sourceId: saved.id,
           idempotencyKey: `payroll:bounce:${saved.id}:${now.slice(0, 10)}:${generateUuid().slice(0, 8)}`,
-          reference: run.runNumber,
+          reference: bankReturnReference ?? run.runNumber,
           description: `Bounced salary return for ${saved.fullName} (${saved.staffNumber}): ${reason}`,
           actorUserId: ctx.userId,
           lines: [
@@ -162,7 +172,7 @@ export class PayrollDisbursementService {
         action: 'RETURNED',
         actorUserId: ctx.userId,
         comment: `Entry bounced for ${saved.fullName}: ${reason}`,
-        metadata: { entryId: saved.id, event: 'ENTRY_BOUNCED' },
+        metadata: { entryId: saved.id, event: 'ENTRY_BOUNCED', bankReturnReference },
         createdAt: now,
       });
 
@@ -177,7 +187,7 @@ export class PayrollDisbursementService {
       action: 'payroll.entry.bounced',
       entityType: 'payroll_entry',
       entityId: updated.id,
-      metadata: { runId, reason, netPayCents: updated.netPayCents },
+      metadata: { runId, reason, bankReturnReference, netPayCents: updated.netPayCents },
       requestId: ctx.requestId,
     });
     this.events.emit({
@@ -197,6 +207,7 @@ export class PayrollDisbursementService {
 
   /**
    * Reissues payment for a BOUNCED entry:
+   * - Optionally refreshes bank/M-Pesa destination from the updated staff payroll profile (default: true)
    * - Assigns fresh verificationHash (invalidating prior QR)
    * - Marks disbursementStatus = REISSUED, payslipStatus = QUEUED
    * - Posts balanced GL clearing entry: DR 2115 Returned Salaries Clearing / CR 1110 Bank
@@ -206,12 +217,19 @@ export class PayrollDisbursementService {
     ctx: AuthzContext,
     runId: string,
     entryId: string,
-    reissueReference: string
+    refOrInput:
+      | string
+      | {
+          reissueReference: string;
+          reissuedAt?: string;
+          useUpdatedProfileBankDetails?: boolean;
+        }
   ): Omit<PayrollEntryRecord, 'bankAccountEncrypted' | 'mpesaPhoneEncrypted'> {
     assertPayrollApprove(ctx);
     const { organizationId, schoolId } = requireSchoolContext(ctx);
     const run = this.repo.findRunById(schoolId, runId);
     if (!run) throw new ApiError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run not found.');
+    assertPayrollCampusAccess(ctx, run.campusId);
     if (run.status !== 'PAID') {
       throw new ApiError(409, 'RUN_NOT_PAID', 'Reissue is only valid on a PAID payroll run.');
     }
@@ -224,7 +242,62 @@ export class PayrollDisbursementService {
       throw new ApiError(409, 'ENTRY_NOT_BOUNCED', 'Only BOUNCED entries can be reissued.');
     }
 
-    const now = new Date().toISOString();
+    const reissueReference =
+      typeof refOrInput === 'string' ? refOrInput : refOrInput.reissueReference;
+    const useUpdatedProfileBankDetails =
+      typeof refOrInput === 'string' ? true : (refOrInput.useUpdatedProfileBankDetails ?? true);
+    const now =
+      (typeof refOrInput === 'string' ? undefined : refOrInput.reissuedAt) ??
+      new Date().toISOString();
+
+    let destinationPatch: Partial<PayrollEntryRecord> = {
+      paymentChannel: entry.paymentChannel,
+      bankCode: entry.bankCode,
+      bankBranchCode: entry.bankBranchCode,
+      bankAccountEncrypted: entry.bankAccountEncrypted,
+      bankAccountMasked: entry.bankAccountMasked,
+      mpesaPhoneEncrypted: entry.mpesaPhoneEncrypted,
+      mpesaPhoneMasked: entry.mpesaPhoneMasked,
+    };
+
+    if (useUpdatedProfileBankDetails) {
+      const profile = this.repo.findProfileByStaffId(schoolId, entry.staffId);
+      if (profile) {
+        destinationPatch =
+          profile.paymentChannel === 'MPESA'
+            ? {
+                paymentChannel: 'MPESA',
+                bankCode: null,
+                bankBranchCode: null,
+                bankAccountEncrypted: null,
+                bankAccountMasked: null,
+                mpesaPhoneEncrypted: profile.mpesaPhoneEncrypted,
+                mpesaPhoneMasked: profile.mpesaPhoneMasked,
+              }
+            : {
+                paymentChannel: 'BANK',
+                bankCode: profile.bankCode,
+                bankBranchCode: profile.bankBranchCode,
+                bankAccountEncrypted: profile.bankAccountEncrypted,
+                bankAccountMasked: profile.bankAccountMasked,
+                mpesaPhoneEncrypted: null,
+                mpesaPhoneMasked: null,
+              };
+      }
+    }
+
+    const hasDestination =
+      destinationPatch.paymentChannel === 'MPESA'
+        ? Boolean(destinationPatch.mpesaPhoneEncrypted)
+        : Boolean(destinationPatch.bankAccountEncrypted);
+    if (!hasDestination) {
+      throw new ApiError(
+        400,
+        'MISSING_PAYOUT_DESTINATION',
+        'Staff member must have a valid bank account or M-Pesa phone before reissuing payment.'
+      );
+    }
+
     const newHash = this.storage.signVerificationHash(
       run.id,
       entry.id,
@@ -234,11 +307,14 @@ export class PayrollDisbursementService {
 
     const updated = this.repo.transaction(() => {
       const saved = this.repo.updateEntry(schoolId, entryId, {
+        ...destinationPatch,
         disbursementStatus: 'REISSUED',
         reissuedAt: now,
         reissuedBy: ctx.userId,
         reissueReference,
         payslipStatus: 'QUEUED',
+        payslipStorageKey: null,
+        payslipGeneratedAt: null,
         payslipError: null,
         verificationHash: newHash,
       })!;
@@ -249,7 +325,7 @@ export class PayrollDisbursementService {
           schoolId,
           campusId: saved.campusId,
           entryDate: now.slice(0, 10),
-          sourceType: 'PAYROLL_PAYMENT',
+          sourceType: 'PAYROLL_REISSUE',
           sourceId: saved.id,
           idempotencyKey: `payroll:reissue:${saved.id}:${reissueReference}`,
           reference: reissueReference,
@@ -273,7 +349,15 @@ export class PayrollDisbursementService {
       action: 'payroll.entry.reissued',
       entityType: 'payroll_entry',
       entityId: updated.id,
-      metadata: { runId, reissueReference, netPayCents: updated.netPayCents },
+      metadata: {
+        runId,
+        reissueReference,
+        useUpdatedProfileBankDetails,
+        paymentChannel: updated.paymentChannel,
+        destinationMasked:
+          updated.paymentChannel === 'MPESA' ? updated.mpesaPhoneMasked : updated.bankAccountMasked,
+        netPayCents: updated.netPayCents,
+      },
       requestId: ctx.requestId,
     });
     this.events.emit({

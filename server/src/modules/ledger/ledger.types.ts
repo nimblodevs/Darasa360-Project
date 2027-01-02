@@ -29,6 +29,10 @@ export const JOURNAL_SOURCE_TYPES = [
   'PAYROLL_REISSUE',
   'PAYROLL_BANK_FEE',
   'PAYROLL_REMITTANCE',
+  'PROCUREMENT_INVOICE',
+  'PROCUREMENT_PAYMENT',
+  'INVENTORY_ISSUE',
+  'INVENTORY_ADJUSTMENT',
   'REVERSAL',
 ] as const;
 export type JournalSourceType = (typeof JOURNAL_SOURCE_TYPES)[number];
@@ -192,6 +196,15 @@ export const KENYAN_SCHOOL_COA_TEMPLATE: readonly StandardAccountTemplate[] = [
   { code: '5220', name: 'Fee Waivers, Bursary Discounts & Scholarships', accountType: 'EXPENSE', description: 'Approved tuition discounts and fee remission adjustments.' },
   { code: '5300', name: 'Boarding, Catering & Operations Expense', accountType: 'EXPENSE', description: 'Food supplies, utilities, maintenance, and campus administration.' },
   { code: '5400', name: 'Learning Materials & Academic Expense', accountType: 'EXPENSE', description: 'Textbooks, laboratory consumables, printing, and examinations.' },
+  // Inventory & Procurement extensions
+  { code: '1310', name: 'Stores Inventory', accountType: 'ASSET', description: 'Central, kitchen, lab, ICT, and uniform store inventories valued at Weighted Average Cost.' },
+  { code: '2210', name: 'Trade Creditors / Accounts Payable', accountType: 'LIABILITY', description: 'Matched KRA eTIMS supplier invoices awaiting settlement.' },
+  { code: '2220', name: 'KRA Withholding Tax Payable', accountType: 'LIABILITY', description: 'Withholding VAT (2%) and Withholding Income Tax (3%/5%) withheld from vendors.' },
+  { code: '5310', name: 'Catering & Kitchen Supplies Expense', accountType: 'EXPENSE', description: 'Foodstuffs and boarding meal supplies issued from stores.' },
+  { code: '5320', name: 'Lab & Tuition Supplies Expense', accountType: 'EXPENSE', description: 'Science reagents, glassware, and classroom consumables issued from stores.' },
+  { code: '5330', name: 'Cleaning & Maintenance Supplies Expense', accountType: 'EXPENSE', description: 'Janitorial, grounds, and campus maintenance consumables.' },
+  { code: '5390', name: 'Inventory Shrinkage / Stocktake Variance', accountType: 'EXPENSE', description: 'Approved physical stocktake variances and write-offs.' },
+  { code: '5410', name: 'Repairs, Utilities & Admin Expense', accountType: 'EXPENSE', description: 'Direct services, repairs, utilities, and consultancy costs.' },
 ];
 
 export interface TrialBalanceRow {

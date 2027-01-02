@@ -117,6 +117,34 @@ describe('Kenya 2026 Statutory Payroll Engine', () => {
     assert.ok(r.grossPayeCents > r.personalReliefCents);
     assert.ok(r.netPayeCents > 25_000_000);
   });
+
+  it('treats employer RBA match above remaining pension tax-relief cap as a taxable non-cash benefit', () => {
+    const base = calculateKenyaPayroll(
+      {
+        grossPayCents: 20_000_000,
+        pensionablePayCents: 20_000_000,
+        voluntaryPensionCents: 2_500_000, // + NSSF 648k = 3,148k > 3,000k cap (0 headroom left)
+        employerRbaMatchCents: 0,
+      },
+      KENYA_2026_STATUTORY_CONFIG
+    );
+    const withExcessMatch = calculateKenyaPayroll(
+      {
+        grossPayCents: 20_000_000,
+        pensionablePayCents: 20_000_000,
+        voluntaryPensionCents: 2_500_000,
+        employerRbaMatchCents: 400_000,
+      },
+      KENYA_2026_STATUTORY_CONFIG
+    );
+    assert.equal(base.excessEmployerPensionBenefitCents, 0);
+    assert.equal(withExcessMatch.excessEmployerPensionBenefitCents, 400_000);
+    assert.equal(
+      withExcessMatch.taxableIncomeCents,
+      base.taxableIncomeCents + 400_000
+    );
+    assert.ok(withExcessMatch.netPayeCents > base.netPayeCents);
+  });
 });
 
 describe('Staff Loans & Deduction Ledger Engine', () => {
@@ -287,6 +315,135 @@ describe('Export & Statutory Engines', () => {
       [{ month: 1, filedGrossPayCents: 1000, filedChargeablePayCents: 800, filedPayePaidCents: 150 }]
     );
     assert.equal(cross.isFullyReconciled, true);
+  });
+
+  it('prorates isProratable custom taxable allowances in iTax P10 macro CSVs', () => {
+    const p10 = generateItaxP10MacroCsvs('P051234567K', 2026, 2, [
+      {
+        id: 'e-prorate',
+        organizationId: 'o1',
+        schoolId: 's1',
+        campusId: 'c1',
+        runId: 'r1',
+        staffId: 'st1',
+        userId: null,
+        staffNumber: 'STF-002',
+        fullName: 'Prorate Test',
+        firstName: 'Prorate',
+        lastName: 'Test',
+        department: 'Admin',
+        designation: 'Officer',
+        nationalIdNumber: '87654321',
+        kraPin: 'A001234568Z',
+        nssfNumber: '2012345679',
+        shaNumber: 'SH12345679',
+        isResident: true,
+        isPrimaryEmployee: true,
+        hasDisabilityExemption: false,
+        paymentChannel: 'BANK',
+        bankCode: '01',
+        bankBranchCode: '01100',
+        bankAccountEncrypted: null,
+        bankAccountMasked: '****1111',
+        mpesaPhoneEncrypted: null,
+        mpesaPhoneMasked: null,
+        totalPeriodDays: 30,
+        employedDays: 15,
+        unpaidLeaveDays: 0,
+        payableDays: 15,
+        isProrated: true,
+        baseBasicSalaryCents: 6_000_000,
+        baseHousingAllowanceCents: 0,
+        baseTransportAllowanceCents: 0,
+        baseOtherAllowancesCents: 0,
+        proratedBasicSalaryCents: 3_000_000,
+        proratedHousingAllowanceCents: 0,
+        proratedTransportAllowanceCents: 0,
+        proratedOtherAllowancesCents: 0,
+        overtimeCents: 0,
+        bonusCents: 0,
+        leavePayCents: 0,
+        nonCashBenefitsCents: 0,
+        unpaidLeaveDeductionCents: 0,
+        advanceRecoveryCents: 0,
+        saccoDeductionCents: 0,
+        helbDeductionCents: 0,
+        scheduledLoanIds: [],
+        lineItems: [
+          {
+            id: 'li-1',
+            code: 'RESP',
+            label: 'Responsibility Allowance',
+            type: 'ALLOWANCE',
+            amountCents: 1_000_000,
+            isTaxable: true,
+            isProratable: true,
+          },
+          {
+            id: 'li-2',
+            code: 'FIXED',
+            label: 'Fixed Meal',
+            type: 'ALLOWANCE',
+            amountCents: 200_000,
+            isTaxable: true,
+            isProratable: false,
+          },
+        ],
+        grossPayCents: 3_700_000,
+        pensionablePayCents: 3_000_000,
+        nssfTier1EmployeeCents: 54_000,
+        nssfTier2EmployeeCents: 126_000,
+        nssfTotalEmployeeCents: 180_000,
+        nssfTier1EmployerCents: 54_000,
+        nssfTier2EmployerCents: 126_000,
+        nssfTotalEmployerCents: 180_000,
+        shifEmployeeCents: 101_750,
+        housingLevyEmployeeCents: 55_500,
+        housingLevyEmployerCents: 55_500,
+        voluntaryPensionCents: 0,
+        employerRbaMatchCents: 0,
+        allowablePensionCents: 180_000,
+        postRetirementMedicalFundCents: 0,
+        allowableMedicalFundCents: 0,
+        mortgageInterestCents: 0,
+        allowableMortgageInterestCents: 0,
+        disabilityExemptionAppliedCents: 0,
+        allowableDeductionsCents: 337_250,
+        taxableIncomeCents: 3_362_750,
+        grossPayeCents: 600_000,
+        personalReliefCents: 240_000,
+        insuranceReliefCents: 0,
+        netPayeCents: 360_000,
+        otherPostTaxDeductionsCents: 0,
+        totalStatutoryDeductionsCents: 697_250,
+        totalDeductionsCents: 697_250,
+        netPayCents: 3_002_750,
+        nitaEmployerLevyCents: 5_000,
+        totalEmployerContributionsCents: 240_500,
+        totalCostToCompanyCents: 3_940_500,
+        adjustmentNote: null,
+        disbursementStatus: 'DISBURSED',
+        bouncedAt: null,
+        bouncedBy: null,
+        bounceReason: null,
+        reissuedAt: null,
+        reissuedBy: null,
+        reissueReference: null,
+        payslipStatus: 'GENERATED',
+        payslipStorageKey: null,
+        payslipGeneratedAt: null,
+        payslipTemplateVersion: 7,
+        payslipError: null,
+        verificationHash: 'abc123def4567891',
+        createdAt: '2026-02-28T00:00:00.000Z',
+        updatedAt: '2026-02-28T00:00:00.000Z',
+      },
+    ]);
+    const sheetBCols = p10.sheetBCsvContent.trim().split(',');
+    // Column 12 (index 11) = Other Allowances = 500,000 + 200,000 = 700,000 cents = 7000.00
+    assert.equal(sheetBCols[11], '7000.00');
+    // Column 13 (index 12) = Total Cash Pay = 30000.00 + 7000.00 = 37000.00
+    assert.equal(sheetBCols[12], '37000.00');
   });
 
   it('outputs combined BankCode + BranchCode column across all EFT CSV templates without double-prefixing', () => {

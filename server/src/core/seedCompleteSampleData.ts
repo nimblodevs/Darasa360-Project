@@ -24,12 +24,23 @@ import {
   type StaffLoanRepaymentRecord,
   type StaffPayrollProfileRecord,
 } from '../modules/payroll/index.ts';
-import type {
-  ComplianceAlertsWorker,
-  StaffDocumentRecord,
-  StaffLeaveEntitlementRecord,
-  StaffLeaveRequestRecord,
-  StaffProfileRecord,
+import {
+  buildDefaultKenyaHolidaysForYear,
+  calculateWorkingLeaveDays,
+  computeLeaveEncashmentCents,
+  roundLeaveDays,
+  splitSickLeaveDays,
+  type ComplianceAlertsWorker,
+  type LeavePolicyRecord,
+  type PublicHolidayRecord,
+  type StaffContractRecord,
+  type StaffDocumentRecord,
+  type StaffExitCaseRecord,
+  type StaffLeaveBalanceRecord,
+  type StaffLeaveEntitlementRecord,
+  type StaffLeaveRequestRecord,
+  type StaffLeaveTransactionRecord,
+  type StaffProfileRecord,
 } from '../modules/staff/index.ts';
 
 // Minimal valid 1-page PDF (base64) for realistic compliance & medical note previews
@@ -233,12 +244,36 @@ export function seedCompleteSampleData(input: {
   const staffTables = db.tables as unknown as {
     staffLeaveEntitlements?: StaffLeaveEntitlementRecord[];
     staffLeaveRequests?: StaffLeaveRequestRecord[];
+    staffLeavePolicies?: LeavePolicyRecord[];
+    schoolPublicHolidays?: PublicHolidayRecord[];
+    staffLeaveBalances?: StaffLeaveBalanceRecord[];
+    staffLeaveTransactions?: StaffLeaveTransactionRecord[];
+    staffContracts?: StaffContractRecord[];
+    staffExitCases?: StaffExitCaseRecord[];
   };
   if (!Array.isArray(staffTables.staffLeaveEntitlements)) {
     staffTables.staffLeaveEntitlements = [];
   }
   if (!Array.isArray(staffTables.staffLeaveRequests)) {
     staffTables.staffLeaveRequests = [];
+  }
+  if (!Array.isArray(staffTables.staffLeavePolicies)) {
+    staffTables.staffLeavePolicies = [];
+  }
+  if (!Array.isArray(staffTables.schoolPublicHolidays)) {
+    staffTables.schoolPublicHolidays = [];
+  }
+  if (!Array.isArray(staffTables.staffLeaveBalances)) {
+    staffTables.staffLeaveBalances = [];
+  }
+  if (!Array.isArray(staffTables.staffLeaveTransactions)) {
+    staffTables.staffLeaveTransactions = [];
+  }
+  if (!Array.isArray(staffTables.staffContracts)) {
+    staffTables.staffContracts = [];
+  }
+  if (!Array.isArray(staffTables.staffExitCases)) {
+    staffTables.staffExitCases = [];
   }
 
   const payrollState = db.tables.payroll as PayrollStoreState;
@@ -526,7 +561,7 @@ export function seedCompleteSampleData(input: {
       }
 
       // ----------------------------------------------------------------
-      // 3. Staff Leave Entitlements (2026 & currentYear)
+      // 3. Kenyan Public Holidays, Contracts, Accruals & Leave Requests
       // ----------------------------------------------------------------
       for (const yr of Array.from(new Set([2026, currentYear]))) {
         const hasEnt = staffTables.staffLeaveEntitlements!.some(
@@ -549,10 +584,149 @@ export function seedCompleteSampleData(input: {
           insertedCount += 1;
         }
       }
+
+      // Active Employment Contract (if missing)
+      const hasContract = staffTables.staffContracts!.some(
+        (c) => c.schoolId === school.id && c.staffId === member.id
+      );
+      if (!hasContract) {
+        const isTeaching = /teacher|head|dean|tutor|principal|curriculum|robotics/i.test(
+          `${member.designation ?? ''} ${member.department ?? ''}`
+        );
+        const isSupportShift = /security|driver|matron|cook|caretaker|grounds|cleaner/i.test(
+          `${member.designation ?? ''} ${member.department ?? ''}`
+        );
+        const matchingProfile = payrollState.profiles.find(
+          (p) => p.schoolId === school.id && p.staffId === member.id
+        );
+        staffTables.staffContracts!.push({
+          id: generateUuid(),
+          organizationId: school.organizationId,
+          schoolId: school.id,
+          staffId: member.id,
+          contractNumber: `CTR-${currentYear}-${member.staffNumber.replace(/[^A-Z0-9-]/gi, '')}`,
+          contractType:
+            member.employmentType === 'CONTRACT'
+              ? 'FIXED_TERM'
+              : member.employmentType === 'INTERN'
+                ? 'INTERNSHIP'
+                : 'PERMANENT_PENSIONABLE',
+          workingDaysBasis: isSupportShift ? 'MON_SAT' : 'MON_FRI',
+          leaveScheme: isTeaching ? 'SCHOOL_TERM_RECESS' : 'ACCRUAL_21_DAYS',
+          jobTitle: member.designation || 'Staff Member',
+          department: member.department || 'Administration',
+          reportingToStaffId: null,
+          basicSalaryCents: matchingProfile?.basicSalaryCents ?? null,
+          startDate: member.hireDate ?? `${currentYear}-01-05`,
+          endDate: member.contractEndDate ?? null,
+          probationEndDate: member.probationEndDate ?? null,
+          noticePeriodDays: 30,
+          status: member.status === 'ACTIVE' ? 'ACTIVE' : 'TERMINATED',
+          notes: isTeaching
+            ? 'Kenyan school academic calendar term-recess schedule.'
+            : 'Employment Act 21-day monthly prorated annual leave accrual (1.75d/mo).',
+          createdBy: actorId,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+        staffMutated = true;
+        insertedCount += 1;
+      }
+
+      // Opening carryover + YTD monthly accruals for current year (non-recess staff)
+      const activeContract = staffTables.staffContracts!.find(
+        (c) => c.schoolId === school.id && c.staffId === member.id && c.status === 'ACTIVE'
+      );
+      const hasAnyTx = staffTables.staffLeaveTransactions!.some(
+        (t) => t.schoolId === school.id && t.staffId === member.id && t.leaveYear === currentYear
+      );
+      if (!hasAnyTx) {
+        const carryOver = idx % 2 === 0 ? 3.5 : 2.0;
+        staffTables.staffLeaveTransactions!.push({
+          id: generateUuid(),
+          organizationId: school.organizationId,
+          schoolId: school.id,
+          staffId: member.id,
+          leaveYear: currentYear,
+          leaveType: 'ANNUAL',
+          transactionType: 'OPENING_CARRYOVER',
+          daysDelta: carryOver,
+          referenceId: null,
+          periodMonth: null,
+          notes: `Prior year approved carryover (capped max 10 days)`,
+          createdBy: actorId,
+          createdAt: `${currentYear}-01-02T06:00:00.000Z`,
+        });
+        let accruedTotal = 0;
+        const completedMonths = Math.max(1, new Date().getUTCMonth() + 1);
+        if (activeContract?.leaveScheme !== 'SCHOOL_TERM_RECESS') {
+          for (let m = 1; m <= completedMonths; m += 1) {
+            staffTables.staffLeaveTransactions!.push({
+              id: generateUuid(),
+              organizationId: school.organizationId,
+              schoolId: school.id,
+              staffId: member.id,
+              leaveYear: currentYear,
+              leaveType: 'ANNUAL',
+              transactionType: 'MONTHLY_ACCRUAL',
+              daysDelta: 1.75,
+              referenceId: null,
+              periodMonth: m,
+              notes: `Monthly accrual 21/12 = 1.75 days (${currentYear}-${String(m).padStart(2, '0')})`,
+              createdBy: actorId,
+              createdAt: `${currentYear}-${String(m).padStart(2, '0')}-28T06:00:00.000Z`,
+            });
+            accruedTotal = roundLeaveDays(accruedTotal + 1.75);
+          }
+        }
+        staffTables.staffLeaveBalances!.push({
+          id: generateUuid(),
+          organizationId: school.organizationId,
+          schoolId: school.id,
+          staffId: member.id,
+          leaveYear: currentYear,
+          leaveType: 'ANNUAL',
+          openingCarryOverDays: carryOver,
+          accruedDays: accruedTotal,
+          takenPaidDays: 0,
+          takenHalfPayDays: 0,
+          takenUnpaidDays: 0,
+          pendingApprovalDays: 0,
+          availableDays: roundLeaveDays(carryOver + accruedTotal),
+          updatedAt: nowIso,
+        });
+        staffMutated = true;
+        insertedCount += 2;
+      }
     });
 
-    // Seed sample Staff Leave Requests for linked staff (with userId)
+    // Ensure Kenyan Public Holidays exist for 2026 & currentYear per school
+    for (const yr of Array.from(new Set([2026, currentYear]))) {
+      const defaults = buildDefaultKenyaHolidaysForYear(school.organizationId, school.id, yr, nowIso);
+      for (const h of defaults) {
+        const exists = staffTables.schoolPublicHolidays!.some(
+          (row) => row.schoolId === school.id && row.holidayDate === h.holidayDate
+        );
+        if (!exists) {
+          staffTables.schoolPublicHolidays!.push({
+            id: generateUuid(),
+            organizationId: school.organizationId,
+            schoolId: school.id,
+            holidayDate: h.holidayDate,
+            name: h.name,
+            isNationalKenya: true,
+            isRecurring: true,
+            createdAt: nowIso,
+          });
+          staffMutated = true;
+          insertedCount += 1;
+        }
+      }
+    }
+
+    // Seed sample Staff Leave Requests for linked staff (with Kenyan working-day & sick-split fields)
     const linkedStaff = schoolStaff.filter((s) => Boolean(s.userId));
+    const schoolHolidays = staffTables.schoolPublicHolidays!.filter((h) => h.schoolId === school.id);
     if (
       linkedStaff.length > 0 &&
       !staffTables.staffLeaveRequests!.some((r) => r.schoolId === school.id)
@@ -563,9 +737,9 @@ export function seedCompleteSampleData(input: {
         category: StaffLeaveRequestRecord['category'];
         startOffset: number;
         endOffset: number;
-        daysCount: number;
         reason: string;
         status: StaffLeaveRequestRecord['status'];
+        isHalfDay?: boolean;
         withMedicalNote?: boolean;
         reviewNote?: string | null;
       }> = [
@@ -574,7 +748,6 @@ export function seedCompleteSampleData(input: {
           category: 'ANNUAL',
           startOffset: 14,
           endOffset: 18,
-          daysCount: 5,
           reason: 'Family annual break before mid-term assessments.',
           status: 'PENDING',
         },
@@ -582,8 +755,7 @@ export function seedCompleteSampleData(input: {
           member: linkedStaff[0],
           category: 'SICK',
           startOffset: -10,
-          endOffset: -9,
-          daysCount: 2,
+          endOffset: -7,
           reason: 'Outpatient recovery advised by attending clinician.',
           status: 'APPROVED',
           withMedicalNote: true,
@@ -596,7 +768,6 @@ export function seedCompleteSampleData(input: {
           category: 'COMPASSIONATE',
           startOffset: 6,
           endOffset: 7,
-          daysCount: 2,
           reason: 'Attending immediate family bereavement in Nyeri.',
           status: 'PENDING',
         });
@@ -607,7 +778,6 @@ export function seedCompleteSampleData(input: {
           category: 'ANNUAL',
           startOffset: 2,
           endOffset: 4,
-          daysCount: 3,
           reason: 'Requested leave during exam marking window.',
           status: 'REJECTED',
           reviewNote: 'Please reschedule after term report card submission.',
@@ -616,8 +786,49 @@ export function seedCompleteSampleData(input: {
 
       for (const s of samples) {
         const campus = schoolCampuses.find((c) => c.id === s.member.campusId);
+        const startDate = ymdOffset(s.startOffset);
+        const endDate = ymdOffset(s.endOffset);
+        const contract = staffTables.staffContracts!.find(
+          (c) => c.schoolId === school.id && c.staffId === s.member.id && c.status === 'ACTIVE'
+        );
+        const workingDaysBasis = contract?.workingDaysBasis ?? 'MON_FRI';
+        const calc = calculateWorkingLeaveDays({
+          startDate,
+          endDate,
+          workingDaysBasis,
+          excludeWeekendsAndPublicHolidays:
+            s.category !== 'MATERNITY' && s.category !== 'PATERNITY',
+          publicHolidays: schoolHolidays,
+          isHalfDay: s.isHalfDay,
+        });
+        const chargeable = Math.max(0.5, calc.chargeableLeaveDays || 1);
+        const split =
+          s.category === 'SICK'
+            ? (() => {
+                const res = splitSickLeaveDays(chargeable, 0, 7, 7);
+                return {
+                  paidDaysPortion: res.fullPayDays,
+                  halfPayDaysPortion: res.halfPayDays,
+                  unpaidDaysPortion: res.unpaidDays,
+                  effectiveUnpaidLeaveDays: res.effectiveUnpaidDays,
+                };
+              })()
+            : s.category === 'UNPAID'
+              ? {
+                  paidDaysPortion: 0,
+                  halfPayDaysPortion: 0,
+                  unpaidDaysPortion: chargeable,
+                  effectiveUnpaidLeaveDays: chargeable,
+                }
+              : {
+                  paidDaysPortion: chargeable,
+                  halfPayDaysPortion: 0,
+                  unpaidDaysPortion: 0,
+                  effectiveUnpaidLeaveDays: 0,
+                };
+        const reqId = generateUuid();
         staffTables.staffLeaveRequests!.push({
-          id: generateUuid(),
+          id: reqId,
           organizationId: school.organizationId,
           schoolId: school.id,
           campusId: s.member.campusId,
@@ -627,9 +838,21 @@ export function seedCompleteSampleData(input: {
           staffName: s.member.fullName,
           userId: s.member.userId!,
           category: s.category,
-          startDate: ymdOffset(s.startOffset),
-          endDate: ymdOffset(s.endOffset),
-          daysCount: s.daysCount,
+          startDate,
+          endDate,
+          daysCount: chargeable,
+          isHalfDay: Boolean(s.isHalfDay),
+          workingDaysBasis,
+          chargeableLeaveDays: chargeable,
+          calendarDaysCount: calc.calendarDays,
+          weekendDaysExcluded: calc.weekendDaysExcluded,
+          publicHolidaysExcluded: calc.publicHolidaysExcluded,
+          matchedHolidays: calc.matchedHolidays,
+          paidDaysPortion: split.paidDaysPortion,
+          halfPayDaysPortion: split.halfPayDaysPortion,
+          unpaidDaysPortion: split.unpaidDaysPortion,
+          effectiveUnpaidLeaveDays: split.effectiveUnpaidLeaveDays,
+          payrollDeductedInRunId: null,
           reason: s.reason,
           attachment: s.withMedicalNote
             ? {
@@ -647,9 +870,76 @@ export function seedCompleteSampleData(input: {
           createdAt: isoDaysAgo(s.status === 'PENDING' ? 1 : 6),
           updatedAt: isoDaysAgo(s.status === 'PENDING' ? 1 : 3),
         });
+        if (s.status === 'APPROVED') {
+          staffTables.staffLeaveTransactions!.push({
+            id: generateUuid(),
+            organizationId: school.organizationId,
+            schoolId: school.id,
+            staffId: s.member.id,
+            leaveYear: Number(startDate.slice(0, 4)),
+            leaveType: s.category,
+            transactionType: 'LEAVE_TAKEN_PAID',
+            daysDelta: -split.paidDaysPortion,
+            referenceId: reqId,
+            periodMonth: null,
+            notes: `Approved ${s.category} leave (${startDate} -> ${endDate})`,
+            createdBy: reviewer?.userId ?? actorId,
+            createdAt: isoDaysAgo(3),
+          });
+        }
         staffMutated = true;
         insertedCount += 1;
       }
+    }
+
+    // Seed 1 sample CLEARED Offboarding Exit Case (non-disruptive demo on staff index >= 4)
+    const exitCandidate = schoolStaff[4];
+    if (
+      exitCandidate &&
+      !staffTables.staffExitCases!.some((ex) => ex.schoolId === school.id)
+    ) {
+      const candidateProfile = payrollState.profiles.find(
+        (p) => p.schoolId === school.id && p.staffId === exitCandidate.id
+      );
+      const basicCents = candidateProfile?.basicSalaryCents ?? 4_500_000;
+      const unusedDays = 6.5;
+      const exitDay = `${currentYear}-${String(new Date().getUTCMonth() + 1).padStart(2, '0')}-28`;
+      staffTables.staffExitCases!.push({
+        id: generateUuid(),
+        organizationId: school.organizationId,
+        schoolId: school.id,
+        campusId: exitCandidate.campusId,
+        staffId: exitCandidate.id,
+        staffNumber: exitCandidate.staffNumber,
+        staffName: exitCandidate.fullName,
+        exitType: 'CONTRACT_END',
+        exitDate: exitDay,
+        noticePeriodDays: 30,
+        noticeWaived: false,
+        reason: 'Fixed-term contract completion with cleared handover and annual leave encashment.',
+        clearanceItems: [
+          { key: 'LAPTOP_IT', label: 'Laptop, Keys & School IT Access', completed: true, completedAt: isoDaysAgo(2), completedBy: actorName },
+          { key: 'LIBRARY_ASSETS', label: 'Library Books & Teaching Resources', completed: true, completedAt: isoDaysAgo(2), completedBy: actorName },
+          { key: 'STAFF_LOANS_FINANCE', label: 'Finance Clearance & Staff Advance/Loan Review', completed: true, completedAt: isoDaysAgo(1), completedBy: actorName },
+          { key: 'HANDOVER_NOTES', label: 'Departmental Handover Sign-Off', completed: true, completedAt: isoDaysAgo(1), completedBy: actorName },
+          { key: 'STAFF_ID_BADGE', label: 'Staff ID Badge & Gate Access Card', completed: true, completedAt: isoDaysAgo(1), completedBy: actorName },
+        ],
+        unusedAnnualLeaveDays: unusedDays,
+        basicSalaryCents: basicCents,
+        estimatedLeaveEncashmentCents: computeLeaveEncashmentCents({
+          basicSalaryCents: basicCents,
+          totalPeriodDays: 30,
+          unusedAnnualLeaveDays: unusedDays,
+        }),
+        status: 'CLEARED',
+        settledPayrollRunId: null,
+        settledAt: null,
+        createdBy: actorId,
+        createdAt: isoDaysAgo(4),
+        updatedAt: isoDaysAgo(1),
+      });
+      staffMutated = true;
+      insertedCount += 1;
     }
 
     // ----------------------------------------------------------------

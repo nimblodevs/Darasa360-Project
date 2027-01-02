@@ -1,0 +1,930 @@
+To manage leave days, sick offs, and leave balances cleanly in Darasa360°, separate HR Leave Management (accrual, requests, approvals, and balances) from the Payroll Engine (which only consumes approved unpaid leave days during a pay run), connecting them through an immutable Leave Ledger (staff_leave_transactions).
+
+1. Kenyan Employment Act Leave Rules & Payroll Impact
+
+Under the Kenya Employment Act, 2007 (and standard school HR policies), each leave category affects salary differently:
+
+Leave Type Kenyan Statutory Minimum / Policy Payroll Impact
+Annual Leave Min 21 working days per 12 consecutive months (1.75 days/month accrued), or School Holiday Recess for teachers 100% Paid — no salary deduction (unpaidLeaveDays = 0).
+Sick Leave (Sick Off) After 2 months of service: 7 days full pay + 7 days half pay per 12-month cycle (with a valid medical certificate) Days 1–7: 0 unpaid days.
+Days 8–14 (half pay): counted as 0.5 unpaid days per sick day.
+Beyond 14 days: 1.0 unpaid day per sick day.
+Maternity Leave 3 months (90 calendar days) with full pay (14 days' notice) 100% Paid — no salary deduction.
+Paternity Leave 2 weeks (14 calendar days) with full pay 100% Paid — no salary deduction.
+Compassionate / Study Leave Per school HR policy (typically 3–5 paid compassionate days) Paid up to policy limit; excess days are Unpaid.
+Unpaid Leave / Unauthorized Absence Approved leave without pay or unexcused absenteeism 100% Unpaid — deducts payableDays in proration.engine.ts.
+
+1. Kenyan Employment Act Leave Rules & Payroll ImpactExport to Sheets
+
+2. Data Model (0010_payroll.sql / staff Module)
+
+Track balances using an append-only transaction ledger (staff_leave_transactions) rather than a mutable number so HR and auditors can trace every accrual, carryover, and deduction:
+1. leave_policies (School-Level Configuration)
+• id, schoolId, leaveType (ANNUAL | SICK | MATERNITY | PATERNITY | COMPASSIONATE | UNPAID)
+• annualEntitlementDays (e.g., 21.0 for support staff; 0 or school-term policy for teaching staff)
+• accrualMethod (MONTHLY_ACCRUAL = 1.75 days/mo vs. UPFRONT_ANNUAL)
+• maxCarryOverDays (e.g., 5.0 days into Q1 of next year)
+• sickFullPayDays (7), sickHalfPayDays (7), requiresMedicalNoteAfterDays (2)
+• excludeWeekendsAndPublicHolidays (boolean, default true for working-day leaves)
+2. staff_leave_balances (Materialized Per Staff & Leave Year)
+• schoolId, staffId, leaveYear (e.g., 2027), leaveType
+• openingCarryOverDays, accruedDays, takenPaidDays, takenHalfPayDays, takenUnpaidDays, pendingApprovalDays
+• Computed availableDays: openingCarryOverDays + accruedDays - takenPaidDays - pendingApprovalDays
+3. staff_leave_requests (Approval Workflow)
+• id, schoolId, campusId, staffId, leaveType, startDate, endDate, workingDaysCount
+• paidDaysPortion, halfPayDaysPortion, unpaidDaysPortion (automatically split when a sick-off crosses the 7-day full-pay / 7-day half-pay thresholds!)
+• medicalCertificateStorageKey (uploaded via ReportCardStorageService for sick offs)
+• status: PENDING → APPROVED | REJECTED | CANCELLED
+• payrollDeductedInRunId (UUID | null — prevents double-deducting the same unpaid leave across two payroll runs!)
+
+3. How Sick Offs & Unpaid Leave Automatically Feed Payroll
+
+When PayrollService.createDraftRun(year, month) runs (or when an entry is recalculated while DRAFT / RETURNED), the payroll engine queries staff_leave_requests where:
+• status === 'APPROVED'
+• The leave dates overlap [periodStart, periodEnd]
+• payrollDeductedInRunId IS NULL
+
+Automatic Sick-Off Pay Tier Splitter (leave-calculator.engine.ts)
+
+When HR approves a 10-day sick off for a staff member who has already used 4 full-pay sick days this year:
+• Remaining full-pay quota = 7 - 4 = 3 days → 3.0 paid days
+• Next 7 days fall into half-pay quota → 7.0 half-pay days (equivalent to 3.5 unpaid leave days)
+• Total unpaidLeaveDays passed to proration.engine.ts = 3.5 days.
+typescript
+export interface SickLeaveSplitResult {
+  fullPayDays: number;
+  halfPayDays: number;
+  unpaidDays: number;
+  /** Equivalent unpaid days passed into calculateProration() */
+  effectiveUnpaidLeaveDays: number;
+}
+
+/**
+ * Splits a newly approved sick-off duration across Kenya's 7-day full-pay
+ * and 7-day half-pay statutory tiers.
+ */
+export function splitSickLeaveDays(
+  requestedDays: number,
+  alreadyUsedSickDaysInCycle: number,
+  fullPayLimit = 7,
+  halfPayLimit = 7,
+): SickLeaveSplitResult {
+  let remaining = Math.max(0, requestedDays);
+  let cursor = Math.max(0, alreadyUsedSickDaysInCycle);
+
+  // 1. Full-pay tier (Days 1..7)
+  const fullPayCapacity = Math.max(0, fullPayLimit - cursor);
+  const fullPayDays = Math.min(remaining, fullPayCapacity);
+  remaining -= fullPayDays;
+  cursor += fullPayDays;
+
+  // 2. Half-pay tier (Days 8..14)
+  const totalHalfPayCeiling = fullPayLimit + halfPayLimit;
+  const halfPayCapacity = Math.max(0, totalHalfPayCeiling - cursor);
+  const halfPayDays = Math.min(remaining, halfPayCapacity);
+  remaining -= halfPayDays;
+
+  // 3. Unpaid tier (Beyond Day 14)
+  const unpaidDays = remaining;
+
+  // Each half-pay day reduces payable salary by 0.5 days
+  const effectiveUnpaidLeaveDays = halfPayDays * 0.5 + unpaidDays;
+
+  return {
+    fullPayDays,
+    halfPayDays,
+    unpaidDays,
+    effectiveUnpaidLeaveDays,
+  };
+}
+Use code with caution.
+
+4. Kenyan School-Specific Nuances & Safeguards
+
+• Teaching vs. Non-Teaching Staff:
+• Teachers typically take leave during school term breaks (April, August, December) rather than accruing 1.75 days/month—so their ANNUAL policy can use SCHOOL_HOLIDAY_RECESS while still tracking Sick Offs, Maternity/Paternity, and Unpaid Leave rigorously.
+• Support & Admin Staff (bursars, lab technicians, cooks, drivers, gate security) accrue 1.75 working days/month (21 days / 12 months).
+• Kenyan Public Holiday Exclusion: Maintain a school_public_holidays table (or annual JSON calendar including Madaraka Day, Mashujaa Day, Jamhuri Day, Eid, Easter, Utamaduni Day) so a 5-day leave spanning a public holiday only deducts 4 working days from the staff member's balance.
+• Leave Encashment on Exit (TERMINATED / RESIGNED): When a staff member exits mid-year, any unused accrued annual leave days (availableDays > 0) are converted into a taxable custom allowance (LEAVE_ENCASHMENT, isTaxable: true, isPensionable: false) in their final payroll run using (basicSalaryCents / totalPeriodDays) * availableDays.
+• Payslip Transparency: Print Leave Balance: 14.5 Days and any Unpaid / Half-Pay Leave Days Deducted directly on the staff member's A4 PDF payslip so queries to HR drop dramatically.
+Would you like me to:
+Write the leave module schemas, SQL tables, and LeaveService (handling accrual cron jobs, public holiday day-counting, sick-off medical note uploads, and payroll run lock-in)?Integrate effectiveUnpaidLeaveDays and LEAVE_ENCASHMENT directly into PayrollService.createDraftRun()?
+AI can make mistakes, so double-check responses
+Try without personalization
+
+then how should we implement hr module in our system.
+
+To implement HR in Darasa360°, extend your existing src/modules/staff/ (or add a dedicated src/modules/hr/ domain module) that acts as the single source of truth for employee lifecycle, contracts, Kenyan statutory compliance (TSC, NSSF, SHA, KRA), leave management, and offboarding—feeding clean, event-driven inputs into payroll and academics.
+
+1. Module Architecture (server/src/modules/hr/)
+
+Keep strict index.ts contracts so staff, hr, payroll, attendance, and audit interact via typed interfaces and DomainEventBus:
+Show Code
+Download diagram SVG
+
+2. Core HR Domains & Data Model (0011_hr.sql)
+
+
+A. Employee Master & Kenyan School Compliance (hr_employee_records)
+
+Links to staff and users (organizationId, schoolId, primaryCampusId, authorizedCampusIds):
+• Staff Category: TEACHING | NON_TEACHING | ADMINISTRATION | INTERN_BOM (Board of Management vs. TSC-seconded staff).
+• Kenyan Regulatory Identifiers:
+• nationalIdNumber / passportNumber
+• tscNumber + tscRegistrationStatus (REGISTERED | PENDING | EXEMPT — mandatory for teachers under Kenyan Basic Education regulations, with expiry tracking for practicing certificates)
+• kraPin, nssfNumber, shaNumber, helbAccountNumber
+• ncpwdCertificateNumber (triggers the KES 150,000/month PAYE disability exemption in payroll)
+• Emergency & Next-of-Kin: nextOfKinName, nextOfKinRelationship, nextOfKinPhone (redacted in AuditService logs).
+
+B. Employment Contracts & Compensation History (hr_contracts)
+
+Never overwrite historical salary or role terms—track immutable, time-bounded contracts:
+• contractType: PERMANENT_PENSIONABLE | FIXED_TERM | PROBATION | CASUAL | INTERNSHIP
+• startDate, endDate (nullable for permanent), probationEndDate (default 3–6 months under Kenya Employment Act)
+• jobTitle, department, reportingToStaffId
+• workingDaysBasis: MON_FRI | MON_SAT (determines leave day counting)
+• leaveScheme: ACCRUAL_21_DAYS (support/admin staff) | SCHOOL_TERM_RECESS (teaching staff)
+• status: ACTIVE | EXPIRED | SUPERSEDED | TERMINATED
+• Event Hook: Activating or amending a contract emits hr.contract_activated, which prompts payroll to update staff_payroll_profiles (requiring maker-checker sign-off for salary changes).
+
+C. Leave, Sick-Off & Public Holiday Engine (hr_leave_*)
+
+• hr_public_holidays: School/national holiday calendar (New Year, Good Friday, Easter Monday, Labour Day, Madaraka Day, Eid al-Fitr/Adha, Utamaduni Day, Mashujaa Day, Jamhuri Day, Christmas/Boxing Day) so working-day leave counts exclude holidays automatically.
+• hr_leave_balances: Tracks openingCarryOverDays, accruedDays (1.75 days/month for ACCRUAL_21_DAYS staff), takenPaidDays, takenHalfPayDays, takenUnpaidDays, and pendingApprovalDays.
+• hr_leave_requests:
+• Routes approvals based on hierarchy (Teacher → Head of Department / Campus Admin → School Admin / Principal).
+• Automatically splits sick offs across Kenya's 7 days full pay + 7 days half pay statutory tiers (splitSickLeaveDays()), storing medical certificates securely via ReportCardStorageService.
+• Exposes approved unpaid/half-pay leave (effectiveUnpaidLeaveDays) directly to PayrollService.createDraftRun().
+
+D. Attendance, Appraisal & Disciplinary Records
+
+• Staff Clock-In / Attendance (hr_staff_attendance): Integrates with your existing gate_security campus check-in or biometric/QR logs to flag unexcused absences (ABSENT_UNEXCUSED) for HR review before payroll cutoff.
+• Performance Appraisals (hr_appraisals): Termly or annual TPAD-aligned (Teacher Performance Appraisal and Development) reviews for teaching staff and KPI reviews for support staff.
+• Disciplinary & Show-Cause Log (hr_disciplinary_cases): Records verbal/written warnings, show-cause letters, and suspension states (SUSPENDED_WITH_HALF_PAY / SUSPENDED_WITHOUT_PAY) with procedural fairness timestamps required by Kenyan labor courts.
+
+E. Offboarding & Final Dues Settlement (hr_exit_cases)
+
+When a staff member resigns, retires, or is terminated:
+1. Calculates exitDate, notice period compliance (payment in lieu of notice if waived), and unused annual leave encashment (availableDays * dailyRateCents).
+2. Runs a clearance checklist across modules (Library/Assets returned, Campus keys/laptop cleared, Staff Sacco/Advance balance settled).
+3. Emits hr.staff_offboarded, which:
+• Revokes active login sessions and AuthzContext memberships on exitDate.
+• Flags the staff member for Final Settlement Payroll in payroll (adding LEAVE_ENCASHMENT and deducting any remaining advanceRecoveryCents).
+
+3. Tenancy & RBAC Permissions (AuthzContext)
+
+
+Role HR Access Scope
+organization_admin / school_admin Full access across all campuses: contracts, salary revisions, final leave approvals, disciplinary actions, compliance vault, and offboarding.
+campus_admin Scoped to authorizedCampusIds: can onboard campus staff drafts, approve first-tier leave requests, log campus attendance exceptions, and conduct termly appraisals.
+teacher / staff / gate_security HR Self-Service Portal: view own profile/contract, check live leave balances, submit leave/sick-off requests with medical note uploads, view own appraisals, and download payslips / KRA P9A cards.
+
+3. Tenancy & RBAC Permissions (AuthzContext)Export to Sheets
+
+4. Phased Implementation Roadmap
+
+1. Phase 1 — Employee Master, Contracts & Document Vault (0011_hr.sql): Build hr_employee_records, hr_contracts, Kenyan ID/TSC/KRA/SHA validation, and encrypted document uploads (ReportCardStorageService).
+2. Phase 2 — Leave Management & Holiday Calendar: Implement leave-calculator.engine.ts, monthly accrual worker (1.75 days/mo), multi-step approval workflow, and payroll effectiveUnpaidLeaveDays hook.
+3. Phase 3 — Staff Attendance, Appraisals & Disciplinary Tracking: Connect campus gate check-ins to attendance exception queues and add termly appraisal templates.
+4. Phase 4 — Offboarding & Final Settlement Engine: Automate exit clearance checklists, access revocation, and final dues calculation (LEAVE_ENCASHMENT + advance recovery) into payroll.
+Would you like me to:
+Write the server/docs/0011_hr.sql migration and hr.schemas.ts covering employee records, contracts, leave balances/requests, and exit cases?Implement leave-management.service.ts and leave-calculator.engine.ts with Kenyan public holiday exclusions, monthly accruals, and the PayrollService integration hook?
+Try without personalization
+
+Implement leave-management.service.ts and leave-calculator.engine.ts with Kenyan public holiday exclusions, monthly accruals, and the PayrollService integration hook?
+
+Here is the complete, drop-in implementation of leave-calculator.engine.ts and leave-management.service.ts for server/src/modules/hr/, tailored to Darasa360°'s NestJS 12 + Fastify 5 conventions, Kenyan Employment Act leave rules, public holiday exclusions, monthly accrual processing, and the direct PayrollService integration hook (getUnpaidLeaveSummaryForPayroll + lockLeaveRequestsInPayrollRun).
+
+1. server/src/modules/hr/engines/leave-calculator.engine.ts
+
+This pure calculation engine handles:
+• Working-day counting (calculateWorkingLeaveDays): Excludes Sundays (and Saturdays when workingDaysBasis === 'MON_FRI'), plus Kenyan national & school-specific public holidays, and supports half-day (0.5) requests.
+• Monthly accrual calculation (calculateMonthlyLeaveAccrual): Computes 1.75 days/month (or annualEntitlement / 12 rounded to 2 decimal places) with pro-rata accrual for mid-month joiners and year-end carry-over caps.
+• Sick-off tier splitting (splitSickLeaveDays): Automatically splits approved sick leave across Kenya's 7 days full pay + 7 days half pay (0.5 unpaid equivalent per day) + unpaid beyond 14 days.
+typescript
+export type WorkingDaysBasis = 'MON_FRI' | 'MON_SAT';
+
+export interface LeaveDayCountInput {
+  startDate: string; // 'YYYY-MM-DD'
+  endDate: string; // 'YYYY-MM-DD'
+  workingDaysBasis?: WorkingDaysBasis;
+  excludeWeekendsAndHolidays?: boolean; // true for Annual/Sick/Compassionate; false for 90-day Maternity
+  publicHolidayDates?: ReadonlySet<string>; // Set of 'YYYY-MM-DD'
+  isHalfDay?: boolean;
+}
+
+export interface LeaveDayCountResult {
+  totalCalendarDays: number;
+  weekendDaysExcluded: number;
+  publicHolidaysExcluded: number;
+  chargeableLeaveDays: number;
+  matchedHolidays: string[];
+}
+
+export interface SickLeaveSplitResult {
+  fullPayDays: number;
+  halfPayDays: number;
+  unpaidDays: number;
+  /** Equivalent unpaid leave days passed into Payroll's calculateProration() */
+  effectiveUnpaidLeaveDays: number;
+}
+
+export interface MonthlyAccrualInput {
+  annualEntitlementDays: number; // e.g., 21
+  periodYear: number;
+  periodMonth: number; // 1..12
+  hireDate?: string | null; // 'YYYY-MM-DD'
+  exitDate?: string | null; // 'YYYY-MM-DD'
+}
+
+/**
+ * Default fixed Kenyan national public holidays (MM-DD) used to seed a school's annual holiday calendar.
+ * Moveable feasts (Good Friday, Easter Monday, Eid al-Fitr, Eid al-Adha) are stored per year in `hr_public_holidays`.
+ */
+export const KENYA_FIXED_HOLIDAY_MONTH_DAYS: ReadonlyArray<{ monthDay: string; name: string }> = [
+  { monthDay: '01-01', name: "New Year's Day" },
+  { monthDay: '05-01', name: 'Labour Day' },
+  { monthDay: '06-01', name: 'Madaraka Day' },
+  { monthDay: '10-10', name: 'Mazingira / Utamaduni Day' },
+  { monthDay: '10-20', name: 'Mashujaa Day' },
+  { monthDay: '12-12', name: 'Jamhuri Day' },
+  { monthDay: '12-25', name: 'Christmas Day' },
+  { monthDay: '12-26', name: 'Utamaduni / Boxing Day' },
+];
+
+function parseIsoUtc(isoDate: string): Date {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d));
+}
+
+function formatIsoUtc(date: Date): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Computes chargeable leave days between `startDate` and `endDate` (inclusive),
+ * excluding weekends and Kenyan public holidays when applicable.
+ */
+export function calculateWorkingLeaveDays(input: LeaveDayCountInput): LeaveDayCountResult {
+  const start = parseIsoUtc(input.startDate);
+  const end = parseIsoUtc(input.endDate);
+
+  if (end < start) {
+    return {
+      totalCalendarDays: 0,
+      weekendDaysExcluded: 0,
+      publicHolidaysExcluded: 0,
+      chargeableLeaveDays: 0,
+      matchedHolidays: [],
+    };
+  }
+
+  const basis = input.workingDaysBasis ?? 'MON_FRI';
+  const excludeNonWorking = input.excludeWeekendsAndHolidays ?? true;
+  const holidays = input.publicHolidayDates ?? new Set<string>();
+
+  let totalCalendarDays = 0;
+  let weekendDaysExcluded = 0;
+  let publicHolidaysExcluded = 0;
+  const matchedHolidays: string[] = [];
+
+  const cursor = new Date(start.getTime());
+  while (cursor <= end) {
+    totalCalendarDays++;
+    const dayOfWeek = cursor.getUTCDay(); // 0 = Sun, 6 = Sat
+    const iso = formatIsoUtc(cursor);
+
+    if (excludeNonWorking) {
+      const isWeekend =
+        dayOfWeek === 0 || (basis === 'MON_FRI' && dayOfWeek === 6);
+
+      if (isWeekend) {
+        weekendDaysExcluded++;
+      } else if (holidays.has(iso)) {
+        publicHolidaysExcluded++;
+        matchedHolidays.push(iso);
+      }
+    }
+
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+
+  let chargeableLeaveDays =
+    totalCalendarDays - weekendDaysExcluded - publicHolidaysExcluded;
+
+  if (input.isHalfDay && chargeableLeaveDays >= 1) {
+    chargeableLeaveDays = Math.max(0.5, chargeableLeaveDays - 0.5);
+  }
+
+  return {
+    totalCalendarDays,
+    weekendDaysExcluded,
+    publicHolidaysExcluded,
+    chargeableLeaveDays,
+    matchedHolidays,
+  };
+}
+
+/**
+ * Splits a newly approved sick-off duration across Kenya Employment Act tiers:
+ * - Days 1..7: Full pay (0 unpaid equivalent)
+ * - Days 8..14: Half pay (0.5 unpaid equivalent per day)
+ * - Beyond Day 14: Unpaid (1.0 unpaid equivalent per day)
+ */
+export function splitSickLeaveDays(
+  requestedDays: number,
+  alreadyUsedSickDaysInCycle: number,
+  fullPayLimit = 7,
+  halfPayLimit = 7,
+): SickLeaveSplitResult {
+  let remaining = Math.max(0, requestedDays);
+  let cursor = Math.max(0, alreadyUsedSickDaysInCycle);
+
+  const fullPayCapacity = Math.max(0, fullPayLimit - cursor);
+  const fullPayDays = Math.min(remaining, fullPayCapacity);
+  remaining -= fullPayDays;
+  cursor += fullPayDays;
+
+  const totalHalfPayCeiling = fullPayLimit + halfPayLimit;
+  const halfPayCapacity = Math.max(0, totalHalfPayCeiling - cursor);
+  const halfPayDays = Math.min(remaining, halfPayCapacity);
+  remaining -= halfPayDays;
+
+  const unpaidDays = remaining;
+  const effectiveUnpaidLeaveDays = Number((halfPayDays * 0.5 + unpaidDays).toFixed(2));
+
+  return {
+    fullPayDays,
+    halfPayDays,
+    unpaidDays,
+    effectiveUnpaidLeaveDays,
+  };
+}
+
+/**
+ * Calculates monthly leave accrual (e.g., 21 / 12 = 1.75 days/month)
+ * with pro-rata scaling for staff hired or exiting mid-month.
+ */
+export function calculateMonthlyLeaveAccrual(input: MonthlyAccrualInput): number {
+  const { annualEntitlementDays, periodYear, periodMonth, hireDate, exitDate } = input;
+  if (annualEntitlementDays <= 0) return 0;
+
+  const calendarDays = new Date(Date.UTC(periodYear, periodMonth, 0)).getUTCDate();
+  const monthStart = new Date(Date.UTC(periodYear, periodMonth - 1, 1));
+  const monthEnd = new Date(Date.UTC(periodYear, periodMonth - 1, calendarDays));
+
+  let activeStart = monthStart;
+  let activeEnd = monthEnd;
+
+  if (hireDate) {
+    const parsedHire = parseIsoUtc(hireDate);
+    if (parsedHire > monthEnd) return 0;
+    if (parsedHire > activeStart) activeStart = parsedHire;
+  }
+
+  if (exitDate) {
+    const parsedExit = parseIsoUtc(exitDate);
+    if (parsedExit < monthStart) return 0;
+    if (parsedExit < activeEnd) activeEnd = parsedExit;
+  }
+
+  if (activeEnd < activeStart) return 0;
+
+  const activeDays =
+    Math.floor((activeEnd.getTime() - activeStart.getTime()) / 86_400_000) + 1;
+
+  const fullMonthAccrual = annualEntitlementDays / 12;
+  const prorated = (fullMonthAccrual * activeDays) / calendarDays;
+
+  return Number(prorated.toFixed(2));
+}
+
+/**
+ * Computes the portion of an approved leave request that falls inside a specific payroll month.
+ * Used when a single leave spans month boundaries (e.g., Jan 28 -> Feb 4).
+ */
+export function calculateOverlappingLeavePortionForPeriod(params: {
+  leaveStartDate: string;
+  leaveEndDate: string;
+  totalChargeableDays: number;
+  totalEffectiveUnpaidDays: number;
+  periodYear: number;
+  periodMonth: number;
+  workingDaysBasis: WorkingDaysBasis;
+  excludeWeekendsAndHolidays: boolean;
+  publicHolidayDates: ReadonlySet<string>;
+}): { overlappingChargeableDays: number; overlappingUnpaidDays: number } {
+  const calendarDays = new Date(Date.UTC(params.periodYear, params.periodMonth, 0)).getUTCDate();
+  const periodStartIso = `${params.periodYear}-${String(params.periodMonth).padStart(2, '0')}-01`;
+  const periodEndIso = `${params.periodYear}-${String(params.periodMonth).padStart(2, '0')}-${String(calendarDays).padStart(2, '0')}`;
+
+  const overlapStart =
+    params.leaveStartDate > periodStartIso ? params.leaveStartDate : periodStartIso;
+  const overlapEnd =
+    params.leaveEndDate < periodEndIso ? params.leaveEndDate : periodEndIso;
+
+  if (overlapEnd < overlapStart || params.totalChargeableDays <= 0) {
+    return { overlappingChargeableDays: 0, overlappingUnpaidDays: 0 };
+  }
+
+  // Entire leave sits within this payroll month
+  if (overlapStart === params.leaveStartDate && overlapEnd === params.leaveEndDate) {
+    return {
+      overlappingChargeableDays: params.totalChargeableDays,
+      overlappingUnpaidDays: params.totalEffectiveUnpaidDays,
+    };
+  }
+
+  const sliceCount = calculateWorkingLeaveDays({
+    startDate: overlapStart,
+    endDate: overlapEnd,
+    workingDaysBasis: params.workingDaysBasis,
+    excludeWeekendsAndHolidays: params.excludeWeekendsAndHolidays,
+    publicHolidayDates: params.publicHolidayDates,
+  });
+
+  const ratio = Math.min(1, sliceCount.chargeableLeaveDays / params.totalChargeableDays);
+  const overlappingUnpaidDays = Number((params.totalEffectiveUnpaidDays * ratio).toFixed(2));
+
+  return {
+    overlappingChargeableDays: sliceCount.chargeableLeaveDays,
+    overlappingUnpaidDays,
+  };
+}
+Use code with caution.
+
+2. server/src/modules/hr/leave-management.service.ts
+
+This service implements:
+• Leave Submission (submitLeaveRequest): Validates dates, checks overlapping approved/pending requests, computes chargeable days excluding Kenyan public holidays, verifies available balance (for ANNUAL leave), and holds pendingApprovalDays.
+• Approval & Rejection (reviewLeaveRequest): On APPROVED, splits SICK leave across the 7-day full-pay / 7-day half-pay tiers, updates staff_leave_balances, records an immutable staff_leave_transactions ledger entry, and emits hr.leave_approved.
+• Monthly Accrual Runner (runMonthlyAccruals): Idempotently credits 1.75 days/month (pro-rated for new hires) to active ACCRUAL_21_DAYS staff via an idempotency key (schoolId, staffId, leaveYear, periodMonth).
+• Payroll Integration Hooks:
+1. getPayrollUnpaidLeaveInputs(schoolId, periodYear, periodMonth): Called by PayrollService.createDraftRun() to aggregate approved unpaid & half-pay leave days per staff member for that pay period.
+2. markLeaveRequestsDeductedInRun(schoolId, runId, leaveRequestIds): Called when a payroll run is APPROVED / PAID so those leave requests are stamped with payrollDeductedInRunId and never double-deducted.
+typescript
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { z } from 'zod';
+import {
+  calculateMonthlyLeaveAccrual,
+  calculateOverlappingLeavePortionForPeriod,
+  calculateWorkingLeaveDays,
+  splitSickLeaveDays,
+} from './engines/leave-calculator.engine';
+import { HrRepository, LeaveRequestRecord } from './hr.repository';
+import { AuditService } from '../audit';
+import { DomainEventBus } from '../../core/domain-event-bus';
+import { AuthzContext } from '../authz';
+
+export const LEAVE_TYPES = [
+  'ANNUAL',
+  'SICK',
+  'MATERNITY',
+  'PATERNITY',
+  'COMPASSIONATE',
+  'UNPAID',
+] as const;
+
+export type LeaveType = (typeof LEAVE_TYPES)[number];
+
+export const SubmitLeaveRequestSchema = z
+  .object({
+    staffId: z.string().uuid(),
+    leaveType: z.enum(LEAVE_TYPES),
+    startDate: z.string().date(),
+    endDate: z.string().date(),
+    isHalfDay: z.boolean().default(false),
+    reason: z.string().trim().min(5).max(1000),
+    medicalCertificateStorageKey: z.string().trim().max(300).optional(),
+  })
+  .refine((data) => data.endDate >= data.startDate, {
+    message: 'End date must be on or after start date',
+    path: ['endDate'],
+  });
+
+export const ReviewLeaveRequestSchema = z.object({
+  decision: z.enum(['APPROVED', 'REJECTED']),
+  reviewerComment: z.string().trim().max(500).optional(),
+});
+
+export type SubmitLeaveRequestInput = z.infer<typeof SubmitLeaveRequestSchema>;
+export type ReviewLeaveRequestInput = z.infer<typeof ReviewLeaveRequestSchema>;
+
+export interface PayrollStaffUnpaidLeaveSummary {
+  staffId: string;
+  effectiveUnpaidLeaveDays: number;
+  leaveRequestIds: string[];
+  breakdown: {
+    leaveRequestId: string;
+    leaveType: LeaveType;
+    unpaidDaysApplied: number;
+  }[];
+}
+
+const HR_APPROVER_ROLES = new Set([
+  'platform_admin',
+  'organization_admin',
+  'school_admin',
+  'campus_admin',
+]);
+
+@Injectable()
+export class LeaveManagementService {
+  constructor(
+    private readonly repo: HrRepository,
+    private readonly audit: AuditService,
+    private readonly eventBus: DomainEventBus,
+  ) {}
+
+  /**
+   * Submits a new leave or sick-off request, excluding weekends and Kenyan public holidays.
+   */
+  async submitLeaveRequest(
+    ctx: AuthzContext,
+    input: SubmitLeaveRequestInput,
+  ): Promise<LeaveRequestRecord> {
+    const employee = await this.repo.findEmployeeById(ctx.schoolId, input.staffId);
+    if (!employee) {
+      throw new NotFoundException({
+        code: 'HR_EMPLOYEE_NOT_FOUND',
+        message: 'Staff record not found in this school.',
+      });
+    }
+
+    const isHrAdmin =
+      ctx.isPlatformAdmin || ctx.roleKeys.some((r) => HR_APPROVER_ROLES.has(r));
+
+    if (!isHrAdmin && employee.userId !== ctx.userId) {
+      throw new ForbiddenException({
+        code: 'LEAVE_SUBMIT_FORBIDDEN',
+        message: 'You can only submit leave requests for your own staff profile.',
+      });
+    }
+
+    if (
+      ctx.scope === 'campus' &&
+      employee.primaryCampusId &&
+      !ctx.authorizedCampusIds.includes(employee.primaryCampusId)
+    ) {
+      throw new ForbiddenException({
+        code: 'CAMPUS_SCOPE_DENIED',
+        message: 'You do not have access to this campus staff member.',
+      });
+    }
+
+    // Check overlapping PENDING or APPROVED leave requests
+    const overlapping = await this.repo.findOverlappingLeaveRequests(
+      ctx.schoolId,
+      input.staffId,
+      input.startDate,
+      input.endDate,
+    );
+    if (overlapping.length > 0) {
+      throw new ConflictException({
+        code: 'OVERLAPPING_LEAVE_REQUEST',
+        message: 'An approved or pending leave request already exists for these dates.',
+        details: { existingRequestIds: overlapping.map((r) => r.id) },
+      });
+    }
+
+    const policy = await this.repo.getLeavePolicy(ctx.schoolId, input.leaveType);
+    const activeContract = await this.repo.findActiveContract(ctx.schoolId, input.staffId);
+    const holidaySet = await this.repo.getPublicHolidayDateSet(
+      ctx.schoolId,
+      Number(input.startDate.slice(0, 4)),
+    );
+
+    const excludeWeekendsAndHolidays =
+      policy?.excludeWeekendsAndPublicHolidays ??
+      (input.leaveType !== 'MATERNITY' && input.leaveType !== 'PATERNITY');
+
+    const dayCount = calculateWorkingLeaveDays({
+      startDate: input.startDate,
+      endDate: input.endDate,
+      workingDaysBasis: activeContract?.workingDaysBasis ?? 'MON_FRI',
+      excludeWeekendsAndHolidays,
+      publicHolidayDates: holidaySet,
+      isHalfDay: input.isHalfDay,
+    });
+
+    if (dayCount.chargeableLeaveDays <= 0) {
+      throw new BadRequestException({
+        code: 'ZERO_CHARGEABLE_LEAVE_DAYS',
+        message: 'Selected date range contains only weekends or public holidays.',
+      });
+    }
+
+    // Require medical certificate for sick offs exceeding policy threshold (default 2 days)
+    const medNoteThreshold = policy?.requiresMedicalNoteAfterDays ?? 2;
+    if (
+      input.leaveType === 'SICK' &&
+      dayCount.chargeableLeaveDays > medNoteThreshold &&
+      !input.medicalCertificateStorageKey
+    ) {
+      throw new BadRequestException({
+        code: 'MEDICAL_CERTIFICATE_REQUIRED',
+        message: `A medical certificate upload is required for sick leave exceeding ${medNoteThreshold} working days.`,
+      });
+    }
+
+    // Validate available balance for ANNUAL leave
+    const leaveYear = Number(input.startDate.slice(0, 4));
+    if (input.leaveType === 'ANNUAL') {
+      const balance = await this.repo.getOrCreateLeaveBalance(
+        ctx.schoolId,
+        input.staffId,
+        leaveYear,
+        'ANNUAL',
+      );
+      const availableDays =
+        balance.openingCarryOverDays +
+        balance.accruedDays -
+        balance.takenPaidDays -
+        balance.pendingApprovalDays;
+
+      if (dayCount.chargeableLeaveDays > availableDays) {
+        throw new BadRequestException({
+          code: 'INSUFFICIENT_LEAVE_BALANCE',
+          message: `Requested ${dayCount.chargeableLeaveDays} days, but only ${availableDays} annual leave days are available.`,
+          details: { requestedDays: dayCount.chargeableLeaveDays, availableDays },
+        });
+      }
+    }
+
+    const created = await this.repo.createLeaveRequestAndReservePending({
+      schoolId: ctx.schoolId,
+      campusId: employee.primaryCampusId,
+      staffId: input.staffId,
+      leaveYear,
+      leaveType: input.leaveType,
+      startDate: input.startDate,
+      endDate: input.endDate,
+      chargeableLeaveDays: dayCount.chargeableLeaveDays,
+      matchedHolidays: dayCount.matchedHolidays,
+      reason: input.reason,
+      medicalCertificateStorageKey: input.medicalCertificateStorageKey ?? null,
+      submittedByUserId: ctx.userId,
+    });
+
+    await this.audit.record({
+      schoolId: ctx.schoolId,
+      actorUserId: ctx.userId,
+      action: 'hr.leave.submitted',
+      resourceType: 'hr_leave_request',
+      resourceId: created.id,
+      metadata: {
+        staffId: input.staffId,
+        leaveType: input.leaveType,
+        startDate: input.startDate,
+        endDate: input.endDate,
+        chargeableLeaveDays: dayCount.chargeableLeaveDays,
+      },
+    });
+
+    return created;
+  }
+
+  /**
+   * Approves or rejects a pending leave request.
+   * For SICK leave, automatically splits days across Kenya's 7-day full-pay / 7-day half-pay tiers.
+   */
+  async reviewLeaveRequest(
+    ctx: AuthzContext,
+    requestId: string,
+    input: ReviewLeaveRequestInput,
+  ): Promise<LeaveRequestRecord> {
+    const isApprover =
+      ctx.isPlatformAdmin || ctx.roleKeys.some((r) => HR_APPROVER_ROLES.has(r));
+    if (!isApprover) {
+      throw new ForbiddenException({
+        code: 'LEAVE_APPROVAL_FORBIDDEN',
+        message: 'Your active role is not authorized to approve or reject leave requests.',
+      });
+    }
+
+    const request = await this.repo.findLeaveRequestById(ctx.schoolId, requestId);
+    if (!request) {
+      throw new NotFoundException({
+        code: 'LEAVE_REQUEST_NOT_FOUND',
+        message: 'Leave request not found.',
+      });
+    }
+
+    if (request.status !== 'PENDING') {
+      throw new ConflictException({
+        code: 'LEAVE_REQUEST_ALREADY_REVIEWED',
+        message: `Leave request is already ${request.status}.`,
+      });
+    }
+
+    if (input.decision === 'REJECTED') {
+      const rejected = await this.repo.rejectLeaveRequestAndReleasePending({
+        schoolId: ctx.schoolId,
+        requestId: request.id,
+        reviewedByUserId: ctx.userId,
+        reviewerComment: input.reviewerComment ?? null,
+      });
+
+      await this.audit.record({
+        schoolId: ctx.schoolId,
+        actorUserId: ctx.userId,
+        action: 'hr.leave.rejected',
+        resourceType: 'hr_leave_request',
+        resourceId: request.id,
+        metadata: { staffId: request.staffId, reviewerComment: input.reviewerComment },
+      });
+
+      return rejected;
+    }
+
+    // Compute paid / half-pay / unpaid portions on approval
+    let paidDaysPortion = request.chargeableLeaveDays;
+    let halfPayDaysPortion = 0;
+    let unpaidDaysPortion = 0;
+    let effectiveUnpaidLeaveDays = 0;
+
+    if (request.leaveType === 'UNPAID') {
+      paidDaysPortion = 0;
+      unpaidDaysPortion = request.chargeableLeaveDays;
+      effectiveUnpaidLeaveDays = request.chargeableLeaveDays;
+    } else if (request.leaveType === 'SICK') {
+      const policy = await this.repo.getLeavePolicy(ctx.schoolId, 'SICK');
+      const sickBalance = await this.repo.getOrCreateLeaveBalance(
+        ctx.schoolId,
+        request.staffId,
+        request.leaveYear,
+        'SICK',
+      );
+      const alreadyUsedSickDays =
+        sickBalance.takenPaidDays + sickBalance.takenHalfPayDays + sickBalance.takenUnpaidDays;
+
+      const split = splitSickLeaveDays(
+        request.chargeableLeaveDays,
+        alreadyUsedSickDays,
+        policy?.sickFullPayDays ?? 7,
+        policy?.sickHalfPayDays ?? 7,
+      );
+
+      paidDaysPortion = split.fullPayDays;
+      halfPayDaysPortion = split.halfPayDays;
+Use code with caution.
+unpaidDaysPortion = split.unpaidDays;
+effectiveUnpaidLeaveDays = split.effectiveUnpaidLeaveDays;
+}
+const approved = await this.repo.approveLeaveRequestAndCommitBalance({
+schoolId: ctx.schoolId,
+requestId: request.id,
+reviewedByUserId: ctx.userId,
+reviewerComment: input.reviewerComment ?? null,
+paidDaysPortion,
+halfPayDaysPortion,
+unpaidDaysPortion,
+effectiveUnpaidLeaveDays,
+});
+await this.audit.record({
+schoolId: ctx.schoolId,
+actorUserId: ctx.userId,
+action: 'hr.leave.approved',
+resourceType: 'hr_leave_request',
+resourceId: request.id,
+metadata: {
+staffId: request.staffId,
+leaveType: request.leaveType,
+paidDaysPortion,
+halfPayDaysPortion,
+unpaidDaysPortion,
+effectiveUnpaidLeaveDays,
+},
+});
+this.eventBus.emit('hr.leave_approved', {
+schoolId: ctx.schoolId,
+requestId: request.id,
+staffId: request.staffId,
+leaveType: request.leaveType,
+effectiveUnpaidLeaveDays,
+});
+return approved;
+}
+/**
+• Idempotent monthly leave accrual runner (credits 1.75 days/month for ACCRUAL_21_DAYS staff).
+*/
+async runMonthlyAccruals(
+schoolId: string,
+periodYear: number,
+periodMonth: number,
+): Promise<{ processedStaffCount: number; totalDaysCredited: number }> {
+const eligibleContracts = await this.repo.findActiveAccrualContracts(schoolId);
+const annualPolicy = await this.repo.getLeavePolicy(schoolId, 'ANNUAL');
+const entitlement = annualPolicy?.annualEntitlementDays ?? 21;
+let processedStaffCount = 0;
+let totalDaysCredited = 0;
+for (const contract of eligibleContracts) {
+const accrualDays = calculateMonthlyLeaveAccrual({
+annualEntitlementDays: entitlement,
+periodYear,
+periodMonth,
+hireDate: contract.startDate,
+exitDate: contract.endDate,
+});
+if (accrualDays <= 0) continue;
+const applied = await this.repo.applyIdempotentMonthlyAccrual({
+schoolId,
+staffId: contract.staffId,
+leaveYear: periodYear,
+periodMonth,
+accrualDays,
+});
+if (applied) {
+processedStaffCount++;
+totalDaysCredited = Number((totalDaysCredited + accrualDays).toFixed(2));
+}
+}
+return { processedStaffCount, totalDaysCredited };
+}
+/**
+• PAYROLL INTEGRATION HOOK #1:
+• Called by PayrollService.createDraftRun(year, month) to pull approved unpaid & half-pay
+• leave days overlapping the payroll month for every active staff member.
+*/
+async getPayrollUnpaidLeaveInputs(
+schoolId: string,
+periodYear: number,
+periodMonth: number,
+): Promise<Map<string, PayrollStaffUnpaidLeaveSummary>> {
+const approvedUnpaidLeaves = await this.repo.findApprovedUnpaidLeavesForPeriod(
+schoolId,
+periodYear,
+periodMonth,
+);
+const holidaySet = await this.repo.getPublicHolidayDateSet(schoolId, periodYear);
+const summaryByStaff = new Map<string, PayrollStaffUnpaidLeaveSummary>();
+for (const leave of approvedUnpaidLeaves) {
+if (leave.effectiveUnpaidLeaveDays <= 0) continue;
+const contract = await this.repo.findActiveContract(schoolId, leave.staffId);
+const overlap = calculateOverlappingLeavePortionForPeriod({
+leaveStartDate: leave.startDate,
+leaveEndDate: leave.endDate,
+totalChargeableDays: leave.chargeableLeaveDays,
+totalEffectiveUnpaidDays: leave.effectiveUnpaidLeaveDays,
+periodYear,
+periodMonth,
+workingDaysBasis: contract?.workingDaysBasis ?? 'MON_FRI',
+excludeWeekendsAndHolidays: leave.leaveType !== 'MATERNITY' && leave.leaveType !== 'PATERNITY',
+publicHolidayDates: holidaySet,
+});
+if (overlap.overlappingUnpaidDays <= 0) continue;
+const existing = summaryByStaff.get(leave.staffId) ?? {
+staffId: leave.staffId,
+effectiveUnpaidLeaveDays: 0,
+leaveRequestIds: [],
+breakdown: [],
+};
+existing.effectiveUnpaidLeaveDays = Number(
+(existing.effectiveUnpaidLeaveDays + overlap.overlappingUnpaidDays).toFixed(2),
+);
+existing.leaveRequestIds.push(leave.id);
+existing.breakdown.push({
+leaveRequestId: leave.id,
+leaveType: leave.leaveType,
+unpaidDaysApplied: overlap.overlappingUnpaidDays,
+});
+summaryByStaff.set(leave.staffId, existing);
+}
+return summaryByStaff;
+}
+/**
+• PAYROLL INTEGRATION HOOK #2:
+• Called when a payroll run transitions to APPROVED / PAID so deducted leave requests
+• are stamped with payrollDeductedInRunId and never double-deducted in future runs.
+*/
+async lockLeaveRequestsInPayrollRun(
+schoolId: string,
+runId: string,
+leaveRequestIds: readonly string[],
+): Promise {
+if (leaveRequestIds.length === 0) return;
+await this.repo.stampLeavesWithPayrollRun(schoolId, runId, leaveRequestIds);
+}
+}
+
+---
+
+### How `PayrollService` Consumes `LeaveManagementService`
+
+1. **When creating or recalculating a `DRAFT` payroll run**:
+   * `PayrollService` calls `leaveService.getPayrollUnpaidLeaveInputs(ctx.schoolId, periodYear, periodMonth)`.
+   * For each staff member in the map, `effectiveUnpaidLeaveDays` is passed directly into `calculateProration({ periodYear, periodMonth, hireDate, exitDate, unpaidLeaveDays })`—automatically scaling basic salary and proratable allowances.
+   * The matched `leaveRequestIds` are stored on `payroll_entries.deductedLeaveRequestIds` (`UUID[]`).
+2. **When the payroll run is `APPROVED` (or `VOIDED`)**:
+   * On `payroll.run_approved`: calls `leaveService.lockLeaveRequestsInPayrollRun(schoolId, runId, allDeductedLeaveIds)` so those leave records are locked to that run.
+   * On `payroll.run_voided`: clears `payrollDeductedInRunId = NULL` so the unpaid leave
+

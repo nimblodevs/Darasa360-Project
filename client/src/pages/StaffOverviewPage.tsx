@@ -1,14 +1,20 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
+  Award,
   BookOpen,
   Briefcase,
   CalendarClock,
+  CalendarDays,
+  CalendarRange,
   CheckCircle2,
   ClipboardCheck,
   ClipboardList,
   IdCard,
   Search,
+  ShieldAlert,
+  UserMinus,
   Users,
   X,
 } from 'lucide-react';
@@ -305,10 +311,10 @@ export function StaffOverviewPage() {
 
   if (!activeContext && !isPlatformAdmin) {
     return (
-      <AppShell title="Staff">
+      <AppShell title="Human Resource">
         <div className="space-y-6">
           <PageHeader
-            title="Staff"
+            title="Human Resource"
             subtitle="Select or create a school workspace to manage staff records."
             icon={Briefcase}
           />
@@ -336,7 +342,7 @@ export function StaffOverviewPage() {
   const isInitialLoading = loading && !hasLoaded;
   const headerDisplayName = isAllSchools
     ? 'All Organizations'
-    : selectedSchool?.name ?? 'Staff';
+    : selectedSchool?.name ?? 'Human Resource';
   const headerSubtitle = isAllSchools
     ? 'Platform-wide overview of faculty profiles and teaching assignments'
     : selectedSchool
@@ -389,12 +395,78 @@ export function StaffOverviewPage() {
         'Manage class teachers, subject allocations, workloads, and unassigned staff across campuses.',
       onOpen: () => navigate('/app/staff/assignments'),
     },
+    {
+      key: 'alerts',
+      title: 'Compliance Alerts',
+      icon: AlertTriangle,
+      metric: '30d',
+      metricLabel: 'alert window',
+      status: 'TSC, Good Conduct & work permits',
+      description:
+        'Monitor expiring compliance certificates, probation end dates, and run expiry checks.',
+      onOpen: () => navigate('/app/staff/list?tab=alerts'),
+    },
+    {
+      key: 'leaves',
+      title: 'Leave Requests',
+      icon: CalendarDays,
+      metric: `${stats.onLeave}`,
+      metricLabel: 'on leave',
+      status: 'Annual, sick & unpaid queues',
+      description:
+        'Review pending employee leave applications, inspect medical notes, and approve or reject requests.',
+      onOpen: () => navigate('/app/staff/list?tab=leaves'),
+    },
+    {
+      key: 'policies',
+      title: 'Policies & Holidays',
+      icon: CalendarRange,
+      metric: `${new Date().getFullYear()}`,
+      metricLabel: 'leave calendar',
+      status: 'Accruals & public holidays',
+      description:
+        'Configure leave policies, seed Kenyan public holidays, and trigger monthly leave accruals.',
+      onOpen: () => navigate('/app/staff/list?tab=policies'),
+    },
+    {
+      key: 'appraisals',
+      title: 'Performance Appraisals',
+      icon: Award,
+      metric: '1–5',
+      metricLabel: 'rating scale',
+      status: 'TPAD, annual & probation reviews',
+      description:
+        'Score employee competencies, share completed reviews, and track staff acknowledgments.',
+      onOpen: () => navigate('/app/staff/list?tab=appraisals'),
+    },
+    {
+      key: 'disciplinary',
+      title: 'Disciplinary Cases',
+      icon: ShieldAlert,
+      metric: 'HR',
+      metricLabel: 'restricted log',
+      status: 'Confidential notes & outcomes',
+      description:
+        'Track formal grievances, show-cause deadlines, confidential investigations, and resolutions.',
+      onOpen: () => navigate('/app/staff/list?tab=disciplinary'),
+    },
+    {
+      key: 'offboarding',
+      title: 'Exit Clearances',
+      icon: UserMinus,
+      metric: 'Exit',
+      metricLabel: 'workflow',
+      status: 'Clearance, encashment & finalize',
+      description:
+        'Manage offboarding checklists, calculate leave encashment, deactivate profiles, and revoke sessions.',
+      onOpen: () => navigate('/app/staff/list?tab=offboarding'),
+    },
   ];
 
   const showDropdown = searchOpen && Boolean(trimmedQuery);
 
   return (
-    <AppShell title="Staff">
+    <AppShell title="Human Resource">
       <div className="space-y-6">
         <PageHeader
           title={headerDisplayName}
@@ -617,14 +689,14 @@ export function StaffOverviewPage() {
           </div>
         </section>
 
-        {/* Staff Modules */}
+        {/* Human Resource Modules */}
         <div className="space-y-4">
           <div>
             <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Staff Modules
+              Human Resource Modules
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Open any module below or jump directly from the Staff menu in the sidebar.
+              Open any module below or jump directly from the Human Resource menu in the sidebar.
             </p>
           </div>
 

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Award,
   Building2,
   CalendarDays,
   CheckCircle2,
@@ -13,6 +14,7 @@ import {
   RefreshCw,
   Send,
   ShieldAlert,
+  Star,
   UserCheck,
   XCircle,
 } from 'lucide-react';
@@ -26,10 +28,14 @@ import {
   useRoleStaffPreview,
 } from '../components/RoleStaffSwitcher.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import type {
+  StaffAppraisalRow,
+  StaffDisciplinarySelfRow,
+} from '../components/staff/HrPerformancePanels.tsx';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useRouter } from '../lib/router.tsx';
 
-type PortalTab = 'contract' | 'compliance' | 'leave' | 'bank';
+type PortalTab = 'contract' | 'compliance' | 'leave' | 'performance' | 'bank';
 
 interface SelfProfileDoc {
   id: string;
@@ -79,16 +85,30 @@ interface SelfStaffProfile {
   contractDaysRemaining: number | null;
   reportingTo: string | null;
   status: string;
+  workingDaysBasis?: 'MON_FRI' | 'MON_SAT';
+  leaveScheme?: 'ACCRUAL_21_DAYS' | 'SCHOOL_TERM_RECESS';
+  activeContract?: {
+    contractNumber: string;
+    contractType: string;
+    workingDaysBasis: 'MON_FRI' | 'MON_SAT';
+    leaveScheme: 'ACCRUAL_21_DAYS' | 'SCHOOL_TERM_RECESS';
+  } | null;
   documents: SelfProfileDoc[];
   complianceChecklist: SelfChecklistItem[];
 }
 
 interface LeaveBalanceItem {
-  category: 'ANNUAL' | 'SICK' | 'COMPASSIONATE';
+  category: string;
   entitledDays: number;
+  openingCarryOverDays?: number;
+  accruedDays?: number;
   usedDays: number;
+  takenHalfPayDays?: number;
+  takenUnpaidDays?: number;
   pendingDays: number;
   remainingDays: number;
+  sickFullPayRemainingDays?: number;
+  sickHalfPayRemainingDays?: number;
 }
 
 interface LeaveRequestView {
@@ -97,13 +117,40 @@ interface LeaveRequestView {
   startDate: string;
   endDate: string;
   daysCount: number;
+  isHalfDay?: boolean;
+  workingDaysBasis?: 'MON_FRI' | 'MON_SAT';
+  chargeableLeaveDays?: number;
+  calendarDaysCount?: number;
+  weekendDaysExcluded?: number;
+  publicHolidaysExcluded?: number;
+  matchedHolidays?: Array<{ date: string; name: string }>;
+  paidDaysPortion?: number;
+  halfPayDaysPortion?: number;
+  unpaidDaysPortion?: number;
+  effectiveUnpaidLeaveDays?: number;
+  payrollDeductedInRunId?: string | null;
   reason: string;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
   hasAttachment: boolean;
   attachmentName: string | null;
   reviewedByName: string | null;
   reviewNote: string | null;
   createdAt: string;
+}
+
+interface LeaveDaysPreview {
+  chargeableLeaveDays: number;
+  calendarDaysCount: number;
+  weekendDaysExcluded: number;
+  publicHolidaysExcluded: number;
+  matchedHolidays: Array<{ date: string; name: string }>;
+  workingDaysBasis: 'MON_FRI' | 'MON_SAT';
+  requiresMedicalNote: boolean;
+  requiresMedicalNoteAfterDays: number;
+  paidDaysPortion: number;
+  halfPayDaysPortion: number;
+  unpaidDaysPortion: number;
+  effectiveUnpaidLeaveDays: number;
 }
 
 interface KenyaBankOption {
@@ -174,17 +221,24 @@ export function MyStaffPortalPage() {
   const [banks, setBanks] = useState<KenyaBankOption[]>([]);
   const [currentPayment, setCurrentPayment] = useState<{
     paymentChannel: 'BANK' | 'MPESA';
+    bankCode?: string | null;
     bankName: string | null;
     bankBranchCode: string | null;
     bankAccountMasked: string | null;
     mpesaPhoneMasked: string | null;
   } | null>(null);
   const [bankRequests, setBankRequests] = useState<BankChangeRequestView[]>([]);
+  const [appraisals, setAppraisals] = useState<StaffAppraisalRow[]>([]);
+  const [disciplinaryNotices, setDisciplinaryNotices] = useState<StaffDisciplinarySelfRow[]>([]);
+  const [ackComments, setAckComments] = useState<Record<string, string>>({});
+  const [ackingId, setAckingId] = useState<string | null>(null);
 
   // Leave form
   const [leaveCategory, setLeaveCategory] = useState<'ANNUAL' | 'SICK' | 'COMPASSIONATE' | 'MATERNITY' | 'PATERNITY' | 'UNPAID'>('ANNUAL');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [isHalfDay, setIsHalfDay] = useState(false);
+  const [leavePreview, setLeavePreview] = useState<LeaveDaysPreview | null>(null);
   const [leaveReason, setLeaveReason] = useState('');
   const [medicalFile, setMedicalFile] = useState<{
     name: string;
@@ -193,6 +247,7 @@ export function MyStaffPortalPage() {
     dataUrl: string;
   } | null>(null);
   const [submittingLeave, setSubmittingLeave] = useState(false);
+  const [cancellingLeaveId, setCancellingLeaveId] = useState<string | null>(null);
 
   // Bank form
   const [payChannel, setPayChannel] = useState<'BANK' | 'MPESA'>('BANK');
@@ -210,7 +265,7 @@ export function MyStaffPortalPage() {
     }
     setLoading(true);
     try {
-      const [profRes, leaveRes, bankRes, bankList] = await Promise.all([
+      const [profRes, leaveRes, bankRes, bankList, perfRes] = await Promise.all([
         apiFetch<{ linked: boolean; profile: SelfStaffProfile | null }>(
           appendPreviewStaffQuery('/staff/me/profile', preview.selectedStaffId)
         ),
@@ -221,6 +276,7 @@ export function MyStaffPortalPage() {
           linked: boolean;
           currentPayment: {
             paymentChannel: 'BANK' | 'MPESA';
+            bankCode?: string | null;
             bankName: string | null;
             bankBranchCode: string | null;
             bankAccountMasked: string | null;
@@ -229,6 +285,15 @@ export function MyStaffPortalPage() {
           requests: BankChangeRequestView[];
         }>(appendPreviewStaffQuery('/v1/payroll/me/bank-change-requests', preview.selectedStaffId)),
         apiFetch<KenyaBankOption[]>('/v1/payroll/banks').catch(() => []),
+        apiFetch<{
+          linked: boolean;
+          appraisals: StaffAppraisalRow[];
+          disciplinaryNotices: StaffDisciplinarySelfRow[];
+        }>(appendPreviewStaffQuery('/staff/me/performance', preview.selectedStaffId)).catch(() => ({
+          linked: false,
+          appraisals: [],
+          disciplinaryNotices: [],
+        })),
       ]);
       setLinked(profRes.linked);
       setProfile(profRes.profile);
@@ -237,6 +302,8 @@ export function MyStaffPortalPage() {
       setCurrentPayment(bankRes.currentPayment ?? null);
       setBankRequests(bankRes.requests ?? []);
       setBanks(bankList);
+      setAppraisals(perfRes.appraisals ?? []);
+      setDisciplinaryNotices(perfRes.disciplinaryNotices ?? []);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to load staff self-service portal.');
     } finally {
@@ -303,10 +370,40 @@ export function MyStaffPortalPage() {
     reader.readAsDataURL(file);
   };
 
+  useEffect(() => {
+    if (!startDate || !endDate || endDate < startDate || !preview.isPreviewReady) {
+      setLeavePreview(null);
+      return;
+    }
+    const effectiveHalfDay = isHalfDay && startDate === endDate;
+    let cancelled = false;
+    const url = appendPreviewStaffQuery(
+      `/staff/me/leave-days-preview?category=${encodeURIComponent(leaveCategory)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}&isHalfDay=${effectiveHalfDay ? 'true' : 'false'}`,
+      preview.selectedStaffId
+    );
+    apiFetch<LeaveDaysPreview>(url)
+      .then((res) => {
+        if (!cancelled) setLeavePreview(res);
+      })
+      .catch(() => {
+        if (!cancelled) setLeavePreview(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [leaveCategory, startDate, endDate, isHalfDay, preview.isPreviewReady, preview.selectedStaffId]);
+
   const handleSubmitLeave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!startDate || !endDate || !leaveReason.trim()) {
       notify('error', 'Select start/end dates and enter a brief reason.');
+      return;
+    }
+    if (leavePreview?.requiresMedicalNote && !medicalFile) {
+      notify(
+        'error',
+        `A medical certificate or clinical note is mandatory for sick leave exceeding ${leavePreview.requiresMedicalNoteAfterDays} working days (Employment Act Sec. 30).`
+      );
       return;
     }
     setSubmittingLeave(true);
@@ -317,6 +414,7 @@ export function MyStaffPortalPage() {
           category: leaveCategory,
           startDate,
           endDate,
+          isHalfDay: isHalfDay && startDate === endDate,
           reason: leaveReason.trim(),
           attachment: medicalFile ?? undefined,
         }),
@@ -324,6 +422,8 @@ export function MyStaffPortalPage() {
       notify('success', 'Leave request submitted for HR review.');
       setStartDate('');
       setEndDate('');
+      setIsHalfDay(false);
+      setLeavePreview(null);
       setLeaveReason('');
       setMedicalFile(null);
       await loadAll();
@@ -331,6 +431,21 @@ export function MyStaffPortalPage() {
       notify('error', err instanceof Error ? err.message : 'Unable to submit leave request.');
     } finally {
       setSubmittingLeave(false);
+    }
+  };
+
+  const handleCancelLeave = async (requestId: string) => {
+    setCancellingLeaveId(requestId);
+    try {
+      await apiFetch(`/staff/me/leave-requests/${encodeURIComponent(requestId)}/cancel`, {
+        method: 'POST',
+      });
+      notify('success', 'Pending leave application cancelled.');
+      await loadAll();
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to cancel leave application.');
+    } finally {
+      setCancellingLeaveId(null);
     }
   };
 
@@ -363,6 +478,25 @@ export function MyStaffPortalPage() {
       notify('error', err instanceof Error ? err.message : 'Unable to submit bank update request.');
     } finally {
       setSubmittingBank(false);
+    }
+  };
+
+  const handleAcknowledgeAppraisal = async (appraisalId: string) => {
+    setAckingId(appraisalId);
+    try {
+      await apiFetch(`/staff/me/appraisals/${encodeURIComponent(appraisalId)}/acknowledge`, {
+        method: 'POST',
+        body: JSON.stringify({
+          employeeComments: (ackComments[appraisalId] ?? '').trim() || null,
+        }),
+      });
+      notify('success', 'Appraisal acknowledged.');
+      setAckComments((prev) => ({ ...prev, [appraisalId]: '' }));
+      await loadAll();
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to acknowledge appraisal.');
+    } finally {
+      setAckingId(null);
     }
   };
 
@@ -450,6 +584,7 @@ export function MyStaffPortalPage() {
                   { id: 'contract', label: 'Contract & Campuses', icon: Building2 },
                   { id: 'compliance', label: 'Compliance Documents', icon: FileCheck2 },
                   { id: 'leave', label: 'Leave & Balances', icon: CalendarDays },
+                  { id: 'performance', label: 'Performance', icon: Award },
                   { id: 'bank', label: 'Bank & M-Pesa', icon: Landmark },
                 ] as const
               ).map((t) => {
@@ -506,6 +641,20 @@ export function MyStaffPortalPage() {
                       { label: 'TSC Number', value: profile.tscNumber || '—' },
                       { label: 'KRA PIN', value: profile.kraPin || '—' },
                       { label: 'Reporting To', value: profile.reportingTo || '—' },
+                      {
+                        label: 'Working Week Basis',
+                        value:
+                          (profile.activeContract?.workingDaysBasis ?? profile.workingDaysBasis) === 'MON_SAT'
+                            ? 'Mon – Sat (6-day week)'
+                            : 'Mon – Fri (5-day week)',
+                      },
+                      {
+                        label: 'Leave Scheme',
+                        value:
+                          (profile.activeContract?.leaveScheme ?? profile.leaveScheme) === 'SCHOOL_TERM_RECESS'
+                            ? 'School Term Recess'
+                            : '21-Day Accrual (1.75d/mo)',
+                      },
                     ].map((f) => (
                       <div key={f.label} className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-3">
                         <div className="text-[11px] text-slate-500 dark:text-slate-400">{f.label}</div>
@@ -617,8 +766,18 @@ export function MyStaffPortalPage() {
                           }}
                         />
                       </div>
-                      <div className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
-                        Used: {b.usedDays}d · Pending: {b.pendingDays}d
+                      <div className="mt-2 text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5">
+                        <div>Used: {b.usedDays}d · Pending: {b.pendingDays}d</div>
+                        {b.category === 'ANNUAL' && (b.openingCarryOverDays !== undefined || b.accruedDays !== undefined) && (
+                          <div>
+                            Carryover: {b.openingCarryOverDays ?? 0}d · Accrued YTD: {b.accruedDays ?? 0}d
+                          </div>
+                        )}
+                        {b.category === 'SICK' && (
+                          <div>
+                            Full-pay left: {b.sickFullPayRemainingDays ?? 7}d · Half-pay left: {b.sickHalfPayRemainingDays ?? 7}d
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -656,7 +815,13 @@ export function MyStaffPortalPage() {
                           type="date"
                           required
                           value={startDate}
-                          onChange={(e) => setStartDate(e.target.value)}
+                          onChange={(e) => {
+                            const nextStart = e.target.value;
+                            setStartDate(nextStart);
+                            if (!endDate || endDate < nextStart) {
+                              setEndDate(nextStart);
+                            }
+                          }}
                           className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
                         />
                       </div>
@@ -667,12 +832,54 @@ export function MyStaffPortalPage() {
                         <input
                           type="date"
                           required
+                          min={startDate || undefined}
                           value={endDate}
-                          onChange={(e) => setEndDate(e.target.value)}
+                          onChange={(e) => {
+                            setEndDate(e.target.value);
+                            if (e.target.value !== startDate) setIsHalfDay(false);
+                          }}
                           className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
                         />
                       </div>
                     </div>
+                    {startDate && endDate && startDate === endDate && (
+                      <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={isHalfDay}
+                          onChange={(e) => setIsHalfDay(e.target.checked)}
+                        />
+                        Half-day application (0.5 working day)
+                      </label>
+                    )}
+                    {leavePreview && (
+                      <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3 text-[11px] space-y-1">
+                        <div className="flex items-center justify-between font-semibold text-slate-900 dark:text-white">
+                          <span>Chargeable Leave Days</span>
+                          <span className="font-mono text-[#1B6E1B] dark:text-[#4ade80]">
+                            {leavePreview.chargeableLeaveDays}d
+                          </span>
+                        </div>
+                        <div className="text-slate-500 dark:text-slate-400">
+                          {leavePreview.calendarDaysCount} calendar · {leavePreview.weekendDaysExcluded} weekend excluded · {leavePreview.publicHolidaysExcluded} Kenya public holiday{leavePreview.publicHolidaysExcluded === 1 ? '' : 's'} excluded
+                        </div>
+                        {leavePreview.matchedHolidays.length > 0 && (
+                          <div className="text-[#1B6E1B] dark:text-[#4ade80]">
+                            Holidays skipped: {leavePreview.matchedHolidays.map((h) => `${h.name} (${h.date})`).join(', ')}
+                          </div>
+                        )}
+                        {(leavePreview.halfPayDaysPortion > 0 || leavePreview.unpaidDaysPortion > 0) && (
+                          <div className="text-amber-700 dark:text-amber-300 font-medium">
+                            Pay impact: {leavePreview.paidDaysPortion}d full · {leavePreview.halfPayDaysPortion}d half-pay · {leavePreview.unpaidDaysPortion}d unpaid
+                          </div>
+                        )}
+                        {leavePreview.requiresMedicalNote && (
+                          <div className="text-rose-700 dark:text-rose-300 font-medium">
+                            Medical note required when sick leave exceeds {leavePreview.requiresMedicalNoteAfterDays} working days.
+                          </div>
+                        )}
+                      </div>
+                    )}
                     <div>
                       <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
                         Reason
@@ -734,8 +941,17 @@ export function MyStaffPortalPage() {
                                 <StatusBadge status={r.status} />
                               </div>
                               <div className="text-slate-500 dark:text-slate-400 mt-0.5">
-                                {r.startDate} to {r.endDate} ({r.daysCount} day{r.daysCount === 1 ? '' : 's'})
+                                {r.startDate} to {r.endDate} ({r.chargeableLeaveDays ?? r.daysCount} day{(r.chargeableLeaveDays ?? r.daysCount) === 1 ? '' : 's'}
+                                {r.isHalfDay ? ' · Half-day' : ''})
+                                {((r.weekendDaysExcluded ?? 0) > 0 || (r.publicHolidaysExcluded ?? 0) > 0)
+                                  ? ` · Excluded ${r.weekendDaysExcluded ?? 0} wknd, ${r.publicHolidaysExcluded ?? 0} holiday`
+                                  : ''}
                               </div>
+                              {((r.halfPayDaysPortion ?? 0) > 0 || (r.unpaidDaysPortion ?? 0) > 0) && (
+                                <div className="text-[11px] font-medium text-amber-700 dark:text-amber-300 mt-0.5">
+                                  Pay Split: {r.paidDaysPortion ?? 0}d Full · {r.halfPayDaysPortion ?? 0}d Half · {r.unpaidDaysPortion ?? 0}d Unpaid
+                                </div>
+                              )}
                               <div className="text-slate-600 dark:text-slate-300 mt-1">{r.reason}</div>
                               {r.reviewNote && (
                                 <div className="text-[11px] text-slate-500 mt-1">
@@ -743,16 +959,29 @@ export function MyStaffPortalPage() {
                                 </div>
                               )}
                             </div>
-                            {r.hasAttachment && (
-                              <button
-                                type="button"
-                                onClick={() => void handleDownloadLeaveNote(r.id, r.attachmentName || 'medical-note.pdf')}
-                                className="inline-flex items-center gap-1 text-[#228B22] hover:underline font-medium shrink-0"
-                              >
-                                <Download className="h-3.5 w-3.5" />
-                                Attachment
-                              </button>
-                            )}
+                            <div className="flex items-center gap-3 shrink-0">
+                              {r.hasAttachment && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDownloadLeaveNote(r.id, r.attachmentName || 'medical-note.pdf')}
+                                  className="inline-flex items-center gap-1 text-[#228B22] hover:underline font-medium"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                  Attachment
+                                </button>
+                              )}
+                              {r.status === 'PENDING' && !isReadOnlyPreview && (
+                                <button
+                                  type="button"
+                                  disabled={cancellingLeaveId === r.id}
+                                  onClick={() => void handleCancelLeave(r.id)}
+                                  className="inline-flex items-center gap-1 text-rose-600 hover:underline font-medium disabled:opacity-50"
+                                >
+                                  <XCircle className="h-3.5 w-3.5" />
+                                  {cancellingLeaveId === r.id ? 'Cancelling...' : 'Cancel'}
+                                </button>
+                              )}
+                            </div>
                           </div>
                         ))}
                       </div>
@@ -775,7 +1004,7 @@ export function MyStaffPortalPage() {
                       {currentPayment
                         ? currentPayment.paymentChannel === 'MPESA'
                           ? `M-Pesa · ${currentPayment.mpesaPhoneMasked ?? 'Not set'}`
-                          : `${currentPayment.bankName || 'Bank'} · ${currentPayment.bankAccountMasked ?? 'Not set'}`
+                          : `${currentPayment.bankName || 'Bank'}${currentPayment.bankCode || currentPayment.bankBranchCode ? ` (${currentPayment.bankCode ?? '—'} / ${currentPayment.bankBranchCode ?? '—'})` : ''} · ${currentPayment.bankAccountMasked ?? 'Not set'}`
                         : 'Not configured yet'}
                     </div>
                   </div>
@@ -808,16 +1037,33 @@ export function MyStaffPortalPage() {
                           Bank
                         </label>
                         <select
-                          value={bankCode}
-                          onChange={(e) => setBankCode(e.target.value)}
+                          value={banks.some((b) => b.code === bankCode) ? bankCode : ''}
+                          onChange={(e) => {
+                            const code = e.target.value;
+                            const prevInfo = banks.find((b) => b.code === bankCode);
+                            const nextInfo = banks.find((b) => b.code === code);
+                            setBankCode(code);
+                            if (
+                              nextInfo &&
+                              (!bankBranchCode.trim() ||
+                                (prevInfo && bankBranchCode.trim() === prevInfo.defaultBranchCode))
+                            ) {
+                              setBankBranchCode(nextInfo.defaultBranchCode);
+                            }
+                          }}
                           className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
                         >
                           {banks.length > 0 ? (
-                            banks.map((b) => (
-                              <option key={b.code} value={b.code}>
-                                {b.shortName} ({b.code})
-                              </option>
-                            ))
+                            <>
+                              {!banks.some((b) => b.code === bankCode) && (
+                                <option value="">Custom bank code</option>
+                              )}
+                              {banks.map((b) => (
+                                <option key={b.code} value={b.code}>
+                                  {b.shortName} ({b.code})
+                                </option>
+                              ))}
+                            </>
                           ) : (
                             <>
                               <option value="01">KCB Bank (01)</option>
@@ -827,7 +1073,27 @@ export function MyStaffPortalPage() {
                           )}
                         </select>
                       </div>
-                      <div className="grid grid-cols-3 gap-2">
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                            Bank Code
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={bankCode}
+                            onChange={(e) => {
+                              const nextCode = e.target.value;
+                              const nextInfo = banks.find((b) => b.code === nextCode.trim());
+                              setBankCode(nextCode);
+                              if (nextInfo && !bankBranchCode.trim()) {
+                                setBankBranchCode(nextInfo.defaultBranchCode);
+                              }
+                            }}
+                            placeholder="e.g. 01"
+                            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-mono text-slate-900 dark:text-white"
+                          />
+                        </div>
                         <div>
                           <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
                             Branch Code
@@ -836,23 +1102,23 @@ export function MyStaffPortalPage() {
                             type="text"
                             value={bankBranchCode}
                             onChange={(e) => setBankBranchCode(e.target.value)}
-                            placeholder="Optional"
-                            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
+                            placeholder="e.g. 01100"
+                            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-mono text-slate-900 dark:text-white"
                           />
                         </div>
-                        <div className="col-span-2">
-                          <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
-                            Account Number
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={bankAccountNumber}
-                            onChange={(e) => setBankAccountNumber(e.target.value)}
-                            placeholder="Enter new account number"
-                            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
-                          />
-                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                          Account Number
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={bankAccountNumber}
+                          onChange={(e) => setBankAccountNumber(e.target.value)}
+                          placeholder="Enter new account number"
+                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-mono text-slate-900 dark:text-white"
+                        />
                       </div>
                     </>
                   ) : (
@@ -916,7 +1182,7 @@ export function MyStaffPortalPage() {
                             <span className="font-semibold text-slate-900 dark:text-white">
                               {r.paymentChannel === 'MPESA'
                                 ? `M-Pesa · ${r.mpesaPhoneMasked}`
-                                : `${r.bankName || r.bankCode} · ${r.bankAccountMasked}`}
+                                : `${r.bankName || r.bankCode || 'Bank'}${r.bankCode || r.bankBranchCode ? ` (${r.bankCode ?? '—'} / ${r.bankBranchCode ?? '—'})` : ''} · ${r.bankAccountMasked}`}
                             </span>
                             <StatusBadge status={r.status} />
                           </div>
@@ -938,6 +1204,236 @@ export function MyStaffPortalPage() {
                     </div>
                   )}
                 </div>
+              </div>
+            )}
+
+            {tab === 'performance' && (
+              <div className="space-y-6">
+                {/* Shared & Acknowledged Appraisals */}
+                <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                  <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                        <Award className="h-4 w-4 text-[#1B6E1B] dark:text-[#4ade80]" />
+                        Performance Appraisals
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Review shared evaluations and add your acknowledgment comment.
+                      </p>
+                    </div>
+                    <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      {appraisals.length} {appraisals.length === 1 ? 'record' : 'records'}
+                    </span>
+                  </div>
+
+                  {appraisals.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                      No appraisals have been shared with you yet.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {appraisals.map((a) => (
+                        <div key={a.id} className="p-5 space-y-4">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                              <div className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                                {a.periodLabel}
+                              </div>
+                              <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                {a.appraisalType.replace(/_/g, ' ')} ·{' '}
+                                <span className="font-mono tabular-nums">{a.cycleYear}</span>
+                                {a.reviewerName ? ` · Reviewed by ${a.reviewerName}` : ''}
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              <div className="inline-flex items-center gap-1 font-mono tabular-nums text-base font-bold text-slate-900 dark:text-white">
+                                <Star className="h-4 w-4 text-amber-500 fill-amber-400" />
+                                {a.overallRating.toFixed(1)}
+                                <span className="text-xs font-normal text-slate-400">/ 5.0</span>
+                              </div>
+                              <div
+                                className={`text-xs font-medium ${
+                                  a.status === 'ACKNOWLEDGED'
+                                    ? 'text-[#1B6E1B] dark:text-[#4ade80]'
+                                    : 'text-sky-700 dark:text-sky-400'
+                                }`}
+                              >
+                                {a.status === 'ACKNOWLEDGED' ? 'Acknowledged' : 'Awaiting acknowledgment'}
+                              </div>
+                            </div>
+                          </div>
+
+                          {a.competencies.length > 0 && (
+                            <div className="divide-y divide-slate-100 dark:divide-slate-800/80 border-t border-slate-100 dark:border-slate-800">
+                              {a.competencies.map((c, idx) => (
+                                <div key={idx} className="py-2 flex items-start justify-between gap-4 text-xs">
+                                  <div>
+                                    <div className="font-medium text-slate-800 dark:text-slate-200">
+                                      {c.area}
+                                    </div>
+                                    {c.comment && (
+                                      <p className="text-slate-500 dark:text-slate-400 mt-0.5">
+                                        {c.comment}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <span className="font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-300 shrink-0">
+                                    {c.rating.toFixed(1)} / 5
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {(a.strengths || a.developmentGoals) && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs pt-2 border-t border-slate-100 dark:border-slate-800">
+                              {a.strengths && (
+                                <div>
+                                  <div className="font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                                    Key strengths
+                                  </div>
+                                  <p className="text-slate-600 dark:text-slate-400 whitespace-pre-line">
+                                    {a.strengths}
+                                  </p>
+                                </div>
+                              )}
+                              {a.developmentGoals && (
+                                <div>
+                                  <div className="font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                                    Development goals
+                                  </div>
+                                  <p className="text-slate-600 dark:text-slate-400 whitespace-pre-line">
+                                    {a.developmentGoals}
+                                  </p>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {a.status === 'ACKNOWLEDGED' ? (
+                            <div className="text-xs text-slate-600 dark:text-slate-300 pt-2 border-t border-slate-100 dark:border-slate-800">
+                              <span className="font-medium text-[#1B6E1B] dark:text-[#4ade80]">
+                                Acknowledged
+                                {a.acknowledgedAt ? ` on ${a.acknowledgedAt.slice(0, 10)}` : ''}
+                              </span>
+                              {a.employeeComments && (
+                                <p className="mt-1 text-slate-600 dark:text-slate-400">
+                                  Your note: {a.employeeComments}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                              <label
+                                htmlFor={`ack-${a.id}`}
+                                className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+                              >
+                                Optional acknowledgment comment
+                              </label>
+                              <textarea
+                                id={`ack-${a.id}`}
+                                rows={2}
+                                disabled={isReadOnlyPreview}
+                                value={ackComments[a.id] ?? ''}
+                                onChange={(e) =>
+                                  setAckComments((prev) => ({ ...prev, [a.id]: e.target.value }))
+                                }
+                                placeholder="Add reflections or questions for your reviewer..."
+                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#228B22]/40 disabled:opacity-60"
+                              />
+                              <div className="flex items-center justify-between gap-2">
+                                {isReadOnlyPreview ? (
+                                  <span className="text-[11px] text-amber-700 dark:text-amber-300">
+                                    Preview mode is read-only.
+                                  </span>
+                                ) : (
+                                  <span />
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={isReadOnlyPreview || ackingId === a.id}
+                                  onClick={() => void handleAcknowledgeAppraisal(a.id)}
+                                  className="h-9 px-4 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  {ackingId === a.id ? 'Submitting...' : 'Acknowledge appraisal'}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                {/* Redacted Official Disciplinary Notices */}
+                <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                  <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                        <ShieldAlert className="h-4 w-4 text-slate-500 dark:text-slate-400" />
+                        Official HR Notices
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Formal disciplinary notices and outcomes issued to your personnel file.
+                      </p>
+                    </div>
+                    <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      {disciplinaryNotices.length} {disciplinaryNotices.length === 1 ? 'notice' : 'notices'}
+                    </span>
+                  </div>
+
+                  {disciplinaryNotices.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                      No official disciplinary notices on your record.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {disciplinaryNotices.map((n) => (
+                        <div key={n.id} className="p-5 text-xs space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="font-semibold text-slate-900 dark:text-white">
+                              <span className="font-mono tabular-nums">{n.caseNumber}</span>
+                              {' · '}
+                              {n.category.replace(/_/g, ' ')}
+                            </div>
+                            <div
+                              className={`font-medium ${
+                                n.status === 'RESOLVED' || n.status === 'CLOSED'
+                                  ? 'text-[#1B6E1B] dark:text-[#4ade80]'
+                                  : n.severity === 'CRITICAL' || n.severity === 'HIGH'
+                                    ? 'text-rose-700 dark:text-rose-400'
+                                    : 'text-amber-700 dark:text-amber-400'
+                              }`}
+                            >
+                              {n.status.replace(/_/g, ' ')} · {n.severity}
+                            </div>
+                          </div>
+                          <p className="text-sm text-slate-700 dark:text-slate-200">{n.summary}</p>
+                          <div className="text-slate-500 dark:text-slate-400">
+                            Incident date:{' '}
+                            <span className="font-mono tabular-nums">{n.incidentDate}</span>
+                            {n.showCauseDeadline ? (
+                              <>
+                                {' · '}Response due:{' '}
+                                <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                                  {n.showCauseDeadline}
+                                </span>
+                              </>
+                            ) : null}
+                            {n.outcomeAction ? ` · Outcome: ${n.outcomeAction.replace(/_/g, ' ')}` : ''}
+                          </div>
+                          {n.resolutionNotes && (
+                            <p className="text-slate-600 dark:text-slate-300 pt-1">
+                              Resolution: {n.resolutionNotes}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
               </div>
             )}
           </>

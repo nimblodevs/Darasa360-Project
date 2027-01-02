@@ -33,10 +33,20 @@ interface StaffLeaveRequestRow {
   startDate: string;
   endDate: string;
   daysCount: number;
+  isHalfDay?: boolean;
+  workingDaysBasis?: 'MON_FRI' | 'MON_SAT';
+  chargeableLeaveDays?: number;
+  weekendDaysExcluded?: number;
+  publicHolidaysExcluded?: number;
+  paidDaysPortion?: number;
+  halfPayDaysPortion?: number;
+  unpaidDaysPortion?: number;
+  effectiveUnpaidLeaveDays?: number;
+  payrollDeductedInRunId?: string | null;
   reason: string;
   hasAttachment: boolean;
   attachmentName: string | null;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
   reviewedByName: string | null;
   reviewNote: string | null;
   createdAt: string;
@@ -262,7 +272,7 @@ export function StaffLeaveQueuePanel({
             Staff Leave Requests Queue
           </h3>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Review self-service annual, sick, and compassionate leave applications.
+            Review leave requests with Kenyan working-day exclusions and sick-off pay split calculations.
           </p>
         </div>
         <select
@@ -303,10 +313,25 @@ export function StaffLeaveQueuePanel({
                   >
                     {r.status}
                   </span>
+                  {r.payrollDeductedInRunId && (
+                    <span className="text-[11px] font-semibold text-[#1B6E1B] dark:text-[#4ade80]">
+                      · Synced to Payroll Run
+                    </span>
+                  )}
                 </div>
                 <div className="text-slate-500">
-                  {r.startDate} to {r.endDate} ({r.daysCount} day{r.daysCount === 1 ? '' : 's'}) · {r.campusName || 'Campus'}
+                  {r.startDate} to {r.endDate} ({r.chargeableLeaveDays ?? r.daysCount} working day{(r.chargeableLeaveDays ?? r.daysCount) === 1 ? '' : 's'}
+                  {r.isHalfDay ? ' · Half-day' : ''})
+                  {((r.weekendDaysExcluded ?? 0) > 0 || (r.publicHolidaysExcluded ?? 0) > 0)
+                    ? ` · Excluded: ${r.weekendDaysExcluded ?? 0} wknd, ${r.publicHolidaysExcluded ?? 0} holiday`
+                    : ''}
+                  {' · '}{r.campusName || 'Campus'}
                 </div>
+                {((r.halfPayDaysPortion ?? 0) > 0 || (r.unpaidDaysPortion ?? 0) > 0) && (
+                  <div className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                    Pay Split: {r.paidDaysPortion ?? 0}d Full · {r.halfPayDaysPortion ?? 0}d Half · {r.unpaidDaysPortion ?? 0}d Unpaid (Payroll Unpaid Eq: {r.effectiveUnpaidLeaveDays ?? 0}d)
+                  </div>
+                )}
                 <div className="text-slate-700 dark:text-slate-300">{r.reason}</div>
                 {r.hasAttachment && (
                   <button

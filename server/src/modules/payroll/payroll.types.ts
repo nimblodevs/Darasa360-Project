@@ -148,6 +148,7 @@ export interface SchoolPayrollSettingsRecord {
 
 export interface CustomPayrollLineItem {
   id: string;
+  code?: string;
   label: string;
   type: 'ALLOWANCE' | 'DEDUCTION';
   amountCents: number;
@@ -157,6 +158,14 @@ export interface CustomPayrollLineItem {
   isPreTax: boolean;
   note?: string | null;
 }
+
+export const RECONCILIATION_STATUSES = [
+  'UNRECONCILED',
+  'IN_PROGRESS',
+  'VARIANCE_FLAGGED',
+  'RECONCILED',
+] as const;
+export type ReconciliationStatus = (typeof RECONCILIATION_STATUSES)[number];
 
 export interface StaffPayrollProfileRecord {
   id: string;
@@ -344,6 +353,59 @@ export interface PayrollRunReviewRecord {
   createdAt: string;
 }
 
+export interface HrPayrollUnpaidLeaveSnapshot {
+  staffId: string;
+  effectiveUnpaidLeaveDays: number;
+  halfPaySickDays: number;
+  unpaidOnlyDays: number;
+  deductedLeaveRequestIds: string[];
+  annualLeaveBalanceDays: number | null;
+  breakdown: Array<{
+    requestId: string;
+    category: string;
+    startDate: string;
+    endDate: string;
+    chargeableDays: number;
+    effectiveUnpaidDays: number;
+    halfPayDays: number;
+  }>;
+}
+
+export interface HrPayrollExitSettlementSnapshot {
+  exitCaseId: string;
+  staffId: string;
+  exitType: string;
+  exitDate: string;
+  unusedAnnualLeaveDays: number;
+  estimatedLeaveEncashmentCents: number;
+}
+
+export interface HrPayrollIntegrationHooks {
+  getPayrollUnpaidLeaveInputs: (
+    schoolId: string,
+    periodYear: number,
+    periodMonth: number
+  ) => Map<string, HrPayrollUnpaidLeaveSnapshot>;
+  getPayrollExitSettlementInputs: (
+    schoolId: string,
+    periodYear: number,
+    periodMonth: number
+  ) => Map<string, HrPayrollExitSettlementSnapshot>;
+  lockLeaveRequestsInPayrollRun: (
+    schoolId: string,
+    leaveRequestIds: ReadonlyArray<string>,
+    runId: string
+  ) => void;
+  releaseLeaveRequestsForVoidedRun: (schoolId: string, runId: string) => void;
+  markExitCasesSettledInPayroll: (
+    schoolId: string,
+    staffIds: ReadonlyArray<string>,
+    runId: string,
+    actorUserId: string
+  ) => void;
+  releaseExitCasesForVoidedRun: (schoolId: string, runId: string) => void;
+}
+
 export interface PayrollEntryRecord {
   id: string;
   organizationId: string;
@@ -383,6 +445,14 @@ export interface PayrollEntryRecord {
   unpaidLeaveDays: number;
   payableDays: number;
   isProrated: boolean;
+  // HR Leave & Exit snapshots
+  halfPaySickDays?: number;
+  deductedLeaveRequestIds?: string[];
+  leaveBreakdown?: HrPayrollUnpaidLeaveSnapshot['breakdown'];
+  annualLeaveBalanceDays?: number | null;
+  exitCaseId?: string | null;
+  leaveEncashmentDays?: number;
+  leaveEncashmentCents?: number;
   // Earnings & custom adjustments
   baseBasicSalaryCents: number;
   baseHousingAllowanceCents: number;
@@ -417,6 +487,7 @@ export interface PayrollEntryRecord {
   housingLevyEmployerCents: number;
   voluntaryPensionCents: number;
   employerRbaMatchCents: number;
+  excessEmployerPensionBenefitCents?: number;
   allowablePensionCents: number;
   postRetirementMedicalFundCents: number;
   allowableMedicalFundCents: number;
@@ -442,6 +513,7 @@ export interface PayrollEntryRecord {
   bouncedAt: string | null;
   bouncedBy: string | null;
   bounceReason: string | null;
+  bankReturnReference?: string | null;
   reissuedAt: string | null;
   reissuedBy: string | null;
   reissueReference: string | null;

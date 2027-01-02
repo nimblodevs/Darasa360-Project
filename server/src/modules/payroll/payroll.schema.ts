@@ -147,7 +147,7 @@ export const CreatePayrollRunSchema = z.object({
 });
 
 export const UpdatePayrollEntrySchema = z.object({
-  unpaidLeaveDays: z.number().int().min(0).max(31).optional(),
+  unpaidLeaveDays: z.number().min(0).max(31).optional(),
   overtimeCents: z.number().int().min(0).optional(),
   bonusCents: z.number().int().min(0).optional(),
   leavePayCents: z.number().int().min(0).optional(),
@@ -158,16 +158,44 @@ export const UpdatePayrollEntrySchema = z.object({
   adjustmentNote: z.string().trim().max(300).nullable().optional(),
 }).strict();
 
-export const AddCustomLineItemSchema = z.object({
-  label: z.string().trim().min(2).max(100),
-  type: z.enum(['ALLOWANCE', 'DEDUCTION']),
-  amountCents: z.number().int().positive(),
-  isTaxable: z.boolean().default(true),
-  isPensionable: z.boolean().default(false),
-  isProratable: z.boolean().default(false),
-  isPreTax: z.boolean().default(false),
-  note: z.string().trim().max(200).nullable().optional(),
-});
+export const AddCustomLineItemSchema = z
+  .object({
+    code: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .min(2)
+      .max(40)
+      .regex(/^[A-Z0-9_]+$/, 'Use uppercase letters, numbers, or underscores (e.g., DUTY_ALLOWANCE).')
+      .optional(),
+    label: z.string().trim().min(2).max(100),
+    type: z.enum(['ALLOWANCE', 'DEDUCTION']),
+    amountCents: z.number().int().positive(),
+    isTaxable: z.boolean().default(true),
+    isPensionable: z.boolean().default(false),
+    isProratable: z.boolean().default(false),
+    isPreTax: z.boolean().default(false),
+    note: z.string().trim().max(250).nullable().optional(),
+    notes: z.string().trim().max(250).nullable().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.type === 'DEDUCTION' && (val.isPensionable || val.isProratable)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Deductions cannot be marked as pensionable or proratable.',
+      });
+    }
+    if (val.type === 'ALLOWANCE' && val.isPreTax) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Allowances cannot use the isPreTax deduction flag.',
+      });
+    }
+  })
+  .transform(({ notes, note, ...rest }) => ({
+    ...rest,
+    note: note ?? notes ?? null,
+  }));
 
 export const SubmitPayrollRunSchema = z.object({
   submissionNote: z.string().trim().max(500).optional(),
@@ -203,12 +231,53 @@ export const VoidPayrollRunSchema = z.object({
     .max(1000),
 });
 
-export const MarkEntryBouncedSchema = z.object({
-  reason: z.string().trim().min(5, 'Provide the bank or M-Pesa failure reason.').max(500),
-});
+export const MarkEntryBouncedSchema = z
+  .object({
+    reason: z.string().trim().min(5, 'Provide the bank or M-Pesa failure reason.').max(500).optional(),
+    bounceReason: z.string().trim().min(5, 'Provide the bank or M-Pesa failure reason.').max(500).optional(),
+    bankReturnReference: z.string().trim().max(120).nullable().optional(),
+    bouncedAt: z.string().datetime().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (!val.reason && !val.bounceReason) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Provide the bank or M-Pesa failure reason.',
+        path: ['reason'],
+      });
+    }
+  })
+  .transform((val) => ({
+    reason: (val.reason ?? val.bounceReason)!,
+    bankReturnReference: val.bankReturnReference ?? null,
+    bouncedAt: val.bouncedAt,
+  }));
 
-export const ReissueEntryPaymentSchema = z.object({
-  reissueReference: z.string().trim().min(3, 'Provide the reissue transfer reference.').max(120),
+export const ReissueEntryPaymentSchema = z
+  .object({
+    reissueReference: z.string().trim().min(3, 'Provide the reissue transfer reference.').max(120).optional(),
+    reissueDisbursementReference: z.string().trim().min(3, 'Provide the reissue transfer reference.').max(120).optional(),
+    reissuedAt: z.string().datetime().optional(),
+    useUpdatedProfileBankDetails: z.boolean().default(true),
+  })
+  .superRefine((val, ctx) => {
+    if (!val.reissueReference && !val.reissueDisbursementReference) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Provide the reissue transfer reference.',
+        path: ['reissueReference'],
+      });
+    }
+  })
+  .transform((val) => ({
+    reissueReference: (val.reissueReference ?? val.reissueDisbursementReference)!,
+    reissuedAt: val.reissuedAt,
+    useUpdatedProfileBankDetails: val.useUpdatedProfileBankDetails,
+  }));
+
+export const FinalizeReconciliationSchema = z.object({
+  signOffNotes: z.string().trim().max(500).optional(),
+  acknowledgeBouncedLiability: z.boolean().default(false),
 });
 
 export const ImportStatementSchema = z.object({

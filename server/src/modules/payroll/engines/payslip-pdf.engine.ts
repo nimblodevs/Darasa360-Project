@@ -17,9 +17,10 @@ import {
   renderFormalVoucherPdf,
   renderModernSplitPdf,
 } from './payslip-templates.ts';
+import { prorateAmountCents } from './proration.engine.ts';
 
 export { PAYSLIP_TEMPLATE_CATALOG };
-export const PAYSLIP_TEMPLATE_VERSION = 6;
+export const PAYSLIP_TEMPLATE_VERSION = 7;
 export const DEFAULT_P9A_REF_NO = 'CIT/1037/2/2003/3';
 
 export interface PayslipYtdSummary {
@@ -502,6 +503,17 @@ export class PayslipPdfEngine {
     // ------------------------------------------------------------------
     // 3. STACKED FULL-WIDTH EARNINGS (incl. Taxable Pay), THEN DEDUCTIONS (incl. PAYE)
     // ------------------------------------------------------------------
+    const resolveLineItemCents = (item: PayrollEntryRecord['lineItems'][number]): number =>
+      item.isProratable && entry.totalPeriodDays > 0
+        ? prorateAmountCents(item.amountCents, {
+            totalPeriodDays: entry.totalPeriodDays,
+            employedDays: entry.employedDays,
+            unpaidLeaveDays: entry.unpaidLeaveDays,
+            payableDays: entry.payableDays,
+            isProrated: entry.isProrated,
+          })
+        : item.amountCents;
+
     const earnings: Array<[string, number, boolean?]> = (
       [
         ['Basic Salary', entry.proratedBasicSalaryCents],
@@ -513,18 +525,29 @@ export class PayslipPdfEngine {
         ['Leave Pay / Allowance', entry.leavePayCents],
         ...entry.lineItems
           .filter((i) => i.type === 'ALLOWANCE')
-          .map((i): [string, number] => [i.label, i.amountCents]),
+          .map((i): [string, number] => [i.label, resolveLineItemCents(i)]),
       ] as Array<[string, number]>
     ).filter(([, amt]) => amt > 0);
 
     const isRbaTier2 =
       (entry.nssfTier2Destination ?? (settings.nssfTier2ContractedOut ? 'RBA_SCHEME' : 'NSSF')) ===
       'RBA_SCHEME';
+    const tier2Label = isRbaTier2
+      ? settings.rbaSchemeName
+        ? `NSSF Tier II (${settings.rbaSchemeName})`
+        : 'NSSF Tier II (RBA Scheme)'
+      : 'NSSF Tier II (6%)';
+
+    const customDeductionItems = entry.lineItems.filter((i) => i.type === 'DEDUCTION');
+    const postTaxCustomSum = customDeductionItems
+      .filter((i) => !i.isPreTax)
+      .reduce((acc, i) => acc + resolveLineItemCents(i), 0);
+    const residualOtherPostTax = Math.max(0, entry.otherPostTaxDeductionsCents - postTaxCustomSum);
 
     const deductions: Array<[string, number]> = (
       [
         ['NSSF Tier I (6%)', entry.nssfTier1EmployeeCents],
-        [isRbaTier2 ? 'NSSF Tier II (RBA Scheme)' : 'NSSF Tier II (6%)', entry.nssfTier2EmployeeCents],
+        [tier2Label, entry.nssfTier2EmployeeCents],
         ['SHIF / SHA (2.75%)', entry.shifEmployeeCents],
         ['Affordable Housing Levy (1.5%)', entry.housingLevyEmployeeCents],
         ['PAYE Income Tax', entry.netPayeCents],
@@ -533,17 +556,17 @@ export class PayslipPdfEngine {
         ['HELB Loan Recovery', entry.helbDeductionCents],
         ['Sacco / Staff Welfare', entry.saccoDeductionCents],
         ['Salary Advance / Loan Recovery', entry.advanceRecoveryCents],
-        ['Other Post-Tax Deductions', entry.otherPostTaxDeductionsCents],
-        ...entry.lineItems
-          .filter((i) => i.type === 'DEDUCTION')
-          .map((i): [string, number] => [i.label, i.amountCents]),
+        ['Other Post-Tax Deductions', residualOtherPostTax],
+        ...customDeductionItems.map((i): [string, number] => [i.label, resolveLineItemCents(i)]),
       ] as Array<[string, number]>
     ).filter(([, amt]) => amt > 0);
 
     // Taxable Pay rows embedded directly inside the Earnings card (below Total Gross Pay)
+    const taxableNonCashCents =
+      entry.nonCashBenefitsCents + (entry.excessEmployerPensionBenefitCents ?? 0);
     const taxableSubRows: Array<[string, string, boolean?]> = [
-      ...(entry.nonCashBenefitsCents > 0
-        ? ([['Add: Non-Cash Benefits (Taxable Info)*', kes(entry.nonCashBenefitsCents)]] as Array<[string, string]>)
+      ...(taxableNonCashCents > 0
+        ? ([['Add: Non-Cash / Excess Benefit*', kes(taxableNonCashCents)]] as Array<[string, string]>)
         : []),
       ['Less: Allowable Pension (NSSF + RBA)', `(${kes(entry.allowablePensionCents)})`],
       ['Less: SHIF / SHA & Housing Levy', `(${kes(entry.shifEmployeeCents + entry.housingLevyEmployeeCents)})`],
@@ -796,10 +819,29 @@ export class PayslipPdfEngine {
     });
     page.drawRectangle({ x: mx, y: netBottom, width: 4, height: netH, color: forest });
 
+    const leaveParts: string[] = [`${entry.payableDays}/${entry.totalPeriodDays}d`];
+    if ((entry.unpaidLeaveDays ?? 0) > 0) {
+      leaveParts.push(`Unpaid ${entry.unpaidLeaveDays}d`);
+    }
+    if ((entry.halfPaySickDays ?? 0) > 0) {
+      leaveParts.push(`Half-Pay Sick ${entry.halfPaySickDays}d`);
+    }
+    if (entry.annualLeaveBalanceDays !== undefined && entry.annualLeaveBalanceDays !== null) {
+      leaveParts.push(`Leave Bal ${entry.annualLeaveBalanceDays}d`);
+    }
+    if ((entry.leaveEncashmentDays ?? 0) > 0) {
+      leaveParts.push(`Encashed ${entry.leaveEncashmentDays}d`);
+    }
+
     page.drawText('NET PAY', { x: mx + 14, y: netBottom + 27.0, size: 8.4, font: fontBold, color: forest });
     page.drawText(
-      `Gross ${kes(entry.grossPayCents)}  -  Deductions ${kes(entry.totalDeductionsCents)}  •  Paid ${payDateLabel} (${entry.payableDays}/${entry.totalPeriodDays} days)`,
-      { x: mx + 62, y: netBottom + 27.0, size: 7.0, font, color: slate }
+      fitText(
+        `Gross ${kes(entry.grossPayCents)}  -  Deductions ${kes(entry.totalDeductionsCents)}  •  Paid ${payDateLabel} (${leaveParts.join(' · ')})`,
+        font,
+        6.8,
+        cw - 180
+      ),
+      { x: mx + 62, y: netBottom + 27.0, size: 6.8, font, color: slate }
     );
     drawRightText(page, `KES ${kes(entry.netPayCents)}`, rightX - 12, netBottom + 24.0, fontBold, 13.5, forest);
 

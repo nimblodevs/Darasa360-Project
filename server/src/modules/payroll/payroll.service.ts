@@ -20,6 +20,7 @@ import {
   EDITABLE_PAYROLL_STATUSES,
   PAYROLL_STATE_TRANSITIONS,
   type CustomPayrollLineItem,
+  type HrPayrollIntegrationHooks,
   type KenyaBankInfo,
   type KenyaStatutoryRateConfig,
   type NssfTier2Destination,
@@ -111,13 +112,27 @@ function sanitizeEntryForResponse(entry: PayrollEntryRecord) {
   return rest;
 }
 
+export function sumPreTaxCustomDeductions(entry: PayrollEntryRecord): number {
+  const ratioProration = {
+    totalPeriodDays: entry.totalPeriodDays,
+    employedDays: entry.employedDays,
+    unpaidLeaveDays: entry.unpaidLeaveDays,
+    payableDays: Math.max(0, entry.employedDays - entry.unpaidLeaveDays),
+    isProrated: Math.max(0, entry.employedDays - entry.unpaidLeaveDays) < entry.totalPeriodDays,
+  };
+  return (entry.lineItems ?? [])
+    .filter((i) => i.type === 'DEDUCTION' && i.isPreTax)
+    .reduce((acc, i) => acc + (i.isProratable ? prorateAmountCents(i.amountCents, ratioProration) : i.amountCents), 0);
+}
+
 export class PayrollService {
   constructor(
     private readonly repo: PayrollRepository,
     private readonly storage: PayrollStorageService,
     private readonly audit: AuditService,
     private readonly events: DomainEventBus,
-    private readonly postLedgerJournal?: (input: PostSystemJournalInput) => unknown
+    private readonly postLedgerJournal?: (input: PostSystemJournalInput) => unknown,
+    private readonly hrHooks?: HrPayrollIntegrationHooks
   ) {}
 
   public listKenyaBanks(): KenyaBankInfo[] {
@@ -845,6 +860,7 @@ export class PayrollService {
       housingLevyEmployeeCents: calc.housingLevyEmployeeCents,
       housingLevyEmployerCents: calc.housingLevyEmployerCents,
       allowablePensionCents: calc.allowablePensionCents,
+      excessEmployerPensionBenefitCents: calc.excessEmployerPensionBenefitCents,
       allowableMedicalFundCents: calc.allowableMedicalFundCents,
       allowableMortgageInterestCents: calc.allowableMortgageInterestCents,
       disabilityExemptionAppliedCents: calc.disabilityExemptionAppliedCents,
@@ -921,8 +937,20 @@ export class PayrollService {
     const settings = this.repo.getSettings(schoolId, organizationId);
     const rateConfig = this.repo.getStatutoryConfigForPeriod(schoolId, input.periodYear, input.periodMonth);
 
+    const hrLeaveMap = this.hrHooks?.getPayrollUnpaidLeaveInputs(
+      schoolId,
+      input.periodYear,
+      input.periodMonth
+    );
+    const hrExitMap = this.hrHooks?.getPayrollExitSettlementInputs(
+      schoolId,
+      input.periodYear,
+      input.periodMonth
+    );
+
     const activeStaff = this.repo.getDb().tables.staffProfiles.filter((s) => {
-      if (s.schoolId !== schoolId || s.deletedAt !== null || s.status === 'INACTIVE') return false;
+      if (s.schoolId !== schoolId || s.deletedAt !== null) return false;
+      if (s.status === 'INACTIVE' && !hrExitMap?.has(s.id)) return false;
       if (input.campusId && s.campusId !== input.campusId) return false;
       if (!isSchoolWidePayroll(ctx) && !ctx.authorizedCampusIds?.includes(s.campusId)) return false;
       return true;
@@ -952,12 +980,17 @@ export class PayrollService {
         profile.otherAllowancesCents;
       if (totalBaseEarnings <= 0) continue;
 
+      const hrLeave = hrLeaveMap?.get(staff.id);
+      const hrExit = hrExitMap?.get(staff.id);
+      const unpaidLeaveDays = hrLeave?.effectiveUnpaidLeaveDays ?? 0;
+      const exitDate = hrExit?.exitDate ?? staff.contractEndDate ?? null;
+
       const proration = calculateProration({
         periodYear: input.periodYear,
         periodMonth: input.periodMonth,
         hireDate: staff.hireDate ?? null,
-        exitDate: null,
-        unpaidLeaveDays: 0,
+        exitDate,
+        unpaidLeaveDays,
         basis: settings.prorationBasis,
       });
 
@@ -965,7 +998,30 @@ export class PayrollService {
       const pHouse = prorateAmountCents(profile.housingAllowanceCents, proration);
       const pTransport = prorateAmountCents(profile.transportAllowanceCents, proration);
       const pOther = prorateAmountCents(profile.otherAllowancesCents, proration);
-      const grossPayCents = pBasic + pHouse + pTransport + pOther;
+
+      const autoLineItems: CustomPayrollLineItem[] = [];
+      let encashmentCents = 0;
+      if (hrExit && hrExit.unusedAnnualLeaveDays > 0 && proration.totalPeriodDays > 0) {
+        encashmentCents = Math.round(
+          (profile.basicSalaryCents * hrExit.unusedAnnualLeaveDays) / proration.totalPeriodDays
+        );
+        if (encashmentCents > 0) {
+          autoLineItems.push({
+            id: generateUuid(),
+            code: 'LEAVE_ENCASHMENT',
+            label: `Leave Encashment (${hrExit.unusedAnnualLeaveDays}d)`,
+            type: 'ALLOWANCE',
+            amountCents: encashmentCents,
+            isTaxable: true,
+            isPensionable: false,
+            isProratable: false,
+            isPreTax: false,
+            note: `Unused annual leave payout on ${hrExit.exitType.toLowerCase()} (${hrExit.exitDate})`,
+          });
+        }
+      }
+
+      const grossPayCents = pBasic + pHouse + pTransport + pOther + encashmentCents;
       const pensionablePayCents = pBasic + pHouse;
 
       const resolvedTier2Dest: NssfTier2Destination =
@@ -1046,9 +1102,16 @@ export class PayrollService {
         mpesaPhoneMasked: profile.mpesaPhoneMasked,
         totalPeriodDays: proration.totalPeriodDays,
         employedDays: proration.employedDays,
-        unpaidLeaveDays: 0,
+        unpaidLeaveDays: proration.unpaidLeaveDays,
         payableDays: proration.payableDays,
         isProrated: proration.isProrated,
+        halfPaySickDays: hrLeave?.halfPaySickDays ?? 0,
+        deductedLeaveRequestIds: hrLeave?.deductedLeaveRequestIds ?? [],
+        leaveBreakdown: hrLeave?.breakdown ?? [],
+        annualLeaveBalanceDays: hrLeave?.annualLeaveBalanceDays ?? null,
+        exitCaseId: hrExit?.exitCaseId ?? null,
+        leaveEncashmentDays: hrExit?.unusedAnnualLeaveDays ?? 0,
+        leaveEncashmentCents: encashmentCents,
         baseBasicSalaryCents: profile.basicSalaryCents,
         baseHousingAllowanceCents: profile.housingAllowanceCents,
         baseTransportAllowanceCents: profile.transportAllowanceCents,
@@ -1063,7 +1126,7 @@ export class PayrollService {
         nonCashBenefitsCents: 0,
         unpaidLeaveDeductionCents: 0,
         scheduledLoanIds: scheduledLoans.items.map((l) => l.loanId),
-        lineItems: [],
+        lineItems: autoLineItems,
         nssfTier2Destination: resolvedTier2Dest,
         ...calc,
         adjustmentNote: null,
@@ -1228,7 +1291,16 @@ export class PayrollService {
       throw new ApiError(404, 'PAYROLL_ENTRY_NOT_FOUND', 'Payroll entry not found.');
     }
 
-    const newItem: CustomPayrollLineItem = { ...item, id: generateUuid() };
+    const generatedCode =
+      item.code?.trim().toUpperCase() ||
+      item.label
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 32) ||
+      'CUSTOM_ITEM';
+    const newItem: CustomPayrollLineItem = { ...item, code: generatedCode, id: generateUuid() };
     const settings = this.repo.getSettings(schoolId, organizationId);
     const rateConfig = this.repo.getStatutoryConfigForPeriod(schoolId, run.periodYear, run.periodMonth);
     const nextEntry = this.computeEntryAmounts(
@@ -1363,6 +1435,7 @@ export class PayrollService {
     const { organizationId, schoolId } = requireSchoolContext(ctx);
     const run = this.repo.findRunById(schoolId, runId);
     if (!run) throw new ApiError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run not found.');
+    assertPayrollCampusAccess(ctx, run.campusId);
     this.assertValidTransition(run.status, 'RETURNED');
 
     const updated = this.repo.transitionRunStatus({
@@ -1396,11 +1469,144 @@ export class PayrollService {
     return updated;
   }
 
+  private buildAccrualJournalLines(
+    schoolId: string,
+    run: PayrollRunRecord,
+    entries: PayrollEntryRecord[],
+    settings: SchoolPayrollSettingsRecord
+  ) {
+    const sum = (fn: (e: PayrollEntryRecord) => number) =>
+      entries.reduce((acc, e) => acc + fn(e), 0);
+
+    const isRbaTier2 = (e: PayrollEntryRecord) =>
+      (e.nssfTier2Destination ?? (settings.nssfTier2ContractedOut ? 'RBA_SCHEME' : 'NSSF')) ===
+      'RBA_SCHEME';
+
+    const grossCents = sum((e) => e.grossPayCents);
+    const empNssf = sum((e) =>
+      isRbaTier2(e) ? e.nssfTier1EmployeeCents : e.nssfTotalEmployeeCents
+    );
+    const emprNssf = sum((e) =>
+      isRbaTier2(e) ? e.nssfTier1EmployerCents : e.nssfTotalEmployerCents
+    );
+    const rbaTier2Total = sum((e) =>
+      isRbaTier2(e) ? e.nssfTier2EmployeeCents + e.nssfTier2EmployerCents : 0
+    );
+    const rbaPensionPayable =
+      sum((e) => e.voluntaryPensionCents + sumPreTaxCustomDeductions(e) + e.employerRbaMatchCents) +
+      rbaTier2Total;
+    const emprAhl = sum((e) => e.housingLevyEmployerCents);
+    const empAhl = sum((e) => e.housingLevyEmployeeCents);
+    const nita = sum((e) => e.nitaEmployerLevyCents);
+    const totalEmprNssfAndTier2 = sum((e) => e.nssfTotalEmployerCents);
+    const emprStatutoryTotal =
+      totalEmprNssfAndTier2 + emprAhl + sum((e) => e.employerRbaMatchCents) + nita;
+
+    const netPay = sum((e) => e.netPayCents);
+    const paye = sum((e) => e.netPayeCents);
+    const shif = sum((e) => e.shifEmployeeCents);
+    const advances = sum((e) => e.advanceRecoveryCents);
+    const thirdParty = sum(
+      (e) =>
+        e.helbDeductionCents +
+        e.saccoDeductionCents +
+        e.postRetirementMedicalFundCents +
+        e.otherPostTaxDeductionsCents
+    );
+
+    const campusNameById = new Map(
+      this.repo
+        .getDb()
+        .tables.campuses.filter((c) => c.schoolId === schoolId && c.deletedAt === null)
+        .map((c) => [c.id, c.name])
+    );
+    const allocateByCampus = (amountCents: number, entry: PayrollEntryRecord, map: Map<string, number>) => {
+      if (amountCents <= 0) return;
+      const allocs =
+        entry.campusAllocations && entry.campusAllocations.length > 0
+          ? entry.campusAllocations
+          : [{ campusId: entry.campusId || run.campusId || '', percentage: 100 }];
+      let allocated = 0;
+      let largestCampusId = allocs[0].campusId;
+      let largestPct = -1;
+      const shares: Array<{ campusId: string; cents: number }> = [];
+      for (const a of allocs) {
+        if (a.percentage > largestPct) {
+          largestPct = a.percentage;
+          largestCampusId = a.campusId;
+        }
+        const share = Math.round((amountCents * a.percentage) / 100);
+        shares.push({ campusId: a.campusId, cents: share });
+        allocated += share;
+      }
+      const remainder = amountCents - allocated;
+      if (remainder !== 0) {
+        const target = shares.find((s) => s.campusId === largestCampusId) ?? shares[0];
+        target.cents += remainder;
+      }
+      for (const s of shares) {
+        if (s.cents <= 0) continue;
+        const key = s.campusId || run.campusId || '';
+        map.set(key, (map.get(key) ?? 0) + s.cents);
+      }
+    };
+
+    const grossByCampus = new Map<string, number>();
+    const emprStatByCampus = new Map<string, number>();
+    for (const e of entries) {
+      allocateByCampus(e.grossPayCents, e, grossByCampus);
+      const eEmprStat =
+        e.nssfTotalEmployerCents +
+        e.housingLevyEmployerCents +
+        e.employerRbaMatchCents +
+        e.nitaEmployerLevyCents;
+      allocateByCampus(eEmprStat, e, emprStatByCampus);
+    }
+
+    const grossLines = Array.from(grossByCampus.entries()).map(([cid, cents]) => ({
+      accountCode: '5100',
+      debitCents: cents,
+      creditCents: 0,
+      campusId: cid || run.campusId,
+      description:
+        grossByCampus.size > 1
+          ? `Gross salaries & allowances (${campusNameById.get(cid) ?? 'Campus'})`
+          : 'Gross salaries & allowances',
+    }));
+
+    const emprStatLines = Array.from(emprStatByCampus.entries()).map(([cid, cents]) => ({
+      accountCode: '5110',
+      debitCents: cents,
+      creditCents: 0,
+      campusId: cid || run.campusId,
+      description:
+        emprStatByCampus.size > 1
+          ? `Employer NSSF/AHL/RBA/NITA (${campusNameById.get(cid) ?? 'Campus'})`
+          : 'Employer NSSF/AHL/RBA/NITA',
+    }));
+
+    void grossCents;
+    return [
+      ...grossLines,
+      ...(emprStatutoryTotal > 0 ? emprStatLines : []),
+      ...(netPay > 0 ? [{ accountCode: '2110', debitCents: 0, creditCents: netPay, description: 'Net salaries payable' }] : []),
+      ...(paye > 0 ? [{ accountCode: '2120', debitCents: 0, creditCents: paye, description: 'PAYE payable' }] : []),
+      ...(empAhl + emprAhl > 0 ? [{ accountCode: '2125', debitCents: 0, creditCents: empAhl + emprAhl, description: 'AHL payable' }] : []),
+      ...(empNssf + emprNssf > 0 ? [{ accountCode: '2130', debitCents: 0, creditCents: empNssf + emprNssf, description: 'NSSF payable' }] : []),
+      ...(shif > 0 ? [{ accountCode: '2135', debitCents: 0, creditCents: shif, description: 'SHA/SHIF payable' }] : []),
+      ...(rbaPensionPayable > 0 ? [{ accountCode: '2140', debitCents: 0, creditCents: rbaPensionPayable, description: 'RBA pension payable' }] : []),
+      ...(nita > 0 ? [{ accountCode: '2145', debitCents: 0, creditCents: nita, description: 'NITA levy payable' }] : []),
+      ...(advances > 0 ? [{ accountCode: '1250', debitCents: 0, creditCents: advances, description: 'Staff advance/loan recovery' }] : []),
+      ...(thirdParty > 0 ? [{ accountCode: '2150', debitCents: 0, creditCents: thirdParty, description: 'HELB, Sacco & other deductions' }] : []),
+    ];
+  }
+
   public approveRun(ctx: AuthzContext, runId: string, approvalNote?: string): PayrollRunRecord {
     assertPayrollApprove(ctx);
     const { organizationId, schoolId } = requireSchoolContext(ctx);
     const run = this.repo.findRunById(schoolId, runId);
     if (!run) throw new ApiError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run not found.');
+    assertPayrollCampusAccess(ctx, run.campusId);
     this.assertValidTransition(run.status, 'APPROVED');
 
     const settings = this.repo.getSettings(schoolId, organizationId);
@@ -1430,129 +1636,7 @@ export class PayrollService {
 
       // Synchronous atomic GL accrual journal posting
       if (this.postLedgerJournal && entries.length > 0) {
-        const sum = (fn: (e: PayrollEntryRecord) => number) =>
-          entries.reduce((acc, e) => acc + fn(e), 0);
-
-        const isRbaTier2 = (e: PayrollEntryRecord) =>
-          (e.nssfTier2Destination ?? (settings.nssfTier2ContractedOut ? 'RBA_SCHEME' : 'NSSF')) ===
-          'RBA_SCHEME';
-
-        const grossCents = sum((e) => e.grossPayCents);
-        const empNssf = sum((e) =>
-          isRbaTier2(e) ? e.nssfTier1EmployeeCents : e.nssfTotalEmployeeCents
-        );
-        const emprNssf = sum((e) =>
-          isRbaTier2(e) ? e.nssfTier1EmployerCents : e.nssfTotalEmployerCents
-        );
-        const rbaTier2Total = sum((e) =>
-          isRbaTier2(e) ? e.nssfTier2EmployeeCents + e.nssfTier2EmployerCents : 0
-        );
-        const rbaPensionPayable =
-          sum((e) => e.voluntaryPensionCents + e.employerRbaMatchCents) + rbaTier2Total;
-        const emprAhl = sum((e) => e.housingLevyEmployerCents);
-        const empAhl = sum((e) => e.housingLevyEmployeeCents);
-        const nita = sum((e) => e.nitaEmployerLevyCents);
-        const totalEmprNssfAndTier2 = sum((e) => e.nssfTotalEmployerCents);
-        const emprStatutoryTotal =
-          totalEmprNssfAndTier2 + emprAhl + sum((e) => e.employerRbaMatchCents) + nita;
-
-        const netPay = sum((e) => e.netPayCents);
-        const paye = sum((e) => e.netPayeCents);
-        const shif = sum((e) => e.shifEmployeeCents);
-        const advances = sum((e) => e.advanceRecoveryCents);
-        const thirdParty = sum(
-          (e) =>
-            e.helbDeductionCents +
-            e.saccoDeductionCents +
-            e.postRetirementMedicalFundCents +
-            e.otherPostTaxDeductionsCents
-        );
-
-        const campusNameById = new Map(
-          this.repo
-            .getDb()
-            .tables.campuses.filter((c) => c.schoolId === schoolId && c.deletedAt === null)
-            .map((c) => [c.id, c.name])
-        );
-        const allocateByCampus = (amountCents: number, entry: PayrollEntryRecord, map: Map<string, number>) => {
-          if (amountCents <= 0) return;
-          const allocs =
-            entry.campusAllocations && entry.campusAllocations.length > 0
-              ? entry.campusAllocations
-              : [{ campusId: entry.campusId || run.campusId || '', percentage: 100 }];
-          let allocated = 0;
-          let largestCampusId = allocs[0].campusId;
-          let largestPct = -1;
-          const shares: Array<{ campusId: string; cents: number }> = [];
-          for (const a of allocs) {
-            if (a.percentage > largestPct) {
-              largestPct = a.percentage;
-              largestCampusId = a.campusId;
-            }
-            const share = Math.round((amountCents * a.percentage) / 100);
-            shares.push({ campusId: a.campusId, cents: share });
-            allocated += share;
-          }
-          const remainder = amountCents - allocated;
-          if (remainder !== 0) {
-            const target = shares.find((s) => s.campusId === largestCampusId) ?? shares[0];
-            target.cents += remainder;
-          }
-          for (const s of shares) {
-            if (s.cents <= 0) continue;
-            const key = s.campusId || run.campusId || '';
-            map.set(key, (map.get(key) ?? 0) + s.cents);
-          }
-        };
-
-        const grossByCampus = new Map<string, number>();
-        const emprStatByCampus = new Map<string, number>();
-        for (const e of entries) {
-          allocateByCampus(e.grossPayCents, e, grossByCampus);
-          const eEmprStat =
-            e.nssfTotalEmployerCents +
-            e.housingLevyEmployerCents +
-            e.employerRbaMatchCents +
-            e.nitaEmployerLevyCents;
-          allocateByCampus(eEmprStat, e, emprStatByCampus);
-        }
-
-        const grossLines = Array.from(grossByCampus.entries()).map(([cid, cents]) => ({
-          accountCode: '5100',
-          debitCents: cents,
-          creditCents: 0,
-          campusId: cid || run.campusId,
-          description:
-            grossByCampus.size > 1
-              ? `Gross salaries & allowances (${campusNameById.get(cid) ?? 'Campus'})`
-              : 'Gross salaries & allowances',
-        }));
-
-        const emprStatLines = Array.from(emprStatByCampus.entries()).map(([cid, cents]) => ({
-          accountCode: '5110',
-          debitCents: cents,
-          creditCents: 0,
-          campusId: cid || run.campusId,
-          description:
-            emprStatByCampus.size > 1
-              ? `Employer NSSF/AHL/RBA/NITA (${campusNameById.get(cid) ?? 'Campus'})`
-              : 'Employer NSSF/AHL/RBA/NITA',
-        }));
-
-        void grossCents;
-        const lines = [
-          ...grossLines,
-          ...(emprStatutoryTotal > 0 ? emprStatLines : []),
-          ...(netPay > 0 ? [{ accountCode: '2110', debitCents: 0, creditCents: netPay, description: 'Net salaries payable' }] : []),
-          ...(paye > 0 ? [{ accountCode: '2120', debitCents: 0, creditCents: paye, description: 'PAYE payable' }] : []),
-          ...(empAhl + emprAhl > 0 ? [{ accountCode: '2125', debitCents: 0, creditCents: empAhl + emprAhl, description: 'AHL payable' }] : []),
-          ...(empNssf + emprNssf > 0 ? [{ accountCode: '2130', debitCents: 0, creditCents: empNssf + emprNssf, description: 'NSSF payable' }] : []),
-          ...(shif > 0 ? [{ accountCode: '2135', debitCents: 0, creditCents: shif, description: 'SHA/SHIF payable' }] : []),
-          ...(rbaPensionPayable > 0 ? [{ accountCode: '2140', debitCents: 0, creditCents: rbaPensionPayable, description: 'RBA pension payable' }] : []),
-          ...(nita > 0 ? [{ accountCode: '2145', debitCents: 0, creditCents: nita, description: 'NITA levy payable' }] : []),
-          ...(advances > 0 ? [{ accountCode: '1250', debitCents: 0, creditCents: advances, description: 'Staff advance/loan recovery' }] : []),
-          ...(thirdParty > 0 ? [{ accountCode: '2150', debitCents: 0, creditCents: thirdParty, description: 'HELB, Sacco & other deductions' }] : []),
-        ];
+        const lines = this.buildAccrualJournalLines(schoolId, run, entries, settings);
 
         this.postLedgerJournal({
           organizationId,
@@ -1567,6 +1651,18 @@ export class PayrollService {
           actorUserId: ctx.userId,
           lines,
         });
+      }
+
+      // Lock approved unpaid/half-pay leave requests & settle exit encashment cases
+      if (this.hrHooks) {
+        const leaveIds = entries.flatMap((e) => e.deductedLeaveRequestIds ?? []);
+        if (leaveIds.length > 0) {
+          this.hrHooks.lockLeaveRequestsInPayrollRun(schoolId, leaveIds, run.id);
+        }
+        const exitStaffIds = entries.filter((e) => Boolean(e.exitCaseId)).map((e) => e.staffId);
+        if (exitStaffIds.length > 0) {
+          this.hrHooks.markExitCasesSettledInPayroll(schoolId, exitStaffIds, run.id, ctx.userId);
+        }
       }
 
       return transitioned;
@@ -1600,6 +1696,7 @@ export class PayrollService {
     const { organizationId, schoolId } = requireSchoolContext(ctx);
     const run = this.repo.findRunById(schoolId, runId);
     if (!run) throw new ApiError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run not found.');
+    assertPayrollCampusAccess(ctx, run.campusId);
     this.assertValidTransition(run.status, 'PAID');
 
     const timestamp = paidAt ?? new Date().toISOString();
@@ -1713,9 +1810,11 @@ export class PayrollService {
     const { organizationId, schoolId } = requireSchoolContext(ctx);
     const run = this.repo.findRunById(schoolId, runId);
     if (!run) throw new ApiError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run not found.');
+    assertPayrollCampusAccess(ctx, run.campusId);
     this.assertValidTransition(run.status, 'VOIDED');
 
     const previousStatus = run.status;
+    const settings = this.repo.getSettings(schoolId, organizationId);
     const entries = this.repo.listEntriesByRun(schoolId, runId);
     const now = new Date().toISOString();
 
@@ -1740,6 +1839,35 @@ export class PayrollService {
           payslipStorageKey: null,
         });
       }
+
+      if (previousStatus === 'APPROVED' && this.postLedgerJournal && entries.length > 0) {
+        const accrualLines = this.buildAccrualJournalLines(schoolId, run, entries, settings);
+        const reversedLines = accrualLines.map((line) => ({
+          ...line,
+          debitCents: line.creditCents,
+          creditCents: line.debitCents,
+          description: `VOID REVERSAL: ${line.description}`,
+        }));
+        this.postLedgerJournal({
+          organizationId,
+          schoolId,
+          campusId: run.campusId,
+          entryDate: now.slice(0, 10),
+          sourceType: 'REVERSAL',
+          sourceId: run.id,
+          idempotencyKey: `payroll:void:${run.id}`,
+          reference: run.runNumber,
+          description: `Payroll void reversal for ${run.runNumber}: ${voidReason}`,
+          actorUserId: ctx.userId,
+          lines: reversedLines,
+        });
+      }
+
+      if (this.hrHooks) {
+        this.hrHooks.releaseLeaveRequestsForVoidedRun(schoolId, run.id);
+        this.hrHooks.releaseExitCasesForVoidedRun(schoolId, run.id);
+      }
+
       return transitioned;
     });
 
@@ -1751,8 +1879,22 @@ export class PayrollService {
       action: 'payroll.run.voided',
       entityType: 'payroll_run',
       entityId: run.id,
-      metadata: { previousStatus, voidReason },
+      metadata: {
+        previousStatus,
+        voidReason,
+        glAccrualReversed: previousStatus === 'APPROVED' && entries.length > 0,
+      },
       requestId: ctx.requestId,
+    });
+    this.events.emit({
+      name: 'payroll.run_voided',
+      occurredAt: now,
+      requestId: ctx.requestId,
+      actorUserId: ctx.userId,
+      organizationId,
+      schoolId,
+      campusId: run.campusId,
+      payload: { schoolId, runId: run.id, previousStatus },
     });
     return updated;
   }
@@ -1794,6 +1936,13 @@ export class PayrollService {
           bankAccountMasked: e.bankAccountMasked,
           mpesaPhoneMasked: e.mpesaPhoneMasked,
           // Earnings breakdown
+          payableDays: e.payableDays,
+          totalPeriodDays: e.totalPeriodDays,
+          unpaidLeaveDays: e.unpaidLeaveDays,
+          halfPaySickDays: e.halfPaySickDays ?? 0,
+          annualLeaveBalanceDays: e.annualLeaveBalanceDays ?? null,
+          leaveEncashmentDays: e.leaveEncashmentDays ?? 0,
+          leaveEncashmentCents: e.leaveEncashmentCents ?? 0,
           proratedBasicSalaryCents: e.proratedBasicSalaryCents,
           proratedHousingAllowanceCents: e.proratedHousingAllowanceCents,
           proratedTransportAllowanceCents: e.proratedTransportAllowanceCents,
@@ -1802,6 +1951,8 @@ export class PayrollService {
           bonusCents: e.bonusCents,
           leavePayCents: e.leavePayCents,
           nonCashBenefitsCents: e.nonCashBenefitsCents,
+          excessEmployerPensionBenefitCents: e.excessEmployerPensionBenefitCents ?? 0,
+          lineItems: e.lineItems ?? [],
           grossPayCents: e.grossPayCents,
           // Tax & statutory breakdown
           taxableIncomeCents: e.taxableIncomeCents,

@@ -32,6 +32,7 @@ import {
   CreateStaffLoanSchema,
   CrossCheckP10Schema,
   EftTemplateParamSchema,
+  FinalizeReconciliationSchema,
   ImportStatementSchema,
   MarkEntryBouncedSchema,
   MarkPayrollRunPaidSchema,
@@ -353,7 +354,23 @@ export class PayrollController {
       getAuthContext(req),
       parseUuid(runId, 'run'),
       parseUuid(entryId, 'entry'),
-      input.reason
+      input
+    );
+  }
+
+  @Post('runs/:runId/entries/:entryId/mark-bounced')
+  markEntryBouncedAlias(
+    @Param('runId') runId: string,
+    @Param('entryId') entryId: string,
+    @Body() body: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const input = parseOrThrow(MarkEntryBouncedSchema, body);
+    return this.disbursement.markEntryBounced(
+      getAuthContext(req),
+      parseUuid(runId, 'run'),
+      parseUuid(entryId, 'entry'),
+      input
     );
   }
 
@@ -369,7 +386,7 @@ export class PayrollController {
       getAuthContext(req),
       parseUuid(runId, 'run'),
       parseUuid(entryId, 'entry'),
-      input.reissueReference
+      input
     );
   }
 
@@ -502,10 +519,16 @@ export class PayrollController {
   }
 
   @Post('runs/:runId/reconciliation/finalize')
-  finalizeReconciliation(@Param('runId') runId: string, @Req() req: AuthFastifyRequest) {
+  finalizeReconciliation(
+    @Param('runId') runId: string,
+    @Body() body: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const input = parseOrThrow(FinalizeReconciliationSchema, body ?? {});
     return this.reconciliation.finalizeReconciliation(
       getAuthContext(req),
-      parseUuid(runId, 'run')
+      parseUuid(runId, 'run'),
+      input
     );
   }
 

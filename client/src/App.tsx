@@ -68,6 +68,12 @@ import { PayrollModulePage } from './pages/PayrollModulePage.tsx';
 import { MyPayslipsPage } from './pages/MyPayslipsPage.tsx';
 import { MyStaffPortalPage } from './pages/MyStaffPortalPage.tsx';
 import { VerifyPayslipPage } from './pages/VerifyPayslipPage.tsx';
+import { TransportPage } from './pages/TransportPage.tsx';
+import { VisitorsPage } from './pages/VisitorsPage.tsx';
+import { LibraryPage } from './pages/LibraryPage.tsx';
+import { InventoryPage } from './pages/InventoryPage.tsx';
+import { ProcurementPage } from './pages/ProcurementPage.tsx';
+import { VerifyLpoPage } from './pages/VerifyLpoPage.tsx';
 
 function AppRoutes() {
   const { user, activeContext, activeRoleKey, contexts, contextsLoaded, hasPermission } = useAuth();
@@ -557,6 +563,44 @@ function AppRoutes() {
                 ].includes(r.toLowerCase())
               ))
         );
+      case '/app/transport':
+        return Boolean(
+          activeContext &&
+            (hasPermission('transport.read') ||
+              hasPermission('transport.manage') ||
+              hasPermission('transport.trip.operate'))
+        );
+      case '/app/visitors':
+        return Boolean(
+          activeContext &&
+            (hasPermission('visitors.read') ||
+              hasPermission('visitors.manage') ||
+              hasPermission('visitors.gate.operate'))
+        );
+      case '/app/library':
+        return Boolean(
+          activeContext &&
+            (hasPermission('library.read') ||
+              hasPermission('library.manage') ||
+              hasPermission('library.circulate'))
+        );
+      case '/app/inventory':
+        return Boolean(
+          activeContext &&
+            (hasPermission('inventory.read') ||
+              hasPermission('inventory.manage') ||
+              hasPermission('inventory.issue') ||
+              hasPermission('inventory.approve'))
+        );
+      case '/app/procurement':
+        return Boolean(
+          activeContext &&
+            (hasPermission('procurement.read') ||
+              hasPermission('procurement.request') ||
+              hasPermission('procurement.manage') ||
+              hasPermission('procurement.approve') ||
+              hasPermission('procurement.receive'))
+        );
       case '/app/staff':
       case '/app/staff/list':
       case '/app/staff/assignments':
@@ -572,16 +616,19 @@ function AppRoutes() {
   const verifyReportHash = verifyReportMatch ? decodeURIComponent(verifyReportMatch[1]) : null;
   const verifyPayslipMatch = path.match(/^\/verify-payslip\/([^/]+)$/);
   const verifyPayslipHash = verifyPayslipMatch ? decodeURIComponent(verifyPayslipMatch[1]) : null;
+  const verifyLpoMatch = path.match(/^\/verify-lpo\/([^/]+)$/);
+  const verifyLpoHash = verifyLpoMatch ? decodeURIComponent(verifyLpoMatch[1]) : null;
   const isAuthRoute =
     path === '/login' ||
     path === '/register' ||
     path === '/verify-email' ||
     path === '/2fa' ||
     Boolean(verifyReportHash) ||
-    Boolean(verifyPayslipHash);
+    Boolean(verifyPayslipHash) ||
+    Boolean(verifyLpoHash);
 
   useEffect(() => {
-    if (verifyReportHash || verifyPayslipHash) {
+    if (verifyReportHash || verifyPayslipHash || verifyLpoHash) {
       return;
     }
     if (!user && !isAuthRoute) {
@@ -676,6 +723,9 @@ function AppRoutes() {
   }
   if (verifyPayslipHash) {
     return <VerifyPayslipPage verificationHash={verifyPayslipHash} />;
+  }
+  if (verifyLpoHash) {
+    return <VerifyLpoPage verificationHash={verifyLpoHash} />;
   }
 
   if (!user) {
@@ -958,6 +1008,16 @@ function AppRoutes() {
       return <ParentsOverviewPage />;
     case '/app/guardians':
       return <GuardiansPage />;
+    case '/app/transport':
+      return <TransportPage />;
+    case '/app/visitors':
+      return <VisitorsPage />;
+    case '/app/library':
+      return <LibraryPage />;
+    case '/app/inventory':
+      return <InventoryPage />;
+    case '/app/procurement':
+      return <ProcurementPage />;
     case '/app/staff':
       return <StaffOverviewPage />;
     case '/app/staff/list':

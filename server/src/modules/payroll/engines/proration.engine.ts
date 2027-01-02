@@ -28,7 +28,7 @@ function parseIsoDateUtc(isoDate: string): Date {
 
 export function calculateProration(input: ProrationInput): ProrationResult {
   const basis = input.basis ?? 'ACTUAL_CALENDAR_DAYS';
-  const unpaidLeaveDays = Math.max(0, Math.floor(input.unpaidLeaveDays ?? 0));
+  const unpaidLeaveDays = Math.max(0, Math.round((input.unpaidLeaveDays ?? 0) * 100) / 100);
   const calendarDays = getCalendarDaysInMonth(input.periodYear, input.periodMonth);
   const totalPeriodDays = basis === 'FIXED_30_DAYS' ? 30 : calendarDays;
 
@@ -65,7 +65,7 @@ export function calculateProration(input: ProrationInput): ProrationResult {
       ? 30
       : Math.min(totalPeriodDays, rawActiveDays);
 
-  const payableDays = Math.max(0, employedDays - unpaidLeaveDays);
+  const payableDays = Math.max(0, Math.round((employedDays - unpaidLeaveDays) * 100) / 100);
   const isProrated = payableDays < totalPeriodDays;
 
   return { totalPeriodDays, employedDays, unpaidLeaveDays, payableDays, isProrated };

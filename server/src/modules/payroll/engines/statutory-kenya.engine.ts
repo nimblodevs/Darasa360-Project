@@ -97,6 +97,7 @@ export interface StatutoryCalculationBreakdown {
   housingLevyEmployerCents: number;
   voluntaryPensionCents: number;
   employerRbaMatchCents: number;
+  excessEmployerPensionBenefitCents: number;
   allowablePensionCents: number;
   postRetirementMedicalFundCents: number;
   allowableMedicalFundCents: number;
@@ -135,7 +136,6 @@ export function calculateKenyaPayroll(
 ): StatutoryCalculationBreakdown {
   const grossPayCents = Math.max(0, Math.round(input.grossPayCents));
   const nonCashBenefitsCents = Math.max(0, Math.round(input.nonCashBenefitsCents ?? 0));
-  const totalTaxableBaseCents = grossPayCents + nonCashBenefitsCents;
   const pensionablePayCents = Math.max(
     0,
     Math.round(input.pensionablePayCents ?? grossPayCents)
@@ -173,11 +173,16 @@ export function calculateKenyaPayroll(
   const employerRbaMatchCents = Math.max(0, Math.round(input.employerRbaMatchCents ?? 0));
   const actualCombinedPension = nssfTotalEmployeeCents + voluntaryPensionCents;
   const pctPensionCap = applyBps(pensionablePayCents, config.paye.maxPensionPercentBps);
-  const allowablePensionCents = Math.min(
-    actualCombinedPension,
-    pctPensionCap,
-    config.paye.maxAllowablePensionCents
-  );
+  const maxCombinedPensionCap = Math.min(pctPensionCap, config.paye.maxAllowablePensionCents);
+  const allowablePensionCents = Math.min(actualCombinedPension, maxCombinedPensionCap);
+
+  // Employer RBA matching contributions exceeding remaining combined KES 30,000 / 30% cap are a taxable benefit
+  const remainingEmployerExemptCap = Math.max(0, maxCombinedPensionCap - actualCombinedPension);
+  const excessEmployerPensionBenefitCents =
+    grossPayCents > 0 && employerRbaMatchCents > 0
+      ? Math.max(0, employerRbaMatchCents - remainingEmployerExemptCap)
+      : 0;
+  const totalTaxableBaseCents = grossPayCents + nonCashBenefitsCents + excessEmployerPensionBenefitCents;
 
   // Post-Retirement Medical Fund (up to KES 15,000/mo)
   const postRetirementMedicalFundCents = Math.max(
@@ -293,6 +298,7 @@ export function calculateKenyaPayroll(
     housingLevyEmployerCents,
     voluntaryPensionCents,
     employerRbaMatchCents,
+    excessEmployerPensionBenefitCents,
     allowablePensionCents,
     postRetirementMedicalFundCents,
     allowableMedicalFundCents,

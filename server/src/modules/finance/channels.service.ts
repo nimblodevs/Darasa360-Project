@@ -80,6 +80,8 @@ export function maskChannel(record: SchoolPaymentChannelRecord): MaskedPaymentCh
     channelType: record.channelType,
     displayName: record.displayName,
     accountNumber: record.accountNumber,
+    bankCode: record.bankCode ?? null,
+    branchCode: record.branchCode ?? null,
     hasCredentials: Boolean(record.encryptedCredentials),
     integrationStatus: isMpesa
       ? 'mpesa_deferred'
@@ -120,6 +122,8 @@ export class FinanceChannelsService {
       channelType: FinanceChannelType;
       displayName: string;
       accountNumber: string;
+      bankCode?: string | null;
+      branchCode?: string | null;
       isActive?: boolean;
       credentials?: MpesaChannelCredentials;
     }
@@ -143,6 +147,11 @@ export class FinanceChannelsService {
         ? encryptSecret(JSON.stringify(input.credentials), this.getEncryptionKey())
         : null;
 
+    const bankCode =
+      input.channelType === 'bank_account' ? input.bankCode?.trim() || null : null;
+    const branchCode =
+      input.channelType === 'bank_account' ? input.branchCode?.trim() || null : null;
+
     const now = new Date().toISOString();
     const record = this.repo.insertChannel({
       id: generateUuid(),
@@ -152,6 +161,8 @@ export class FinanceChannelsService {
       channelType: input.channelType,
       displayName: input.displayName,
       accountNumber: input.accountNumber,
+      bankCode,
+      branchCode,
       encryptedCredentials,
       isActive: input.isActive ?? true,
       createdAt: now,
@@ -171,6 +182,8 @@ export class FinanceChannelsService {
         channelType: record.channelType,
         displayName: record.displayName,
         accountNumber: record.accountNumber,
+        bankCode: record.bankCode,
+        branchCode: record.branchCode,
         hasCredentials: Boolean(encryptedCredentials),
       },
     });

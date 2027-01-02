@@ -1,0 +1,2590 @@
+check whether all this was implement: Also can use add a deduction or add an allowance.
+31 December 2026
+Yes—schools frequently need ad-hoc or custom line items per staff member (e.g., Duty Master Allowance, Remedial/Saturday Tuition, Exam Invigilation, Staff Welfare, Lost Lab Equipment, or Salary Advance Recovery) without altering the database schema every time.
+The cleanest way to support this in Darasa360° is a structured lineItems JSONB array (PayrollLineItem[]) on each payroll_entries record, with explicit tax treatment flags (isTaxable, isPensionable, isProratable) so your Kenyan 2026 statutory engine computes PAYE, NSSF, SHIF, and AHL accurately.
+
+1. Line-Item Model & Zod Schemas (payroll.schemas.ts)
+
+Add these schemas so admins/preparers can add, update, or remove custom allowances and deductions while a payroll run is in DRAFT or RETURNED status:
+typescript
+export const PAYROLL_LINE_ITEM_TYPES = ['ALLOWANCE', 'DEDUCTION'] as const;
+export type PayrollLineItemType = (typeof PAYROLL_LINE_ITEM_TYPES)[number];
+
+export const PayrollLineItemSchema = z.object({
+  id: z.string().uuid(),
+  type: z.enum(PAYROLL_LINE_ITEM_TYPES),
+  code: z
+    .string()
+    .trim()
+    .min(2)
+    .max(40)
+    .regex(/^[A-Z0-9_]+$/, 'Use uppercase letters, numbers, or underscores (e.g., DUTY_ALLOWANCE)'),
+  label: z.string().trim().min(2).max(100),
+  amountCents: z.number().int().positive('Amount must be greater than zero'),
+  /**
+   * Allowance flags:
+   * - isTaxable: true for cash allowances (adds to gross pay for PAYE, SHIF, AHL)
+   * - isPensionable: true if included in NSSF pensionable earnings base
+   * - isProratable: true if scaled by payableDays for mid-month hires/unpaid leave
+   */
+  isTaxable: z.boolean().default(true),
+  isPensionable: z.boolean().default(false),
+  isProratable: z.boolean().default(false),
+  /**
+   * Deduction flags:
+   * - isPreTax: false for post-tax deductions (Sacco, welfare, advance recovery);
+   *   true only for statutory-exempt pre-tax items (e.g., approved pension/mortgage)
+   */
+  isPreTax: z.boolean().default(false),
+  notes: z.string().trim().max(250).optional(),
+});
+
+export const AddPayrollLineItemSchema = PayrollLineItemSchema.omit({ id: true }).superRefine(
+  (val, ctx) => {
+    if (val.type === 'DEDUCTION' && (val.isPensionable || val.isProratable)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Deductions cannot be marked as pensionable or proratable.',
+      });
+    }
+    if (val.type === 'ALLOWANCE' && val.isPreTax) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Allowances cannot use the isPreTax deduction flag.',
+      });
+    }
+  },
+);
+
+export type PayrollLineItem = z.infer<typeof PayrollLineItemSchema>;
+export type AddPayrollLineItemInput = z.infer<typeof AddPayrollLineItemSchema>;
+Use code with caution.
+
+2. How Custom Allowances & Deductions Flow into the Kenyan Statutory Engine
+
+When recalculating an entry (recalculateEntry), aggregate the lineItems array before calling calculateKenyaPayroll():
+
+Line Item Type Flag Configuration Effect on 2026 Kenyan Statutory Calculation
+Cash Allowance (e.g., Acting HOD Allowance, Remedial Pay) type: 'ALLOWANCE', isTaxable: true, isPensionable: false Added to grossPayCents (increases PAYE, 2.75% SHIF, and 1.5% AHL; excluded from NSSF pensionable base unless isPensionable: true).
+Proratable Fixed Allowance (e.g., Housing / Commuter Allowance) type: 'ALLOWANCE', isTaxable: true, isProratable: true Scaled by proration.payableDays / totalPeriodDays before adding to grossPayCents.
+Post-Tax Deduction (e.g., Staff Welfare, Advance Recovery, Broken Equipment) type: 'DEDUCTION', isPreTax: false Summed into otherPostTaxDeductionsCents—deducted after PAYE, NSSF, SHIF, and AHL so it never artificially lowers KRA tax.
+Pre-Tax Approved Deduction (e.g., Voluntary Registered Pension) type: 'DEDUCTION', isPreTax: true Added to voluntaryPensionCents (capped at KES 30,000/month allowable tax relief).
+
+2. How Custom Allowances & Deductions Flow into the Kenyan Statutory EngineExport to Sheets
+typescript
+// Inside PayrollCalculatorService.recalculateEntry(...)
+export function aggregateCustomLineItems(
+  items: readonly PayrollLineItem[],
+  proration: ProrationResult,
+) {
+  let taxableAllowancesCents = 0;
+  let pensionableAllowancesCents = 0;
+  let preTaxDeductionsCents = 0;
+  let postTaxDeductionsCents = 0;
+
+  for (const item of items) {
+    if (item.type === 'ALLOWANCE') {
+      const effectiveAmount = item.isProratable
+        ? prorateAmountCents(item.amountCents, proration)
+        : item.amountCents;
+
+      if (item.isTaxable) {
+        taxableAllowancesCents += effectiveAmount;
+      }
+      if (item.isPensionable) {
+        pensionableAllowancesCents += effectiveAmount;
+      }
+    } else {
+      if (item.isPreTax) {
+        preTaxDeductionsCents += item.amountCents;
+      } else {
+        postTaxDeductionsCents += item.amountCents;
+      }
+    }
+  }
+
+  return {
+    taxableAllowancesCents,
+    pensionableAllowancesCents,
+    preTaxDeductionsCents,
+    postTaxDeductionsCents,
+  };
+}
+Use code with caution.
+
+3. REST Endpoints & Service Guards (payroll.controller.ts & payroll.service.ts)
+
+Expose clean sub-resource endpoints on /api/v1/payroll/runs/:runId/entries/:entryId/line-items:
+1. POST /api/v1/payroll/runs/:runId/entries/:entryId/line-items
+• Calls assertRunIsEditable(run) (only allowed in DRAFT or RETURNED).
+• Appends a new PayrollLineItem with a generated crypto.randomUUID(), recalculates statutory taxes, verifies netPayCents >= 0 (throwing 400 NEGATIVE_NET_PAY if a deduction exceeds take-home pay), updates run totals, and records an AuditService entry.
+2. DELETE /api/v1/payroll/runs/:runId/entries/:entryId/line-items/:itemId
+• Removes the custom allowance or deduction while in DRAFT or RETURNED, recalculates statutory taxes, and rolls up run totals.
+3. Payslip PDF Rendering:
+• Because each line item stores a human-readable label and amountCents, payslip-pdf.engine.ts loops directly over entry.lineItems to print every custom allowance under Earnings and every custom deduction under Deductions with zero extra mapping logic.
+Would you like me to:
+Write the addLineItem and removeLineItem methods in payroll.service.ts along with the corresponding payroll.controller.ts routes?Implement payslip-pdf.engine.ts and the payroll.run_paid worker so custom allowances and deductions render cleanly on the A4 PDF payslip?
+Try without personalization
+Is private pension deductions tax deductable
+31 December 2026
+Yes—contributions to a registered private pension, provident, or individual retirement fund in Kenya are tax-deductible before PAYE, provided the scheme is registered with the Retirement Benefits Authority (RBA).
+Under the KRA PAYE Guidelines and the Tax Laws (Amendment) Act, 2024, the allowable monthly tax deduction is capped at the lowest of three amounts:
+1. Actual employee contribution paid into the RBA-registered scheme.
+2. 30% of the employee's pensionable income.
+3. KES 30,000 per month (or KES 360,000 per year).
+
+Important Rules for Your Payroll Engine (statutory-kenya.engine.ts)
+
+• Combined Statutory Cap (NSSF + Private Pension): Under Sections 22A and 22B of the Income Tax Act, NSSF is also a registered pension scheme. When an employee contributes to both NSSF and a private pension/individual retirement scheme, the combined pre-tax pension deduction (NSSF + private pension) is subject to the KES 30,000/month (and 30% of pensionable pay) ceiling. Any amount contributed above that ceiling is still deducted from net pay, but it does not reduce taxable income.
+• Unregistered Schemes Are Not Deductible: If a staff member contributes to an unregistered savings plan, Sacco, or welfare fund, it must be treated as a post-tax deduction (isPreTax: false).
+• Employer Contributions: Employer matching contributions into an RBA-registered scheme are tax-exempt for the employee up to the same KES 30,000/month combined ceiling; any employer contribution exceeding that cap becomes a taxable benefit for the employee.
+
+Quick Code Adjustment for statutory-kenya.engine.ts
+
+To enforce the combined NSSF + private pension cap accurately in your engine:
+typescript
+// Enforce combined KES 30,000/month (and 30% pensionable pay) ceiling across NSSF + Private Pension
+const maxCombinedPensionCents = Math.min(
+  config.paye.maxAllowablePensionCents, // KES 30,000 (3_000_000 cents)
+  applyBps(pensionablePayCents, 3000),  // 30% of pensionable pay
+);
+
+const remainingPensionAllowanceCents = Math.max(
+  0,
+  maxCombinedPensionCents - nssfTotalEmployeeCents,
+);
+
+const allowablePrivatePensionCents = Math.min(
+  Math.max(0, input.voluntaryPensionCents ?? 0),
+  remainingPensionAllowanceCents,
+);
+Use code with caution.
+Note: Tax compliance rules depend on RBA registration status; verify your school's specific scheme registration certificate with KRA or a certified tax advisor.
+Would you like me to:
+Update statutory-kenya.engine.ts and its unit tests to enforce the combined NSSF + private pension 30% / KES 30,000 cap?Add RBA registration fields (schemeName, rbaRegistrationNumber, employeeContributionCents, employerContributionCents) to staff_payroll_profiles and the KRA P9A annual tax card?
+AI responses may include mistakes. For financial advice, consult a professional. Learn more
+Try without personalization
++2
+•
+www.rba.go.ke
+The Tax Laws (Amendment) Act 2024: A Detailed Analysis of the Amendments Benefiting the Retirement Benefits Sector - Retirement Benefit Authority
+Tax-deductible pension contribution limit raised from KES 240,000 (KES 20,000/month) to KES 360,000 annually (KES 30,000/month); p...
+•
+KRA
+PAYE Brochure
+pension contributions by tax-exempt employers to unregistered schemes or exceeding Kshs 30,000/month … registered pension/providen...
+•
+taxsimple.co.ke
+Pension contributions and taxable income in Kenya
+KRA's 2025/26 PAYE guide highlights KES 360,000 per year or KES 30,000 per month for relevant part-year service, 30% of pensionabl...
+Show all
+What if under nssf, tier 2 goes to a registered private pension fund.
+31 December 2026
+The tax calculation and net pay do not change at all—Tier II remains fully pre-tax deductible before PAYE, because contracted-out Tier II funds must go into an RBA-certified "Reference Scheme". What changes is remittance routing, statutory return exports, and payslip line-item labeling.
+Under Section 20 of the NSSF Act, 2013 (known as NSSF Tier II Contracting Out), an employer with an RBA Contracting-Out Certificate still deducts the exact same statutory amounts, but splits the destination:
+
+Component 2026 Calculation (Employee + Employer) Remittance Destination PAYE Tax Treatment
+NSSF Tier I 6% + 6% on earnings up to KES 9,000 (max KES 540 each) NSSF e-Portal (mandatory; cannot be opted out) Pre-tax deductible (counts toward the KES 30,000/mo combined pension cap)
+NSSF Tier II 6% + 6% on earnings from KES 9,001 to KES 108,000 (max KES 5,940 each) Approved RBA Private Scheme (e.g., ICEA Lion, Britam, Zamara, Enwealth) Pre-tax deductible (still counts toward the same KES 30,000/mo combined pension cap)
+
+AI Mode reply for What if under nssf, tier 2 goes to a registered private pension fund.Export to Sheets
+
+How to Handle Tier II Contracting Out in Darasa360°
+
+To support schools that have contracted out of NSSF Tier II (such as private schools participating in an umbrella retirement scheme), make three targeted updates to your payroll module:
+
+1. School-Level Configuration (schoolFinanceSettings / statutory_rate_configs)
+
+Add a contracting-out configuration block per school:
+• nssfTier2ContractedOut: boolean (default false)
+• tier2SchemeName: string | null (e.g., "ICEA LION Guaranteed Umbrella Fund")
+• tier2RbaCertificateNumber: string | null
+• tier2SchemePaybillOrAccount: string | null
+(Note: Keep nssfTier1Only: boolean on staff_payroll_profiles separate—that flag is for specific exempt categories like expatriates/diplomats who are exempt from Tier II altogether, whereas contracted-out schools still deduct Tier II and send it to the private fund.)
+
+2. Statutory Export Split (export.engine.ts)
+
+When nssfTier2ContractedOut === true, your export engine splits the NSSF schedule into two files instead of one:
+• NSSF e-Portal CSV: Includes only nssfTier1EmployeeCents + nssfTier1EmployerCents (max KES 1,080 per staff member).
+• Private Pension Schedule CSV: Lists nssfTier2EmployeeCents + nssfTier2EmployerCents (plus any voluntary top-up contributions) formatted for the scheme administrator's portal (e.g., Zamara, Octagon, Britam).
+• KRA iTax P10 CSV: Reports total allowable retirement contributions (Tier I + Tier II + Voluntary Registered Pension, capped at KES 30,000/month or 30% of pensionable pay).
+
+3. Payslip & P9A Presentation (payslip-pdf.engine.ts)
+
+Display Tier I and Tier II as two distinct lines on the PDF payslip so staff can reconcile their NSSF statement against their private pension statement:
+• NSSF Tier I (Statutory) — KES 540.00
+• Pension - Tier II (ICEA LION Umbrella) — KES 5,460.00
+Would you like me to:
+Update statutory-kenya.engine.ts to enforce the combined KES 30,000 / 30% pensionable pay ceiling across Tier I, contracted-out Tier II, and voluntary private pension contributions?Write export.engine.ts showing the split NSSF Tier I CSV, Private Scheme Tier II Schedule CSV, and KRA iTax P10 CSV generators?
+AI responses may include mistakes. For financial advice, consult a professional. Learn more
+Try without personalization
++7
+•
+Kenya Revenue Authority - eCitizen
+NSSF Calculator - Kenya Revenue Authority - eCitizen - KRA
+NSSF Calculator. National Social Security Fund (NSSF) Calculator helps employees and employers determine their monthly pension con...
+•
+paybillke
+NSSF to private pension transfer Kenya 2026: Tier II opt-out explained
+At 6 percent employee plus 6 percent employer, the maximum Tier II total is KES 11,880 a month, KES 5,940 from each side. These co...
+•
+www.mypryme.com
+Kenya NSSF rates 2026: Tier I and Tier II - Pryme
+Tier II covers pay from KSh 9,001 to KSh 108,000 (up to KSh 5,940 each), is deducted before PAYE is calculated, taxable pay is KSh...
+Show all
+In the payroll payments what if a payment bounced. How would we handle this.
+31 December 2026
+When a salary payment bounces (e.g., wrong bank account number, dormant account, closed M-Pesa wallet, or name mismatch), never reopen or alter the PAID payroll run. Because KRA PAYE, NSSF, SHIF, and Housing Levy are assessed on earned/accrued payroll for that period—and the other 59 staff have already been paid—reopening the run breaks tax reconciliation and audit integrity.
+Instead, handle bounced payments at the entry (payroll_entries) level using a dedicated disbursementStatus state machine alongside payslipStatus.
+
+1. Decouple Entry-Level disbursementStatus from Run-Level status
+
+Add a disbursementStatus field to every row in payroll_entries (PENDING | DISBURSED | BOUNCED | REISSUED):
+Show Code
+Download diagram SVG
+
+2. Step-by-Step Resolution Workflow in Darasa360°
+
+
+Step 1: Flag the Entry as BOUNCED (POST /api/v1/payroll/entries/:entryId/mark-bounced)
+
+• Trigger: Either automatically via a Daraja M-Pesa B2C failure callback / bank webhook, or manually by the bursar/admin after reconciling the bank statement.
+• System Actions:
+1. Sets entry.disbursementStatus = 'BOUNCED' and records bounceReason (e.g., "Invalid Account Number"), bouncedAt, and bounceReference.
+2. Transitions entry.payslipStatus to 'REVOKED' (if a PDF was already generated) or keeps it 'NOT_GENERATED' so the staff member cannot download a "Paid" payslip for funds they haven't received—and invalidates the public QR hash immediately.
+3. Emits payroll.entry_bounced on DomainEventBus to alert the school_admin, bursar, and affected staff member to verify their payout details.
+4. Statutory taxes remain intact: KRA P10, NSSF, SHIF, and AHL filings for the month do not change because the salary liability was still earned in that tax period.
+
+Step 2: Correct Payout Destination (With Maker-Checker Guard)
+
+• The staff member or HR updates bankCode, bankBranch, accountNumber, or mpesaPhone on staff_payroll_profiles.
+• Security Safeguard: Require a second admin (school_admin) to verify bank account edits on bounced entries (preventing internal account-diversion fraud) and log the masked diff in AuditService.
+
+Step 3: Re-Disburse Only the Bounced Entries (POST /api/v1/payroll/entries/:entryId/reissue)
+
+• Do not recalculate taxes or deductions—the net pay owed (entry.netPayCents) is already locked.
+• System Actions:
+1. Generates a single-item EFT file or triggers an M-Pesa B2C payout for entry.netPayCents to the updated account.
+2. Once confirmed, updates entry.disbursementStatus = 'REISSUED', saves the new reissueDisbursementReference and reissuedAt timestamp, and snapshots the new destination account onto the entry.
+3. Sets entry.payslipStatus = 'QUEUED', triggering payslip-pdf.engine.ts to generate a fresh PDF payslip with a new verificationHash and updated paidAt date.
+
+3. Schema & Zod Additions (payroll.schemas.ts)
+
+typescript
+export const ENTRY_DISBURSEMENT_STATUSES = [
+  'PENDING',
+  'DISBURSED',
+  'BOUNCED',
+  'REISSUED',
+] as const;
+
+export type EntryDisbursementStatus = (typeof ENTRY_DISBURSEMENT_STATUSES)[number];
+
+export const MarkEntryBouncedSchema = z.object({
+  bounceReason: z
+    .string()
+    .trim()
+    .min(5, 'Specify the bank or M-Pesa return reason')
+    .max(500),
+  bankReturnReference: z.string().trim().max(120).optional(),
+  bouncedAt: z.string().datetime().optional(),
+});
+
+export const ReissueEntryPaymentSchema = z.object({
+  reissueDisbursementReference: z
+    .string()
+    .trim()
+    .min(3, 'New EFT or M-Pesa transaction reference is required')
+    .max(120),
+  reissuedAt: z.string().datetime().optional(),
+  useUpdatedProfileBankDetails: z.boolean().default(true),
+});
+Use code with caution.
+
+4. Accounting & Reconciliation Impact
+
+• Double-Entry Ledger (modules/finance):
+• When the run moves to PAID, finance posts DR Salaries Expense / CR Bank Control for the full net payroll.
+• When an entry is marked BOUNCED, finance automatically posts a reversal into a Unclaimed / Returned Salaries Payable liability account (DR Bank Control / CR Returned Salaries Payable for entry.netPayCents).
+• When REISSUED, finance clears that liability (DR Returned Salaries Payable / CR Bank Control), keeping your bank reconciliation exact to the cent.
+Would you like me to:
+Implement markEntryBounced and reissueEntryPayment in payroll.service.ts along with the DomainEventBus ledger hooks for modules/finance?Write payslip-pdf.engine.ts showing how REVOKED vs. GENERATED states control PDF rendering and public QR verification?
+Try without personalization
+markEntryBounced and reissueEntryPayment
+31 December 2026
+Here is the complete implementation of markEntryBounced and reissueEntryPayment for server/src/modules/payroll/payroll.service.ts, along with the controller routes (payroll.controller.ts) and typed DomainEventBus payloads so your finance and payslip workers react cleanly.
+
+1. Service Methods (server/src/modules/payroll/payroll.service.ts)
+
+These methods enforce:
+• Run-Level & Entry-Level State Guards: Only entries inside a PAID run can be marked BOUNCED (from DISBURSED or REISSUED), and only BOUNCED entries can be REISSUED.
+• Payslip & QR Revocation: Marking an entry BOUNCED immediately transitions payslipStatus to REVOKED (if a PDF was already generated) and rotates/invalidates the verificationHash so the public QR endpoint rejects any previously downloaded PDF.
+• Profile Snapshot & Validation on Reissue: Pulls the staff member's updated bank/M-Pesa details from staff_payroll_profiles (when useUpdatedProfileBankDetails: true), verifies destination details exist, and re-queues PDF payslip generation (payslipStatus: 'QUEUED') with a fresh verificationHash.
+typescript
+import * as crypto from 'node:crypto';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  EntryDisbursementStatus,
+  MarkEntryBouncedInput,
+  PayslipStatus,
+  ReissueEntryPaymentInput,
+} from './payroll.schemas';
+import { PayrollEntryRecord, PayrollRepository, PayrollRunRecord } from './payroll.repository';
+import { AuditService } from '../audit';
+import { DomainEventBus } from '../../core/domain-event-bus';
+import { AuthzContext } from '../authz';
+
+const APPROVER_ROLES = new Set(['platform_admin', 'organization_admin', 'school_admin']);
+
+const VALID_DISBURSEMENT_TRANSITIONS: Readonly<
+  Record<EntryDisbursementStatus, readonly EntryDisbursementStatus[]>
+> = {
+  PENDING: ['DISBURSED'],
+  DISBURSED: ['BOUNCED'],
+  BOUNCED: ['REISSUED'],
+  REISSUED: ['BOUNCED'], // Allows handling a second bounce if the replacement account also fails
+};
+
+@Injectable()
+export class PayrollDisbursementService {
+  constructor(
+    private readonly repo: PayrollRepository,
+    private readonly audit: AuditService,
+    private readonly eventBus: DomainEventBus,
+  ) {}
+
+  private assertApproverRole(ctx: AuthzContext, action: string): void {
+    const allowed = ctx.isPlatformAdmin || ctx.roleKeys.some((r) => APPROVER_ROLES.has(r));
+    if (!allowed) {
+      throw new ForbiddenException({
+        code: 'PAYROLL_ROLE_FORBIDDEN',
+        message: `Your active role is not authorized to ${action}.`,
+      });
+    }
+  }
+
+  private assertValidDisbursementTransition(
+    current: EntryDisbursementStatus,
+    target: EntryDisbursementStatus,
+  ): void {
+    const allowed = VALID_DISBURSEMENT_TRANSITIONS[current] ?? [];
+    if (!allowed.includes(target)) {
+      throw new ConflictException({
+        code: 'INVALID_DISBURSEMENT_STATE_TRANSITION',
+        message: `Cannot transition payroll entry disbursement from ${current} to ${target}.`,
+        details: {
+          currentDisbursementStatus: current,
+          targetDisbursementStatus: target,
+          allowedTransitions: allowed,
+        },
+      });
+    }
+  }
+
+  private async getPaidRunAndEntryOrThrow(
+    ctx: AuthzContext,
+    runId: string,
+    entryId: string,
+  ): Promise<{ run: PayrollRunRecord; entry: PayrollEntryRecord }> {
+    const run = await this.repo.findRunById(ctx.schoolId, runId);
+    if (!run) {
+      throw new NotFoundException({
+        code: 'PAYROLL_RUN_NOT_FOUND',
+        message: 'Payroll run not found in the active school context.',
+      });
+    }
+
+    if (
+      ctx.scope === 'campus' &&
+      run.campusId &&
+      !ctx.authorizedCampusIds.includes(run.campusId)
+    ) {
+      throw new ForbiddenException({
+        code: 'CAMPUS_SCOPE_DENIED',
+        message: 'You do not have access to this campus payroll run.',
+      });
+    }
+
+    if (run.status !== 'PAID') {
+      throw new ConflictException({
+        code: 'PAYROLL_RUN_NOT_PAID',
+        message: `Disbursement bounce or reissue actions require the payroll run to be in PAID status (current: ${run.status}).`,
+        details: { runId: run.id, currentRunStatus: run.status },
+      });
+    }
+
+    const entry = await this.repo.findEntryById(run.id, entryId);
+    if (!entry) {
+      throw new NotFoundException({
+        code: 'PAYROLL_ENTRY_NOT_FOUND',
+        message: 'Payroll entry not found in this run.',
+      });
+    }
+
+    return { run, entry };
+  }
+
+  private generateVerificationHash(schoolId: string, runId: string, entryId: string, netPayCents: number): string {
+    const secret = process.env.PAYSLIP_HMAC_SECRET ?? process.env.JWT_SECRET ?? 'darasa360-dev-secret';
+    const nonce = crypto.randomBytes(8).toString('hex');
+    return crypto
+      .createHmac('sha256', secret)
+      .update(`${schoolId}:${runId}:${entryId}:${netPayCents}:${nonce}`)
+      .digest('hex')
+      .slice(0, 32);
+  }
+
+  /**
+   * DISBURSED | REISSUED -> BOUNCED
+   * Flags a single staff payment as bounced without reopening the PAID payroll run.
+   * Revokes any issued PDF payslip and notifies finance to park funds in Returned Salaries Payable.
+   */
+  async markEntryBounced(
+    ctx: AuthzContext,
+    runId: string,
+    entryId: string,
+    input: MarkEntryBouncedInput,
+  ): Promise<PayrollEntryRecord> {
+    this.assertApproverRole(ctx, 'mark payroll disbursements as bounced');
+    const { run, entry } = await this.getPaidRunAndEntryOrThrow(ctx, runId, entryId);
+
+    this.assertValidDisbursementTransition(entry.disbursementStatus, 'BOUNCED');
+
+    const bouncedAt = input.bouncedAt ?? new Date().toISOString();
+    const wasPayslipIssued =
+      entry.payslipStatus === 'GENERATED' || entry.payslipStatus === 'QUEUED';
+    const nextPayslipStatus: PayslipStatus = wasPayslipIssued ? 'REVOKED' : 'NOT_GENERATED';
+
+    const updated = await this.repo.transitionEntryDisbursement({
+      schoolId: ctx.schoolId,
+      runId: run.id,
+      entryId: entry.id,
+      fromDisbursementStatus: entry.disbursementStatus,
+      toDisbursementStatus: 'BOUNCED',
+      actorUserId: ctx.userId,
+      comment: input.bounceReason,
+      patch: {
+        disbursementStatus: 'BOUNCED',
+        bounceReason: input.bounceReason,
+        bankReturnReference: input.bankReturnReference ?? null,
+        bouncedAt,
+        bouncedBy: ctx.userId,
+        payslipStatus: nextPayslipStatus,
+        payslipRevokedAt: wasPayslipIssued ? bouncedAt : entry.payslipRevokedAt,
+      },
+    });
+
+    await this.audit.record({
+      schoolId: ctx.schoolId,
+      actorUserId: ctx.userId,
+      action: 'payroll.entry.bounced',
+      resourceType: 'payroll_entry',
+      resourceId: entry.id,
+      metadata: {
+        runId: run.id,
+        staffId: entry.staffId,
+        netPayCents: entry.netPayCents,
+        bounceReason: input.bounceReason,
+        bankReturnReference: input.bankReturnReference,
+        previousPayslipStatus: entry.payslipStatus,
+        nextPayslipStatus,
+      },
+    });
+
+    this.eventBus.emit('payroll.entry_bounced', {
+      schoolId: ctx.schoolId,
+      runId: run.id,
+      entryId: entry.id,
+      staffId: entry.staffId,
+      netPayCents: entry.netPayCents,
+      bounceReason: input.bounceReason,
+      bankReturnReference: input.bankReturnReference ?? null,
+      bouncedAt,
+      previousStorageKey: entry.payslipStorageKey,
+    });
+
+    return updated;
+  }
+
+  /**
+   * BOUNCED -> REISSUED
+   * Re-disburses locked netPayCents to updated bank/M-Pesa details, clears the Returned Salaries
+   * Payable liability, and queues a fresh PDF payslip with a new QR verification hash.
+   */
+  async reissueEntryPayment(
+    ctx: AuthzContext,
+    runId: string,
+    entryId: string,
+    input: ReissueEntryPaymentInput,
+  ): Promise<PayrollEntryRecord> {
+    this.assertApproverRole(ctx, 'reissue bounced payroll disbursements');
+    const { run, entry } = await this.getPaidRunAndEntryOrThrow(ctx, runId, entryId);
+
+    this.assertValidDisbursementTransition(entry.disbursementStatus, 'REISSUED');
+
+    let destinationSnapshot = {
+      bankCode: entry.bankCode,
+      bankBranch: entry.bankBranch,
+      bankAccountNumber: entry.bankAccountNumber,
+      mpesaPhone: entry.mpesaPhone,
+    };
+
+    if (input.useUpdatedProfileBankDetails) {
+      const profile = await this.repo.findStaffPayrollProfile(ctx.schoolId, entry.staffId);
+      if (!profile) {
+        throw new NotFoundException({
+          code: 'STAFF_PAYROLL_PROFILE_NOT_FOUND',
+          message: 'Staff payroll profile not found to refresh payout details.',
+        });
+      }
+      destinationSnapshot = {
+        bankCode: profile.bankCode,
+        bankBranch: profile.bankBranch,
+        bankAccountNumber: profile.bankAccountNumber,
+        mpesaPhone: profile.mpesaPhone,
+      };
+    }
+
+    if (!destinationSnapshot.bankAccountNumber && !destinationSnapshot.mpesaPhone) {
+      throw new BadRequestException({
+        code: 'MISSING_PAYOUT_DESTINATION',
+        message:
+          'Staff member must have a valid bank account number or M-Pesa phone number before reissuing payment.',
+      });
+    }
+
+    const reissuedAt = input.reissuedAt ?? new Date().toISOString();
+    const freshVerificationHash = this.generateVerificationHash(
+      ctx.schoolId,
+      run.id,
+      entry.id,
+      entry.netPayCents,
+    );
+
+    const updated = await this.repo.transitionEntryDisbursement({
+      schoolId: ctx.schoolId,
+      runId: run.id,
+      entryId: entry.id,
+      fromDisbursementStatus: 'BOUNCED',
+      toDisbursementStatus: 'REISSUED',
+      actorUserId: ctx.userId,
+      comment: `Reissued via ref: ${input.reissueDisbursementReference}`,
+      patch: {
+        disbursementStatus: 'REISSUED',
+        reissueDisbursementReference: input.reissueDisbursementReference,
+        reissuedAt,
+        reissuedBy: ctx.userId,
+        ...destinationSnapshot,
+        payslipStatus: 'QUEUED',
+        payslipStorageKey: null,
+        payslipGeneratedAt: null,
+        payslipError: null,
+        verificationHash: freshVerificationHash,
+      },
+    });
+
+    await this.audit.record({
+      schoolId: ctx.schoolId,
+      actorUserId: ctx.userId,
+      action: 'payroll.entry.reissued',
+      resourceType: 'payroll_entry',
+      resourceId: entry.id,
+      metadata: {
+        runId: run.id,
+        staffId: entry.staffId,
+        netPayCents: entry.netPayCents,
+        reissueDisbursementReference: input.reissueDisbursementReference,
+        reissuedAt,
+      },
+    });
+
+    this.eventBus.emit('payroll.entry_reissued', {
+      schoolId: ctx.schoolId,
+      runId: run.id,
+      entryId: entry.id,
+      staffId: entry.staffId,
+      netPayCents: entry.netPayCents,
+      reissueDisbursementReference: input.reissueDisbursementReference,
+      reissuedAt,
+    });
+
+    return updated;
+  }
+}
+Use code with caution.
+
+2. Controller Endpoints (server/src/modules/payroll/payroll.controller.ts)
+
+Wire both actions into @Controller('v1/payroll') using your Zod param/body parsing convention:
+typescript
+@Post('runs/:runId/entries/:entryId/mark-bounced')
+async markEntryBounced(
+  @CurrentContext() ctx: AuthzContext,
+  @Param() rawParams: unknown,
+  @Body() rawBody: unknown,
+) {
+  const { runId, entryId } = PayrollEntryIdParamSchema.parse(rawParams);
+  const input = MarkEntryBouncedSchema.parse(rawBody);
+  const entry = await this.disbursementService.markEntryBounced(ctx, runId, entryId, input);
+  return { data: entry };
+}
+
+@Post('runs/:runId/entries/:entryId/reissue')
+async reissueEntryPayment(
+  @CurrentContext() ctx: AuthzContext,
+  @Param() rawParams: unknown,
+  @Body() rawBody: unknown,
+) {
+  const { runId, entryId } = PayrollEntryIdParamSchema.parse(rawParams);
+  const input = ReissueEntryPaymentSchema.parse(rawBody);
+  const entry = await this.disbursementService.reissueEntryPayment(ctx, runId, entryId, input);
+  return { data: entry };
+}
+Use code with caution.
+
+3. Downstream Event Listeners (DomainEventBus)
+
+By emitting payroll.entry_bounced and payroll.entry_reissued, your other modules stay decoupled:
+
+Event Listener Module Action Performed
+payroll.entry_bounced modules/finance Posts DR Bank Control / CR Returned Salaries Payable for netPayCents.
+payroll.entry_bounced modules/payroll (PDF worker) Deletes previousStorageKey from ReportCardStorageService so cached files cannot be served.
+payroll.entry_reissued modules/finance Posts DR Returned Salaries Payable / CR Bank Control with reissueDisbursementReference.
+payroll.entry_reissued modules/payroll (PDF worker) Renders a new A4 PDF payslip showing the updated reissuedAt payment date and reissueDisbursementReference, then flips payslipStatus from QUEUED → GENERATED.
+
+3. Downstream Event Listeners (DomainEventBus)Export to Sheets
+Would you like me to:
+Write payslip-pdf.engine.ts and its background worker showing how QUEUED entries render into A4 PDFs with pdf-lib, qrcode, and ReportCardStorageService?Write the Drizzle PostgreSQL migration (0010_payroll.sql) and payroll.repository.ts including transitionEntryDisbursement and payroll_disbursement_logs?
+Try without personalization
+After payment is done how would we perform reconcilliailition.
+31 December 2026
+In Darasa360°, payroll reconciliation after payment closes the loop across three independent records:
+1. The Payroll Run (payroll_runs & payroll_entries) — what the school approved and expected to pay.
+2. External Settlement Statements (Bank EFT/RTGS & M-Pesa B2C) — what actually cleared the school’s bank/paybill accounts, including any bounced transactions.
+3. Statutory Remittance Receipts (KRA iTax, NSSF, SHA/SHIF, AHL, RBA Pension) — confirming statutory deductions withheld from staff were actually remitted to government/scheme portals before their monthly deadlines (9th for PAYE/AHL/SHIF, 15th for NSSF).
+
+1. Three-Way Payroll Reconciliation Architecture (reconciliation.engine.ts)
+
+Add a dedicated payroll_reconciliations record per runId that tracks net salary disbursement matching and statutory remittance verification independently:
+Show Code
+Download diagram SVG
+
+2. Step-by-Step Reconciliation Workflow
+
+
+Phase A: Net Salary Disbursement Reconciliation (Bank & M-Pesa Statement Import)
+
+1. Upload Settlement Statement (POST /api/v1/payroll/runs/:runId/reconcile/statement):
+• The bursar uploads the post-payout Bank Statement CSV (e.g., KCB, Equity, Co-op, NCBA bulk EFT confirmation) or Safaricom M-Pesa B2C Transaction Report.
+2. Deterministic + Fuzzy Auto-Matching:
+• Tier 1 (Exact Reference / Account + Amount): Matches statement row against payroll_entries where accountNumber (or mpesaPhone) AND amountCents === entry.netPayCents (or reissueDisbursementReference).
+• Tier 2 (Bounce / Reversal Detection): Identifies bank reversal rows (CR entries with return codes like INVALID ACCOUNT or DORMANT) and prompts one-click markEntryBounced() so bounced entries never silently pass reconciliation.
+• Tier 3 (Exception Buckets): Separates Bank Transfer Charges (e.g., KES 50–100 RTGS/EFT fee per line—booked to Bank Charges Expense rather than treated as salary variance) from True Unmatched Variances (overpayments, short payments, or missing lines).
+
+Phase B: Statutory & Third-Party Remittance Reconciliation
+
+In Kenya, payroll is not truly reconciled until withheld deductions are cleared against statutory receipts:
+
+Liability Bucket Expected Amount (from PAID Run) Verification Evidence Recorded
+KRA PAYE SUM(netPayeCents) iTax Payment Registration Number (PRN) + Bank e-Slip ref
+Affordable Housing Levy (AHL) SUM(housingLevyEmployeeCents + housingLevyEmployerCents) iTax AHL PRN + Bank e-Slip ref
+NSSF (Tier I + Tier II) SUM(nssfTotalEmployeeCents + nssfTotalEmployerCents) NSSF e-Portal SF24 / Payment Receipt number
+SHA / SHIF SUM(shifEmployeeCents) SHA Employer Portal Receipt number
+Private Pension / Sacco / HELB SUM(tier2ContractedOut + voluntaryPension + sacco + helb) Scheme/Sacco EFT reference or M-Pesa Paybill receipt
+
+Phase B: Statutory & Third-Party Remittance ReconciliationExport to Sheets
+
+Phase C: General Ledger Clearing Check & Sign-Off (POST /api/v1/payroll/runs/:runId/reconcile/finalize)
+
+• Zero-Balance Clearing Rule: Queries modules/finance to confirm that all payroll clearing accounts for periodYear/periodMonth have netted to KES 0.00 (or that any residual balance equals active BOUNCED entries sitting in Returned Salaries Payable).
+• Maker-Checker Sign-Off: A school_admin or organization_admin signs off the reconciliation (reconciliationStatus: 'RECONCILED'), locking the period against further statement edits and writing an immutable entry to AuditService.
+
+3. Data Model & Zod Schemas (payroll.schemas.ts)
+
+typescript
+export const RECONCILIATION_STATUSES = [
+  'UNRECONCILED',
+  'IN_PROGRESS',
+  'VARIANCE_FLAGGED',
+  'RECONCILED',
+] as const;
+
+export type ReconciliationStatus = (typeof RECONCILIATION_STATUSES)[number];
+
+export const StatementLineInputSchema = z.object({
+  externalRef: z.string().trim().min(1).max(120),
+  transactionDate: z.string().date(),
+  destinationAccountOrPhone: z.string().trim().min(4).max(64),
+  beneficiaryName: z.string().trim().max(120).optional(),
+  amountCents: z.number().int(), // Positive = debit/payout, Negative = reversal/bounce credit
+  bankFeeCents: z.number().int().min(0).default(0),
+  narration: z.string().trim().max(250).optional(),
+});
+
+export const RecordStatutoryRemittanceSchema = z.object({
+  obligationType: z.enum([
+    'KRA_PAYE',
+    'KRA_AHL',
+    'NSSF',
+    'SHA_SHIF',
+    'PRIVATE_PENSION',
+    'HELB',
+    'SACCO',
+  ]),
+  portalReference: z.string().trim().min(3, 'e.g. KRA PRN or NSSF receipt number').max(120),
+  bankPaymentReference: z.string().trim().min(3).max(120),
+  amountRemittedCents: z.number().int().positive(),
+  remittedAt: z.string().datetime(),
+});
+
+export const FinalizePayrollReconciliationSchema = z.object({
+  signOffNotes: z.string().trim().max(500).optional(),
+  acknowledgeBouncedLiability: z.boolean().default(false),
+});
+Use code with caution.
+
+4. Practical Edge Cases to Handle in Kenyan Schools
+
+• Split Payment Channels: Schools often pay salaried teachers via Bank EFT and casual/support staff via M-Pesa B2C. Allow uploading multiple settlement files (1 Bank CSV + 1 M-Pesa CSV) against the same runId before finalizing.
+• Bank Fee Separation: Kenyan banks deduct EFT/PesaLink charges separately or inline. Capturing bankFeeCents per statement row prevents a KES 55 transfer charge from flagging a valid KES 70,441.65 teacher salary as a variance.
+• Unresolved Bounced Entries at Month-End: Allow finalizing month-end reconciliation while an entry is still BOUNCED only if acknowledgeBouncedLiability: true and the exact netPayCents is verified in the Returned Salaries Payable ledger account—carrying the pending reissue visibly into the next month's dashboard.
+Would you like me to:
+Write reconciliation.engine.ts and PayrollReconciliationService implementing the auto-matching algorithm (exact match, bounce reversal detection, bank fee separation, and variance summary)?Design the double-entry journal posting rules (modules/finance) showing every DR/CR account mapping across APPROVED, PAID, BOUNCED, REISSUED, and statutory remittance?
+Try without personalization
+Design the double-entry journal posting rules (modules/finance) showing every DR/CR account mapping across APPROVED, PAID, BOUNCED, REISSUED, and statutory remittance?
+31 December 2026
+To integrate Darasa360°'s payroll module cleanly with modules/finance, use an event-driven accrual accounting pattern over DomainEventBus. Instead of posting directly when a DRAFT is created, finance listens to locked lifecycle events and creates balanced, idempotent journal batches keyed by (schoolId, sourceModule: 'PAYROLL', idempotencyKey).
+
+1. Chart of Accounts Mapping (school_chart_of_accounts)
+
+Configure these standard school ledger accounts per school (with optional campusId cost-center tagging so multi-campus schools can report salary expenses per branch):
+
+Account Code Account Name Type Normal Balance Purpose
+5100 Staff Salaries & Wages Expense Expense Debit Basic salary + taxable/non-taxable cash allowances
+5110 Employer Statutory Contributions Expense Expense Debit Employer NSSF (6%) + Employer AHL (1.5%) + NITA (KES 50) + Employer Pension match
+5210 Bank & Mobile Money Transfer Charges Expense Debit RTGS/EFT/PesaLink/M-Pesa B2C transaction fees
+1110 Main Operating Bank / M-Pesa Paybill Asset Debit Cash & bank settlement account
+1250 Staff Salary Advances Receivable Asset Debit Clears staff loan/advance balances recovered on payslips
+2110 Net Salaries Payable (Clearing) Liability Credit Net take-home pay owed between APPROVED and PAID
+2115 Returned / Unclaimed Salaries Payable Liability Credit Holds bounced net pay until reissued
+2120 KRA PAYE Tax Payable Liability Credit Withheld PAYE due by the 9th of the following month
+2125 Affordable Housing Levy (AHL) Payable Liability Credit Employee (1.5%) + Employer (1.5%) AHL due by the 9th
+2130 NSSF Payable (Tier I / Combined) Liability Credit Employee + Employer NSSF remitted to NSSF e-Portal by the 15th
+2135 SHA / SHIF Payable Liability Credit Employee SHIF (2.75%) due by the 9th
+2140 Private Pension & RBA Scheme Payable Liability Credit Contracted-out Tier II + voluntary RBA pension contributions
+2145 NITA Levy Payable Liability Credit Employer KES 50/employee training levy
+2150 Third-Party Payroll Deductions Payable Liability Credit HELB, Staff Sacco, and Welfare deductions held for remittance
+
+1. Chart of Accounts Mapping (school_chart_of_accounts)Export to Sheets
+
+2. Double-Entry Journal Rules by Lifecycle Event
+
+Every journal entry below is strictly balanced (\(\sum \text{Debits} = \sum \text{Credits}\) in integer cents) and tagged with campusId when entries belong to specific campuses.
+
+Stage 1: payroll.run_approved (Accrual Recognition)
+
+When a payroll run moves from SUBMITTED → APPROVED, the school recognizes the full salary expense and breaks out every statutory and third-party liability. Cash has not moved yet.
+
+Side Account Amount Formula (Integer Cents)
+DR 5100 Staff Salaries & Wages Expense SUM(grossPayCents)
+DR 5110 Employer Statutory Contributions Expense SUM(nssfTotalEmployerCents + housingLevyEmployerCents + nitaEmployerLevyCents + employerPensionCents)
+CR 2110 Net Salaries Payable (Clearing) SUM(netPayCents)
+CR 2120 KRA PAYE Tax Payable SUM(netPayeCents)
+CR 2125 Affordable Housing Levy (AHL) Payable SUM(housingLevyEmployeeCents + housingLevyEmployerCents)
+CR 2130 NSSF Payable SUM(nssfTier1EmployeeCents + nssfTier1EmployerCents) (plus Tier II if not contracted out)
+CR 2140 Private Pension & RBA Scheme Payable SUM(tier2ContractedOutTotalCents + voluntaryPensionCents + employerPensionCents)
+CR 2135 SHA / SHIF Payable SUM(shifEmployeeCents)
+CR 2145 NITA Levy Payable SUM(nitaEmployerLevyCents)
+CR 1250 Staff Salary Advances Receivable SUM(advanceRecoveryCents)
+CR 2150 Third-Party Payroll Deductions Payable SUM(helbDeductionCents + saccoDeductionCents + otherPostTaxDeductionsCents)
+
+Stage 1: payroll.run_approved (Accrual Recognition)Export to Sheets
+(Note: If a run is voided while still in APPROVED via payroll.run_voided, finance posts an exact mirror reversal swapping every DR and CR above.)
+
+Stage 2: payroll.run_paid (Batch Net Salary Disbursement)
+
+When the bursar executes the EFT / M-Pesa bulk payout and marks the run PAID:
+
+Side Account Amount Formula (Integer Cents)
+DR 2110 Net Salaries Payable (Clearing) SUM(netPayCents)
+CR 1110 Main Operating Bank / M-Pesa Paybill SUM(netPayCents)
+
+Stage 2: payroll.run_paid (Batch Net Salary Disbursement)Export to Sheets
+At this point, Account 2110 (Net Salaries Payable) drops to KES 0.00.
+
+Stage 3: payroll.entry_bounced (Single Staff Payment Reversal)
+
+When a bank return or M-Pesa reversal occurs for a single staff member (entry.netPayCents), cash returns to the bank, and the liability is parked in 2115 Returned / Unclaimed Salaries Payable (never back into 2110):
+
+Side Account Amount Formula (Integer Cents)
+DR 1110 Main Operating Bank / M-Pesa Paybill entry.netPayCents
+CR 2115 Returned / Unclaimed Salaries Payable entry.netPayCents
+
+Stage 3: payroll.entry_bounced (Single Staff Payment Reversal)Export to Sheets
+
+Stage 4: payroll.entry_reissued (Re-Disbursement to Updated Account)
+
+Once the staff member updates their bank/M-Pesa details and the bursar reissues the payout:
+
+Side Account Amount Formula (Integer Cents)
+DR 2115 Returned / Unclaimed Salaries Payable entry.netPayCents
+CR 1110 Main Operating Bank / M-Pesa Paybill entry.netPayCents
+
+Stage 4: payroll.entry_reissued (Re-Disbursement to Updated Account)Export to Sheets
+Account 2115 clears back to KES 0.00.
+
+Stage 5: payroll.statutory_remitted & Bank Fee Reconciliation
+
+As the bursar pays each statutory return (KRA_PAYE, KRA_AHL, NSSF, SHA_SHIF, PRIVATE_PENSION, HELB, SACCO) and reconciles bank transfer fees:
+1. For each Statutory / Third-Party Remittance (recordStatutoryRemittance):
+• DR [Corresponding Liability Account: 2120 / 2125 / 2130 / 2135 / 2140 / 2145 / 2150] — amountRemittedCents
+• CR 1110 Main Operating Bank / M-Pesa Paybill — amountRemittedCents
+2. For Bank / M-Pesa Transaction Fees (bankFeeCents > 0 during statement import):
+• DR 5210 Bank & Mobile Money Transfer Charges — SUM(bankFeeCents)
+• CR 1110 Main Operating Bank / M-Pesa Paybill — SUM(bankFeeCents)
+
+3. Ledger Listener Implementation (modules/finance/payroll-ledger.listener.ts)
+
+typescript
+import { Injectable, OnModuleInit } from '@nestjs/common';
+import { DomainEventBus } from '../../core/domain-event-bus';
+import { FinanceJournalService } from './finance-journal.service';
+
+export interface JournalLineInput {
+  accountCode: string;
+  campusId?: string | null;
+  debitCents: number;
+  creditCents: number;
+  memo: string;
+}
+
+@Injectable()
+export class PayrollLedgerListener implements OnModuleInit {
+  constructor(
+    private readonly eventBus: DomainEventBus,
+    private readonly journalService: FinanceJournalService,
+  ) {}
+
+  onModuleInit(): void {
+    this.eventBus.on('payroll.run_approved', (evt) => this.handleRunApproved(evt));
+    this.eventBus.on('payroll.run_paid', (evt) => this.handleRunPaid(evt));
+    this.eventBus.on('payroll.entry_bounced', (evt) => this.handleEntryBounced(evt));
+    this.eventBus.on('payroll.entry_reissued', (evt) => this.handleEntryReissued(evt));
+    this.eventBus.on('payroll.statutory_remitted', (evt) => this.handleStatutoryRemitted(evt));
+  }
+
+  private async handleRunApproved(evt: {
+    schoolId: string;
+    runId: string;
+    periodLabel: string; // e.g., '2026-12'
+    approvedBy: string;
+    totals: {
+      grossPayCents: number;
+      employerStatutoryAndPensionCents: number;
+      netPayCents: number;
+      payeCents: number;
+      ahlTotalCents: number;
+      nssfPortalTotalCents: number;
+      privatePensionTotalCents: number;
+      shifCents: number;
+      nitaCents: number;
+      advanceRecoveryCents: number;
+      otherDeductionsCents: number;
+    };
+  }): Promise<void> {
+    const t = evt.totals;
+    const lines: JournalLineInput[] = [
+      { accountCode: '5100', debitCents: t.grossPayCents, creditCents: 0, memo: `Gross salaries (${evt.periodLabel})` },
+      { accountCode: '5110', debitCents: t.employerStatutoryAndPensionCents, creditCents: 0, memo: `Employer NSSF/AHL/NITA/Pension (${evt.periodLabel})` },
+      { accountCode: '2110', debitCents: 0, creditCents: t.netPayCents, memo: `Net salaries payable (${evt.periodLabel})` },
+      { accountCode: '2120', debitCents: 0, creditCents: t.payeCents, memo: `KRA PAYE payable (${evt.periodLabel})` },
+      { accountCode: '2125', debitCents: 0, creditCents: t.ahlTotalCents, memo: `Housing Levy payable (${evt.periodLabel})` },
+      { accountCode: '2130', debitCents: 0, creditCents: t.nssfPortalTotalCents, memo: `NSSF payable (${evt.periodLabel})` },
+      { accountCode: '2140', debitCents: 0, creditCents: t.privatePensionTotalCents, memo: `RBA Pension payable (${evt.periodLabel})` },
+      { accountCode: '2135', debitCents: 0, creditCents: t.shifCents, memo: `SHA/SHIF payable (${evt.periodLabel})` },
+      { accountCode: '2145', debitCents: 0, creditCents: t.nitaCents, memo: `NITA levy payable (${evt.periodLabel})` },
+      { accountCode: '1250', debitCents: 0, creditCents: t.advanceRecoveryCents, memo: `Staff advance recovery (${evt.periodLabel})` },
+      { accountCode: '2150', debitCents: 0, creditCents: t.otherDeductionsCents, memo: `HELB/Sacco deductions payable (${evt.periodLabel})` },
+    ].filter((l) => l.debitCents > 0 || l.creditCents > 0);
+
+    await this.journalService.postBalancedJournal({
+      schoolId: evt.schoolId,
+      sourceModule: 'PAYROLL',
+      idempotencyKey: `payroll:run_approved:${evt.runId}`,
+      actorUserId: evt.approvedBy,
+      description: `Payroll Accrual - ${evt.periodLabel}`,
+      lines,
+    });
+  }
+
+  private async handleRunPaid(evt: {
+    schoolId: string;
+    runId: string;
+    periodLabel: string;
+    paidBy: string;
+    disbursementReference: string;
+    totalNetCents: number;
+  }): Promise<void> {
+    await this.journalService.postBalancedJournal({
+      schoolId: evt.schoolId,
+      sourceModule: 'PAYROLL',
+      idempotencyKey: `payroll:run_paid:${evt.runId}`,
+      actorUserId: evt.paidBy,
+      description: `Net Payroll Disbursement (${evt.periodLabel}) - Ref ${evt.disbursementReference}`,
+      lines: [
+        { accountCode: '2110', debitCents: evt.totalNetCents, creditCents: 0, memo: 'Clear net salaries payable' },
+        { accountCode: '1110', debitCents: 0, creditCents: evt.totalNetCents, memo: `Disbursement ref ${evt.disbursementReference}` },
+      ],
+    });
+  }
+
+  private async handleEntryBounced(evt: {
+    schoolId: string;
+    runId: string;
+    entryId: string;
+    bouncedAt: string;
+    netPayCents: number;
+    bounceReason: string;
+  }): Promise<void> {
+    await this.journalService.postBalancedJournal({
+      schoolId: evt.schoolId,
+      sourceModule: 'PAYROLL',
+      idempotencyKey: `payroll:entry_bounced:${evt.entryId}:${evt.bouncedAt}`,
+      description: `Bounced Salary Reversal - Entry ${evt.entryId} (${evt.bounceReason})`,
+      lines: [
+        { accountCode: '1110', debitCents: evt.netPayCents, creditCents: 0, memo: 'Returned funds credited to bank' },
+        { accountCode: '2115', debitCents: 0, creditCents: evt.netPayCents, memo: 'Hold in Returned Salaries Payable' },
+      ],
+    });
+  }
+
+  private async handleEntryReissued(evt: {
+    schoolId: string;
+    runId: string;
+    entryId: string;
+    reissuedAt: string;
+    netPayCents: number;
+    reissueDisbursementReference: string;
+  }): Promise<void> {
+    await this.journalService.postBalancedJournal({
+      schoolId: evt.schoolId,
+      sourceModule: 'PAYROLL',
+      idempotencyKey: `payroll:entry_reissued:${evt.entryId}:${evt.reissuedAt}`,
+      description: `Reissued Salary Payout - Ref ${evt.reissueDisbursementReference}`,
+      lines: [
+        { accountCode: '2115', debitCents: evt.netPayCents, creditCents: 0, memo: 'Clear Returned Salaries Payable' },
+        { accountCode: '1110', debitCents: 0, creditCents: evt.netPayCents, memo: `Reissue ref ${evt.reissueDisbursementReference}` },
+      ],
+    });
+  }
+
+  private async handleStatutoryRemitted(evt: {
+    schoolId: string;
+    remittanceId: string;
+    obligationType: string;
+    liabilityAccountCode: string;
+    amountRemittedCents: number;
+    portalReference: string;
+    actorUserId: string;
+  }): Promise<void> {
+    await this.journalService.postBalancedJournal({
+      schoolId: evt.schoolId,
+      sourceModule: 'PAYROLL',
+      idempotencyKey: `payroll:remittance:${evt.remittanceId}`,
+      actorUserId: evt.actorUserId,
+      description: `Statutory Remittance (${evt.obligationType}) - Ref ${evt.portalReference}`,
+      lines: [
+        { accountCode: evt.liabilityAccountCode, debitCents: evt.amountRemittedCents, creditCents: 0, memo: `Clear ${evt.obligationType} liability` },
+        { accountCode: '1110', debitCents: 0, creditCents: evt.amountRemittedCents, memo: `Portal ref ${evt.portalReference}` },
+      ],
+    });
+  }
+}
+Use code with caution.
+
+4. Key Accounting Guardrails in FinanceJournalService
+
+• Strict Zero-Sum Assertion: Inside postBalancedJournal(), assert sum(debitCents) === sum(creditCents) and reject any journal batch that fails by even 1 cent.
+• Idempotency Key Enforcement: Enforce a unique constraint on (school_id, idempotency_key) in PostgreSQL / DarasaDatabase so event retries or worker restarts never double-post payroll expenses or bank credits.
+• Multi-Campus Expense Allocation: When a payroll run spans multiple campuses, group 5100 and 5110 expense lines by entry.campusId so each campus P&L reflects its exact teaching and support staff cost while centralizing statutory liabilities (2120–2145) at the school level for single KRA/NSSF/SHA filing.
+Would you like me to:
+Write the Drizzle PostgreSQL migration (0010_payroll.sql) covering staff_payroll_profiles, payroll_runs, payroll_entries, payroll_run_reviews, payroll_reconciliations, and finance_journal_entries?Implement payslip-pdf.engine.ts and the background worker so GENERATED and REVOKED payslips render with pdf-lib and QR verification?
+AI responses may include mistakes. For financial advice, consult a professional. Learn more
+Try without personalization
+In kenya for EFTs, Bank Transfers, what parameter do we need.
+31 December 2026
+For domestic Electronic Funds Transfers (EFTs) and RTGS bulk payroll uploads in Kenya (KCB iBank, Equity EazzyBiz, Co-op Co-opNet, NCBA Connect, Absa Integrator, Stanbic nGenius), the Central Bank of Kenya (CBK) Automated Clearing House (ACH) requires a specific set of parameters per beneficiary.
+
+1. Required Beneficiary Parameters (Per Staff Member)
+
+
+Parameter Format / Rule Example Notes
+beneficiaryName Full legal account title (alphanumeric, no special symbols like & or /) JANE WANJIKU KAMAU Must match the bank's KYC name to avoid name-mismatch rejections.
+bankCode 2-digit CBK/KBA institution code (zero-padded string) 01 (KCB)
+68 (Equity)
+11 (Co-op)
+07 (NCBA) Store as a string ("01", not number 1) so leading zeros are never stripped.
+branchCode 3-digit branch code (zero-padded string) 100 (KCB Moi Ave)
+009 (Equity Thika) Together with bankCode, forms the 5-digit Sort Code (e.g., 01100, 68009).
+accountNumber Digits only, stripped of spaces/hyphens (typically 10–14 digits) 1104567890 Validate length per bank (e.g., Equity = 13 digits, KCB = 10 digits, Co-op = 14 digits).
+amount Decimal KES (12345.67) or integer cents depending on bank template 70441.65 Must be > 0; single EFT items above KES 1,000,000 automatically route via RTGS (KEPSS) in most Kenyan banks.
+currency ISO 4217 code KES Required in multi-currency corporate banking portals.
+paymentReference / narration Short alphanumeric string (max 20–35 chars) SAL DEC 2026 Appears on the employee's bank statement and aids post-payout reconciliation.
+transactionCode / purposeCode CBK/Portal batch code (e.g., 20 or SAL for Salary) SAL Used by corporate portals (like KCB/Absa) to classify payroll vs. supplier EFTs.
+
+1. Required Beneficiary Parameters (Per Staff Member)Export to Sheets
+
+2. Required Batch / Header Parameters (School Level)
+
+When generating a bulk EFT CSV or ISO 20022 (pain.001) XML file for upload, the bank portal also requires the school's originating details:
+• debitAccountNumber: The school's originating operating/payroll bank account number.
+• valueDate / processingDate: YYYY-MM-DD (or DD/MM/YYYY per bank template) when funds should settle.
+• batchReference: Unique run identifier (e.g., DARASA-PAY-2026-12) to prevent duplicate file uploads.
+• totalRecordCount & totalBatchAmount: Control totals used by the bank portal to validate file integrity before authorization.
+
+3. Optional / Conditional Parameters
+
+• swiftBicCode: Required only if paying via RTGS on certain portals or for foreign-currency/cross-border staff transfers (e.g., KCBLKENX, EQBLKENA, KCOOKENA). Not needed for standard local KES EFTs.
+• beneficiaryEmail / beneficiaryPhone: Optional alert fields supported by Equity EazzyBiz, KCB iBank, and Co-opNet to send remittance advice directly to the employee.
+• sortCode: Some Kenyan bank templates (e.g., Stanbic, Standard Chartered) ask for a single 5-digit Sort Code column (bankCode + branchCode, e.g., 68009) instead of two separate columns. Storing bankCode ("68") and branchCode ("009") separately lets your export.engine.ts output either format effortlessly.
+
+4. Zod Validation Schema (payroll.schemas.ts)
+
+Add this validation to staff_payroll_profiles so invalid bank codes or missing branch codes are caught at onboarding rather than bouncing on payday:
+typescript
+export const KenyaBankDetailsSchema = z.object({
+  bankCode: z
+    .string()
+    .trim()
+    .regex(/^\d{2}$/, 'Kenyan bank code must be exactly 2 digits (e.g., 01, 11, 68)'),
+  branchCode: z
+    .string()
+    .trim()
+    .regex(/^\d{3}$/, 'Kenyan branch code must be exactly 3 digits (e.g., 001, 009, 100)'),
+  accountNumber: z
+    .string()
+    .trim()
+    .regex(/^\d{6,16}$/, 'Account number must contain 6 to 16 digits with no spaces or hyphens'),
+  accountName: z
+    .string()
+    .trim()
+    .min(3)
+    .max(100)
+    .regex(/^[A-Za-z0-9 .'-]+$/, 'Account name must use standard alphanumeric characters'),
+  swiftBicCode: z
+    .string()
+    .trim()
+    .regex(/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/, 'Invalid SWIFT/BIC code')
+    .optional(),
+});
+Use code with caution.
+Pro Tip for Darasa360°: Ship a static JSON lookup table of CBK 2-digit Bank Codes and 3-digit Branch Codes (server/src/modules/payroll/data/kenya-banks.json) so school admins pick the bank and branch from a dropdown in the UI instead of typing raw codes—eliminating ~90% of bounced EFTs.
+Would you like me to:
+Generate kenya-banks.json and export.engine.ts with pre-built bulk EFT CSV formatters for KCB iBank, Equity EazzyBiz, and Co-opNet?Include the KRA iTax P10, NSSF, and SHA/SHIF CSV generators inside export.engine.ts as well?
+AI responses may include mistakes. For financial advice, consult a professional. Learn more
+Try without personalization
++6
+•
+paybillke
+Bank code and branch code meaning in Kenya
+In Kenya each bank has a 2-digit bank code and each. Together they make the 5-digit sort code used for EFT and RTGS transfers. Pay...
+•
+Tuko News
+Kenya's complete bank code list in 2026 and the codes most customers always
+Its bank code is 68. | Branch | Code | Branch | Code. Head Office | 000 | Corporate | 001 | | Fourways | 002 | Kangema ・ 009 | | K...
+•
+Central Bank of Kenya
+Automated Clearing House Participants Bank / Branches Report
+Automated Clearing House Participants. KCB CPC. 094. Head Office. 095. Westlands. 005. Industrial Area. 006.
+Show all
+Generate kenya-banks.json and export.engine.ts with pre-built bulk EFT CSV formatters for KCB iBank, Equity EazzyBiz, and Co-opNet?
+31 December 2026
+Here are the production-ready kenya-banks.json reference dataset (covering major Kenyan commercial banks and key branches, including Thika, Nairobi, Mombasa, Nakuru, Kisumu, and Eldoret) and export.engine.ts with CSV formatters for KCB iBank, Equity EazzyBiz, Co-opNet, and Generic CBK ACH, plus proper RFC-4180 CSV escaping and RTGS threshold flagging (> KES 1,000,000).
+
+1. server/src/modules/payroll/data/kenya-banks.json
+
+Store this static directory so the frontend dropdown populates bankCode (2 digits), branchCode (3 digits), swiftBic, and accountLengthRange automatically—preventing invalid sort codes before payday.
+json
+{
+  "version": "2026.1",
+  "currency": "KES",
+  "rtgsThresholdCents": 100000000,
+  "banks": [
+    {
+      "bankCode": "01",
+      "name": "KCB Bank Kenya Limited",
+      "shortName": "KCB",
+      "swiftBic": "KCBLKENX",
+      "accountLength":,
+      "branches": [
+        { "branchCode": "090", "name": "Head Office / Kencom House" },
+        { "branchCode": "100", "name": "Moi Avenue Nairobi" },
+        { "branchCode": "104", "name": "Kipande House" },
+        { "branchCode": "106", "name": "Thika" },
+        { "branchCode": "102", "name": "Mombasa Treasury Square" },
+        { "branchCode": "103", "name": "Nakuru" },
+        { "branchCode": "105", "name": "Kisumu" },
+        { "branchCode": "107", "name": "Eldoret" },
+        { "branchCode": "114", "name": "Kiambu" },
+        { "branchCode": "168", "name": "Ruiru" }
+      ]
+    },
+    {
+      "bankCode": "68",
+      "name": "Equity Bank (Kenya) Limited",
+      "shortName": "EQUITY",
+      "swiftBic": "EQBLKENA",
+      "accountLength":,
+      "branches": [
+        { "branchCode": "001", "name": "Corporate / Equity Centre" },
+        { "branchCode": "002", "name": "Fourways Nairobi" },
+        { "branchCode": "009", "name": "Thika Kenyatta Highway" },
+        { "branchCode": "034", "name": "Thika Plaza" },
+        { "branchCode": "017", "name": "Kimba House Nairobi" },
+        { "branchCode": "025", "name": "Mombasa Moi Avenue" },
+        { "branchCode": "013", "name": "Nakuru Kenyatta Avenue" },
+        { "branchCode": "029", "name": "Kisumu Angawa" },
+        { "branchCode": "030", "name": "Eldoret Uganda Road" },
+        { "branchCode": "087", "name": "Ruiru" }
+      ]
+    },
+    {
+      "bankCode": "11",
+      "name": "Co-operative Bank of Kenya Limited",
+      "shortName": "COOP",
+      "swiftBic": "KCOOKENA",
+      "accountLength":,
+      "branches": [
+        { "branchCode": "000", "name": "Head Office / Co-op House" },
+        { "branchCode": "002", "name": "Moi Avenue Nairobi" },
+        { "branchCode": "009", "name": "Thika" },
+        { "branchCode": "004", "name": "Mombasa Nkrumah Road" },
+        { "branchCode": "005", "name": "Kisumu" },
+        { "branchCode": "006", "name": "Nakuru" },
+        { "branchCode": "011", "name": "Eldoret" },
+        { "branchCode": "036", "name": "Ruiru" }
+      ]
+    },
+    {
+      "bankCode": "07",
+      "name": "NCBA Bank Kenya PLC",
+      "shortName": "NCBA",
+      "swiftBic": "CBAFKENX",
+      "accountLength":,
+      "branches": [
+        { "branchCode": "000", "name": "Head Office / Upper Hill" },
+        { "branchCode": "101", "name": "Wabera Street" },
+        { "branchCode": "114", "name": "Thika" },
+        { "branchCode": "201", "name": "Mombasa Moi Avenue" },
+        { "branchCode": "301", "name": "Nakuru" },
+        { "branchCode": "401", "name": "Kisumu" }
+      ]
+    },
+    {
+      "bankCode": "03",
+      "name": "Absa Bank Kenya PLC",
+      "shortName": "ABSA",
+      "swiftBic": "BARCKENX",
+      "accountLength":,
+      "branches": [
+        { "branchCode": "001", "name": "Queensway House" },
+        { "branchCode": "045", "name": "Absa Plaza" },
+        { "branchCode": "014", "name": "Thika" },
+        { "branchCode": "004", "name": "Mombasa Nkrumah Road" },
+        { "branchCode": "011", "name": "Nakuru" }
+      ]
+    },
+    {
+      "bankCode": "31",
+      "name": "Stanbic Bank Kenya Limited",
+      "shortName": "STANBIC",
+      "swiftBic": "SBICKENX",
+      "accountLength":,
+      "branches": [
+        { "branchCode": "000", "name": "Head Office / Chiromo" },
+        { "branchCode": "001", "name": "Kenyatta Avenue" },
+        { "branchCode": "015", "name": "Thika" },
+        { "branchCode": "004", "name": "Mombasa" }
+      ]
+    },
+    {
+      "bankCode": "02",
+      "name": "Standard Chartered Bank Kenya Limited",
+      "shortName": "SCB",
+      "swiftBic": "SCBLKENX",
+      "accountLength":,
+      "branches": [
+        { "branchCode": "000", "name": "Head Office / Westlands" },
+        { "branchCode": "001", "name": "Kenyatta Avenue" },
+        { "branchCode": "008", "name": "Thika" },
+        { "branchCode": "003", "name": "Mombasa Treasury Square" }
+      ]
+    },
+    {
+      "bankCode": "12",
+      "name": "National Bank of Kenya Limited",
+      "shortName": "NBK",
+      "swiftBic": "NBKEKENX",
+      "accountLength":,
+      "branches": [
+        { "branchCode": "000", "name": "Head Office / Harambee Avenue" },
+        { "branchCode": "019", "name": "Thika" },
+        { "branchCode": "004", "name": "Mombasa" }
+      ]
+    },
+    {
+      "bankCode": "57",
+      "name": "I&M Bank Limited",
+      "shortName": "IMBANK",
+      "swiftBic": "IMBLKENA",
+      "accountLength":,
+      "branches": [
+        { "branchCode": "000", "name": "Head Office / 1 Park Avenue" },
+        { "branchCode": "001", "name": "Kenyatta Avenue" },
+        { "branchCode": "024", "name": "Thika" }
+      ]
+    },
+    {
+      "bankCode": "63",
+      "name": "Diamond Trust Bank Kenya Limited",
+      "shortName": "DTB",
+      "swiftBic": "DTKEKENA",
+      "accountLength":,
+      "branches": [
+        { "branchCode": "001", "name": "Nation Centre" },
+        { "branchCode": "028", "name": "Thika" },
+        { "branchCode": "004", "name": "Mombasa" }
+      ]
+    },
+    {
+      "bankCode": "70",
+      "name": "Family Bank Limited",
+      "shortName": "FAMILY",
+      "swiftBic": "FABLKENA",
+      "accountLength":,
+      "branches": [
+        { "branchCode": "001", "name": "Fourways Tower Nairobi" },
+        { "branchCode": "003", "name": "Thika" },
+        { "branchCode": "014", "name": "Kiambu" }
+      ]
+    }
+  ]
+}
+Use code with caution.
+
+2. server/src/modules/payroll/engines/export.engine.ts
+
+This engine converts locked APPROVED (or bounced REISSUED) payroll entries into bank-specific bulk upload CSVs:
+• KCB_IBANK: Outputs KCB iBank Corporate Bulk Payment columns (Beneficiary Name, Bank Code, Branch Code, Account Number, Amount, Currency, Payment Details, Transaction Type (IFT for intra-KCB vs EFT for other banks, RTGS if >= KES 1,000,000)).
+• EQUITY_EAZZYBIZ: Outputs Equity EazzyBiz Bulk EFT columns (Beneficiary Name, Beneficiary Account, Bank Code, Branch Code, Sort Code, Amount, Currency, Narration, Email, Phone), automatically distinguishing intra-Equity (OWN) vs inter-bank (EFT/RTGS).
+• COOP_NET: Outputs Co-opNet Bulk Salary Payment format (Debit Account, Beneficiary Name, Bank Code, Branch Code, Beneficiary Account, Amount, Value Date, Payment Reference, Channel).
+• CBK_GENERIC: Standardized 5-digit Sort Code ACH CSV suitable for NCBA Connect, Absa Integrator, and Stanbic nGenius.
+typescript
+import kenyaBanksData from '../data/kenya-banks.json';
+
+export type BankExportTemplate =
+  | 'KCB_IBANK'
+  | 'EQUITY_EAZZYBIZ'
+  | 'COOP_NET'
+  | 'CBK_GENERIC';
+
+export interface BankBatchMetadata {
+  schoolName: string;
+  debitAccountNumber: string;
+  originatingBankCode: string; // e.g., '01' for KCB, '68' for Equity, '11' for Co-op
+  valueDate: string; // 'YYYY-MM-DD'
+  batchReference: string; // e.g., 'DARASA-2026-12'
+  narrationPrefix?: string; // e.g., 'SAL DEC 2026'
+}
+
+export interface EftBeneficiaryRow {
+  entryId: string;
+  staffNumber: string;
+  beneficiaryName: string;
+  bankCode: string; // 2 digits, e.g., '68'
+  branchCode: string; // 3 digits, e.g., '009'
+  accountNumber: string;
+  netPayCents: number;
+  email?: string | null;
+  phone?: string | null;
+}
+
+export interface GeneratedBankExport {
+  filename: string;
+  mimeType: 'text/csv';
+  csvContent: string;
+  recordCount: number;
+  totalAmountCents: number;
+  rtgsCount: number;
+  skippedZeroAmountCount: number;
+}
+
+interface BankDirectoryEntry {
+  bankCode: string;
+  name: string;
+  shortName: string;
+  swiftBic: string;
+  accountLength: number[];
+  branches: { branchCode: string; name: string }[];
+}
+
+const BANK_MAP = new Map<string, BankDirectoryEntry>(
+  (kenyaBanksData.banks as BankDirectoryEntry[]).map((b) => [b.bankCode, b]),
+);
+
+const RTGS_THRESHOLD_CENTS = kenyaBanksData.rtgsThresholdCents ?? 100_000_000; // KES 1,000,000
+
+/**
+ * Formats integer cents into a 2-decimal KES string without thousands separators (e.g. "70441.65").
+ */
+function formatCentsDecimal(cents: number): string {
+  const whole = Math.floor(cents / 100);
+  const frac = Math.abs(cents % 100)
+    .toString()
+    .padStart(2, '0');
+  return `${whole}.${frac}`;
+}
+
+/**
+ * Sanitizes beneficiary names and narrations to CBK ACH-safe uppercase ASCII
+ * (strips characters like &, /, *, #, quotes that cause bank parser rejections).
+ */
+function sanitizeAchText(raw: string, maxLength: number): string {
+  return raw
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Za-z0-9 .-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase()
+    .slice(0, maxLength);
+}
+
+/**
+ * RFC-4180 compliant CSV field escaper with CSV formula-injection protection.
+ */
+function escapeCsvField(value: string): string {
+  const safe = /^[=+\-@]/.test(value) ? `'${value}` : value;
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+function toCsvLine(fields: readonly string[]): string {
+  return fields.map(escapeCsvField).join(',');
+}
+
+/**
+ * Validates beneficiary bank details against the CBK directory before export.
+ */
+export function validateBeneficiaryBankRow(row: EftBeneficiaryRow): string[] {
+  const errors: string[] = [];
+  if (!/^\d{2}$/.test(row.bankCode)) {
+    errors.push(`Invalid 2-digit bankCode "${row.bankCode}" for ${row.beneficiaryName}`);
+  }
+  if (!/^\d{3}$/.test(row.branchCode)) {
+    errors.push(`Invalid 3-digit branchCode "${row.branchCode}" for ${row.beneficiaryName}`);
+  }
+  if (!/^\d{6,16}$/.test(row.accountNumber)) {
+    errors.push(`Invalid accountNumber "${row.accountNumber}" for ${row.beneficiaryName}`);
+  }
+  const bankInfo = BANK_MAP.get(row.bankCode);
+  if (bankInfo && !bankInfo.accountLength.includes(row.accountNumber.length)) {
+    errors.push(
+      `${bankInfo.shortName} account numbers typically have ${bankInfo.accountLength.join(' or ')} digits (got ${row.accountNumber.length}) for ${row.beneficiaryName}`,
+    );
+  }
+  return errors;
+}
+
+/**
+ * Generates a bank-specific bulk EFT/RTGS CSV file for Kenyan corporate banking portals.
+ */
+export function generateKenyaBankEftCsv(
+  template: BankExportTemplate,
+  meta: BankBatchMetadata,
+  rows: readonly EftBeneficiaryRow[],
+): GeneratedBankExport {
+  const payableRows = rows.filter((r) => r.netPayCents > 0);
+  const skippedZeroAmountCount = rows.length - payableRows.length;
+
+  let totalAmountCents = 0;
+  let rtgsCount = 0;
+  const lines: string[] = [];
+
+  const narrationBase = sanitizeAchText(meta.narrationPrefix ?? `SAL ${meta.batchReference}`, 24);
+
+  if (template === 'KCB_IBANK') {
+    lines.push(
+      toCsvLine([
+        'Beneficiary Name',
+        'Bank Code',
+        'Branch Code',
+        'Account Number',
+        'Amount',
+        'Currency',
+        'Payment Details',
+        'Transaction Type',
+        'Beneficiary Email',
+      ]),
+    );
+
+    for (const r of payableRows) {
+      totalAmountCents += r.netPayCents;
+      const isRtgs = r.netPayCents >= RTGS_THRESHOLD_CENTS;
+      if (isRtgs) rtgsCount++;
+
+      const txnType =
+        r.bankCode === '01' ? 'IFT' : isRtgs ? 'RTGS' : 'EFT';
+
+      lines.push(
+        toCsvLine([
+          sanitizeAchText(r.beneficiaryName, 70),
+          r.bankCode,
+          r.branchCode,
+          r.accountNumber,
+          formatCentsDecimal(r.netPayCents),
+          'KES',
+          sanitizeAchText(`${narrationBase} ${r.staffNumber}`, 35),
+          txnType,
+          r.email?.trim() ?? '',
+        ]),
+      );
+    }
+  } else if (template === 'EQUITY_EAZZYBIZ') {
+    lines.push(
+      toCsvLine([
+        'Beneficiary Name',
+        'Beneficiary Account',
+        'Bank Code',
+        'Branch Code',
+        'Sort Code',
+        'Amount',
+        'Currency',
+        'Payment Mode',
+        'Narration',
+        'Beneficiary Email',
+        'Beneficiary Mobile',
+      ]),
+    );
+
+    for (const r of payableRows) {
+      totalAmountCents += r.netPayCents;
+      const isRtgs = r.netPayCents >= RTGS_THRESHOLD_CENTS;
+      if (isRtgs) rtgsCount++;
+
+      const paymentMode =
+        r.bankCode === '68' ? 'OWN' : isRtgs ? 'RTGS' : 'EFT';
+
+      lines.push(
+        toCsvLine([
+          sanitizeAchText(r.beneficiaryName, 70),
+          r.accountNumber,
+          r.bankCode,
+          r.branchCode,
+          `${r.bankCode}${r.branchCode}`,
+          formatCentsDecimal(r.netPayCents),
+          'KES',
+          paymentMode,
+          sanitizeAchText(`${narrationBase} ${r.staffNumber}`, 35),
+          r.email?.trim() ?? '',
+          r.phone?.trim() ?? '',
+        ]),
+      );
+    }
+  } else if (template === 'COOP_NET') {
+    lines.push(
+      toCsvLine([
+        'Debit Account',
+        'Beneficiary Name',
+        'Bank Code',
+        'Branch Code',
+        'Beneficiary Account',
+        'Amount',
+        'Currency',
+        'Value Date',
+        'Payment Channel',
+        'Reference',
+      ]),
+    );
+
+    for (const r of payableRows) {
+      totalAmountCents += r.netPayCents;
+      const isRtgs = r.netPayCents >= RTGS_THRESHOLD_CENTS;
+      if (isRtgs) rtgsCount++;
+
+      const channel =
+        r.bankCode === '11' ? 'INTERNAL' : isRtgs ? 'RTGS' : 'EFT';
+
+      lines.push(
+        toCsvLine([
+          meta.debitAccountNumber.trim(),
+          sanitizeAchText(r.beneficiaryName, 70),
+          r.bankCode,
+          r.branchCode,
+          r.accountNumber,
+          formatCentsDecimal(r.netPayCents),
+          'KES',
+          meta.valueDate,
+          channel,
+          sanitizeAchText(`${narrationBase} ${r.staffNumber}`, 30),
+        ]),
+      );
+    }
+  } else {
+    // CBK_GENERIC (5-digit Sort Code format for NCBA, Absa, Stanbic, SCB)
+    lines.push(
+      toCsvLine([
+        'Sort Code',
+        'Bank Name',
+        'Beneficiary Account',
+        'Beneficiary Name',
+        'Amount',
+        'Currency',
+        'Payment Type',
+        'Reference',
+      ]),
+    );
+
+    for (const r of payableRows) {
+      totalAmountCents += r.netPayCents;
+      const isRtgs = r.netPayCents >= RTGS_THRESHOLD_CENTS;
+      if (isRtgs) rtgsCount++;
+
+      const bankName = BANK_MAP.get(r.bankCode)?.shortName ?? 'KENYA BANK';
+      const paymentType =
+        r.bankCode === meta.originatingBankCode
+          ? 'INTERNAL'
+          : isRtgs
+            ? 'RTGS'
+            : 'EFT';
+
+      lines.push(
+        toCsvLine([
+          `${r.bankCode}${r.branchCode}`,
+          bankName,
+          r.accountNumber,
+          sanitizeAchText(r.beneficiaryName, 70),
+          formatCentsDecimal(r.netPayCents),
+          'KES',
+          paymentType,
+          sanitizeAchText(`${narrationBase} ${r.staffNumber}`, 35),
+        ]),
+      );
+    }
+  }
+
+  const safeBatch = meta.batchReference.replace(/[^A-Za-z0-9_-]/g, '_');
+  const filename = `${safeBatch}_${template.toLowerCase()}.csv`;
+
+  return {
+    filename,
+    mimeType: 'text/csv',
+    csvContent: lines.join('\r\n') + '\r\n', // CRLF line endings expected by Windows-based corporate banking parsers
+    recordCount: payableRows.length,
+    totalAmountCents,
+    rtgsCount,
+    skippedZeroAmountCount,
+  };
+}
+Use code with caution.
+
+Practical Notes for Kenyan Corporate Banking Portals
+
+• CRLF Line Endings (\r\n): Most Kenyan banking portals (KCB iBank, Equity EazzyBiz, Co-opNet) parse bulk CSVs using Windows-oriented batch processors that expect \r\n line endings and no currency symbols (70441.65, not KES 70,441.65).
+• Automatic Intra-Bank vs. EFT vs. RTGS Routing: Each formatter inspects r.bankCode against the portal's bank (01 for KCB, 68 for Equity, 11 for Co-op) to mark internal book transfers (IFT / OWN / INTERNAL—which usually settle instantaneously at lower or zero bank fees) and automatically flags single transfers ≥ KES 1,000,000 as RTGS.
+• CSV Formula Injection Guard: escapeCsvField prefixes any cell starting with =, +, -, or @ with a single quote so spreadsheet programs cannot execute injected formulas when bursars preview the export in Excel.
+Would you like me to:
+Extend export.engine.ts with the KRA iTax P10 CSV, NSSF Tier I/II CSV, and SHA/SHIF CSV generators?Implement payslip-pdf.engine.ts using pdf-lib and qrcode to render the A4 PDF payslip and KRA P9A annual tax card?
+AI responses may include mistakes. For financial advice, consult a professional. Learn more
+Try without personalization
+Extend export.engine.ts with the KRA iTax P10 CSV, NSSF Tier I/II CSV, and SHA/SHIF CSV generators?
+31 December 2026
+Here are the statutory export generators to append to server/src/modules/payroll/engines/export.engine.ts (reusing formatCentsDecimal, sanitizeAchText, toCsvLine, and GeneratedBankExport from the previous section).
+These functions generate portal-ready CSVs directly from locked APPROVED or PAID payroll_entries snapshots, including support for NSSF Tier II contracting out so contracted-out schools cleanly split their NSSF e-Portal return from their RBA private pension schedule.
+
+Statutory Return Generators (server/src/modules/payroll/engines/export.engine.ts)
+
+typescript
+export interface StatutoryExportEntry {
+  entryId: string;
+  staffNumber: string;
+  fullName: string;
+  nationalIdNumber: string;
+  kraPin: string; // e.g. 'A001234567Z'
+  nssfNumber: string;
+  shaNumber: string;
+  isResident: boolean;
+  hasDisabilityExemption: boolean;
+  // Earnings (integer cents)
+  basicSalaryCents: number;
+  housingAllowanceCents: number;
+  transportAllowanceCents: number;
+  otherAllowancesCents: number;
+  grossPayCents: number;
+  // Statutory & Allowable Deductions (integer cents)
+  nssfTier1EmployeeCents: number;
+  nssfTier2EmployeeCents: number;
+  nssfTotalEmployeeCents: number;
+  nssfTier1EmployerCents: number;
+  nssfTier2EmployerCents: number;
+  nssfTotalEmployerCents: number;
+  shifEmployeeCents: number;
+  housingLevyEmployeeCents: number;
+  housingLevyEmployerCents: number;
+  voluntaryPensionCents: number;
+  mortgageInterestCents: number;
+  allowableDeductionsCents: number;
+  taxableIncomeCents: number;
+  grossPayeCents: number;
+  personalReliefCents: number;
+  insuranceReliefCents: number;
+  netPayeCents: number;
+}
+
+export interface StatutoryBatchMetadata {
+  schoolName: string;
+  employerKraPin: string;
+  employerNssfCode: string;
+  employerShaCode: string;
+  periodYear: number;
+  periodMonth: number; // 1..12
+  /** True when NSSF Tier II is remitted to an RBA-certified private umbrella fund */
+  nssfTier2ContractedOut?: boolean;
+  tier2SchemeName?: string | null;
+}
+
+export interface GeneratedStatutoryExport {
+  filename: string;
+  mimeType: 'text/csv';
+  csvContent: string;
+  recordCount: number;
+  totalEmployeeContributionCents: number;
+  totalEmployerContributionCents: number;
+  totalRemittanceCents: number;
+}
+
+function formatPeriodLabel(year: number, month: number): string {
+  return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+/**
+ * 1. KRA iTax P10 Monthly PAYE & Affordable Housing Levy Return CSV
+ * Includes employee PIN, residency, gross pay, allowable deductions (NSSF + SHIF + AHL + Pension),
+ * chargeable pay, tax reliefs, net PAYE, and Housing Levy breakdown.
+ */
+export function generateKraP10Csv(
+  meta: StatutoryBatchMetadata,
+  entries: readonly StatutoryExportEntry[],
+): GeneratedStatutoryExport {
+  const period = formatPeriodLabel(meta.periodYear, meta.periodMonth);
+  const lines: string[] = [
+    toCsvLine([
+      'PIN of Employee',
+      'Name of Employee',
+      'Residential Status',
+      'Type of Employee',
+      'Basic Salary (KES)',
+      'House Allowance (KES)',
+      'Transport Allowance (KES)',
+      'Other Cash Allowances (KES)',
+      'Gross Pay (KES)',
+      'NSSF Contribution (KES)',
+      'SHIF Contribution (KES)',
+      'Affordable Housing Levy - Employee (KES)',
+      'Other Allowable Retirement/Mortgage (KES)',
+      'Total Allowable Deductions (KES)',
+      'Chargeable Pay / Taxable Income (KES)',
+      'Tax Charged (KES)',
+      'Monthly Personal Relief (KES)',
+      'Insurance Relief (KES)',
+      'PAYE Tax Deducted (KES)',
+      'Affordable Housing Levy - Employer (KES)',
+      'Total Housing Levy Remittable (KES)',
+    ]),
+  ];
+
+  let totalPayeCents = 0;
+  let totalAhlEmployeeCents = 0;
+  let totalAhlEmployerCents = 0;
+
+  for (const e of entries) {
+    const otherAllowableCents =
+      e.voluntaryPensionCents + e.mortgageInterestCents;
+    const totalAhlRowCents =
+      e.housingLevyEmployeeCents + e.housingLevyEmployerCents;
+
+    totalPayeCents += e.netPayeCents;
+    totalAhlEmployeeCents += e.housingLevyEmployeeCents;
+    totalAhlEmployerCents += e.housingLevyEmployerCents;
+
+    lines.push(
+      toCsvLine([
+        e.kraPin.trim().toUpperCase(),
+        sanitizeAchText(e.fullName, 80),
+        e.isResident ? 'Resident' : 'Non-Resident',
+        e.hasDisabilityExemption ? 'Secondary/Exempt' : 'Primary Employee',
+        formatCentsDecimal(e.basicSalaryCents),
+        formatCentsDecimal(e.housingAllowanceCents),
+        formatCentsDecimal(e.transportAllowanceCents),
+        formatCentsDecimal(e.otherAllowancesCents),
+        formatCentsDecimal(e.grossPayCents),
+        formatCentsDecimal(e.nssfTotalEmployeeCents),
+        formatCentsDecimal(e.shifEmployeeCents),
+        formatCentsDecimal(e.housingLevyEmployeeCents),
+        formatCentsDecimal(otherAllowableCents),
+        formatCentsDecimal(e.allowableDeductionsCents),
+        formatCentsDecimal(e.taxableIncomeCents),
+        formatCentsDecimal(e.grossPayeCents),
+        formatCentsDecimal(e.personalReliefCents),
+        formatCentsDecimal(e.insuranceReliefCents),
+        formatCentsDecimal(e.netPayeCents),
+        formatCentsDecimal(e.housingLevyEmployerCents),
+        formatCentsDecimal(totalAhlRowCents),
+      ]),
+    );
+  }
+
+  return {
+    filename: `KRA_P10_${meta.employerKraPin}_${period}.csv`,
+    mimeType: 'text/csv',
+    csvContent: lines.join('\r\n') + '\r\n',
+    recordCount: entries.length,
+    totalEmployeeContributionCents: totalPayeCents + totalAhlEmployeeCents,
+    totalEmployerContributionCents: totalAhlEmployerCents,
+    totalRemittanceCents: totalPayeCents + totalAhlEmployeeCents + totalAhlEmployerCents,
+  };
+}
+
+/**
+ * 2. NSSF e-Portal SF24 Return CSV (Supports Year 4 Tier I + Tier II & Contracting-Out Split)
+ * When `meta.nssfTier2ContractedOut` is true, Tier II columns are zeroed on the NSSF portal file
+ * so only Tier I (max KES 540 employee + KES 540 employer) is remitted to NSSF.
+ */
+export function generateNssfReturnCsv(
+  meta: StatutoryBatchMetadata,
+  entries: readonly StatutoryExportEntry[],
+): GeneratedStatutoryExport {
+  const period = formatPeriodLabel(meta.periodYear, meta.periodMonth);
+  const contractedOut = Boolean(meta.nssfTier2ContractedOut);
+
+  const lines: string[] = [
+    toCsvLine([
+      'Payroll Number',
+      'Surname / Full Name',
+      'Other Names',
+      'ID Number',
+      'KRA PIN',
+      'NSSF Number',
+      'Gross Pay (KES)',
+      'Tier I Employee (KES)',
+      'Tier I Employer (KES)',
+      'Tier II Employee (KES)',
+      'Tier II Employer (KES)',
+      'Voluntary Contribution (KES)',
+      'Total NSSF Remittable (KES)',
+    ]),
+  ];
+
+  let totalEmployeeCents = 0;
+  let totalEmployerCents = 0;
+
+  for (const e of entries) {
+    const cleanName = sanitizeAchText(e.fullName, 80);
+    const nameParts = cleanName.split(' ');
+    const surname = nameParts[0] ?? '';
+    const otherNames = nameParts.slice(1).join(' ');
+
+    const tier1Emp = e.nssfTier1EmployeeCents;
+    const tier1Empr = e.nssfTier1EmployerCents;
+    const tier2Emp = contractedOut ? 0 : e.nssfTier2EmployeeCents;
+    const tier2Empr = contractedOut ? 0 : e.nssfTier2EmployerCents;
+    const rowTotal = tier1Emp + tier1Empr + tier2Emp + tier2Empr;
+
+    totalEmployeeCents += tier1Emp + tier2Emp;
+    totalEmployerCents += tier1Empr + tier2Empr;
+
+    lines.push(
+      toCsvLine([
+        e.staffNumber.trim(),
+        surname,
+        otherNames,
+        e.nationalIdNumber.trim(),
+        e.kraPin.trim().toUpperCase(),
+        e.nssfNumber.trim(),
+        formatCentsDecimal(e.grossPayCents),
+        formatCentsDecimal(tier1Emp),
+        formatCentsDecimal(tier1Empr),
+        formatCentsDecimal(tier2Emp),
+        formatCentsDecimal(tier2Empr),
+        '0.00',
+        formatCentsDecimal(rowTotal),
+      ]),
+    );
+  }
+
+  return {
+    filename: `NSSF_SF24_${meta.employerNssfCode}_${period}.csv`,
+    mimeType: 'text/csv',
+    csvContent: lines.join('\r\n') + '\r\n',
+    recordCount: entries.length,
+    totalEmployeeContributionCents: totalEmployeeCents,
+    totalEmployerContributionCents: totalEmployerCents,
+    totalRemittanceCents: totalEmployeeCents + totalEmployerCents,
+  };
+}
+
+/**
+ * 2b. Contracted-Out RBA Private Pension Schedule CSV (Tier II + Voluntary Contributions)
+ * Used when `meta.nssfTier2ContractedOut === true` to remit Tier II funds to the approved private scheme.
+ */
+export function generateContractedOutPensionCsv(
+  meta: StatutoryBatchMetadata,
+  entries: readonly StatutoryExportEntry[],
+): GeneratedStatutoryExport {
+  const period = formatPeriodLabel(meta.periodYear, meta.periodMonth);
+  const lines: string[] = [
+    toCsvLine([
+      'Staff Number',
+      'Full Name',
+      'National ID',
+      'KRA PIN',
+      'Pensionable Pay (KES)',
+      'Tier II Employee 6% (KES)',
+      'Tier II Employer 6% (KES)',
+      'Voluntary Employee Pension (KES)',
+      'Total Scheme Remittance (KES)',
+    ]),
+  ];
+
+  let totalEmployeeCents = 0;
+  let totalEmployerCents = 0;
+
+  for (const e of entries) {
+    const empTotal = e.nssfTier2EmployeeCents + e.voluntaryPensionCents;
+    const emprTotal = e.nssfTier2EmployerCents;
+    const rowTotal = empTotal + emprTotal;
+
+    if (rowTotal <= 0) continue;
+
+    totalEmployeeCents += empTotal;
+    totalEmployerCents += emprTotal;
+
+    lines.push(
+      toCsvLine([
+        e.staffNumber.trim(),
+        sanitizeAchText(e.fullName, 80),
+        e.nationalIdNumber.trim(),
+        e.kraPin.trim().toUpperCase(),
+        formatCentsDecimal(e.grossPayCents),
+        formatCentsDecimal(e.nssfTier2EmployeeCents),
+        formatCentsDecimal(e.nssfTier2EmployerCents),
+        formatCentsDecimal(e.voluntaryPensionCents),
+        formatCentsDecimal(rowTotal),
+      ]),
+    );
+  }
+
+  return {
+    filename: `RBA_PENSION_TIER2_${period}.csv`,
+    mimeType: 'text/csv',
+    csvContent: lines.join('\r\n') + '\r\n',
+    recordCount: lines.length - 1,
+    totalEmployeeContributionCents: totalEmployeeCents,
+    totalEmployerContributionCents: totalEmployerCents,
+    totalRemittanceCents: totalEmployeeCents + totalEmployerCents,
+  };
+}
+
+/**
+ * 3. Social Health Authority (SHA / SHIF) Employer Portal Return CSV (2.75% of Gross Pay, min KES 300)
+ */
+export function generateShaShifReturnCsv(
+  meta: StatutoryBatchMetadata,
+  entries: readonly StatutoryExportEntry[],
+): GeneratedStatutoryExport {
+  const period = formatPeriodLabel(meta.periodYear, meta.periodMonth);
+  const lines: string[] = [
+    toCsvLine([
+      'Payroll Number',
+      'Full Name',
+Use code with caution.
+'National ID Number',
+'KRA PIN',
+'SHA / SHIF Number',
+'Gross Pay (KES)',
+'SHIF Contribution 2.75% (KES)',
+]),
+];
+let totalShifCents = 0;
+for (const e of entries) {
+totalShifCents += e.shifEmployeeCents;
+lines.push(
+toCsvLine([
+e.staffNumber.trim(),
+sanitizeAchText(e.fullName, 80),
+e.nationalIdNumber.trim(),
+e.kraPin.trim().toUpperCase(),
+e.shaNumber.trim(),
+formatCentsDecimal(e.grossPayCents),
+formatCentsDecimal(e.shifEmployeeCents),
+]),
+);
+}
+return {
+filename: SHA_SHIF_${meta.employerShaCode}_${period}.csv,
+mimeType: 'text/csv',
+csvContent: lines.join('\r\n') + '\r\n',
+recordCount: entries.length,
+totalEmployeeContributionCents: totalShifCents,
+totalEmployerContributionCents: 0,
+totalRemittanceCents: totalShifCents,
+};
+}
+
+---
+
+### How This Ties Into Reconciliation (`reconciliation.engine.ts`)
+Notice that each generator returns **`totalRemittanceCents`** alongside the CSV content. When the bursar downloads `KRA_P10_...csv`, `NSSF_SF24_...csv`, or `SHA_SHIF_...csv`, your UI can pre-fill the exact `expectedAmountCents` on the **Statutory Remittance Reconciliation** screen so the bursar only needs to enter the **KRA PRN / NSSF / SHA Receipt Number** and bank payment reference to close the obligation.
+
+<FollowUp>
+Would you like me to:
+* **Write `payslip-pdf.engine.ts` and the `payroll.run_paid` worker** using `pdf-lib`, `qrcode`, and `ReportCardStorageService` (including `QUEUED` → `GENERATED` / `REVOKED` status handling)?
+* **Write the Drizzle PostgreSQL migration (`0010_payroll.sql`)** tying together `staff_payroll_profiles`, `payroll_runs`, `payroll_entries`, `payroll_reconciliations`, and `finance_journal_entries`?
+</FollowUp>
+AI responses may include mistakes. For financial advice, consult a professional. Learn more
+Try without personalization
+Implement payslip-pdf.engine.ts using pdf-lib and qrcode to render the A4 PDF payslip and KRA P9A annual tax card?
+31 December 2026
+Here is server/src/modules/payroll/engines/payslip-pdf.engine.ts, built with pure-JS pdf-lib and qrcode—matching your modules/exams report card pipeline with zero native binary dependencies, A4 layout (595.28 × 841.89 pt), masked bank account display, custom allowances/deductions rendering, QR authenticity verification (/api/v1/public/verify-payslip/:hash), and the KRA P9A Annual Tax Deduction Card generator.
+
+server/src/modules/payroll/engines/payslip-pdf.engine.ts
+
+typescript
+import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from 'pdf-lib';
+import * as QRCode from 'qrcode';
+import { PayrollLineItem } from '../payroll.schemas';
+
+const A4_WIDTH = 595.28;
+const A4_HEIGHT = 841.89;
+const MARGIN = 40;
+
+const COLORS = {
+  primary: rgb(0.11, 0.24, 0.45), // Deep Navy (#1C3D73)
+  accent: rgb(0.08, 0.45, 0.36), // Emerald Green (#14735C)
+  darkText: rgb(0.12, 0.14, 0.18),
+  mutedText: rgb(0.42, 0.46, 0.52),
+  border: rgb(0.84, 0.87, 0.91),
+  zebraBg: rgb(0.96, 0.97, 0.99),
+  headerBg: rgb(0.93, 0.95, 0.98),
+  white: rgb(1, 1, 1),
+};
+
+export interface PayslipPdfInput {
+  schoolName: string;
+  schoolAddress?: string | null;
+  employerKraPin: string;
+  periodYear: number;
+  periodMonth: number; // 1..12
+  paidAt: string; // ISO date/datetime
+  disbursementReference: string;
+  templateVersion: number;
+  verificationHash: string;
+  publicVerifyBaseUrl: string; // e.g., 'https://darasa360.co.ke'
+  nssfTier2ContractedOut?: boolean;
+  tier2SchemeName?: string | null;
+  // Staff details
+  staffNumber: string;
+  fullName: string;
+  jobTitle: string;
+  departmentName?: string | null;
+  campusName?: string | null;
+  kraPin: string;
+  nssfNumber: string;
+  shaNumber: string;
+  bankName: string;
+  bankAccountNumber: string;
+  // Earnings & Deductions (integer cents)
+  basicSalaryCents: number;
+  housingAllowanceCents: number;
+  transportAllowanceCents: number;
+  customLineItems: readonly PayrollLineItem[];
+  grossPayCents: number;
+  // Statutory & Tax Breakdown (integer cents)
+  nssfTier1EmployeeCents: number;
+  nssfTier2EmployeeCents: number;
+  shifEmployeeCents: number;
+  housingLevyEmployeeCents: number;
+  taxableIncomeCents: number;
+  grossPayeCents: number;
+  personalReliefCents: number;
+  insuranceReliefCents: number;
+  netPayeCents: number;
+  helbDeductionCents: number;
+  saccoDeductionCents: number;
+  advanceRecoveryCents: number;
+  totalDeductionsCents: number;
+  netPayCents: number;
+  // Employer Contributions (informational footer)
+  nssfTotalEmployerCents: number;
+  housingLevyEmployerCents: number;
+}
+
+export interface P9aMonthlyRow {
+  month: number; // 1..12
+  basicSalaryCents: number;
+  benefitsNonCashCents: number;
+  valueOfQuartersCents: number;
+  totalGrossPayCents: number; // Col A
+  definedContributionActualCents: number; // NSSF + RBA Pension (Col E1)
+  ownerOccupiedInterestCents: number; // Col F
+  shifAndAhlAllowableCents: number; // Allowable pre-tax SHIF + AHL
+  totalAllowableDeductionsCents: number; // Col G
+  chargeablePayCents: number; // Col H (A - G)
+  taxChargedCents: number; // Col J
+  personalReliefCents: number; // Col K1
+  insuranceReliefCents: number; // Col K2
+  payeTaxDeductedCents: number; // Col L
+}
+
+export interface KraP9aPdfInput {
+  taxYear: number;
+  employerName: string;
+  employerKraPin: string;
+  employeeFullName: string;
+  employeeKraPin: string;
+  staffNumber: string;
+  monthlyRows: readonly P9aMonthlyRow[];
+}
+
+function formatKes(cents: number): string {
+  const isNeg = cents < 0;
+  const abs = Math.abs(Math.round(cents));
+  const whole = Math.floor(abs / 100).toLocaleString('en-US');
+  const frac = (abs % 100).toString().padStart(2, '0');
+  return `${isNeg ? '-' : ''}${whole}.${frac}`;
+}
+
+function maskAccountNumber(accountNumber: string): string {
+  const clean = accountNumber.trim();
+  if (clean.length <= 4) return clean;
+  return `${'*'.repeat(clean.length - 4)}${clean.slice(-4)}`;
+}
+
+function formatMonthYear(year: number, month: number): string {
+  const date = new Date(Date.UTC(year, month - 1, 1));
+  return date.toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+const MONTH_NAMES_SHORT = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+function drawRightAlignedText(
+  page: PDFPage,
+  text: string,
+  rightX: number,
+  y: number,
+  font: PDFFont,
+  size: number,
+  color = COLORS.darkText,
+): void {
+  const width = font.widthOfTextAtSize(text, size);
+  page.drawText(text, { x: rightX - width, y, size, font, color });
+}
+
+/**
+ * Renders a single-page A4 Official Payslip PDF with embedded QR authenticity verification.
+ */
+export async function renderPayslipPdf(input: PayslipPdfInput): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([A4_WIDTH, A4_HEIGHT]);
+  const fontRegular = await doc.embedFont(StandardFonts.Helvetica);
+  const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
+
+  const contentWidth = A4_WIDTH - MARGIN * 2;
+  let cursorY = A4_HEIGHT - MARGIN;
+
+  // 1. Header Banner
+  page.drawRectangle({
+    x: MARGIN,
+    y: cursorY - 58,
+    width: contentWidth,
+    height: 58,
+    color: COLORS.primary,
+  });
+
+  page.drawText(input.schoolName.toUpperCase(), {
+    x: MARGIN + 14,
+    y: cursorY - 24,
+    size: 14,
+    font: fontBold,
+    color: COLORS.white,
+  });
+
+  const subHeader = [
+    input.schoolAddress,
+    `Employer KRA PIN: ${input.employerKraPin}`,
+  ]
+    .filter(Boolean)
+    .join('  |  ');
+
+  page.drawText(subHeader, {
+    x: MARGIN + 14,
+    y: cursorY - 42,
+    size: 8.5,
+    font: fontRegular,
+    color: rgb(0.85, 0.9, 0.98),
+  });
+
+  drawRightAlignedText(
+    page,
+    'OFFICIAL PAYSLIP',
+    A4_WIDTH - MARGIN - 14,
+    cursorY - 24,
+    fontBold,
+    12,
+    COLORS.white,
+  );
+  drawRightAlignedText(
+    page,
+    formatMonthYear(input.periodYear, input.periodMonth).toUpperCase(),
+    A4_WIDTH - MARGIN - 14,
+    cursorY - 42,
+    fontRegular,
+    9,
+    rgb(0.85, 0.9, 0.98),
+  );
+
+  cursorY -= 72;
+
+  // 2. Employee & Statutory Metadata Box
+  const metaHeight = 86;
+  page.drawRectangle({
+    x: MARGIN,
+    y: cursorY - metaHeight,
+    width: contentWidth,
+    height: metaHeight,
+    color: COLORS.zebraBg,
+    borderColor: COLORS.border,
+    borderWidth: 0.8,
+  });
+
+  const leftColX = MARGIN + 12;
+  const rightColX = MARGIN + contentWidth / 2 + 8;
+  let metaY = cursorY - 18;
+
+  const leftMeta: [string, string][] = [
+    ['Employee Name:', input.fullName],
+    ['Staff Number:', input.staffNumber],
+    ['Designation:', `${input.jobTitle}${input.campusName ? ` (${input.campusName})` : ''}`],
+    ['Bank & Account:', `${input.bankName} — ${maskAccountNumber(input.bankAccountNumber)}`],
+  ];
+
+  const rightMeta: [string, string][] = [
+    ['KRA PIN:', input.kraPin],
+    ['NSSF Number:', input.nssfNumber],
+    ['SHA / SHIF No:', input.shaNumber],
+    ['Payment Ref:', `${input.disbursementReference} (${input.paidAt.slice(0, 10)})`],
+  ];
+
+  for (let i = 0; i < leftMeta.length; i++) {
+    const [lblL, valL] = leftMeta[i];
+    page.drawText(lblL, { x: leftColX, y: metaY, size: 8.5, font: fontBold, color: COLORS.mutedText });
+    page.drawText(valL, { x: leftColX + 82, y: metaY, size: 8.5, font: fontRegular, color: COLORS.darkText });
+
+    const [lblR, valR] = rightMeta[i];
+    page.drawText(lblR, { x: rightColX, y: metaY, size: 8.5, font: fontBold, color: COLORS.mutedText });
+    page.drawText(valR, { x: rightColX + 78, y: metaY, size: 8.5, font: fontRegular, color: COLORS.darkText });
+
+    metaY -= 18;
+  }
+
+  cursorY -= metaHeight + 16;
+
+  // 3. Two-Column Earnings vs. Deductions Table
+  const colGap = 14;
+  const colWidth = (contentWidth - colGap) / 2;
+  const earningsX = MARGIN;
+  const deductionsX = MARGIN + colWidth + colGap;
+
+  // Table Headers
+  page.drawRectangle({ x: earningsX, y: cursorY - 22, width: colWidth, height: 22, color: COLORS.headerBg });
+  page.drawText('EARNINGS', { x: earningsX + 8, y: cursorY - 15, size: 9, font: fontBold, color: COLORS.primary });
+  drawRightAlignedText(page, 'AMOUNT (KES)', earningsX + colWidth - 8, cursorY - 15, fontBold, 8.5, COLORS.primary);
+
+  page.drawRectangle({ x: deductionsX, y: cursorY - 22, width: colWidth, height: 22, color: COLORS.headerBg });
+  page.drawText('DEDUCTIONS', { x: deductionsX + 8, y: cursorY - 15, size: 9, font: fontBold, color: COLORS.primary });
+  drawRightAlignedText(page, 'AMOUNT (KES)', deductionsX + colWidth - 8, cursorY - 15, fontBold, 8.5, COLORS.primary);
+
+  cursorY -= 36;
+
+  const earningRows: [string, number][] = [
+    ['Basic Salary', input.basicSalaryCents],
+    ...(input.housingAllowanceCents > 0 ? [['Housing Allowance', input.housingAllowanceCents] as [string, number]] : []),
+    ...(input.transportAllowanceCents > 0 ? [['Transport Allowance', input.transportAllowanceCents] as [string, number]] : []),
+    ...input.customLineItems
+      .filter((item) => item.type === 'ALLOWANCE')
+      .map((item) => [item.label, item.amountCents] as [string, number]),
+  ];
+
+  const tier2Label = input.nssfTier2ContractedOut
+    ? `Pension Tier II (${input.tier2SchemeName ?? 'RBA Scheme'})`
+    : 'NSSF Tier II (6%)';
+
+  const deductionRows: [string, number][] = [
+    ['NSSF Tier I (6%)', input.nssfTier1EmployeeCents],
+    ...(input.nssfTier2EmployeeCents > 0 ? [[tier2Label, input.nssfTier2EmployeeCents] as [string, number]] : []),
+    ['SHA / SHIF (2.75%)', input.shifEmployeeCents],
+    ['Affordable Housing Levy (1.5%)', input.housingLevyEmployeeCents],
+    ['PAYE Income Tax', input.netPayeCents],
+    ...(input.helbDeductionCents > 0 ? [['HELB Loan Recovery', input.helbDeductionCents] as [string, number]] : []),
+    ...(input.saccoDeductionCents > 0 ? [['Staff Sacco Contribution', input.saccoDeductionCents] as [string, number]] : []),
+    ...(input.advanceRecoveryCents > 0 ? [['Salary Advance Recovery', input.advanceRecoveryCents] as [string, number]] : []),
+    ...input.customLineItems
+      .filter((item) => item.type === 'DEDUCTION')
+      .map((item) => [item.label, item.amountCents] as [string, number]),
+  ];
+
+  const maxRows = Math.max(earningRows.length, deductionRows.length);
+  const rowHeight = 18;
+
+  for (let i = 0; i < maxRows; i++) {
+    const rowY = cursorY - i * rowHeight;
+
+    if (earningRows[i]) {
+      const [label, cents] = earningRows[i];
+Use code with caution.
+page.drawText(label.slice(0, 34), { x: earningsX + 8, y: rowY, size: 8.5, font: fontRegular, color: COLORS.darkText });
+drawRightAlignedText(page, formatKes(cents), earningsX + colWidth - 8, rowY, fontRegular, 8.5);
+}
+if (deductionRows[i]) {
+const [label, cents] = deductionRows[i];
+page.drawText(label.slice(0, 34), { x: deductionsX + 8, y: rowY, size: 8.5, font: fontRegular, color: COLORS.darkText });
+drawRightAlignedText(page, formatKes(cents), deductionsX + colWidth - 8, rowY, fontRegular, 8.5);
+}
+}
+cursorY -= maxRows * rowHeight + 8;
+// Totals Row
+page.drawLine({ start: { x: earningsX, y: cursorY + 6 }, end: { x: earningsX + colWidth, y: cursorY + 6 }, thickness: 0.8, color: COLORS.border });
+page.drawText('GROSS PAY', { x: earningsX + 8, y: cursorY - 6, size: 9, font: fontBold, color: COLORS.darkText });
+drawRightAlignedText(page, formatKes(input.grossPayCents), earningsX + colWidth - 8, cursorY - 6, fontBold, 9);
+page.drawLine({ start: { x: deductionsX, y: cursorY + 6 }, end: { x: deductionsX + colWidth, y: cursorY + 6 }, thickness: 0.8, color: COLORS.border });
+page.drawText('TOTAL DEDUCTIONS', { x: deductionsX + 8, y: cursorY - 6, size: 9, font: fontBold, color: COLORS.darkText });
+drawRightAlignedText(page, formatKes(input.totalDeductionsCents), deductionsX + colWidth - 8, cursorY - 6, fontBold, 9);
+cursorY -= 32;
+// 4. Net Pay Highlight Bar
+page.drawRectangle({
+x: MARGIN,
+y: cursorY - 34,
+width: contentWidth,
+height: 34,
+color: COLORS.accent,
+});
+page.drawText('NET PAY DISBURSED (KES)', {
+x: MARGIN + 14,
+y: cursorY - 21,
+size: 11,
+font: fontBold,
+color: COLORS.white,
+});
+drawRightAlignedText(
+page,
+KES ${formatKes(input.netPayCents)},
+A4_WIDTH - MARGIN - 14,
+cursorY - 21,
+fontBold,
+13,
+COLORS.white,
+);
+cursorY -= 54;
+// 5. Tax Computation & Employer Contribution Summary Box
+const taxBoxHeight = 68;
+page.drawRectangle({
+x: MARGIN,
+y: cursorY - taxBoxHeight,
+width: contentWidth,
+height: taxBoxHeight,
+color: COLORS.zebraBg,
+borderColor: COLORS.border,
+borderWidth: 0.6,
+});
+page.drawText('PAYE TAX & EMPLOYER CONTRIBUTION SUMMARY', {
+x: MARGIN + 10,
+y: cursorY - 14,
+size: 8,
+font: fontBold,
+color: COLORS.primary,
+});
+const taxSummaryLines = [
+Chargeable / Taxable Pay: KES ${formatKes(input.taxableIncomeCents)}   |   Gross Tax Charged: KES ${formatKes(input.grossPayeCents)},
+Personal Relief: KES ${formatKes(input.personalReliefCents)}   |   Insurance Relief: KES ${formatKes(input.insuranceReliefCents)}   |   Net PAYE: KES ${formatKes(input.netPayeCents)},
+Employer Contributions (Non-Cash): NSSF KES ${formatKes(input.nssfTotalEmployerCents)}   |   Housing Levy KES ${formatKes(input.housingLevyEmployerCents)},
+];
+taxSummaryLines.forEach((line, idx) => {
+page.drawText(line, {
+x: MARGIN + 10,
+y: cursorY - 29 - idx * 14,
+size: 8,
+font: fontRegular,
+color: COLORS.mutedText,
+});
+});
+// 6. Footer with Scannable QR Code Verification
+const verifyUrl = ${input.publicVerifyBaseUrl.replace(/\/$/, '')}/api/v1/public/verify-payslip/${input.verificationHash};
+const qrPngBuffer = await QRCode.toBuffer(verifyUrl, {
+type: 'png',
+width: 140,
+margin: 1,
+errorCorrectionLevel: 'M',
+});
+const qrImage = await doc.embedPng(qrPngBuffer);
+const footerY = MARGIN + 8;
+page.drawImage(qrImage, {
+x: MARGIN,
+y: footerY,
+width: 64,
+height: 64,
+});
+page.drawText('DIGITAL AUTHENTICITY VERIFICATION', {
+x: MARGIN + 74,
+y: footerY + 48,
+size: 8.5,
+font: fontBold,
+color: COLORS.primary,
+});
+page.drawText(
+'Scan the QR code to verify this payslip against Darasa360° tamper-evident payroll records.',
+{
+x: MARGIN + 74,
+y: footerY + 34,
+size: 8,
+font: fontRegular,
+color: COLORS.mutedText,
+},
+);
+page.drawText(
+Verification Hash: ${input.verificationHash}   |   Template v${input.templateVersion},
+{
+x: MARGIN + 74,
+y: footerY + 20,
+size: 7.5,
+font: fontRegular,
+color: COLORS.mutedText,
+},
+);
+page.drawText('This is a computer-generated payslip and is valid without a physical stamp.', {
+x: MARGIN + 74,
+y: footerY + 6,
+size: 7.5,
+font: fontRegular,
+color: COLORS.mutedText,
+});
+return doc.save();
+}
+/**
+• Renders a Landscape A4 KRA Form P9A (Annual Tax Deduction Card) aggregating Jan-Dec PAID runs.
+*/
+export async function renderKraP9aPdf(input: KraP9aPdfInput): Promise {
+const doc = await PDFDocument.create();
+// Landscape A4: 841.89 x 595.28
+const page = doc.addPage([A4_HEIGHT, A4_WIDTH]);
+const fontRegular = await doc.embedFont(StandardFonts.Helvetica);
+const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
+const margin = 28;
+const tableWidth = A4_HEIGHT - margin * 2;
+let y = A4_WIDTH - margin;
+// Title Header
+page.drawText('KENYA REVENUE AUTHORITY — DOMESTIC TAXES DEPARTMENT', {
+x: margin,
+y: y - 12,
+size: 10,
+font: fontBold,
+color: COLORS.primary,
+});
+page.drawText(TAX DEDUCTION CARD YEAR ${input.taxYear} (FORM P9A), {
+x: margin,
+y: y - 26,
+size: 11,
+font: fontBold,
+color: COLORS.darkText,
+});
+y -= 44;
+// Employer & Employee Header Grid
+page.drawText(Employer's Name: ${input.employerName}, { x: margin, y, size: 8.5, font: fontBold });
+page.drawText(Employer's PIN: ${input.employerKraPin}, { x: margin + 480, y, size: 8.5, font: fontBold });
+y -= 14;
+page.drawText(Employee's Full Name: ${input.employeeFullName} (${input.staffNumber}), { x: margin, y, size: 8.5, font: fontRegular });
+page.drawText(Employee's PIN: ${input.employeeKraPin}, { x: margin + 480, y, size: 8.5, font: fontBold });
+y -= 20;
+// P9A Columns (11 columns fitting 785.89pt width)
+const columns = [
+{ label: 'MONTH', width: 58, align: 'left' as const },
+{ label: 'Basic\nSalary\n(A)', width: 66, align: 'right' as const },
+{ label: 'Benefits\nNon-Cash\n(B)', width: 56, align: 'right' as const },
+{ label: 'Value of\nQuarters\n(C)', width: 56, align: 'right' as const },
+{ label: 'Total Gross\nPay\n(D)', width: 72, align: 'right' as const },
+{ label: 'Pension /\nNSSF\n(E)', width: 66, align: 'right' as const },
+{ label: 'SHIF + AHL\n& Mortgage\n(F)', width: 68, align: 'right' as const },
+{ label: 'Chargeable\nPay\n(H = D-E-F)', width: 74, align: 'right' as const },
+{ label: 'Tax\nCharged\n(J)', width: 66, align: 'right' as const },
+{ label: 'Personal &\nIns. Relief\n(K)', width: 66, align: 'right' as const },
+{ label: 'PAYE Tax\nDeducted\n(L = J-K)', width: 74, align: 'right' as const },
+];
+const headerHeight = 32;
+page.drawRectangle({
+x: margin,
+y: y - headerHeight,
+width: tableWidth,
+height: headerHeight,
+color: COLORS.headerBg,
+borderColor: COLORS.border,
+borderWidth: 0.7,
+});
+let colX = margin;
+for (const col of columns) {
+const lines = col.label.split('\n');
+lines.forEach((line, idx) => {
+if (col.align === 'left') {
+page.drawText(line, { x: colX + 4, y: y - 10 - idx * 9, size: 7, font: fontBold, color: COLORS.primary });
+} else {
+drawRightAlignedText(page, line, colX + col.width - 4, y - 10 - idx * 9, fontBold, 7, COLORS.primary);
+}
+});
+colX += col.width;
+}
+y -= headerHeight;
+const rowMap = new Map<number, P9aMonthlyRow>(input.monthlyRows.map((r) => [r.month, r]));
+const totals = {
+basic: 0,
+benefits: 0,
+quarters: 0,
+gross: 0,
+pension: 0,
+shifAhlMortgage: 0,
+chargeable: 0,
+taxCharged: 0,
+relief: 0,
+paye: 0,
+};
+const rowH = 22;
+for (let m = 1; m <= 12; m++) {
+const r = rowMap.get(m);
+const basic = r?.basicSalaryCents ?? 0;
+const benefits = r?.benefitsNonCashCents ?? 0;
+const quarters = r?.valueOfQuartersCents ?? 0;
+const gross = r?.totalGrossPayCents ?? 0;
+const pension = r?.definedContributionActualCents ?? 0;
+const shifAhlMortgage = (r?.shifAndAhlAllowableCents ?? 0) + (r?.ownerOccupiedInterestCents ?? 0);
+const chargeable = r?.chargeablePayCents ?? 0;
+const taxCharged = r?.taxChargedCents ?? 0;
+const relief = (r?.personalReliefCents ?? 0) + (r?.insuranceReliefCents ?? 0);
+const paye = r?.payeTaxDeductedCents ?? 0;
+totals.basic += basic;
+totals.benefits += benefits;
+totals.quarters += quarters;
+totals.gross += gross;
+totals.pension += pension;
+totals.shifAhlMortgage += shifAhlMortgage;
+totals.chargeable += chargeable;
+totals.taxCharged += taxCharged;
+totals.relief += relief;
+totals.paye += paye;
+if (m % 2 === 0) {
+page.drawRectangle({ x: margin, y: y - rowH, width: tableWidth, height: rowH, color: COLORS.zebraBg });
+}
+const values = [
+MONTH_NAMES_SHORT[m - 1],
+formatKes(basic),
+formatKes(benefits),
+formatKes(quarters),
+formatKes(gross),
+formatKes(pension),
+formatKes(shifAhlMortgage),
+formatKes(chargeable),
+formatKes(taxCharged),
+formatKes(relief),
+formatKes(paye),
+];
+let x = margin;
+values.forEach((val, idx) => {
+const col = columns[idx];
+if (col.align === 'left') {
+page.drawText(val, { x: x + 4, y: y - 14, size: 7.5, font: fontRegular, color: COLORS.darkText });
+} else {
+drawRightAlignedText(page, val, x + col.width - 4, y - 14, fontRegular, 7.5, COLORS.darkText);
+}
+x += col.width;
+});
+y -= rowH;
+}
+// Totals Footer Row
+page.drawRectangle({
+x: margin,
+y: y - rowH - 2,
+width: tableWidth,
+height: rowH + 2,
+color: COLORS.headerBg,
+borderColor: COLORS.primary,
+borderWidth: 0.8,
+});
+const totalValues = [
+'TOTAL',
+formatKes(totals.basic),
+formatKes(totals.benefits),
+formatKes(totals.quarters),
+formatKes(totals.gross),
+formatKes(totals.pension),
+formatKes(totals.shifAhlMortgage),
+formatKes(totals.chargeable),
+formatKes(totals.taxCharged),
+formatKes(totals.relief),
+formatKes(totals.paye),
+];
+let tx = margin;
+totalValues.forEach((val, idx) => {
+const col = columns[idx];
+if (col.align === 'left') {
+page.drawText(val, { x: tx + 4, y: y - 15, size: 8, font: fontBold, color: COLORS.primary });
+} else {
+drawRightAlignedText(page, val, tx + col.width - 4, y - 15, fontBold, 8, COLORS.primary);
+}
+tx += col.width;
+});
+y -= rowH + 24;
+// Summary & Statutory Declaration Footer
+page.drawText(
+TOTAL CHARGEABLE PAY (COL H): KES ${formatKes(totals.chargeable)}     |     TOTAL PAYE TAX DEDUCTED & REMITTED (COL L): KES ${formatKes(totals.paye)},
+{ x: margin, y, size: 9, font: fontBold, color: COLORS.darkText },
+);
+page.drawText(
+'Generated by Darasa360° Payroll Engine. Attach to KRA iTax Individual Income Tax Return (IT1).',
+{ x: margin, y: margin, size: 7.5, font: fontRegular, color: COLORS.mutedText },
+);
+return doc.save();
+}
+
+---
+
+### How This Integrates with `ReportCardStorageService` & `payslipStatus`
+* **Storage Key Pattern**: Store generated payslips at `schools/{schoolId}/payslips/{year}-{month}/{staffId}.pdf` and P9A cards at `schools/{schoolId}/tax-cards/{taxYear}/{staffId}-p9a.pdf`.
+* **Account Masking on PDF**: `maskAccountNumber` prints `******7890` on the PDF so a printed payslip never exposes a teacher's full bank account number if misplaced in the staffroom.
+* **Public Verification Endpoint (`GET /api/v1/public/verify-payslip/:verificationHash`)**: Uses `crypto.timingSafeEqual` (rate-limited via `SlidingWindowRateLimiter`), returning `{ valid: true, schoolName, period: '2026-12', staffInitials, netPayFormatted, issuedAt }` when `payslipStatus === 'GENERATED'`, or `{ valid: false, status: 'REVOKED' }` if the entry was bounced or voided.

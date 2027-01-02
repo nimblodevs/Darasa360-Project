@@ -54,6 +54,14 @@ import {
   ActivityTabPanel,
   type StudentActivityItem,
 } from '../components/student-detail/StudentDetailTabPanels.tsx';
+import {
+  StaffContractsAndOffboardingPanel,
+  StaffHrLeaveSummaryCard,
+} from '../components/staff/HrLifecyclePanels.tsx';
+import {
+  StaffAppraisalsPanel,
+  StaffDisciplinaryPanel,
+} from '../components/staff/HrPerformancePanels.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { VerifiedBadgeIcon } from '../components/VerifiedBadgeIcon.tsx';
 import { apiFetch } from '../lib/api.ts';
@@ -71,6 +79,9 @@ type StaffDetailRecord = StaffWithAssignments & {
 type StaffDetailTab =
   | 'overview'
   | 'assignments'
+  | 'contracts'
+  | 'appraisals'
+  | 'disciplinary'
   | 'students'
   | 'medical'
   | 'leave'
@@ -81,6 +92,9 @@ type StaffDetailTab =
 const VALID_TABS = new Set<StaffDetailTab>([
   'overview',
   'assignments',
+  'contracts',
+  'appraisals',
+  'disciplinary',
   'students',
   'medical',
   'leave',
@@ -624,6 +638,9 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
   const tabs: Array<{ id: StaffDetailTab; label: string; count?: number }> = [
     { id: 'overview', label: 'Overview' },
     { id: 'assignments', label: 'Assignments', count: staff?.assignments.length ?? 0 },
+    { id: 'contracts', label: 'Contracts & Exit' },
+    { id: 'appraisals', label: 'Appraisals' },
+    { id: 'disciplinary', label: 'Disciplinary' },
     ...(linkedStudents.length > 0
       ? [{ id: 'students' as const, label: 'Linked students', count: linkedStudents.length }]
       : []),
@@ -664,7 +681,7 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
           <PageHeader
             title="Staff Details"
             subtitle="Staff profile unavailable"
-            backAction={{ label: 'Staff', onClick: () => navigate('/app/staff') }}
+            backAction={{ label: 'Human Resource', onClick: () => navigate('/app/staff') }}
             icon={Briefcase}
           />
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center">
@@ -680,7 +697,7 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
               onClick={() => navigate('/app/staff')}
               className="mt-5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors"
             >
-              Return to Staff
+              Return to Human Resource
             </button>
           </div>
         </div>
@@ -688,7 +705,7 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
         <div className="px-4 sm:px-5 lg:px-6 pt-4 space-y-6">
           <PageHeader
             variant={isArchived ? 'archived' : 'brand'}
-            backAction={{ label: 'Staff', onClick: () => navigate('/app/staff') }}
+            backAction={{ label: 'Human Resource', onClick: () => navigate('/app/staff') }}
             breadcrumbs={[{ label: staff.fullName }]}
             initials={getInitials(staff.fullName)}
             mediaSize="lg"
@@ -1538,6 +1555,38 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
               </section>
             )}
 
+            {activeTab === 'contracts' && (
+              <StaffContractsAndOffboardingPanel
+                schoolId={staff.schoolId}
+                staffId={staff.id}
+                staffName={staff.fullName}
+                defaultTitle={staff.designation}
+                defaultDepartment={staff.department}
+                canManage={effectiveCanManage}
+                onChanged={() => void loadActivity(staff.id)}
+              />
+            )}
+
+            {activeTab === 'appraisals' && (
+              <StaffAppraisalsPanel
+                schoolId={staff.schoolId}
+                staffId={staff.id}
+                staffName={staff.fullName}
+                canManage={effectiveCanManage}
+                onChanged={() => void loadActivity(staff.id)}
+              />
+            )}
+
+            {activeTab === 'disciplinary' && (
+              <StaffDisciplinaryPanel
+                schoolId={staff.schoolId}
+                staffId={staff.id}
+                staffName={staff.fullName}
+                canManage={effectiveCanManage}
+                onChanged={() => void loadActivity(staff.id)}
+              />
+            )}
+
             {canViewMedical && activeTab === 'medical' && (
               <MedicalTabPanel
                 subjectType="STAFF"
@@ -1558,22 +1607,30 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
             )}
 
             {canViewMedical && activeTab === 'leave' && (
-              <MedicalTabPanel
-                subjectType="STAFF"
-                subjectId={staff.id}
-                subjectName={staff.fullName}
-                medical={medical}
-                loading={medicalLoading}
-                canEdit={effectiveCanManageMedical}
-                sections="leave"
-                onMedicalChange={(next) => {
-                  setMedical(next);
-                  setStaff((prev) =>
-                    prev ? { ...prev, medicalNotes: next.medicalNotes } : prev
-                  );
-                }}
-                onActivityChanged={() => void loadActivity(staff.id)}
-              />
+              <div className="space-y-6">
+                <StaffHrLeaveSummaryCard
+                  schoolId={staff.schoolId}
+                  staffId={staff.id}
+                  staffName={staff.fullName}
+                  canManage={effectiveCanManage}
+                />
+                <MedicalTabPanel
+                  subjectType="STAFF"
+                  subjectId={staff.id}
+                  subjectName={staff.fullName}
+                  medical={medical}
+                  loading={medicalLoading}
+                  canEdit={effectiveCanManageMedical}
+                  sections="leave"
+                  onMedicalChange={(next) => {
+                    setMedical(next);
+                    setStaff((prev) =>
+                      prev ? { ...prev, medicalNotes: next.medicalNotes } : prev
+                    );
+                  }}
+                  onActivityChanged={() => void loadActivity(staff.id)}
+                />
+              </div>
             )}
 
             {activeTab === 'documents' && (() => {

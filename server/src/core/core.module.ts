@@ -102,6 +102,34 @@ import { seedAttendanceDataIfEmpty } from './seedAttendance.ts';
 import { seedExamsDataIfEmpty } from './seedExams.ts';
 import { seedLedgerAndPayrollIfEmpty } from './seedLedgerAndPayroll.ts';
 import { seedCompleteSampleData } from './seedCompleteSampleData.ts';
+import {
+  TRANSPORT_CONTRACT,
+  TransportRepository,
+  TransportService,
+} from '../modules/transport/index.ts';
+import {
+  VISITORS_CONTRACT,
+  VisitorsRepository,
+  VisitorsService,
+} from '../modules/visitors/index.ts';
+import {
+  LIBRARY_CONTRACT,
+  LibraryRepository,
+  LibraryService,
+} from '../modules/library/index.ts';
+import { seedOperationsDataIfEmpty } from './seedOperations.ts';
+import {
+  INVENTORY_CONTRACT,
+  InventoryRepository,
+  InventoryService,
+} from '../modules/inventory/index.ts';
+import {
+  PROCUREMENT_CONTRACT,
+  ProcurementRepository,
+  ProcurementService,
+} from '../modules/procurement/index.ts';
+import { seedSupplyChainDataIfEmpty } from './seedSupplyChain.ts';
+import { generateUuid } from './crypto.ts';
 import { PostgresClient } from '../database/postgres.client.ts';
 
 const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -168,6 +196,17 @@ export interface DarasaRuntime {
   payrollReconciliation: PayrollReconciliationService;
   payrollP9: KraP9Service;
   payrollVerifyLimiter: SlidingWindowRateLimiter;
+  transportRepository: TransportRepository;
+  transport: TransportService;
+  visitorsRepository: VisitorsRepository;
+  visitors: VisitorsService;
+  libraryRepository: LibraryRepository;
+  library: LibraryService;
+  inventoryRepository: InventoryRepository;
+  inventory: InventoryService;
+  procurementRepository: ProcurementRepository;
+  procurement: ProcurementService;
+  procurementVerifyLimiter: SlidingWindowRateLimiter;
   authIpLimiter: SlidingWindowRateLimiter;
   loginAccountLimiter: SlidingWindowRateLimiter;
   authContextResolver: AuthContextResolver;
@@ -332,7 +371,21 @@ export function createDarasaRuntime(): DarasaRuntime {
     payrollStorage,
     audit,
     events,
-    postLedgerJournal
+    postLedgerJournal,
+    {
+      getPayrollUnpaidLeaveInputs: (schoolId, year, month) =>
+        staff.leaveManager.getPayrollUnpaidLeaveInputs(schoolId, year, month),
+      getPayrollExitSettlementInputs: (schoolId, year, month) =>
+        staff.lifecycle.getPayrollExitSettlementInputs(schoolId, year, month),
+      lockLeaveRequestsInPayrollRun: (schoolId, leaveIds, runId) =>
+        staff.leaveManager.lockLeaveRequestsInPayrollRun(schoolId, leaveIds, runId),
+      releaseLeaveRequestsForVoidedRun: (schoolId, runId) =>
+        staff.leaveManager.releaseLeaveRequestsForVoidedRun(schoolId, runId),
+      markExitCasesSettledInPayroll: (schoolId, staffIds, runId, actorUserId) =>
+        staff.lifecycle.markExitCasesSettledInPayroll(schoolId, staffIds, runId, actorUserId),
+      releaseExitCasesForVoidedRun: (schoolId, runId) =>
+        staff.lifecycle.releaseExitCasesForVoidedRun(schoolId, runId),
+    }
   );
   const payrollDisbursement = new PayrollDisbursementService(
     payrollRepository,
@@ -345,7 +398,8 @@ export function createDarasaRuntime(): DarasaRuntime {
     payrollRepository,
     audit,
     events,
-    postLedgerJournal
+    postLedgerJournal,
+    (schoolId, accountCode) => ledger.getAccountNetBalanceCents(schoolId, accountCode)
   );
   const payrollP9 = new KraP9Service(payrollRepository, payrollPdf);
   const payrollVerifyLimiter = new SlidingWindowRateLimiter(60_000, 30);
@@ -372,6 +426,221 @@ export function createDarasaRuntime(): DarasaRuntime {
         console.warn('[seed] seedCompleteSampleData warning:', err);
       }
     });
+  }
+
+  const transportRepository = new TransportRepository(db);
+  const transport = new TransportService(transportRepository, audit, events);
+  const visitorsRepository = new VisitorsRepository(db);
+  const visitors = new VisitorsService(visitorsRepository, audit, events);
+  const libraryRepository = new LibraryRepository(db);
+  const library = new LibraryService(libraryRepository, audit, events);
+  library.registerEventListeners();
+
+  // Cross-module finance invoice listeners for Transport subscriptions and Library fines
+  events.on('transport.subscription_activated', (event) => {
+    if (!event.schoolId) return;
+    const studentId = String(event.payload?.studentId ?? '');
+    const feeCents = Number(event.payload?.feeCents ?? 0);
+    const routeName = String(event.payload?.routeName ?? 'School Transport');
+    const subscriptionId = String(event.payload?.subscriptionId ?? '');
+    const voteheadCode = String(event.payload?.voteheadCode ?? 'TRANSPORT');
+    if (!studentId || feeCents <= 0) return;
+
+    const openInvoices = financeRepository.listOpenInvoicesForStudent(event.schoolId, studentId);
+    const target = openInvoices[0];
+    if (!target) return;
+    const amountKes = Math.round(feeCents) / 100;
+    const votehead = financeRepository.findVoteheadByCode(event.schoolId, voteheadCode);
+    financeRepository.store.studentInvoiceItems.push({
+      id: generateUuid(),
+      schoolId: event.schoolId,
+      invoiceId: target.id,
+      voteheadId: votehead?.id ?? null,
+      description: `Transport — ${routeName}`,
+      amount: amountKes,
+      amountPaid: 0,
+      isCarryForward: false,
+    });
+    financeRepository.updateInvoice(event.schoolId, target.id, {
+      subtotalAmount: Math.round((target.subtotalAmount + amountKes) * 100) / 100,
+      totalAmount: Math.round((target.totalAmount + amountKes) * 100) / 100,
+    });
+    if (subscriptionId) {
+      const sub = transportRepository.store.subscriptions.find((s) => s.id === subscriptionId);
+      if (sub) {
+        sub.financeBilledInvoiceId = target.id;
+        transportRepository.persist();
+      }
+    }
+  });
+
+  events.on('library.fine_assessed', (event) => {
+    if (!event.schoolId) return;
+    const studentId = String(event.payload?.studentId ?? '');
+    const amountCents = Number(event.payload?.amountCents ?? 0);
+    const reason = String(event.payload?.reason ?? 'Library Fine');
+    if (!studentId || amountCents <= 0) return;
+
+    const openInvoices = financeRepository.listOpenInvoicesForStudent(event.schoolId, studentId);
+    const target = openInvoices[0];
+    if (!target) return;
+    const amountKes = Math.round(amountCents) / 100;
+    financeRepository.store.studentInvoiceItems.push({
+      id: generateUuid(),
+      schoolId: event.schoolId,
+      invoiceId: target.id,
+      voteheadId: null,
+      description: reason,
+      amount: amountKes,
+      amountPaid: 0,
+      isCarryForward: false,
+    });
+    financeRepository.updateInvoice(event.schoolId, target.id, {
+      subtotalAmount: Math.round((target.subtotalAmount + amountKes) * 100) / 100,
+      totalAmount: Math.round((target.totalAmount + amountKes) * 100) / 100,
+    });
+  });
+
+  if (cfg.nodeEnv !== 'production') {
+    try {
+      seedOperationsDataIfEmpty(db);
+    } catch (err) {
+      console.warn('[seed] seedOperationsDataIfEmpty warning:', err);
+    }
+  }
+
+  const inventoryRepository = new InventoryRepository(db);
+  const inventory = new InventoryService(inventoryRepository, audit, events);
+  inventory.registerEventListeners();
+
+  const procurementRepository = new ProcurementRepository(db);
+  const procurement = new ProcurementService(procurementRepository, audit, events);
+  const procurementVerifyLimiter = new SlidingWindowRateLimiter(60_000, 30);
+
+  // Double-entry General Ledger hooks for Inventory & Procurement
+  events.on('inventory.department_issued', (event) => {
+    if (!event.schoolId || !event.organizationId) return;
+    const amountCents = Math.round(Number(event.payload?.amountCents ?? 0));
+    if (amountCents <= 0) return;
+    const expenseAccount = String(event.payload?.glExpenseAccountCode ?? '5310');
+    const assetAccount = String(event.payload?.glAssetAccountCode ?? '1310');
+    const movementId = String(event.payload?.movementId ?? generateUuid());
+    const itemName = String(event.payload?.itemName ?? 'Stock item');
+    const dept = String(event.payload?.departmentCode ?? 'GENERAL');
+    ledger.postSystemJournal({
+      organizationId: event.organizationId,
+      schoolId: event.schoolId,
+      campusId: event.campusId,
+      entryDate: event.occurredAt.slice(0, 10),
+      sourceType: 'INVENTORY_ISSUE',
+      sourceId: movementId,
+      idempotencyKey: `inv-issue:${movementId}`,
+      reference: dept,
+      description: `Store issue to ${dept}: ${itemName}`,
+      actorUserId: event.actorUserId ?? 'system',
+      lines: [
+        { accountCode: expenseAccount, debitCents: amountCents, creditCents: 0, description: `${itemName} issued to ${dept}` },
+        { accountCode: assetAccount, debitCents: 0, creditCents: amountCents, description: `Stores inventory reduction (${itemName})` },
+      ],
+    });
+  });
+
+  events.on('inventory.stocktake_adjusted', (event) => {
+    if (!event.schoolId || !event.organizationId) return;
+    const varianceValueCents = Math.round(Number(event.payload?.varianceValueCents ?? 0));
+    if (varianceValueCents === 0) return;
+    const absAmount = Math.abs(varianceValueCents);
+    const refId = String(event.payload?.referenceId ?? generateUuid());
+    const description = String(event.payload?.description ?? 'Stocktake variance adjustment');
+    const isShrinkage = varianceValueCents < 0;
+    ledger.postSystemJournal({
+      organizationId: event.organizationId,
+      schoolId: event.schoolId,
+      campusId: event.campusId,
+      entryDate: event.occurredAt.slice(0, 10),
+      sourceType: 'INVENTORY_ADJUSTMENT',
+      sourceId: refId,
+      idempotencyKey: `inv-adj:${refId}`,
+      reference: refId.slice(0, 12),
+      description,
+      actorUserId: event.actorUserId ?? 'system',
+      lines: isShrinkage
+        ? [
+            { accountCode: '5390', debitCents: absAmount, creditCents: 0, description: 'Inventory shrinkage / write-off' },
+            { accountCode: '1310', debitCents: 0, creditCents: absAmount, description: 'Stores inventory reduction' },
+          ]
+        : [
+            { accountCode: '1310', debitCents: absAmount, creditCents: 0, description: 'Inventory surplus adjustment' },
+            { accountCode: '5390', debitCents: 0, creditCents: absAmount, description: 'Stocktake variance gain' },
+          ],
+    });
+  });
+
+  events.on('procurement.invoice_matched', (event) => {
+    if (!event.schoolId || !event.organizationId) return;
+    const invoiceId = String(event.payload?.invoiceId ?? '');
+    const grossTotalCents = Math.round(Number(event.payload?.grossTotalCents ?? 0));
+    const whtCents = Math.round(Number(event.payload?.withholdingTaxCents ?? 0));
+    const netPayableCents = Math.round(Number(event.payload?.netPayableCents ?? 0));
+    if (!invoiceId || grossTotalCents <= 0) return;
+    const isStock = Boolean(event.payload?.isStockInvoice);
+    const debitAccount = isStock ? '1310' : String(event.payload?.expenseAccountCode ?? '5410');
+    const vendorName = String(event.payload?.vendorName ?? 'Vendor');
+    const etimsInv = String(event.payload?.etimsInvoiceNumber ?? invoiceId);
+    const lines: Array<{ accountCode: string; debitCents: number; creditCents: number; description: string }> = [
+      { accountCode: debitAccount, debitCents: grossTotalCents, creditCents: 0, description: `Matched eTIMS invoice ${etimsInv} — ${vendorName}` },
+      { accountCode: '2210', debitCents: 0, creditCents: netPayableCents, description: `Trade creditor payable (${vendorName})` },
+    ];
+    if (whtCents > 0) {
+      lines.push({ accountCode: '2220', debitCents: 0, creditCents: whtCents, description: `KRA Withholding Tax (${etimsInv})` });
+    }
+    ledger.postSystemJournal({
+      organizationId: event.organizationId,
+      schoolId: event.schoolId,
+      campusId: event.campusId,
+      entryDate: event.occurredAt.slice(0, 10),
+      sourceType: 'PROCUREMENT_INVOICE',
+      sourceId: invoiceId,
+      idempotencyKey: `proc-inv:${invoiceId}`,
+      reference: etimsInv,
+      description: `Supplier invoice accrual — ${vendorName} (${etimsInv})`,
+      actorUserId: event.actorUserId ?? 'system',
+      lines,
+    });
+  });
+
+  events.on('procurement.vendor_paid', (event) => {
+    if (!event.schoolId || !event.organizationId) return;
+    const invoiceId = String(event.payload?.invoiceId ?? '');
+    const netPayableCents = Math.round(Number(event.payload?.netPayableCents ?? 0));
+    if (!invoiceId || netPayableCents <= 0) return;
+    const vendorName = String(event.payload?.vendorName ?? 'Vendor');
+    const paymentRef = String(event.payload?.paymentReference ?? invoiceId);
+    const method = String(event.payload?.paymentMethod ?? 'EFT');
+    ledger.postSystemJournal({
+      organizationId: event.organizationId,
+      schoolId: event.schoolId,
+      campusId: event.campusId,
+      entryDate: event.occurredAt.slice(0, 10),
+      sourceType: 'PROCUREMENT_PAYMENT',
+      sourceId: invoiceId,
+      idempotencyKey: `proc-pay:${invoiceId}`,
+      reference: paymentRef,
+      description: `${method} payout to ${vendorName} (${paymentRef})`,
+      actorUserId: event.actorUserId ?? 'system',
+      lines: [
+        { accountCode: '2210', debitCents: netPayableCents, creditCents: 0, description: `Settle payable — ${vendorName}` },
+        { accountCode: '1110', debitCents: 0, creditCents: netPayableCents, description: `${method} payment ${paymentRef}` },
+      ],
+    });
+  });
+
+  if (cfg.nodeEnv !== 'production') {
+    try {
+      seedSupplyChainDataIfEmpty(db);
+    } catch (err) {
+      console.warn('[seed] seedSupplyChainDataIfEmpty warning:', err);
+    }
   }
 
   const authIpLimiter = new SlidingWindowRateLimiter(60_000, 30);
@@ -456,6 +725,17 @@ export function createDarasaRuntime(): DarasaRuntime {
     payrollReconciliation,
     payrollP9,
     payrollVerifyLimiter,
+    transportRepository,
+    transport,
+    visitorsRepository,
+    visitors,
+    libraryRepository,
+    library,
+    inventoryRepository,
+    inventory,
+    procurementRepository,
+    procurement,
+    procurementVerifyLimiter,
     authIpLimiter,
     loginAccountLimiter,
     authContextResolver,
@@ -524,6 +804,17 @@ export class CoreModule {
       { provide: TOKENS.PAYROLL_RECONCILIATION, useValue: runtime.payrollReconciliation },
       { provide: TOKENS.PAYROLL_P9, useValue: runtime.payrollP9 },
       { provide: TOKENS.PAYROLL_VERIFY_LIMITER, useValue: runtime.payrollVerifyLimiter },
+      { provide: TOKENS.TRANSPORT_REPOSITORY, useValue: runtime.transportRepository },
+      { provide: TOKENS.TRANSPORT, useValue: runtime.transport },
+      { provide: TOKENS.VISITORS_REPOSITORY, useValue: runtime.visitorsRepository },
+      { provide: TOKENS.VISITORS, useValue: runtime.visitors },
+      { provide: TOKENS.LIBRARY_REPOSITORY, useValue: runtime.libraryRepository },
+      { provide: TOKENS.LIBRARY, useValue: runtime.library },
+      { provide: TOKENS.INVENTORY_REPOSITORY, useValue: runtime.inventoryRepository },
+      { provide: TOKENS.INVENTORY, useValue: runtime.inventory },
+      { provide: TOKENS.PROCUREMENT_REPOSITORY, useValue: runtime.procurementRepository },
+      { provide: TOKENS.PROCUREMENT, useValue: runtime.procurement },
+      { provide: TOKENS.PROCUREMENT_VERIFY_LIMITER, useValue: runtime.procurementVerifyLimiter },
       { provide: TOKENS.AUTH_IP_LIMITER, useValue: runtime.authIpLimiter },
       { provide: TOKENS.LOGIN_ACCOUNT_LIMITER, useValue: runtime.loginAccountLimiter },
       { provide: AUTH_CONTEXT_RESOLVER, useValue: runtime.authContextResolver },
@@ -548,6 +839,11 @@ export class CoreModule {
       { provide: SIGNATURES_CONTRACT, useValue: runtime.signatures },
       { provide: LEDGER_CONTRACT, useValue: runtime.ledger },
       { provide: PAYROLL_CONTRACT, useValue: runtime.payroll },
+      { provide: TRANSPORT_CONTRACT, useValue: runtime.transport },
+      { provide: VISITORS_CONTRACT, useValue: runtime.visitors },
+      { provide: LIBRARY_CONTRACT, useValue: runtime.library },
+      { provide: INVENTORY_CONTRACT, useValue: runtime.inventory },
+      { provide: PROCUREMENT_CONTRACT, useValue: runtime.procurement },
     ];
 
     return {
@@ -611,6 +907,17 @@ export class CoreModule {
         TOKENS.PAYROLL_RECONCILIATION,
         TOKENS.PAYROLL_P9,
         TOKENS.PAYROLL_VERIFY_LIMITER,
+        TOKENS.TRANSPORT_REPOSITORY,
+        TOKENS.TRANSPORT,
+        TOKENS.VISITORS_REPOSITORY,
+        TOKENS.VISITORS,
+        TOKENS.LIBRARY_REPOSITORY,
+        TOKENS.LIBRARY,
+        TOKENS.INVENTORY_REPOSITORY,
+        TOKENS.INVENTORY,
+        TOKENS.PROCUREMENT_REPOSITORY,
+        TOKENS.PROCUREMENT,
+        TOKENS.PROCUREMENT_VERIFY_LIMITER,
         TOKENS.AUTH_IP_LIMITER,
         TOKENS.LOGIN_ACCOUNT_LIMITER,
         AUTH_CONTEXT_RESOLVER,
@@ -635,6 +942,11 @@ export class CoreModule {
         SIGNATURES_CONTRACT,
         LEDGER_CONTRACT,
         PAYROLL_CONTRACT,
+        TRANSPORT_CONTRACT,
+        VISITORS_CONTRACT,
+        LIBRARY_CONTRACT,
+        INVENTORY_CONTRACT,
+        PROCUREMENT_CONTRACT,
       ],
     };
   }

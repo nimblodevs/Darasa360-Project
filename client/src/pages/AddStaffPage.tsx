@@ -552,7 +552,7 @@ export function AddStaffPage() {
   return (
     <AppShell
       title="Add Staff"
-      breadcrumb="Staff / Add Staff"
+      breadcrumb="Human Resource / Add Staff"
     >
       {loadingSchools ? (
         <div className="space-y-6">
@@ -560,7 +560,7 @@ export function AddStaffPage() {
             initials={initials}
             title="Add a staff member"
             subtitle="Enter personal, contact, role, and emergency details."
-            backAction={{ label: 'Staff', onClick: () => navigate('/app/staff/list') }}
+            backAction={{ label: 'Human Resource', onClick: () => navigate('/app/staff/list') }}
           />
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-14 text-center">
             <Loader2 className="w-6 h-6 animate-spin text-[#228B22] mx-auto mb-2" />
@@ -573,7 +573,7 @@ export function AddStaffPage() {
             initials={initials}
             title="Add a staff member"
             subtitle="Enter personal, contact, role, and emergency details."
-            backAction={{ label: 'Staff', onClick: () => navigate('/app/staff/list') }}
+            backAction={{ label: 'Human Resource', onClick: () => navigate('/app/staff/list') }}
           />
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 text-center max-w-xl mx-auto">
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -591,7 +591,7 @@ export function AddStaffPage() {
             initials={initials}
             mediaSize="lg"
             backAction={{
-              label: 'Staff',
+              label: 'Human Resource',
               onClick: () => navigate('/app/staff/list'),
             }}
             breadcrumbs={[{ label: 'Add Staff' }]}

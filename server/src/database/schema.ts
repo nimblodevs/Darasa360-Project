@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   index,
   integer,
@@ -898,6 +899,8 @@ export const schoolPaymentChannels = pgTable(
     channelType: financeChannelTypeEnum('channel_type').notNull(),
     displayName: varchar('display_name', { length: 120 }).notNull(),
     accountNumber: varchar('account_number', { length: 60 }).notNull(),
+    bankCode: varchar('bank_code', { length: 16 }),
+    branchCode: varchar('branch_code', { length: 16 }),
     encryptedCredentials: text('encrypted_credentials'),
     isActive: boolean('is_active').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1473,3 +1476,264 @@ export const attendanceAuditLogs = pgTable(
     index('idx_attendance_audit_student').on(table.schoolId, table.studentId, table.createdAt),
   ]
 );
+
+// =========================================================================
+// HR Leave Management, Contracts & Offboarding (0012_hr_leave.sql)
+// =========================================================================
+
+export const hrLeavePolicies = pgTable(
+  'hr_leave_policies',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    leaveType: varchar('leave_type', { length: 30 }).notNull(),
+    name: varchar('name', { length: 160 }).notNull(),
+    annualEntitlementDays: numeric('annual_entitlement_days', { precision: 6, scale: 2 })
+      .notNull()
+      .default('21.00'),
+    accrualMethod: varchar('accrual_method', { length: 30 })
+      .notNull()
+      .default('MONTHLY_ACCRUAL'),
+    maxCarryOverDays: numeric('max_carry_over_days', { precision: 6, scale: 2 })
+      .notNull()
+      .default('10.00'),
+    isPaid: boolean('is_paid').notNull().default(true),
+    sickFullPayDays: integer('sick_full_pay_days').notNull().default(0),
+    sickHalfPayDays: integer('sick_half_pay_days').notNull().default(0),
+    requiresMedicalNoteAfterDays: integer('requires_medical_note_after_days').notNull().default(0),
+    excludeWeekendsAndPublicHolidays: boolean('exclude_weekends_and_public_holidays')
+      .notNull()
+      .default(true),
+    updatedBy: uuid('updated_by'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_hr_leave_policy_school_type').on(table.schoolId, table.leaveType),
+  ]
+);
+
+export const hrPublicHolidays = pgTable(
+  'hr_public_holidays',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    holidayDate: varchar('holiday_date', { length: 10 }).notNull(),
+    name: varchar('name', { length: 160 }).notNull(),
+    isNationalKenya: boolean('is_national_kenya').notNull().default(false),
+    isRecurring: boolean('is_recurring').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_hr_public_holiday_school_date').on(table.schoolId, table.holidayDate),
+    index('idx_hr_public_holidays_school_date').on(table.schoolId, table.holidayDate),
+  ]
+);
+
+export const staffLeaveBalances = pgTable(
+  'staff_leave_balances',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    staffId: uuid('staff_id').notNull(),
+    leaveYear: integer('leave_year').notNull(),
+    leaveType: varchar('leave_type', { length: 30 }).notNull(),
+    openingCarryOverDays: numeric('opening_carry_over_days', { precision: 6, scale: 2 })
+      .notNull()
+      .default('0'),
+    accruedDays: numeric('accrued_days', { precision: 6, scale: 2 }).notNull().default('0'),
+    takenPaidDays: numeric('taken_paid_days', { precision: 6, scale: 2 }).notNull().default('0'),
+    takenHalfPayDays: numeric('taken_half_pay_days', { precision: 6, scale: 2 })
+      .notNull()
+      .default('0'),
+    takenUnpaidDays: numeric('taken_unpaid_days', { precision: 6, scale: 2 })
+      .notNull()
+      .default('0'),
+    pendingApprovalDays: numeric('pending_approval_days', { precision: 6, scale: 2 })
+      .notNull()
+      .default('0'),
+    availableDays: numeric('available_days', { precision: 6, scale: 2 }).notNull().default('0'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_staff_leave_balance_year_type').on(
+      table.schoolId,
+      table.staffId,
+      table.leaveYear,
+      table.leaveType
+    ),
+    index('idx_staff_leave_balances_school_staff').on(
+      table.schoolId,
+      table.staffId,
+      table.leaveYear
+    ),
+  ]
+);
+
+export const staffLeaveTransactions = pgTable(
+  'staff_leave_transactions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    staffId: uuid('staff_id').notNull(),
+    leaveYear: integer('leave_year').notNull(),
+    leaveType: varchar('leave_type', { length: 30 }).notNull(),
+    transactionType: varchar('transaction_type', { length: 30 }).notNull(),
+    daysDelta: numeric('days_delta', { precision: 6, scale: 2 }).notNull(),
+    referenceId: uuid('reference_id'),
+    periodMonth: integer('period_month'),
+    notes: text('notes'),
+    createdBy: uuid('created_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_staff_leave_tx_school_staff_year').on(
+      table.schoolId,
+      table.staffId,
+      table.leaveYear,
+      table.createdAt
+    ),
+  ]
+);
+
+export const staffLeaveRequests = pgTable(
+  'staff_leave_requests',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    campusId: uuid('campus_id').notNull(),
+    staffId: uuid('staff_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    category: varchar('category', { length: 30 }).notNull(),
+    startDate: varchar('start_date', { length: 10 }).notNull(),
+    endDate: varchar('end_date', { length: 10 }).notNull(),
+    daysCount: numeric('days_count', { precision: 6, scale: 2 }).notNull(),
+    isHalfDay: boolean('is_half_day').notNull().default(false),
+    workingDaysBasis: varchar('working_days_basis', { length: 20 })
+      .notNull()
+      .default('MON_FRI'),
+    chargeableLeaveDays: numeric('chargeable_leave_days', { precision: 6, scale: 2 })
+      .notNull()
+      .default('0'),
+    calendarDaysCount: integer('calendar_days_count').notNull().default(0),
+    weekendDaysExcluded: integer('weekend_days_excluded').notNull().default(0),
+    publicHolidaysExcluded: integer('public_holidays_excluded').notNull().default(0),
+    matchedHolidays: jsonb('matched_holidays').notNull().default([]),
+    paidDaysPortion: numeric('paid_days_portion', { precision: 6, scale: 2 })
+      .notNull()
+      .default('0'),
+    halfPayDaysPortion: numeric('half_pay_days_portion', { precision: 6, scale: 2 })
+      .notNull()
+      .default('0'),
+    unpaidDaysPortion: numeric('unpaid_days_portion', { precision: 6, scale: 2 })
+      .notNull()
+      .default('0'),
+    effectiveUnpaidLeaveDays: numeric('effective_unpaid_leave_days', {
+      precision: 6,
+      scale: 2,
+    })
+      .notNull()
+      .default('0'),
+    payrollDeductedInRunId: uuid('payroll_deducted_in_run_id'),
+    reason: text('reason').notNull(),
+    attachmentJson: jsonb('attachment_json'),
+    status: varchar('status', { length: 20 }).notNull().default('PENDING'),
+    reviewedBy: uuid('reviewed_by'),
+    reviewedByName: varchar('reviewed_by_name', { length: 160 }),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    reviewNote: text('review_note'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_staff_leave_requests_school_status').on(
+      table.schoolId,
+      table.status,
+      table.startDate
+    ),
+    index('idx_staff_leave_requests_staff').on(
+      table.schoolId,
+      table.staffId,
+      table.startDate,
+      table.endDate
+    ),
+  ]
+);
+
+export const staffContracts = pgTable(
+  'staff_contracts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    staffId: uuid('staff_id').notNull(),
+    contractNumber: varchar('contract_number', { length: 60 }).notNull(),
+    contractType: varchar('contract_type', { length: 30 }).notNull(),
+    workingDaysBasis: varchar('working_days_basis', { length: 20 })
+      .notNull()
+      .default('MON_FRI'),
+    leaveScheme: varchar('leave_scheme', { length: 30 })
+      .notNull()
+      .default('ACCRUAL_21_DAYS'),
+    jobTitle: varchar('job_title', { length: 160 }).notNull(),
+    department: varchar('department', { length: 120 }),
+    reportingToStaffId: uuid('reporting_to_staff_id'),
+    basicSalaryCents: bigint('basic_salary_cents', { mode: 'number' }),
+    startDate: varchar('start_date', { length: 10 }).notNull(),
+    endDate: varchar('end_date', { length: 10 }),
+    probationEndDate: varchar('probation_end_date', { length: 10 }),
+    noticePeriodDays: integer('notice_period_days').notNull().default(30),
+    status: varchar('status', { length: 20 }).notNull().default('ACTIVE'),
+    notes: text('notes'),
+    createdBy: uuid('created_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_staff_contract_number').on(table.schoolId, table.contractNumber),
+    index('idx_staff_contracts_school_staff').on(table.schoolId, table.staffId, table.status),
+  ]
+);
+
+export const staffExitCases = pgTable(
+  'staff_exit_cases',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id').notNull(),
+    schoolId: uuid('school_id').notNull(),
+    campusId: uuid('campus_id').notNull(),
+    staffId: uuid('staff_id').notNull(),
+    exitType: varchar('exit_type', { length: 30 }).notNull(),
+    exitDate: varchar('exit_date', { length: 10 }).notNull(),
+    noticePeriodDays: integer('notice_period_days').notNull().default(30),
+    noticeWaived: boolean('notice_waived').notNull().default(false),
+    reason: text('reason'),
+    clearanceItems: jsonb('clearance_items').notNull().default([]),
+    unusedAnnualLeaveDays: numeric('unused_annual_leave_days', {
+      precision: 6,
+      scale: 2,
+    })
+      .notNull()
+      .default('0'),
+    basicSalaryCents: bigint('basic_salary_cents', { mode: 'number' }),
+    estimatedLeaveEncashmentCents: bigint('estimated_leave_encashment_cents', {
+      mode: 'number',
+    })
+      .notNull()
+      .default(0),
+    status: varchar('status', { length: 30 }).notNull().default('INITIATED'),
+    settledPayrollRunId: uuid('settled_payroll_run_id'),
+    settledAt: timestamp('settled_at', { withTimezone: true }),
+    createdBy: uuid('created_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_staff_exit_cases_school_staff').on(table.schoolId, table.staffId, table.status),
+  ]
+);
+

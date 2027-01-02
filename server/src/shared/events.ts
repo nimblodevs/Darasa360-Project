@@ -64,7 +64,31 @@ export type DomainEventName =
   | 'payroll.run_voided'
   | 'payroll.entry_bounced'
   | 'payroll.entry_reissued'
-  | 'payroll.statutory_remitted';
+  | 'payroll.statutory_remitted'
+  | 'hr.leave_approved'
+  | 'hr.leave_rejected'
+  | 'hr.contract_activated'
+  | 'hr.staff_offboarded'
+  | 'hr.staff_onboarded'
+  | 'hr.appraisal_shared'
+  | 'hr.exit_finalized'
+  | 'hr.exit_clearance_requested'
+  | 'transport.subscription_activated'
+  | 'transport.student_boarded'
+  | 'transport.student_handed_over'
+  | 'visitors.checked_in'
+  | 'visitors.checked_out'
+  | 'visitors.student_released'
+  | 'library.fine_assessed'
+  | 'library.staff_recovery_requested'
+  | 'library.book_overdue'
+  | 'inventory.department_issued'
+  | 'inventory.stocktake_adjusted'
+  | 'inventory.low_stock_alert'
+  | 'procurement.grn_approved'
+  | 'procurement.invoice_matched'
+  | 'procurement.vendor_paid'
+  | 'procurement.lpo_approved';
 
 export interface DomainEvent<TPayload = Record<string, unknown>> {
   name: DomainEventName;

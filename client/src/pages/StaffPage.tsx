@@ -12,6 +12,7 @@ import {
   PowerOff,
   RefreshCw,
   RotateCcw,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -41,6 +42,15 @@ import {
   ComplianceAlertsPanel,
   StaffLeaveQueuePanel,
 } from '../components/staff/ComplianceAndLeavePanels.tsx';
+import {
+  HrExitCasesPanel,
+  HrPoliciesHolidaysAccrualPanel,
+} from '../components/staff/HrLifecyclePanels.tsx';
+import {
+  QuickOnboardStaffModal,
+  StaffAppraisalsPanel,
+  StaffDisciplinaryPanel,
+} from '../components/staff/HrPerformancePanels.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
@@ -85,7 +95,7 @@ function getInitials(name: string): string {
 
 export function StaffPage() {
   const { user, activeContext, activeRoleKey, serverContext, contexts, hasPermission } = useAuth();
-  const { navigate } = useRouter();
+  const { search: routerSearch, navigate } = useRouter();
   const { notify } = useToast();
 
   const [schools, setSchools] = useState<SchoolRecord[]>([]);
@@ -124,7 +134,55 @@ export function StaffPage() {
     return 'active';
   });
 
-  const [staffViewTab, setStaffViewTab] = useState<'directory' | 'alerts' | 'leaves'>('directory');
+  type StaffViewTab =
+    | 'directory'
+    | 'alerts'
+    | 'leaves'
+    | 'policies'
+    | 'appraisals'
+    | 'disciplinary'
+    | 'offboarding';
+
+  const parseViewTab = (qs: string): StaffViewTab => {
+    try {
+      const t = new URLSearchParams(qs).get('tab')?.toLowerCase();
+      if (
+        t === 'alerts' ||
+        t === 'leaves' ||
+        t === 'policies' ||
+        t === 'appraisals' ||
+        t === 'disciplinary' ||
+        t === 'offboarding'
+      ) {
+        return t;
+      }
+    } catch {
+      // ignore invalid query string
+    }
+    return 'directory';
+  };
+
+  const [staffViewTab, setStaffViewTab] = useState<StaffViewTab>(() =>
+    parseViewTab(typeof window !== 'undefined' ? window.location.search : '')
+  );
+
+  useEffect(() => {
+    setStaffViewTab(parseViewTab(routerSearch));
+  }, [routerSearch]);
+
+  const handleSelectViewTab = (next: StaffViewTab) => {
+    setStaffViewTab(next);
+    const params = new URLSearchParams(window.location.search);
+    if (next === 'directory') {
+      params.delete('tab');
+    } else {
+      params.set('tab', next);
+    }
+    const qs = params.toString();
+    navigate(qs ? `/app/staff/list?${qs}` : '/app/staff/list', true);
+  };
+
+  const [quickOnboardOpen, setQuickOnboardOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [selectedStaff, setSelectedStaff] = useState<StaffDetailRecord | null>(null);
@@ -904,7 +962,7 @@ export function StaffPage() {
   const isRefreshing = loading && hasLoaded;
   const headerDisplayName = isAllSchools
     ? 'All Organizations'
-    : selectedSchool?.name ?? activeContext?.schoolName ?? 'Staff Directory';
+    : selectedSchool?.name ?? activeContext?.schoolName ?? 'Human Resource';
   const headerSubtitle = isAllSchools
     ? 'Platform-wide staff roster · Manage faculty profiles, contacts, and teaching assignments'
     : selectedSchool
@@ -915,11 +973,11 @@ export function StaffPage() {
   const headerLogoUrl = isAllSchools ? null : selectedSchool?.logoUrl ?? null;
 
   return (
-    <AppShell title="Staff">
+    <AppShell title="Human Resource">
       {!selectedSchool && !isAllSchools ? (
         <div className="space-y-6">
           <PageHeader
-            title="Staff"
+            title="Human Resource"
             subtitle="Create or select a school first to manage staff and teacher assignments."
             icon={Briefcase}
           />
@@ -1034,6 +1092,10 @@ export function StaffPage() {
                 { id: 'directory', label: 'Directory' },
                 { id: 'alerts', label: 'Compliance Alerts' },
                 { id: 'leaves', label: 'Leave Requests' },
+                { id: 'policies', label: 'Policies & Holidays' },
+                { id: 'appraisals', label: 'Appraisals' },
+                { id: 'disciplinary', label: 'Disciplinary' },
+                { id: 'offboarding', label: 'Exit Clearances' },
               ] as const
             ).map((tab) => {
               const active = staffViewTab === tab.id;
@@ -1041,7 +1103,7 @@ export function StaffPage() {
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setStaffViewTab(tab.id)}
+                  onClick={() => handleSelectViewTab(tab.id)}
                   className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                     active
                       ? 'bg-white dark:bg-slate-900 text-[#1B6E1B] dark:text-[#4ade80] shadow-sm'
@@ -1068,6 +1130,38 @@ export function StaffPage() {
             ) : (
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 text-sm text-slate-600 dark:text-slate-300">
                 Select a specific school above to review staff leave requests.
+              </div>
+            )
+          ) : staffViewTab === 'policies' ? (
+            selectedSchoolId && !isAllSchools ? (
+              <HrPoliciesHolidaysAccrualPanel schoolId={selectedSchoolId} canManage={canManage} />
+            ) : (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 text-sm text-slate-600 dark:text-slate-300">
+                Select a specific school above to manage leave policies, Kenya public holidays, and monthly accruals.
+              </div>
+            )
+          ) : staffViewTab === 'appraisals' ? (
+            selectedSchoolId && !isAllSchools ? (
+              <StaffAppraisalsPanel schoolId={selectedSchoolId} canManage={canManage} />
+            ) : (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 text-sm text-slate-600 dark:text-slate-300">
+                Select a specific school above to review or create staff performance appraisals.
+              </div>
+            )
+          ) : staffViewTab === 'disciplinary' ? (
+            selectedSchoolId && !isAllSchools ? (
+              <StaffDisciplinaryPanel schoolId={selectedSchoolId} canManage={canManage} />
+            ) : (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 text-sm text-slate-600 dark:text-slate-300">
+                Select a specific school above to review or log disciplinary cases.
+              </div>
+            )
+          ) : staffViewTab === 'offboarding' ? (
+            selectedSchoolId && !isAllSchools ? (
+              <HrExitCasesPanel schoolId={selectedSchoolId} canManage={canManage} />
+            ) : (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 text-sm text-slate-600 dark:text-slate-300">
+                Select a specific school above to review staff offboarding &amp; exit clearances.
               </div>
             )
           ) : (
@@ -1162,14 +1256,24 @@ export function StaffPage() {
             }}
             actions={
               canManage && selectedSchoolId && !isAllSchools ? (
-                <button
-                  type="button"
-                  onClick={() => navigate('/app/staff/new')}
-                  className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add staff</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setQuickOnboardOpen(true)}
+                    className="h-9 px-3.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Quick onboard</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/app/staff/new')}
+                    className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add staff</span>
+                  </button>
+                </div>
               ) : undefined
             }
             emptyTitle={
@@ -1515,6 +1619,18 @@ export function StaffPage() {
         onCancel={() => setStatusTarget(null)}
         onConfirm={handleConfirmStaffStatus}
       />
+
+      {selectedSchoolId && !isAllSchools && (
+        <QuickOnboardStaffModal
+          open={quickOnboardOpen}
+          onClose={() => setQuickOnboardOpen(false)}
+          schoolId={selectedSchoolId}
+          campuses={campuses}
+          onSuccess={() => {
+            void loadData();
+          }}
+        />
+      )}
     </AppShell>
   );
 }

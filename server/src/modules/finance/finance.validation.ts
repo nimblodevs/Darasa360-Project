@@ -220,6 +220,8 @@ export const createChannelSchema = z.object({
   channelType: z.enum(['mpesa_paybill', 'mpesa_till', 'mpesa_ratiba', 'bank_account', 'cash']),
   displayName: z.string().trim().min(2).max(120),
   accountNumber: z.string().trim().min(1).max(60),
+  bankCode: z.string().trim().max(16).nullable().optional(),
+  branchCode: z.string().trim().max(16).nullable().optional(),
   isActive: z.boolean().default(true),
   credentials: z
     .object({

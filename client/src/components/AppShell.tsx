@@ -1,15 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
+  Award,
   Banknote,
   BarChart3,
   BookMarked,
   BookOpen,
   BookOpenCheck,
+  Boxes,
   Briefcase,
   Building2,
+  Bus,
   Calendar,
   CalendarCheck2,
+  CalendarDays,
   CalendarRange,
   Check,
   ChevronDown,
@@ -31,6 +36,7 @@ import {
   Landmark,
   Layers,
   LayoutDashboard,
+  Library,
   ListChecks,
   ListOrdered,
   LogOut,
@@ -43,17 +49,21 @@ import {
   Search,
   Settings,
   Shield,
+  ShieldAlert,
   ShieldCheck,
   ShieldPlus,
+  ShoppingCart,
   SlidersHorizontal,
   Split,
   UserCheck,
   UserCircle2,
   UserCog,
+  UserMinus,
   UserPlus,
   UserRound,
   Users,
   Wallet,
+  Warehouse,
   X,
 } from 'lucide-react';
 import { getSchoolsBranchAccess, useAuth } from '../lib/authContext.tsx';
@@ -147,14 +157,42 @@ function isNavItemActive(item: NavItem, path: string): boolean {
       ))
     );
   }
+  if (item.path.startsWith('/app/staff/list?tab=')) {
+    const expectedTab = new URLSearchParams(item.path.split('?')[1] ?? '').get('tab');
+    const currentTab =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : null;
+    return path === '/app/staff/list' && currentTab === expectedTab;
+  }
   if (item.path === '/app/staff/list') {
+    const currentTab =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : null;
     return (
-      path === '/app/staff/list' ||
+      (path === '/app/staff/list' && (!currentTab || currentTab === 'directory')) ||
       /^\/app\/staff\/(?!list$|new$|details$|assignments$)[^/]+(\/edit)?$/.test(path)
     );
   }
   if (item.path === '/app/guardians') {
     return path === '/app/guardians' || /^\/app\/guardians\/(?!new$)[^/]+$/.test(path);
+  }
+  const tabRoots: Array<{ root: string; defaultTab: string }> = [
+    { root: '/app/transport', defaultTab: 'routes' },
+    { root: '/app/visitors', defaultTab: 'active' },
+    { root: '/app/library', defaultTab: 'catalog' },
+    { root: '/app/inventory', defaultTab: 'balances' },
+    { root: '/app/procurement', defaultTab: 'lpos' },
+  ];
+  for (const { root, defaultTab } of tabRoots) {
+    if (item.path.startsWith(`${root}?tab=`)) {
+      const expectedTab = new URLSearchParams(item.path.split('?')[1] ?? '').get('tab');
+      const currentTab =
+        typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : null;
+      return path === root && currentTab === expectedTab;
+    }
+    if (item.path === root) {
+      const currentTab =
+        typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : null;
+      return path === root && (!currentTab || currentTab === defaultTab);
+    }
   }
   return (
     path === item.path ||
@@ -503,6 +541,221 @@ const NAV_ITEMS: NavItem[] = [
     parentPath: '/app/payroll',
   },
   {
+    label: 'Transport',
+    path: '/app/transport',
+    icon: Bus,
+    section: 'operations',
+    anyPermissions: ['transport.read', 'transport.manage', 'transport.trip.operate'],
+  },
+  {
+    label: 'Fleet Vehicles',
+    path: '/app/transport?tab=vehicles',
+    icon: Bus,
+    section: 'operations',
+    anyPermissions: ['transport.read', 'transport.manage', 'transport.trip.operate'],
+    indent: true,
+    parentPath: '/app/transport',
+  },
+  {
+    label: 'Subscriptions',
+    path: '/app/transport?tab=subscriptions',
+    icon: Users,
+    section: 'operations',
+    anyPermissions: ['transport.read', 'transport.manage', 'transport.trip.operate'],
+    indent: true,
+    parentPath: '/app/transport',
+  },
+  {
+    label: 'Daily Trips & Roll-Call',
+    path: '/app/transport?tab=trips',
+    icon: ClipboardCheck,
+    section: 'operations',
+    anyPermissions: ['transport.read', 'transport.manage', 'transport.trip.operate'],
+    indent: true,
+    parentPath: '/app/transport',
+  },
+  {
+    label: 'Fleet Compliance',
+    path: '/app/transport?tab=compliance',
+    icon: ShieldAlert,
+    section: 'operations',
+    anyPermissions: ['transport.read', 'transport.manage', 'transport.trip.operate'],
+    indent: true,
+    parentPath: '/app/transport',
+  },
+  {
+    label: 'Visitors & Gate',
+    path: '/app/visitors',
+    icon: ShieldCheck,
+    section: 'operations',
+    anyPermissions: ['visitors.read', 'visitors.manage', 'visitors.gate.operate'],
+  },
+  {
+    label: 'Pre-Invited Guests',
+    path: '/app/visitors?tab=pre-invited',
+    icon: KeyRound,
+    section: 'operations',
+    anyPermissions: ['visitors.read', 'visitors.manage', 'visitors.gate.operate'],
+    indent: true,
+    parentPath: '/app/visitors',
+  },
+  {
+    label: 'Student Gate Releases',
+    path: '/app/visitors?tab=releases',
+    icon: UserCheck,
+    section: 'operations',
+    anyPermissions: ['visitors.read', 'visitors.manage', 'visitors.gate.operate'],
+    indent: true,
+    parentPath: '/app/visitors',
+  },
+  {
+    label: 'Gate Log & KDPA',
+    path: '/app/visitors?tab=log',
+    icon: ScrollText,
+    section: 'operations',
+    anyPermissions: ['visitors.read', 'visitors.manage', 'visitors.gate.operate'],
+    indent: true,
+    parentPath: '/app/visitors',
+  },
+  {
+    label: 'Library',
+    path: '/app/library',
+    icon: Library,
+    section: 'operations',
+    anyPermissions: ['library.read', 'library.manage', 'library.circulate'],
+  },
+  {
+    label: 'Circulation Desk',
+    path: '/app/library?tab=circulation',
+    icon: BookOpenCheck,
+    section: 'operations',
+    anyPermissions: ['library.read', 'library.manage', 'library.circulate'],
+    indent: true,
+    parentPath: '/app/library',
+  },
+  {
+    label: 'Termly Textbooks',
+    path: '/app/library?tab=textbooks',
+    icon: BookMarked,
+    section: 'operations',
+    anyPermissions: ['library.read', 'library.manage', 'library.circulate'],
+    indent: true,
+    parentPath: '/app/library',
+  },
+  {
+    label: 'Reservations',
+    path: '/app/library?tab=reservations',
+    icon: ListOrdered,
+    section: 'operations',
+    anyPermissions: ['library.read', 'library.manage', 'library.circulate'],
+    indent: true,
+    parentPath: '/app/library',
+  },
+  {
+    label: 'Policies & Clearance',
+    path: '/app/library?tab=policies',
+    icon: SlidersHorizontal,
+    section: 'operations',
+    anyPermissions: ['library.read', 'library.manage', 'library.circulate'],
+    indent: true,
+    parentPath: '/app/library',
+  },
+  {
+    label: 'Inventory & Stores',
+    path: '/app/inventory',
+    icon: Boxes,
+    section: 'operations',
+    anyPermissions: ['inventory.read', 'inventory.manage', 'inventory.issue', 'inventory.approve'],
+  },
+  {
+    label: 'Stores',
+    path: '/app/inventory?tab=stores',
+    icon: Warehouse,
+    section: 'operations',
+    anyPermissions: ['inventory.read', 'inventory.manage', 'inventory.issue', 'inventory.approve'],
+    indent: true,
+    parentPath: '/app/inventory',
+  },
+  {
+    label: 'Fixed Assets',
+    path: '/app/inventory?tab=assets',
+    icon: ShieldCheck,
+    section: 'operations',
+    anyPermissions: ['inventory.read', 'inventory.manage', 'inventory.issue', 'inventory.approve'],
+    indent: true,
+    parentPath: '/app/inventory',
+  },
+  {
+    label: 'Transfers',
+    path: '/app/inventory?tab=transfers',
+    icon: ArrowLeftRight,
+    section: 'operations',
+    anyPermissions: ['inventory.read', 'inventory.manage', 'inventory.issue', 'inventory.approve'],
+    indent: true,
+    parentPath: '/app/inventory',
+  },
+  {
+    label: 'Blind Stocktakes',
+    path: '/app/inventory?tab=stocktakes',
+    icon: ClipboardCheck,
+    section: 'operations',
+    anyPermissions: ['inventory.read', 'inventory.manage', 'inventory.issue', 'inventory.approve'],
+    indent: true,
+    parentPath: '/app/inventory',
+  },
+  {
+    label: 'Procurement',
+    path: '/app/procurement',
+    icon: ShoppingCart,
+    section: 'operations',
+    anyPermissions: ['procurement.read', 'procurement.request', 'procurement.manage', 'procurement.approve', 'procurement.receive'],
+  },
+  {
+    label: 'Requisitions',
+    path: '/app/procurement?tab=requisitions',
+    icon: ClipboardList,
+    section: 'operations',
+    anyPermissions: ['procurement.read', 'procurement.request', 'procurement.manage', 'procurement.approve', 'procurement.receive'],
+    indent: true,
+    parentPath: '/app/procurement',
+  },
+  {
+    label: 'RFQs & Bids',
+    path: '/app/procurement?tab=rfqs',
+    icon: ListChecks,
+    section: 'operations',
+    anyPermissions: ['procurement.read', 'procurement.request', 'procurement.manage', 'procurement.approve', 'procurement.receive'],
+    indent: true,
+    parentPath: '/app/procurement',
+  },
+  {
+    label: 'Suppliers (KYC)',
+    path: '/app/procurement?tab=vendors',
+    icon: Building2,
+    section: 'operations',
+    anyPermissions: ['procurement.read', 'procurement.request', 'procurement.manage', 'procurement.approve', 'procurement.receive'],
+    indent: true,
+    parentPath: '/app/procurement',
+  },
+  {
+    label: 'Votehead Budgets',
+    path: '/app/procurement?tab=budgets',
+    icon: Wallet,
+    section: 'operations',
+    anyPermissions: ['procurement.read', 'procurement.request', 'procurement.manage', 'procurement.approve', 'procurement.receive'],
+    indent: true,
+    parentPath: '/app/procurement',
+  },
+  {
+    label: 'eTIMS Invoices',
+    path: '/app/procurement?tab=invoices',
+    icon: Receipt,
+    section: 'operations',
+    anyPermissions: ['procurement.read', 'procurement.request', 'procurement.manage', 'procurement.approve', 'procurement.receive'],
+    indent: true,
+    parentPath: '/app/procurement',
+  },
+  {
     label: 'My Staff Profile',
     path: '/app/my-staff',
     icon: UserCheck,
@@ -674,7 +927,7 @@ const NAV_ITEMS: NavItem[] = [
     parentPath: '/app/parents',
   },
   {
-    label: 'Staff',
+    label: 'Human Resource',
     path: '/app/staff',
     icon: Briefcase,
     section: 'operations',
@@ -702,6 +955,60 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Staff Assignments',
     path: '/app/staff/assignments',
     icon: ClipboardCheck,
+    section: 'operations',
+    permission: 'staff.read',
+    indent: true,
+    parentPath: '/app/staff',
+  },
+  {
+    label: 'Compliance Alerts',
+    path: '/app/staff/list?tab=alerts',
+    icon: AlertTriangle,
+    section: 'operations',
+    permission: 'staff.read',
+    indent: true,
+    parentPath: '/app/staff',
+  },
+  {
+    label: 'Leave Requests',
+    path: '/app/staff/list?tab=leaves',
+    icon: CalendarDays,
+    section: 'operations',
+    permission: 'staff.read',
+    indent: true,
+    parentPath: '/app/staff',
+  },
+  {
+    label: 'Policies & Holidays',
+    path: '/app/staff/list?tab=policies',
+    icon: CalendarRange,
+    section: 'operations',
+    permission: 'staff.read',
+    indent: true,
+    parentPath: '/app/staff',
+  },
+  {
+    label: 'Appraisals',
+    path: '/app/staff/list?tab=appraisals',
+    icon: Award,
+    section: 'operations',
+    permission: 'staff.read',
+    indent: true,
+    parentPath: '/app/staff',
+  },
+  {
+    label: 'Disciplinary',
+    path: '/app/staff/list?tab=disciplinary',
+    icon: ShieldAlert,
+    section: 'operations',
+    permission: 'staff.read',
+    indent: true,
+    parentPath: '/app/staff',
+  },
+  {
+    label: 'Exit Clearances',
+    path: '/app/staff/list?tab=offboarding',
+    icon: UserMinus,
     section: 'operations',
     permission: 'staff.read',
     indent: true,

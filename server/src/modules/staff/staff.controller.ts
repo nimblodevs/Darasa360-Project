@@ -15,14 +15,28 @@ import {
 } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import {
+  acknowledgeAppraisalSchema,
+  adjustLeaveBalanceSchema,
   archiveStaffSchema,
+  createAppraisalSchema,
+  createDisciplinaryCaseSchema,
+  createPublicHolidaySchema,
+  createStaffContractSchema,
   createStaffLeaveRequestSchema,
   createStaffSchema,
   createTeacherAssignmentSchema,
+  finalizeExitCaseSchema,
+  initiateExitCaseSchema,
+  onboardStaffSchema,
   reviewStaffLeaveRequestSchema,
+  runLeaveAccrualSchema,
   staffDocumentSchema,
+  updateAppraisalSchema,
+  updateDisciplinaryCaseSchema,
+  updateExitClearanceSchema,
   updateStaffSchema,
   upsertLeaveEntitlementSchema,
+  upsertLeavePolicySchema,
 } from './staff.schema.ts';
 import type { ConfigService } from '../../config/config.service.ts';
 import type { DarasaDatabase } from '../../core/db.ts';
@@ -45,6 +59,10 @@ import {
   buildStaffExportColumns,
   formatStaffStatusLabel,
   type ComplianceAlertsWorker,
+  type StaffAppraisalStatus,
+  type StaffDisciplinarySeverity,
+  type StaffDisciplinaryStatus,
+  type StaffLeaveCategory,
   type StaffService,
 } from './index.ts';
 import { JwtAuthGuard } from '../../common/guards/auth.guard.ts';
@@ -156,6 +174,43 @@ export class StaffController {
     return this.staff.getSelfLeaveSummary(ctx.schoolId, ctx.organizationId, subject.userId, year);
   }
 
+  @Get('staff/me/leave-days-preview')
+  previewMyLeaveDays(
+    @Query('category') category: string | undefined,
+    @Query('startDate') startDate: string | undefined,
+    @Query('endDate') endDate: string | undefined,
+    @Query('isHalfDay') isHalfDayParam: string | undefined,
+    @Query('viewAsStaffId') viewAsStaffId: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    if (!ctx.organizationId || !ctx.schoolId) {
+      throw new ApiError(400, 'SCHOOL_CONTEXT_REQUIRED', 'An active school context is required.');
+    }
+    if (!startDate || !endDate || !/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+      throw new ApiError(400, 'INVALID_LEAVE_DATES', 'Valid startDate and endDate (YYYY-MM-DD) are required.');
+    }
+    const subject = resolveEffectiveStaffSubject(this.db, ctx, viewAsStaffId);
+    const staff = this.staff.findLinkedStaffProfile(ctx.schoolId, subject.userId);
+    const validCat: StaffLeaveCategory =
+      category === 'SICK' ||
+      category === 'MATERNITY' ||
+      category === 'PATERNITY' ||
+      category === 'COMPASSIONATE' ||
+      category === 'UNPAID'
+        ? category
+        : 'ANNUAL';
+    return this.staff.leaveManager.previewLeaveDays({
+      organizationId: ctx.organizationId,
+      schoolId: ctx.schoolId,
+      staffId: staff?.id,
+      category: validCat,
+      startDate,
+      endDate,
+      isHalfDay: isHalfDayParam === 'true' || isHalfDayParam === '1',
+    });
+  }
+
   @Post('staff/me/leave-requests')
   @HttpCode(201)
   submitMyLeaveRequest(
@@ -175,6 +230,7 @@ export class StaffController {
       category: body.category,
       startDate: body.startDate,
       endDate: body.endDate,
+      isHalfDay: body.isHalfDay,
       reason: body.reason,
       attachment: body.attachment ?? null,
       actorUserId: ctx.userId,
@@ -182,6 +238,32 @@ export class StaffController {
       ip: ctx.ip,
       userAgent: ctx.userAgent,
     });
+    return { request };
+  }
+
+  @Post('staff/me/leave-requests/:requestId/cancel')
+  @HttpCode(200)
+  cancelMyLeaveRequest(
+    @Param('requestId') requestId: string,
+    @Query('viewAsStaffId') viewAsStaffId: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    if (!ctx.organizationId || !ctx.schoolId) {
+      throw new ApiError(400, 'SCHOOL_CONTEXT_REQUIRED', 'An active school context is required.');
+    }
+    assertNotStaffPreviewMutation(ctx, viewAsStaffId);
+    const request = this.staff.leaveManager.cancelSelfLeaveRequest(
+      {
+        actorUserId: ctx.userId,
+        requestId: req.requestId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      },
+      ctx.organizationId,
+      ctx.schoolId,
+      requestId
+    );
     return { request };
   }
 
@@ -368,6 +450,865 @@ export class StaffController {
       userAgent: ctx.userAgent,
     });
     return { entitlement };
+  }
+
+  // ---- Kenyan HR Leave Policies, Public Holidays, Accruals, Contracts & Offboarding ----
+  @Get('schools/:schoolId/hr/leave-policies')
+  listHrLeavePolicies(@Param('schoolId') schoolId: string, @Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    const { organizationId } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.read',
+      this.authz,
+      this.memberships
+    );
+    return { policies: this.staff.leaveManager.listPolicies(organizationId, schoolId) };
+  }
+
+  @Post('schools/:schoolId/hr/leave-policies/:leaveType')
+  @HttpCode(200)
+  upsertHrLeavePolicyPost(
+    @Param('schoolId') schoolId: string,
+    @Param('leaveType') leaveType: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    return this.handleUpsertLeavePolicy(schoolId, leaveType, rawBody, req);
+  }
+
+  @Patch('schools/:schoolId/hr/leave-policies/:leaveType')
+  upsertHrLeavePolicyPatch(
+    @Param('schoolId') schoolId: string,
+    @Param('leaveType') leaveType: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    return this.handleUpsertLeavePolicy(schoolId, leaveType, rawBody, req);
+  }
+
+  private handleUpsertLeavePolicy(
+    schoolId: string,
+    leaveType: string,
+    rawBody: unknown,
+    req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    const upper = leaveType.toUpperCase();
+    if (
+      upper !== 'ANNUAL' &&
+      upper !== 'SICK' &&
+      upper !== 'COMPASSIONATE' &&
+      upper !== 'MATERNITY' &&
+      upper !== 'PATERNITY' &&
+      upper !== 'UNPAID'
+    ) {
+      throw new ApiError(400, 'INVALID_LEAVE_TYPE', 'Unsupported leave type.');
+    }
+    const body = upsertLeavePolicySchema.parse(rawBody);
+    const policy = this.staff.leaveManager.upsertPolicy({
+      organizationId,
+      schoolId,
+      leaveType: upper,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { policy };
+  }
+
+  @Get('schools/:schoolId/hr/holidays')
+  listHrHolidays(
+    @Param('schoolId') schoolId: string,
+    @Query('year') yearParam: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.read',
+      this.authz,
+      this.memberships
+    );
+    const parsedYear = Number(yearParam);
+    const year = Number.isInteger(parsedYear) && parsedYear >= 2024 && parsedYear <= 2100
+      ? parsedYear
+      : new Date().getFullYear();
+    return { year, holidays: this.staff.leaveManager.listPublicHolidays(organizationId, schoolId, year) };
+  }
+
+  @Post('schools/:schoolId/hr/holidays/seed')
+  @HttpCode(200)
+  seedKenyaHolidays(
+    @Param('schoolId') schoolId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    const bodyObj = (rawBody ?? {}) as { year?: unknown };
+    const parsedYear = Number(bodyObj.year);
+    const year = Number.isInteger(parsedYear) && parsedYear >= 2024 && parsedYear <= 2100
+      ? parsedYear
+      : new Date().getFullYear();
+    return this.staff.leaveManager.seedKenyaHolidays(
+      { actorUserId: ctx.userId, requestId: req.requestId, ip: ctx.ip, userAgent: ctx.userAgent },
+      organizationId,
+      schoolId,
+      year
+    );
+  }
+
+  @Post('schools/:schoolId/hr/holidays')
+  @HttpCode(201)
+  createHrHoliday(
+    @Param('schoolId') schoolId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    const body = createPublicHolidaySchema.parse(rawBody);
+    const holiday = this.staff.leaveManager.createPublicHoliday({
+      organizationId,
+      schoolId,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { holiday };
+  }
+
+  @Delete('schools/:schoolId/hr/holidays/:holidayId')
+  deleteHrHoliday(
+    @Param('schoolId') schoolId: string,
+    @Param('holidayId') holidayId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    this.staff.leaveManager.deletePublicHoliday(
+      { actorUserId: ctx.userId, requestId: req.requestId, ip: ctx.ip, userAgent: ctx.userAgent },
+      organizationId,
+      schoolId,
+      holidayId
+    );
+    return { ok: true };
+  }
+
+  @Post('schools/:schoolId/hr/leave-accruals/run')
+  @HttpCode(200)
+  runMonthlyLeaveAccruals(
+    @Param('schoolId') schoolId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    const body = runLeaveAccrualSchema.parse(rawBody);
+    return this.staff.leaveManager.runMonthlyAccruals({
+      organizationId,
+      schoolId,
+      year: body.year,
+      month: body.month,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+  }
+
+  @Get('schools/:schoolId/hr/leave-transactions')
+  listHrLeaveTransactions(
+    @Param('schoolId') schoolId: string,
+    @Query('staffId') staffId: string | undefined,
+    @Query('year') yearParam: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    resolveSchoolScopeAndPermission(ctx, schoolId, 'staff.read', this.authz, this.memberships);
+    const parsedYear = Number(yearParam);
+    const year = Number.isInteger(parsedYear) ? parsedYear : undefined;
+    return {
+      transactions: this.staff.leaveManager.listLeaveTransactions(schoolId, { staffId, year }),
+    };
+  }
+
+  @Get('schools/:schoolId/staff/:staffId/leave-summary')
+  getStaffLeaveSummary(
+    @Param('schoolId') schoolId: string,
+    @Param('staffId') staffId: string,
+    @Query('year') yearParam: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.read',
+      this.authz,
+      this.memberships
+    );
+    const member = this.staff.getStaffScoped(organizationId, schoolId, allowedCampusIds, staffId);
+    if (!member) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+    const parsedYear = Number(yearParam);
+    const year = Number.isInteger(parsedYear) && parsedYear >= 2024 && parsedYear <= 2100
+      ? parsedYear
+      : new Date().getFullYear();
+    return this.staff.leaveManager.getStaffLeaveSummary(organizationId, schoolId, member, year);
+  }
+
+  @Get('schools/:schoolId/staff/:staffId/leave-days-preview')
+  previewStaffLeaveDays(
+    @Param('schoolId') schoolId: string,
+    @Param('staffId') staffId: string,
+    @Query('category') category: string | undefined,
+    @Query('startDate') startDate: string | undefined,
+    @Query('endDate') endDate: string | undefined,
+    @Query('isHalfDay') isHalfDayParam: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.read',
+      this.authz,
+      this.memberships
+    );
+    const member = this.staff.getStaffScoped(organizationId, schoolId, allowedCampusIds, staffId);
+    if (!member) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+    if (!startDate || !endDate || !/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+      throw new ApiError(400, 'INVALID_LEAVE_DATES', 'Valid startDate and endDate (YYYY-MM-DD) are required.');
+    }
+    const validCat: StaffLeaveCategory =
+      category === 'SICK' ||
+      category === 'MATERNITY' ||
+      category === 'PATERNITY' ||
+      category === 'COMPASSIONATE' ||
+      category === 'UNPAID'
+        ? category
+        : 'ANNUAL';
+    return this.staff.leaveManager.previewLeaveDays({
+      organizationId,
+      schoolId,
+      staffId: member.id,
+      category: validCat,
+      startDate,
+      endDate,
+      isHalfDay: isHalfDayParam === 'true' || isHalfDayParam === '1',
+    });
+  }
+
+  @Post('schools/:schoolId/staff/:staffId/leave-requests')
+  @HttpCode(201)
+  submitLeaveOnBehalfOfStaff(
+    @Param('schoolId') schoolId: string,
+    @Param('staffId') staffId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    const member = this.staff.getStaffScoped(organizationId, schoolId, allowedCampusIds, staffId);
+    if (!member) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+    const body = createStaffLeaveRequestSchema.parse(rawBody);
+    const request = this.staff.leaveManager.submitLeaveRequest({
+      organizationId,
+      schoolId,
+      staff: member,
+      category: body.category,
+      startDate: body.startDate,
+      endDate: body.endDate,
+      isHalfDay: body.isHalfDay,
+      reason: body.reason,
+      attachment: body.attachment ?? null,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { request };
+  }
+
+  @Post('schools/:schoolId/staff/:staffId/leave-adjustments')
+  @HttpCode(201)
+  adjustStaffLeaveBalance(
+    @Param('schoolId') schoolId: string,
+    @Param('staffId') staffId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    const member = this.staff.getStaffScoped(organizationId, schoolId, allowedCampusIds, staffId);
+    if (!member) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+    const body = adjustLeaveBalanceSchema.parse(rawBody);
+    return this.staff.leaveManager.adjustLeaveBalance({
+      organizationId,
+      schoolId,
+      staff: member,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+  }
+
+  @Get('schools/:schoolId/staff/:staffId/contracts')
+  listStaffContracts(
+    @Param('schoolId') schoolId: string,
+    @Param('staffId') staffId: string,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.read',
+      this.authz,
+      this.memberships
+    );
+    const member = this.staff.getStaffScoped(organizationId, schoolId, allowedCampusIds, staffId, true);
+    if (!member) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+    return { contracts: this.staff.lifecycle.listContracts(schoolId, member.id) };
+  }
+
+  @Post('schools/:schoolId/staff/:staffId/contracts')
+  @HttpCode(201)
+  createStaffContract(
+    @Param('schoolId') schoolId: string,
+    @Param('staffId') staffId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    const member = this.staff.getStaffScoped(organizationId, schoolId, allowedCampusIds, staffId);
+    if (!member) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+    const body = createStaffContractSchema.parse(rawBody);
+    const contract = this.staff.lifecycle.createAndActivateContract({
+      organizationId,
+      schoolId,
+      staff: member,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { contract };
+  }
+
+  @Get('schools/:schoolId/hr/exit-cases')
+  listHrExitCases(
+    @Param('schoolId') schoolId: string,
+    @Query('staffId') staffId: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.read',
+      this.authz,
+      this.memberships
+    );
+    return { exitCases: this.staff.lifecycle.listExitCases(schoolId, allowedCampusIds, staffId) };
+  }
+
+  @Post('schools/:schoolId/staff/:staffId/offboard')
+  @HttpCode(201)
+  initiateStaffOffboarding(
+    @Param('schoolId') schoolId: string,
+    @Param('staffId') staffId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    const member = this.staff.getStaffScoped(organizationId, schoolId, allowedCampusIds, staffId);
+    if (!member) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+    const body = initiateExitCaseSchema.parse(rawBody);
+    const exitCase = this.staff.lifecycle.initiateExitCase({
+      organizationId,
+      schoolId,
+      staff: member,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { exitCase };
+  }
+
+  @Patch('schools/:schoolId/hr/exit-cases/:exitCaseId/clearance')
+  updateHrExitClearance(
+    @Param('schoolId') schoolId: string,
+    @Param('exitCaseId') exitCaseId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    const body = updateExitClearanceSchema.parse(rawBody);
+    const exitCase = this.staff.lifecycle.updateExitClearance({
+      organizationId,
+      schoolId,
+      exitCaseId,
+      allowedCampusIds,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { exitCase };
+  }
+
+  @Post('schools/:schoolId/hr/exit-cases/:exitCaseId/finalize')
+  finalizeHrExitCase(
+    @Param('schoolId') schoolId: string,
+    @Param('exitCaseId') exitCaseId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    const body = finalizeExitCaseSchema.parse(rawBody ?? {});
+    const exitCase = this.staff.lifecycle.finalizeExitCase({
+      organizationId,
+      schoolId,
+      exitCaseId,
+      allowedCampusIds,
+      ...body,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { exitCase };
+  }
+
+  @Get('schools/:schoolId/hr/appraisals')
+  listHrAppraisals(
+    @Param('schoolId') schoolId: string,
+    @Query('staffId') staffId: string | undefined,
+    @Query('cycleYear') cycleYear: string | undefined,
+    @Query('status') status: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.read',
+      this.authz,
+      this.memberships
+    );
+    const parsedYear = cycleYear ? Number(cycleYear) : undefined;
+    const allowedStatuses = new Set<StaffAppraisalStatus>(['DRAFT', 'SHARED', 'ACKNOWLEDGED']);
+    const parsedStatus =
+      status && allowedStatuses.has(status as StaffAppraisalStatus)
+        ? (status as StaffAppraisalStatus)
+        : undefined;
+    return {
+      appraisals: this.staff.performance.listAppraisals(schoolId, allowedCampusIds, {
+        staffId: staffId || undefined,
+        cycleYear: Number.isFinite(parsedYear) ? parsedYear : undefined,
+        status: parsedStatus,
+      }),
+    };
+  }
+
+  @Post('schools/:schoolId/hr/appraisals')
+  @HttpCode(201)
+  createHrAppraisal(
+    @Param('schoolId') schoolId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    const body = createAppraisalSchema.parse(rawBody);
+    const member = this.staff.getStaffScoped(organizationId, schoolId, allowedCampusIds, body.staffId);
+    if (!member) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+    const appraisal = this.staff.performance.createAppraisal({
+      organizationId,
+      schoolId,
+      staff: member,
+      periodLabel: body.periodLabel,
+      cycleYear: body.cycleYear,
+      appraisalType: body.appraisalType,
+      overallRating: body.overallRating,
+      competencies: body.competencies,
+      strengths: body.strengths,
+      developmentGoals: body.developmentGoals,
+      shareImmediately: body.shareImmediately,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { appraisal };
+  }
+
+  @Patch('schools/:schoolId/hr/appraisals/:appraisalId')
+  updateHrAppraisal(
+    @Param('schoolId') schoolId: string,
+    @Param('appraisalId') appraisalId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    const patch = updateAppraisalSchema.parse(rawBody);
+    const appraisal = this.staff.performance.updateAppraisal({
+      organizationId,
+      schoolId,
+      appraisalId,
+      allowedCampusIds,
+      patch,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { appraisal };
+  }
+
+  @Get('schools/:schoolId/hr/disciplinary-cases')
+  listHrDisciplinaryCases(
+    @Param('schoolId') schoolId: string,
+    @Query('staffId') staffId: string | undefined,
+    @Query('status') status: string | undefined,
+    @Query('severity') severity: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.read',
+      this.authz,
+      this.memberships
+    );
+    const validStatuses = new Set<StaffDisciplinaryStatus>([
+      'OPEN',
+      'UNDER_REVIEW',
+      'AWAITING_RESPONSE',
+      'RESOLVED',
+      'APPEALED',
+      'CLOSED',
+    ]);
+    const validSeverities = new Set<StaffDisciplinarySeverity>([
+      'LOW',
+      'MODERATE',
+      'HIGH',
+      'CRITICAL',
+    ]);
+    return {
+      cases: this.staff.performance.listDisciplinaryCases(schoolId, allowedCampusIds, {
+        staffId: staffId || undefined,
+        status:
+          status && validStatuses.has(status as StaffDisciplinaryStatus)
+            ? (status as StaffDisciplinaryStatus)
+            : undefined,
+        severity:
+          severity && validSeverities.has(severity as StaffDisciplinarySeverity)
+            ? (severity as StaffDisciplinarySeverity)
+            : undefined,
+      }),
+    };
+  }
+
+  @Post('schools/:schoolId/hr/disciplinary-cases')
+  @HttpCode(201)
+  createHrDisciplinaryCase(
+    @Param('schoolId') schoolId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    const body = createDisciplinaryCaseSchema.parse(rawBody);
+    const member = this.staff.getStaffScoped(organizationId, schoolId, allowedCampusIds, body.staffId);
+    if (!member) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+    const disciplinaryCase = this.staff.performance.createDisciplinaryCase({
+      organizationId,
+      schoolId,
+      staff: member,
+      category: body.category,
+      severity: body.severity,
+      incidentDate: body.incidentDate,
+      summary: body.summary,
+      investigationNotes: body.investigationNotes,
+      showCauseDeadline: body.showCauseDeadline,
+      outcomeAction: body.outcomeAction,
+      resolutionNotes: body.resolutionNotes,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { disciplinaryCase };
+  }
+
+  @Patch('schools/:schoolId/hr/disciplinary-cases/:caseId')
+  updateHrDisciplinaryCase(
+    @Param('schoolId') schoolId: string,
+    @Param('caseId') caseId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    const patch = updateDisciplinaryCaseSchema.parse(rawBody);
+    const disciplinaryCase = this.staff.performance.updateDisciplinaryCase({
+      organizationId,
+      schoolId,
+      caseId,
+      allowedCampusIds,
+      patch,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { disciplinaryCase };
+  }
+
+  @Post('schools/:schoolId/staff/onboard')
+  @HttpCode(201)
+  onboardStaff(
+    @Param('schoolId') schoolId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    const body = onboardStaffSchema.parse(rawBody);
+    const secret = this.config.get().jwtAccessSecret;
+    const policy = getContactVerificationPolicy(this.db);
+    if (policy.requireEmail) {
+      if (!verifyEmailVerificationProof(body.emailVerificationToken, ctx.userId, body.email, secret)) {
+        throw new ApiError(
+          400,
+          'STAFF_EMAIL_NOT_VERIFIED',
+          `Verify the staff email "${body.email}" with an OTP code before onboarding.`
+        );
+      }
+    }
+    const parsedPhone = body.phone?.trim()
+      ? assertValidMpesaPhone(body.phone, 'Staff phone number')
+      : null;
+    if (policy.requirePhone && parsedPhone) {
+      if (!verifyPhoneVerificationProof(body.phoneVerificationToken, ctx.userId, parsedPhone.e164, secret)) {
+        throw new ApiError(
+          400,
+          'STAFF_PHONE_NOT_VERIFIED',
+          `Verify the staff phone number "${parsedPhone.display}" with an OTP code before onboarding.`
+        );
+      }
+    }
+    const emailVerifiedAt = verifyEmailVerificationProof(
+      body.emailVerificationToken,
+      ctx.userId,
+      body.email,
+      secret
+    )
+      ? new Date().toISOString()
+      : null;
+    const phoneVerifiedAt =
+      parsedPhone &&
+      verifyPhoneVerificationProof(body.phoneVerificationToken, ctx.userId, parsedPhone.e164, secret)
+        ? new Date().toISOString()
+        : null;
+
+    const {
+      contractType,
+      workingDaysBasis,
+      leaveScheme,
+      noticePeriodDays,
+      basicSalaryCents,
+      contractNotes,
+      ...staffFields
+    } = body;
+
+    return this.staff.onboardStaff({
+      organizationId,
+      schoolId,
+      allowedCampusIds,
+      data: {
+        ...staffFields,
+        emailVerifiedAt,
+        phoneVerifiedAt,
+      },
+      contract: {
+        contractType,
+        workingDaysBasis,
+        leaveScheme,
+        noticePeriodDays,
+        basicSalaryCents,
+        contractNotes,
+      },
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+  }
+
+  @Get('staff/me/performance')
+  getMyPerformance(
+    @Query('viewAsStaffId') viewAsStaffId: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    if (!ctx.schoolId) {
+      throw new ApiError(400, 'SCHOOL_CONTEXT_REQUIRED', 'An active school context is required.');
+    }
+    const subject = resolveEffectiveStaffSubject(this.db, ctx, viewAsStaffId);
+    const staff = this.staff.findLinkedStaffProfile(ctx.schoolId, subject.userId);
+    if (!staff) {
+      throw new ApiError(404, 'STAFF_PROFILE_NOT_LINKED', 'Your account is not linked to a staff profile.');
+    }
+    return this.staff.performance.getSelfServicePerformance(ctx.schoolId, staff.id);
+  }
+
+  @Post('staff/me/appraisals/:appraisalId/acknowledge')
+  acknowledgeMyAppraisal(
+    @Param('appraisalId') appraisalId: string,
+    @Body() rawBody: unknown,
+    @Query('viewAsStaffId') viewAsStaffId: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    assertNotStaffPreviewMutation(ctx, viewAsStaffId);
+    if (!ctx.schoolId || !ctx.organizationId) {
+      throw new ApiError(400, 'SCHOOL_CONTEXT_REQUIRED', 'An active school context is required.');
+    }
+    const staff = this.staff.findLinkedStaffProfile(ctx.schoolId, ctx.userId);
+    if (!staff) {
+      throw new ApiError(404, 'STAFF_PROFILE_NOT_LINKED', 'Your account is not linked to a staff profile.');
+    }
+    const body = acknowledgeAppraisalSchema.parse(rawBody ?? {});
+    const appraisal = this.staff.performance.acknowledgeMyAppraisal({
+      organizationId: ctx.organizationId,
+      schoolId: ctx.schoolId,
+      staff,
+      appraisalId,
+      employeeComments: body.employeeComments,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { appraisal };
   }
 
   @Get('schools/:schoolId/staff')

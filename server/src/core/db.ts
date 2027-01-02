@@ -262,6 +262,12 @@ export interface DarasaSchemaState {
   staffComplianceAlerts?: unknown;
   staffLeaveEntitlements?: unknown;
   staffLeaveRequests?: unknown;
+  staffLeavePolicies?: unknown;
+  schoolPublicHolidays?: unknown;
+  staffLeaveBalances?: unknown;
+  staffLeaveTransactions?: unknown;
+  staffContracts?: unknown;
+  staffExitCases?: unknown;
   settings?: DbSettingsStore;
 }
 
@@ -786,6 +792,26 @@ export class DarasaDatabase {
   }
 
   public flushStaffState(): void {
+    this.flushIfNeeded();
+  }
+
+  public flushTransportState(): void {
+    this.flushIfNeeded();
+  }
+
+  public flushVisitorsState(): void {
+    this.flushIfNeeded();
+  }
+
+  public flushLibraryState(): void {
+    this.flushIfNeeded();
+  }
+
+  public flushInventoryState(): void {
+    this.flushIfNeeded();
+  }
+
+  public flushProcurementState(): void {
     this.flushIfNeeded();
   }
 

@@ -445,8 +445,8 @@ export function DashboardPage() {
       icon: GraduationCap,
     },
     {
-      title: 'Staff',
-      description: 'Campus directories and teaching assignments.',
+      title: 'Human Resource',
+      description: 'Staff profiles, leave, appraisals, compliance, and assignments.',
       path: '/app/staff',
       icon: Briefcase,
     },

@@ -27,7 +27,15 @@ import type { AuditService } from '../audit/index.ts';
 import type { OrganizationsService } from '../organizations/index.ts';
 import { assertValidMpesaPhone } from '../../common/utils/phone.ts';
 import { normalizePhoneCanonical } from '../../common/utils/uniqueness.ts';
-import { computeInclusiveDays } from '../../common/utils/medical.ts';
+import { LeaveManagementService } from './leave-management.service.ts';
+import { HrLifecycleService } from './hr-lifecycle.service.ts';
+import { HrPerformanceService } from './hr-performance.service.ts';
+import type {
+  StaffContractLeaveScheme,
+  StaffContractRecord,
+  StaffContractType,
+  WorkingDaysBasis,
+} from './staff.types.ts';
 import type {
   LeaveRecordStatus,
   LeaveRecordType,
@@ -44,6 +52,13 @@ export interface StaffActorMeta {
   requestId: string;
   ip?: string | null;
   userAgent?: string | null;
+}
+
+function computeInclusiveDays(startDate: string, endDate: string): number {
+  const start = Date.parse(`${startDate}T00:00:00.000Z`);
+  const end = Date.parse(`${endDate}T00:00:00.000Z`);
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return 1;
+  return Math.max(1, Math.round((end - start) / 86_400_000) + 1);
 }
 
 export interface ListStaffInput {
@@ -94,6 +109,7 @@ export interface CreateStaffInput extends StaffActorMeta {
     emergencyContactRelationship?: string | null;
     emergencyContactPhone?: string | null;
   };
+  skipDefaultContract?: boolean;
 }
 
 export interface UpdateStaffInput extends StaffActorMeta {
@@ -149,12 +165,20 @@ export interface AssignTeacherInput extends StaffActorMeta {
 }
 
 export class StaffService {
+  public readonly leaveManager: LeaveManagementService;
+  public readonly lifecycle: HrLifecycleService;
+  public readonly performance: HrPerformanceService;
+
   constructor(
     private readonly db: DarasaDatabase,
     private readonly organizations: OrganizationsService,
     private readonly audit: AuditService,
     private readonly events: DomainEventBus
-  ) {}
+  ) {
+    this.leaveManager = new LeaveManagementService(db, audit, events);
+    this.lifecycle = new HrLifecycleService(db, audit, events, this.leaveManager);
+    this.performance = new HrPerformanceService(db, audit, events);
+  }
 
   public getStaffById(staffId: string, includeArchived = false): StaffProfileRecord | null {
     return (
@@ -426,6 +450,37 @@ export class StaffService {
       campusId,
       payload: { staffId: record.id, staffNumber: record.staffNumber },
     });
+
+    // Auto-create initial active HR employment contract (skipped when onboardStaff creates a customized one)
+    if (!input.skipDefaultContract) {
+      const contractType =
+        record.employmentType === 'CONTRACT'
+          ? 'FIXED_TERM'
+          : record.employmentType === 'INTERN'
+            ? 'INTERNSHIP'
+            : record.employmentType === 'PART_TIME'
+              ? 'CASUAL'
+              : 'PERMANENT_PENSIONABLE';
+      this.lifecycle.createAndActivateContract({
+        organizationId: input.organizationId,
+        schoolId: input.schoolId,
+        staff: record,
+        contractType,
+        workingDaysBasis: 'MON_FRI',
+        leaveScheme: 'ACCRUAL_21_DAYS',
+        jobTitle: record.designation,
+        department: record.department ?? null,
+        startDate: record.hireDate || now.slice(0, 10),
+        endDate: record.contractEndDate ?? null,
+        probationEndDate: record.probationEndDate ?? null,
+        noticePeriodDays: 30,
+        actorUserId: input.actorUserId,
+        requestId: input.requestId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+      });
+    }
+
     return this.enrichList(input.organizationId, input.schoolId, [record])[0];
   }
 
@@ -1609,7 +1664,7 @@ export class StaffService {
   }
 
   // ---- Staff Self-Service: Contract Summary & Compliance Documents ----
-  private findLinkedStaffProfile(schoolId: string, userId: string): StaffProfileRecord | null {
+  public findLinkedStaffProfile(schoolId: string, userId: string): StaffProfileRecord | null {
     return (
       this.db.tables.staffProfiles.find(
         (s) => s.schoolId === schoolId && s.deletedAt === null && s.userId === userId
@@ -1853,53 +1908,70 @@ export class StaffService {
     return record;
   }
 
-  public getSelfLeaveSummary(schoolId: string, organizationId: string, userId: string, year: number) {
-    const staff = this.findLinkedStaffProfile(schoolId, userId);
-    if (!staff) {
-      return {
-        linked: false,
-        year,
-        balances: [] as StaffLeaveBalanceItem[],
-        requests: [] as StaffLeaveRequestView[],
+  public onboardStaff(
+    input: CreateStaffInput & {
+      contract?: {
+        contractType?: StaffContractType;
+        workingDaysBasis?: WorkingDaysBasis;
+        leaveScheme?: StaffContractLeaveScheme;
+        noticePeriodDays?: number;
+        basicSalaryCents?: number | null;
+        contractNotes?: string | null;
       };
     }
+  ): { staff: StaffProfileRecord; contract: StaffContractRecord } {
+    const created = this.createStaff({ ...input, skipDefaultContract: true });
+    const defaultContractType: StaffContractType =
+      created.employmentType === 'CONTRACT'
+        ? 'FIXED_TERM'
+        : created.employmentType === 'INTERN'
+          ? 'INTERNSHIP'
+          : created.employmentType === 'PART_TIME'
+            ? 'CASUAL'
+            : 'PERMANENT_PENSIONABLE';
 
-    const entitlement = this.getLeaveEntitlement(schoolId, organizationId, staff.id, year);
-    const myRequests = this.leaveRequestStore
-      .filter((r) => r.schoolId === schoolId && r.staffId === staff.id && r.userId === userId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const contract = this.lifecycle.createAndActivateContract({
+      organizationId: input.organizationId,
+      schoolId: input.schoolId,
+      staff: created,
+      contractType: input.contract?.contractType ?? defaultContractType,
+      workingDaysBasis: input.contract?.workingDaysBasis ?? 'MON_FRI',
+      leaveScheme: input.contract?.leaveScheme ?? 'ACCRUAL_21_DAYS',
+      jobTitle: created.designation,
+      department: created.department ?? null,
+      basicSalaryCents: input.contract?.basicSalaryCents ?? null,
+      startDate: created.hireDate || new Date().toISOString().slice(0, 10),
+      endDate: created.contractEndDate ?? null,
+      probationEndDate: created.probationEndDate ?? null,
+      noticePeriodDays: input.contract?.noticePeriodDays ?? 30,
+      notes: input.contract?.contractNotes ?? null,
+      actorUserId: input.actorUserId,
+      requestId: input.requestId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
 
-    const yearPrefix = `${year}-`;
-    const calcBalance = (
-      category: 'ANNUAL' | 'SICK' | 'COMPASSIONATE',
-      entitledDays: number
-    ): StaffLeaveBalanceItem => {
-      let usedDays = 0;
-      let pendingDays = 0;
-      for (const r of myRequests) {
-        if (r.category !== category || !r.startDate.startsWith(yearPrefix)) continue;
-        if (r.status === 'APPROVED') usedDays += r.daysCount;
-        else if (r.status === 'PENDING') pendingDays += r.daysCount;
-      }
-      return {
-        category,
-        entitledDays,
-        usedDays,
-        pendingDays,
-        remainingDays: Math.max(0, entitledDays - usedDays),
-      };
-    };
+    this.events.emit({
+      name: 'hr.staff_onboarded',
+      occurredAt: new Date().toISOString(),
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      organizationId: input.organizationId,
+      schoolId: input.schoolId,
+      campusId: created.campusId,
+      payload: {
+        staffId: created.id,
+        staffNumber: created.staffNumber,
+        contractId: contract.id,
+        staffEmployerType: created.staffEmployerType ?? 'BOM',
+      },
+    });
 
-    return {
-      linked: true,
-      year,
-      balances: [
-        calcBalance('ANNUAL', entitlement.annualDays),
-        calcBalance('SICK', entitlement.sickDays),
-        calcBalance('COMPASSIONATE', entitlement.compassionateDays),
-      ],
-      requests: myRequests.map((r) => this.toLeaveRequestView(r)),
-    };
+    return { staff: created, contract };
+  }
+
+  public getSelfLeaveSummary(schoolId: string, organizationId: string, userId: string, year: number) {
+    return this.leaveManager.getSelfLeaveSummary(schoolId, organizationId, userId, year);
   }
 
   public submitSelfLeaveRequest(
@@ -1909,6 +1981,7 @@ export class StaffService {
       category: StaffLeaveCategory;
       startDate: string;
       endDate: string;
+      isHalfDay?: boolean;
       reason: string;
       attachment?: StaffLeaveAttachmentRecord | null;
     }
@@ -1921,75 +1994,21 @@ export class StaffService {
         'No active staff profile is linked to your account in this school.'
       );
     }
-    const daysCount = computeInclusiveDays(input.startDate, input.endDate);
-    if (daysCount <= 0 || daysCount > 180) {
-      throw new ApiError(400, 'INVALID_LEAVE_DATES', 'Leave duration must be between 1 and 180 days.');
-    }
-
-    const reqYear = Number(input.startDate.slice(0, 4));
-    if (input.category === 'ANNUAL' || input.category === 'SICK' || input.category === 'COMPASSIONATE') {
-      const summary = this.getSelfLeaveSummary(input.schoolId, input.organizationId, input.actorUserId, reqYear);
-      const bal = summary.balances.find((b) => b.category === input.category);
-      if (bal && daysCount > bal.remainingDays - bal.pendingDays) {
-        throw new ApiError(
-          400,
-          'INSUFFICIENT_LEAVE_BALANCE',
-          `Insufficient ${input.category.toLowerCase()} leave balance (${Math.max(0, bal.remainingDays - bal.pendingDays)} day(s) available after pending requests).`
-        );
-      }
-    }
-
-    const campus = this.db.tables.campuses.find((c) => c.id === staff.campusId);
-    const now = new Date().toISOString();
-    const record: StaffLeaveRequestRecord = {
-      id: generateUuid(),
+    return this.leaveManager.submitLeaveRequest({
       organizationId: input.organizationId,
       schoolId: input.schoolId,
-      campusId: staff.campusId,
-      campusName: campus?.name ?? 'Campus',
-      staffId: staff.id,
-      staffNumber: staff.staffNumber,
-      staffName: staff.fullName,
-      userId: input.actorUserId,
+      staff,
       category: input.category,
       startDate: input.startDate,
       endDate: input.endDate,
-      daysCount,
-      reason: input.reason.trim(),
+      isHalfDay: input.isHalfDay,
+      reason: input.reason,
       attachment: input.attachment ?? null,
-      status: 'PENDING',
-      reviewedBy: null,
-      reviewedByName: null,
-      reviewedAt: null,
-      reviewNote: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    this.leaveRequestStore.push(record);
-    this.db.flushStaffState();
-
-    this.audit.record({
-      organizationId: input.organizationId,
-      schoolId: input.schoolId,
-      campusId: staff.campusId,
       actorUserId: input.actorUserId,
-      action: 'staff.leave_request.submitted',
-      entityType: 'staff_leave_request',
-      entityId: record.id,
-      metadata: {
-        staffId: staff.id,
-        category: record.category,
-        startDate: record.startDate,
-        endDate: record.endDate,
-        daysCount: record.daysCount,
-        hasAttachment: Boolean(record.attachment),
-      },
       requestId: input.requestId,
       ip: input.ip,
       userAgent: input.userAgent,
     });
-    return this.toLeaveRequestView(record);
   }
 
   public listSchoolLeaveRequests(
@@ -2002,7 +2021,7 @@ export class StaffService {
       .filter((r) => allowedCampusIds === null || allowedCampusIds.includes(r.campusId))
       .filter((r) => !status || r.status === status)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map((r) => this.toLeaveRequestView(r));
+      .map((r) => this.leaveManager.toLeaveRequestView(r));
   }
 
   public reviewLeaveRequest(
@@ -2016,60 +2035,7 @@ export class StaffService {
       reviewNote?: string;
     }
   ): StaffLeaveRequestView {
-    const store = this.leaveRequestStore;
-    const idx = store.findIndex(
-      (r) => r.schoolId === input.schoolId && r.id === input.leaveRequestId
-    );
-    if (idx === -1) {
-      throw new ApiError(404, 'LEAVE_REQUEST_NOT_FOUND', 'Leave request not found.');
-    }
-    const existing = store[idx];
-    if (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(existing.campusId)) {
-      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this campus scope.');
-    }
-    if (existing.status !== 'PENDING') {
-      throw new ApiError(409, 'REQUEST_ALREADY_REVIEWED', `This leave request has already been ${existing.status.toLowerCase()}.`);
-    }
-    if (existing.userId === input.actorUserId) {
-      throw new ApiError(403, 'SELF_APPROVAL_FORBIDDEN', 'You cannot approve or reject your own leave request.');
-    }
-
-    const now = new Date().toISOString();
-    const nextStatus: StaffLeaveRequestStatus = input.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
-    const updated: StaffLeaveRequestRecord = {
-      ...existing,
-      status: nextStatus,
-      reviewedBy: input.actorUserId,
-      reviewedByName: input.reviewerName,
-      reviewedAt: now,
-      reviewNote: input.reviewNote?.trim() || null,
-      updatedAt: now,
-    };
-    store[idx] = updated;
-    this.db.flushStaffState();
-
-    this.audit.record({
-      organizationId: input.organizationId,
-      schoolId: input.schoolId,
-      campusId: existing.campusId,
-      actorUserId: input.actorUserId,
-      action:
-        nextStatus === 'APPROVED'
-          ? 'staff.leave_request.approved'
-          : 'staff.leave_request.rejected',
-      entityType: 'staff_leave_request',
-      entityId: updated.id,
-      metadata: {
-        staffId: existing.staffId,
-        category: existing.category,
-        daysCount: existing.daysCount,
-        reviewNote: updated.reviewNote,
-      },
-      requestId: input.requestId,
-      ip: input.ip,
-      userAgent: input.userAgent,
-    });
-    return this.toLeaveRequestView(updated);
+    return this.leaveManager.reviewLeaveRequest(input);
   }
 
   public getLeaveAttachment(

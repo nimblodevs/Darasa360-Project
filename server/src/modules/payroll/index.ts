@@ -5,7 +5,7 @@ export { PayrollDisbursementService } from './payroll-disbursement.service.ts';
 export { PayrollReconciliationService } from './payroll-reconciliation.service.ts';
 export { KraP9Service } from './kra-p9.service.ts';
 export { PayrollStorageService } from './payroll-storage.ts';
-export { PayslipPdfEngine, PAYSLIP_TEMPLATE_VERSION } from './engines/payslip-pdf.engine.ts';
+export { PayslipPdfEngine, PAYSLIP_TEMPLATE_CATALOG, PAYSLIP_TEMPLATE_VERSION } from './engines/payslip-pdf.engine.ts';
 export { PayslipWorker } from './payslip.worker.ts';
 export {
   KENYA_2026_STATUTORY_CONFIG,
@@ -84,6 +84,9 @@ export {
   type StaffBankChangeRequestView,
   type StaffPayrollProfileRecord,
   type StaffPayrollProfileView,
+  type HrPayrollIntegrationHooks,
+  type HrPayrollUnpaidLeaveSnapshot,
+  type HrPayrollExitSettlementSnapshot,
 } from './payroll.types.ts';
 
 export const PAYROLL_CONTRACT = Symbol('PAYROLL_CONTRACT');

@@ -159,6 +159,19 @@ interface PayrollRun {
   paidAt: string | null;
 }
 
+interface CustomLineItem {
+  id: string;
+  code?: string;
+  label: string;
+  type: 'ALLOWANCE' | 'DEDUCTION';
+  amountCents: number;
+  isTaxable: boolean;
+  isPensionable: boolean;
+  isProratable: boolean;
+  isPreTax: boolean;
+  note?: string | null;
+}
+
 interface PayrollEntry {
   id: string;
   staffId: string;
@@ -172,9 +185,14 @@ interface PayrollEntry {
   payableDays: number;
   totalPeriodDays: number;
   unpaidLeaveDays: number;
+  halfPaySickDays?: number;
+  annualLeaveBalanceDays?: number | null;
+  leaveEncashmentDays?: number;
+  leaveEncashmentCents?: number;
   overtimeCents: number;
   bonusCents: number;
   leavePayCents: number;
+  lineItems?: CustomLineItem[];
   grossPayCents: number;
   nssfTier1EmployeeCents?: number;
   nssfTier1EmployerCents?: number;
@@ -195,6 +213,7 @@ interface PayrollEntry {
   disbursementStatus: 'PENDING' | 'DISBURSED' | 'BOUNCED' | 'REISSUED';
   payslipStatus: 'NOT_GENERATED' | 'QUEUED' | 'GENERATED' | 'FAILED' | 'REVOKED';
   bounceReason: string | null;
+  bankReturnReference?: string | null;
   verificationHash: string;
   adjustmentNote: string | null;
 }
@@ -202,9 +221,12 @@ interface PayrollEntry {
 interface ReconciliationSummary {
   runId: string;
   isReconciled: boolean;
+  reconciliationStatus?: 'UNRECONCILED' | 'IN_PROGRESS' | 'VARIANCE_FLAGGED' | 'RECONCILED';
   bouncedOpenCount: number;
+  bouncedNetPayTotalCents?: number;
   totalVarianceCents: number;
   canFinalize: boolean;
+  ledgerClearingBalances?: Record<string, number>;
   statutoryRows: Array<{
     authority: string;
     label: string;
@@ -419,6 +441,17 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
     bonus: '0',
     adjustmentNote: '',
   });
+  const [lineItemForm, setLineItemForm] = useState({
+    type: 'ALLOWANCE' as 'ALLOWANCE' | 'DEDUCTION',
+    label: '',
+    code: '',
+    amount: '',
+    isTaxable: true,
+    isPensionable: false,
+    isProratable: false,
+    isPreTax: false,
+    note: '',
+  });
   const [editingProfile, setEditingProfile] = useState<StaffProfileView | null>(null);
   const [profileForm, setProfileForm] = useState({
     basic: '0',
@@ -461,6 +494,11 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
     entryName?: string;
   }>(null);
   const [runActionText, setRunActionText] = useState('');
+  const [runActionReturnRef, setRunActionReturnRef] = useState('');
+  const [runActionUseUpdatedBank, setRunActionUseUpdatedBank] = useState(true);
+  const [reconSignOffNotes, setReconSignOffNotes] = useState('');
+  const [acknowledgeBouncedLiability, setAcknowledgeBouncedLiability] = useState(false);
+  const [showGlClearing, setShowGlClearing] = useState(false);
   const [remitForm, setRemitForm] = useState({
     authority: 'KRA_PAYE',
     amount: '',
@@ -636,6 +674,87 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
     }
   };
 
+  const handleAddLineItem = async () => {
+    if (!activeRun || !editingEntry) return;
+    const amountCents = Math.round((Number(lineItemForm.amount) || 0) * 100);
+    if (!lineItemForm.label.trim() || amountCents <= 0) {
+      notify('error', 'Provide a line item label and a positive amount in KES.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const payload =
+        lineItemForm.type === 'ALLOWANCE'
+          ? {
+              type: 'ALLOWANCE',
+              label: lineItemForm.label.trim(),
+              ...(lineItemForm.code.trim() ? { code: lineItemForm.code.trim().toUpperCase() } : {}),
+              amountCents,
+              isTaxable: lineItemForm.isTaxable,
+              isPensionable: lineItemForm.isPensionable,
+              isProratable: lineItemForm.isProratable,
+              isPreTax: false,
+              note: lineItemForm.note.trim() || null,
+            }
+          : {
+              type: 'DEDUCTION',
+              label: lineItemForm.label.trim(),
+              ...(lineItemForm.code.trim() ? { code: lineItemForm.code.trim().toUpperCase() } : {}),
+              amountCents,
+              isTaxable: false,
+              isPensionable: false,
+              isProratable: false,
+              isPreTax: lineItemForm.isPreTax,
+              note: lineItemForm.note.trim() || null,
+            };
+      const res = await apiFetch<{ entry: PayrollEntry }>(
+        `/v1/payroll/runs/${activeRun.id}/entries/${editingEntry.id}/line-items`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
+      setEditingEntry(res.entry);
+      setLineItemForm({
+        type: 'ALLOWANCE',
+        label: '',
+        code: '',
+        amount: '',
+        isTaxable: true,
+        isPensionable: false,
+        isProratable: false,
+        isPreTax: false,
+        note: '',
+      });
+      notify('success', 'Custom line item added and taxes recalculated.');
+      await loadRunDetail(activeRun.id);
+      await loadCore();
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Failed to add custom line item.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemoveLineItem = async (itemId: string) => {
+    if (!activeRun || !editingEntry) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ entry: PayrollEntry }>(
+        `/v1/payroll/runs/${activeRun.id}/entries/${editingEntry.id}/line-items/${itemId}`,
+        { method: 'DELETE' }
+      );
+      setEditingEntry(res.entry);
+      notify('success', 'Custom line item removed and entry recalculated.');
+      await loadRunDetail(activeRun.id);
+      await loadCore();
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Failed to remove custom line item.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSimpleTransition = async (action: 'submit' | 'approve') => {
     if (!activeRun) return;
     setBusy(true);
@@ -681,22 +800,30 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
           method: 'POST',
           body: JSON.stringify({ voidReason: runActionText }),
         });
-        notify('success', 'Payroll run voided and payslips revoked.');
+        notify('success', 'Payroll run voided, GL accrual reversed if applicable, and payslips revoked.');
       } else if (runActionModal.kind === 'bounce' && runActionModal.entryId) {
         await apiFetch(`/v1/payroll/runs/${activeRun.id}/entries/${runActionModal.entryId}/bounce`, {
           method: 'POST',
-          body: JSON.stringify({ reason: runActionText }),
+          body: JSON.stringify({
+            reason: runActionText,
+            bankReturnReference: runActionReturnRef.trim() || null,
+          }),
         });
         notify('success', 'Entry marked bounced and GL clearing journal posted.');
       } else if (runActionModal.kind === 'reissue' && runActionModal.entryId) {
         await apiFetch(`/v1/payroll/runs/${activeRun.id}/entries/${runActionModal.entryId}/reissue`, {
           method: 'POST',
-          body: JSON.stringify({ reissueReference: runActionText }),
+          body: JSON.stringify({
+            reissueReference: runActionText,
+            useUpdatedProfileBankDetails: runActionUseUpdatedBank,
+          }),
         });
         notify('success', 'Payment reissued and new payslip queued.');
       }
       setRunActionModal(null);
       setRunActionText('');
+      setRunActionReturnRef('');
+      setRunActionUseUpdatedBank(true);
       await loadRunDetail(activeRun.id);
       await loadCore();
     } catch (err) {
@@ -712,8 +839,14 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
     try {
       await apiFetch(`/v1/payroll/runs/${activeRun.id}/reconciliation/finalize`, {
         method: 'POST',
+        body: JSON.stringify({
+          signOffNotes: reconSignOffNotes.trim() || undefined,
+          acknowledgeBouncedLiability,
+        }),
       });
       notify('success', 'Reconciliation finalized and locked.');
+      setReconSignOffNotes('');
+      setAcknowledgeBouncedLiability(false);
       await loadRunDetail(activeRun.id);
       await loadCore();
     } catch (err) {
@@ -1516,6 +1649,18 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
                                           {e.nssfTier2Destination === 'RBA_SCHEME' ? 'RBA' : 'NSSF'}
                                         </>
                                       )}
+                                      {(e.lineItems?.length ?? 0) > 0 && (
+                                        <> · +{e.lineItems!.length} custom item{e.lineItems!.length > 1 ? 's' : ''}</>
+                                      )}
+                                      {e.unpaidLeaveDays > 0 && (
+                                        <> · Unpaid {e.unpaidLeaveDays}d</>
+                                      )}
+                                      {(e.halfPaySickDays ?? 0) > 0 && (
+                                        <> · Half-Pay Sick {e.halfPaySickDays}d</>
+                                      )}
+                                      {(e.leaveEncashmentDays ?? 0) > 0 && (
+                                        <> · Encash {e.leaveEncashmentDays}d</>
+                                      )}
                                     </div>
                                   </td>
                                   <td className="px-4 py-3 font-mono text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap">
@@ -1553,6 +1698,9 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
                                       }
                                     >
                                       {humanizeStatus(e.disbursementStatus)}
+                                      {e.disbursementStatus === 'BOUNCED' && e.bankReturnReference
+                                        ? ` (${e.bankReturnReference})`
+                                        : ''}
                                     </div>
                                   </td>
                                   <td className="px-4 py-3 text-right space-x-3 whitespace-nowrap">
@@ -1568,6 +1716,17 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
                                               overtime: String(e.overtimeCents / 100),
                                               bonus: String(e.bonusCents / 100),
                                               adjustmentNote: e.adjustmentNote ?? '',
+                                            });
+                                            setLineItemForm({
+                                              type: 'ALLOWANCE',
+                                              label: '',
+                                              code: '',
+                                              amount: '',
+                                              isTaxable: true,
+                                              isPensionable: false,
+                                              isProratable: false,
+                                              isPreTax: false,
+                                              note: '',
                                             });
                                           }}
                                           className="text-xs font-semibold text-[#1B6E1B] dark:text-[#4ade80] hover:underline"
@@ -1596,6 +1755,7 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
                                           type="button"
                                           onClick={() => {
                                             setRunActionText('');
+                                            setRunActionReturnRef('');
                                             setRunActionModal({
                                               kind: 'bounce',
                                               entryId: e.id,
@@ -1614,6 +1774,7 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
                                           type="button"
                                           onClick={() => {
                                             setRunActionText('');
+                                            setRunActionUseUpdatedBank(true);
                                             setRunActionModal({
                                               kind: 'reissue',
                                               entryId: e.id,
@@ -1654,26 +1815,123 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
                           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 px-5 py-3.5">
                             <div>
                               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                                Statutory Liability Zero-Out Check
+                                Statutory Liability Zero-Out Check ·{' '}
+                                <span
+                                  className={
+                                    recon.isReconciled
+                                      ? 'text-[#1B6E1B] dark:text-[#4ade80]'
+                                      : recon.reconciliationStatus === 'VARIANCE_FLAGGED'
+                                        ? 'text-amber-700 dark:text-amber-400'
+                                        : 'text-slate-600 dark:text-slate-300'
+                                  }
+                                >
+                                  {humanizeStatus(
+                                    recon.reconciliationStatus ??
+                                      (recon.isReconciled ? 'RECONCILED' : 'IN_PROGRESS')
+                                  )}
+                                </span>
                               </h3>
                               <p className="text-xs text-slate-500 dark:text-slate-400">
-                                Open bounced: {recon.bouncedOpenCount} · Total variance:{' '}
+                                Open bounced: {recon.bouncedOpenCount}
+                                {recon.bouncedOpenCount > 0 && recon.bouncedNetPayTotalCents !== undefined
+                                  ? ` (${fmtKes(recon.bouncedNetPayTotalCents)})`
+                                  : ''}{' '}
+                                · Total variance:{' '}
                                 <span className="font-mono tabular-nums">
                                   {fmtKes(recon.totalVarianceCents)}
                                 </span>
                               </p>
                             </div>
-                            {recon.canFinalize && canApprove && (
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void handleFinalizeReconciliation()}
-                                className="inline-flex items-center gap-1.5 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 disabled:opacity-50 transition-colors"
-                              >
-                                <Lock className="h-3.5 w-3.5" /> Finalize &amp; Lock
-                              </button>
-                            )}
+                            <div className="flex flex-wrap items-center gap-2">
+                              {recon.ledgerClearingBalances && (
+                                <button
+                                  type="button"
+                                  onClick={() => setShowGlClearing((v) => !v)}
+                                  className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                                >
+                                  {showGlClearing ? 'Hide GL Clearing' : 'GL Clearing Balances'}
+                                </button>
+                              )}
+                              {activeRun.status === 'PAID' &&
+                                !recon.isReconciled &&
+                                recon.totalVarianceCents === 0 &&
+                                (recon.bouncedOpenCount === 0 || acknowledgeBouncedLiability) &&
+                                canApprove && (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handleFinalizeReconciliation()}
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 disabled:opacity-50 transition-colors"
+                                  >
+                                    <Lock className="h-3.5 w-3.5" /> Finalize &amp; Lock
+                                  </button>
+                                )}
+                            </div>
                           </div>
+                          {activeRun.status === 'PAID' &&
+                            !recon.isReconciled &&
+                            recon.totalVarianceCents === 0 &&
+                            canApprove && (
+                              <div className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 px-5 py-3 space-y-2.5">
+                                {recon.bouncedOpenCount > 0 && (
+                                  <label className="flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      className="mt-0.5 h-4 w-4 accent-[#228B22]"
+                                      checked={acknowledgeBouncedLiability}
+                                      onChange={(e) =>
+                                        setAcknowledgeBouncedLiability(e.target.checked)
+                                      }
+                                    />
+                                    <span>
+                                      Acknowledge {recon.bouncedOpenCount} open bounced salary
+                                      entry(s) held in GL 2115 (Returned Salaries Payable) so this
+                                      period can close.
+                                    </span>
+                                  </label>
+                                )}
+                                <div className="max-w-lg">
+                                  <input
+                                    placeholder="Optional sign-off notes for the reconciliation audit log"
+                                    value={reconSignOffNotes}
+                                    onChange={(e) => setReconSignOffNotes(e.target.value)}
+                                    className={INPUT_CLASS}
+                                  />
+                                </div>
+                              </div>
+                            )}
+                          {showGlClearing && recon.ledgerClearingBalances && (
+                            <div className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/30 px-5 py-3">
+                              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+                                School GL Payroll Clearing Accounts (Net Balance)
+                              </p>
+                              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 text-xs">
+                                {[
+                                  ['2110', 'Net Salaries'],
+                                  ['2115', 'Returned Salaries'],
+                                  ['2120', 'KRA PAYE'],
+                                  ['2125', 'KRA AHL'],
+                                  ['2130', 'NSSF'],
+                                  ['2135', 'SHA / SHIF'],
+                                  ['2140', 'RBA Pension'],
+                                  ['2145', 'NITA Levy'],
+                                  ['2150', 'HELB / Sacco'],
+                                ].map(([code, name]) => (
+                                  <div
+                                    key={code}
+                                    className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2"
+                                  >
+                                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                      <span className="font-mono">{code}</span> · {name}
+                                    </div>
+                                    <div className="mt-0.5 font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                                      {fmtKes(recon.ledgerClearingBalances?.[code] ?? 0)}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                           <div className="overflow-x-auto">
                             <table className="w-full text-left text-xs">
                               <thead className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-100 dark:border-slate-800">
@@ -2592,77 +2850,287 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
         open={Boolean(editingEntry)}
         title={editingEntry ? `Adjust ${editingEntry.fullName}` : 'Adjust Payroll Entry'}
         subtitle={editingEntry ? `${editingEntry.staffNumber} · Recalculates statutory taxes automatically` : undefined}
-        maxWidthClass="max-w-md"
+        maxWidthClass="max-w-2xl"
         busy={busy}
         onClose={() => setEditingEntry(null)}
       >
-        <form onSubmit={handleSaveEntry} className="space-y-4">
-          <div className="grid grid-cols-3 gap-3">
+        <div className="space-y-6">
+          <form onSubmit={handleSaveEntry} className="space-y-4">
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className={LABEL_CLASS}>Unpaid Leave Days</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={31}
+                  step="0.5"
+                  value={entryForm.unpaidLeaveDays}
+                  onChange={(e) =>
+                    setEntryForm((s) => ({ ...s, unpaidLeaveDays: e.target.value }))
+                  }
+                  className={`${INPUT_CLASS} font-mono tabular-nums`}
+                />
+              </div>
+              <div>
+                <label className={LABEL_CLASS}>Overtime (KES)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={entryForm.overtime}
+                  onChange={(e) => setEntryForm((s) => ({ ...s, overtime: e.target.value }))}
+                  className={`${INPUT_CLASS} font-mono tabular-nums`}
+                />
+              </div>
+              <div>
+                <label className={LABEL_CLASS}>Bonus (KES)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={entryForm.bonus}
+                  onChange={(e) => setEntryForm((s) => ({ ...s, bonus: e.target.value }))}
+                  className={`${INPUT_CLASS} font-mono tabular-nums`}
+                />
+              </div>
+            </div>
             <div>
-              <label className={LABEL_CLASS}>Unpaid Leave Days</label>
+              <label className={LABEL_CLASS}>Adjustment Note</label>
               <input
-                type="number"
-                min={0}
-                max={31}
-                value={entryForm.unpaidLeaveDays}
+                placeholder="Reason for adjustment"
+                value={entryForm.adjustmentNote}
                 onChange={(e) =>
-                  setEntryForm((s) => ({ ...s, unpaidLeaveDays: e.target.value }))
+                  setEntryForm((s) => ({ ...s, adjustmentNote: e.target.value }))
                 }
-                className={`${INPUT_CLASS} font-mono tabular-nums`}
+                className={INPUT_CLASS}
               />
             </div>
-            <div>
-              <label className={LABEL_CLASS}>Overtime (KES)</label>
-              <input
-                type="number"
-                min={0}
-                step="0.01"
-                value={entryForm.overtime}
-                onChange={(e) => setEntryForm((s) => ({ ...s, overtime: e.target.value }))}
-                className={`${INPUT_CLASS} font-mono tabular-nums`}
-              />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setEditingEntry(null)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                Close
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+              >
+                Recalculate Base Adjustments
+              </button>
             </div>
-            <div>
-              <label className={LABEL_CLASS}>Bonus (KES)</label>
-              <input
-                type="number"
-                min={0}
-                step="0.01"
-                value={entryForm.bonus}
-                onChange={(e) => setEntryForm((s) => ({ ...s, bonus: e.target.value }))}
-                className={`${INPUT_CLASS} font-mono tabular-nums`}
-              />
+          </form>
+
+          {editingEntry && (
+            <div className="border-t border-slate-200 dark:border-slate-800 pt-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Custom Allowances &amp; Deductions ({editingEntry.lineItems?.length ?? 0})
+                </h4>
+                <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                  Current Net: {fmtKes(editingEntry.netPayCents)}
+                </span>
+              </div>
+
+              {(editingEntry.lineItems?.length ?? 0) > 0 && (
+                <div className="rounded-lg border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800">
+                  {editingEntry.lineItems!.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium text-slate-900 dark:text-slate-100">
+                          {item.label}
+                          {item.code && (
+                            <span className="ml-1.5 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                              [{item.code}]
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {item.type === 'ALLOWANCE'
+                            ? [
+                                'Allowance',
+                                item.isTaxable ? 'Taxable' : 'Non-taxable',
+                                item.isPensionable ? 'Pensionable' : null,
+                                item.isProratable ? 'Proratable' : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')
+                            : `Deduction · ${item.isPreTax ? 'Pre-Tax RBA Pension' : 'Post-Tax'}`}
+                          {item.note ? ` · ${item.note}` : ''}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <span
+                          className={`font-mono tabular-nums font-semibold ${
+                            item.type === 'ALLOWANCE'
+                              ? 'text-[#1B6E1B] dark:text-[#4ade80]'
+                              : 'text-rose-700 dark:text-rose-400'
+                          }`}
+                        >
+                          {item.type === 'DEDUCTION' ? '−' : '+'}
+                          {fmtKes(item.amountCents)}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleRemoveLineItem(item.id)}
+                          className="text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:underline disabled:opacity-50"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40 p-3.5 space-y-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Add Custom Line Item
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                  <div>
+                    <label className={LABEL_CLASS}>Type</label>
+                    <select
+                      value={lineItemForm.type}
+                      onChange={(e) => {
+                        const nextType = e.target.value as 'ALLOWANCE' | 'DEDUCTION';
+                        setLineItemForm((s) => ({
+                          ...s,
+                          type: nextType,
+                          isTaxable: nextType === 'ALLOWANCE',
+                          isPensionable: false,
+                          isProratable: false,
+                          isPreTax: false,
+                        }));
+                      }}
+                      className={INPUT_CLASS}
+                    >
+                      <option value="ALLOWANCE">Allowance</option>
+                      <option value="DEDUCTION">Deduction</option>
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className={LABEL_CLASS}>Label</label>
+                    <input
+                      placeholder="e.g. Responsibility Allowance"
+                      value={lineItemForm.label}
+                      onChange={(e) =>
+                        setLineItemForm((s) => ({ ...s, label: e.target.value }))
+                      }
+                      className={INPUT_CLASS}
+                    />
+                  </div>
+                  <div>
+                    <label className={LABEL_CLASS}>Amount (KES)</label>
+                    <input
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      placeholder="0.00"
+                      value={lineItemForm.amount}
+                      onChange={(e) =>
+                        setLineItemForm((s) => ({ ...s, amount: e.target.value }))
+                      }
+                      className={`${INPUT_CLASS} font-mono tabular-nums`}
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className={LABEL_CLASS}>Code (optional)</label>
+                    <input
+                      placeholder="e.g. DUTY_ALLOWANCE"
+                      value={lineItemForm.code}
+                      onChange={(e) =>
+                        setLineItemForm((s) => ({ ...s, code: e.target.value }))
+                      }
+                      className={`${INPUT_CLASS} font-mono uppercase`}
+                    />
+                  </div>
+                  <div>
+                    <label className={LABEL_CLASS}>Note (optional)</label>
+                    <input
+                      placeholder="Payslip note"
+                      value={lineItemForm.note}
+                      onChange={(e) =>
+                        setLineItemForm((s) => ({ ...s, note: e.target.value }))
+                      }
+                      className={INPUT_CLASS}
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700 dark:text-slate-300">
+                    {lineItemForm.type === 'ALLOWANCE' ? (
+                      <>
+                        <label className="flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 accent-[#228B22]"
+                            checked={lineItemForm.isTaxable}
+                            onChange={(e) =>
+                              setLineItemForm((s) => ({ ...s, isTaxable: e.target.checked }))
+                            }
+                          />
+                          Taxable
+                        </label>
+                        <label className="flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 accent-[#228B22]"
+                            checked={lineItemForm.isPensionable}
+                            onChange={(e) =>
+                              setLineItemForm((s) => ({ ...s, isPensionable: e.target.checked }))
+                            }
+                          />
+                          Pensionable
+                        </label>
+                        <label className="flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 accent-[#228B22]"
+                            checked={lineItemForm.isProratable}
+                            onChange={(e) =>
+                              setLineItemForm((s) => ({ ...s, isProratable: e.target.checked }))
+                            }
+                          />
+                          Proratable
+                        </label>
+                      </>
+                    ) : (
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 accent-[#228B22]"
+                          checked={lineItemForm.isPreTax}
+                          onChange={(e) =>
+                            setLineItemForm((s) => ({ ...s, isPreTax: e.target.checked }))
+                          }
+                        />
+                        Pre-Tax RBA Pension Deduction
+                      </label>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleAddLineItem()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Add Line Item
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-          <div>
-            <label className={LABEL_CLASS}>Adjustment Note</label>
-            <input
-              placeholder="Reason for adjustment"
-              value={entryForm.adjustmentNote}
-              onChange={(e) =>
-                setEntryForm((s) => ({ ...s, adjustmentNote: e.target.value }))
-              }
-              className={INPUT_CLASS}
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setEditingEntry(null)}
-              className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={busy}
-              className="rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
-            >
-              Recalculate
-            </button>
-          </div>
-        </form>
+          )}
+        </div>
       </FormModal>
 
       {/* Staff Payroll Profile Modal */}
@@ -2756,11 +3224,11 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
                   </select>
                 </div>
                 {profileForm.paymentChannel === 'BANK' ? (
-                  <>
+                  <div className="sm:col-span-3 grid gap-3 sm:grid-cols-4">
                     <div>
                       <label className={LABEL_CLASS}>CBK Bank</label>
                       <select
-                        value={profileForm.bankCode}
+                        value={banks.some((b) => b.code === profileForm.bankCode) ? profileForm.bankCode : ''}
                         onChange={(e) => {
                           const code = e.target.value;
                           const info = banks.find((b) => b.code === code);
@@ -2772,12 +3240,41 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
                         }}
                         className={INPUT_CLASS}
                       >
+                        {!banks.some((b) => b.code === profileForm.bankCode) && (
+                          <option value="">Custom code</option>
+                        )}
                         {banks.map((b) => (
                           <option key={b.code} value={b.code}>
-                            {b.shortName}
+                            {b.code} — {b.shortName}
                           </option>
                         ))}
                       </select>
+                    </div>
+                    <div>
+                      <label className={LABEL_CLASS}>Bank Code</label>
+                      <input
+                        value={profileForm.bankCode}
+                        onChange={(e) => {
+                          const nextCode = e.target.value;
+                          const prevBank = banks.find((b) => b.code === profileForm.bankCode);
+                          const nextBank = banks.find((b) => b.code === nextCode.trim());
+                          setProfileForm((s) => {
+                            const shouldSyncBranch =
+                              nextBank &&
+                              (!s.bankBranchCode.trim() ||
+                                (prevBank && s.bankBranchCode.trim() === prevBank.defaultBranchCode));
+                            return {
+                              ...s,
+                              bankCode: nextCode,
+                              bankBranchCode: shouldSyncBranch
+                                ? nextBank.defaultBranchCode
+                                : s.bankBranchCode,
+                            };
+                          });
+                        }}
+                        placeholder="e.g. 01"
+                        className={`${INPUT_CLASS} font-mono`}
+                      />
                     </div>
                     <div>
                       <label className={LABEL_CLASS}>Branch Code</label>
@@ -2802,7 +3299,7 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
                     </div>
                     <div>
                       <label className={LABEL_CLASS}>
-                        Account ({selectedBankInfo?.accountLengths.join('/') ?? 'digits'})
+                        Account Number ({selectedBankInfo?.accountLengths.join('/') ?? 'digits'})
                       </label>
                       <input
                         placeholder={editingProfile.bankAccountMasked ?? 'Enter to update'}
@@ -2813,7 +3310,7 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
                         className={`${INPUT_CLASS} font-mono`}
                       />
                     </div>
-                  </>
+                  </div>
                 ) : (
                   <div className="sm:col-span-3">
                     <label className={LABEL_CLASS}>M-Pesa Phone</label>
@@ -3259,6 +3756,31 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
                 className={INPUT_CLASS}
               />
             </div>
+            {runActionModal.kind === 'bounce' && (
+              <div>
+                <label className={LABEL_CLASS}>Bank / M-Pesa Return Reference (optional)</label>
+                <input
+                  placeholder="e.g. EFT-RET-8842"
+                  value={runActionReturnRef}
+                  onChange={(e) => setRunActionReturnRef(e.target.value)}
+                  className={`${INPUT_CLASS} font-mono`}
+                />
+              </div>
+            )}
+            {runActionModal.kind === 'reissue' && (
+              <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 accent-[#228B22]"
+                  checked={runActionUseUpdatedBank}
+                  onChange={(e) => setRunActionUseUpdatedBank(e.target.checked)}
+                />
+                <span>
+                  Use staff member&apos;s latest approved bank / M-Pesa destination from their
+                  payroll profile
+                </span>
+              </label>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"

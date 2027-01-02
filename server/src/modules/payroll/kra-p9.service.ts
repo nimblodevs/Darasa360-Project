@@ -71,11 +71,20 @@ export class KraP9Service {
       const sum = (fn: (e: PayrollEntryRecord) => number) => list.reduce((a, e) => a + fn(e), 0);
 
       const basicSalaryCents = sum((e) => e.grossPayCents);
-      const benefitsNonCashCents = sum((e) => e.nonCashBenefitsCents);
+      const benefitsNonCashCents = sum(
+        (e) => e.nonCashBenefitsCents + (e.excessEmployerPensionBenefitCents ?? 0)
+      );
       const valueOfQuartersCents = 0;
       const totalGrossPayCents = basicSalaryCents + benefitsNonCashCents + valueOfQuartersCents;
       const definedContrib30PctCents = Math.round(basicSalaryCents * 0.3);
-      const definedContribActualCents = sum((e) => e.nssfTotalEmployeeCents + e.voluntaryPensionCents);
+      const definedContribActualCents = sum(
+        (e) =>
+          e.nssfTotalEmployeeCents +
+          e.voluntaryPensionCents +
+          e.lineItems
+            .filter((i) => i.type === 'DEDUCTION' && i.isPreTax)
+            .reduce((acc, i) => acc + i.amountCents, 0)
+      );
       const isPostDec2024 = taxYear > 2024 || (taxYear === 2024 && month >= 12);
       const definedContribFixedCents =
         list.length > 0 ? (isPostDec2024 ? 3_000_000 : 2_000_000) : 0; // KES 30,000/mo from Dec 2024
@@ -172,7 +181,8 @@ export class KraP9Service {
         staffMap.set(e.staffId, agg);
       }
       agg.monthsPaid.add(run.periodMonth);
-      agg.totalGrossCents += e.grossPayCents + e.nonCashBenefitsCents;
+      agg.totalGrossCents +=
+        e.grossPayCents + e.nonCashBenefitsCents + (e.excessEmployerPensionBenefitCents ?? 0);
       agg.totalChargeableCents += e.taxableIncomeCents;
       agg.totalPayeCents += e.netPayeCents;
       agg.totalNssfCents += e.nssfTotalEmployeeCents;
@@ -332,7 +342,8 @@ export class KraP9Service {
         chargeablePayCents: 0,
         payeDeductedCents: 0,
       };
-      agg.grossPayCents += e.grossPayCents + e.nonCashBenefitsCents;
+      agg.grossPayCents +=
+        e.grossPayCents + e.nonCashBenefitsCents + (e.excessEmployerPensionBenefitCents ?? 0);
       agg.chargeablePayCents += e.taxableIncomeCents;
       agg.payeDeductedCents += e.netPayeCents;
       monthlyTotals.set(m, agg);

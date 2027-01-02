@@ -236,6 +236,8 @@ export interface SchoolPaymentChannelRecord {
   channelType: FinanceChannelType;
   displayName: string;
   accountNumber: string;
+  bankCode?: string | null;
+  branchCode?: string | null;
   encryptedCredentials: string | null;
   isActive: boolean;
   createdAt: string;
@@ -249,6 +251,8 @@ export interface MaskedPaymentChannelView {
   channelType: FinanceChannelType;
   displayName: string;
   accountNumber: string;
+  bankCode?: string | null;
+  branchCode?: string | null;
   hasCredentials: boolean;
   integrationStatus: 'ready_manual' | 'mpesa_deferred' | 'configured';
   isActive: boolean;

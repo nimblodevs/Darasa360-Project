@@ -291,7 +291,7 @@ export function StaffEditPage({ staffId }: { staffId: string }) {
           <PageHeader
             title="Edit Staff"
             subtitle="Staff profile unavailable"
-            backAction={{ label: 'Staff', onClick: () => navigate('/app/staff') }}
+            backAction={{ label: 'Human Resource', onClick: () => navigate('/app/staff') }}
             icon={Briefcase}
           />
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center">
@@ -307,7 +307,7 @@ export function StaffEditPage({ staffId }: { staffId: string }) {
               onClick={() => navigate('/app/staff')}
               className="mt-5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white transition-colors"
             >
-              Return to Staff
+              Return to Human Resource
             </button>
           </div>
         </div>
@@ -315,7 +315,7 @@ export function StaffEditPage({ staffId }: { staffId: string }) {
         <div className="px-4 sm:px-5 lg:px-6 pt-4 pb-10 space-y-6">
           <PageHeader
             variant={isArchived ? 'archived' : 'brand'}
-            backAction={{ label: 'Staff', onClick: () => navigate('/app/staff') }}
+            backAction={{ label: 'Human Resource', onClick: () => navigate('/app/staff') }}
             breadcrumbs={[
               { label: staff.fullName, onClick: () => navigate(detailPath) },
               { label: 'Edit' },

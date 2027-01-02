@@ -165,6 +165,8 @@ interface PaymentChannelRow {
   channelType: string;
   displayName: string;
   accountNumber: string;
+  bankCode?: string | null;
+  branchCode?: string | null;
   hasCredentials: boolean;
   integrationStatus: string;
   isActive: boolean;
@@ -468,6 +470,9 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
   const [chType, setChType] = useState<'cash' | 'bank_account' | 'mpesa_paybill' | 'mpesa_till' | 'mpesa_ratiba'>('bank_account');
   const [chName, setChName] = useState('');
   const [chAccount, setChAccount] = useState('');
+  const [chBankCode, setChBankCode] = useState('');
+  const [chBranchCode, setChBranchCode] = useState('');
+  const [kenyaBanks, setKenyaBanks] = useState<Array<{ code: string; shortName: string; name: string; defaultBranchCode: string }>>([]);
   const [chConsumerKey, setChConsumerKey] = useState('');
   const [chConsumerSecret, setChConsumerSecret] = useState('');
   const [chPasskey, setChPasskey] = useState('');
@@ -480,7 +485,7 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
   const loadLookups = useCallback(async () => {
     if (!schoolId) return;
     try {
-      const [campRes, acadRes, stuRes] = await Promise.all([
+      const [campRes, acadRes, stuRes, bankList] = await Promise.all([
         apiFetch<{ campuses: CampusOption[] }>(`/schools/${schoolId}/campuses`),
         apiFetch<{ terms?: TermOption[]; gradeLevels?: GradeOption[]; grades?: GradeOption[] }>(
           `/schools/${schoolId}/academics`
@@ -488,6 +493,9 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
         apiFetch<{ students?: StudentOption[]; items?: StudentOption[] }>(
           `/schools/${schoolId}/students?limit=200`
         ),
+        apiFetch<Array<{ code: string; shortName: string; name: string; defaultBranchCode: string }>>(
+          '/v1/payroll/banks'
+        ).catch(() => []),
       ]);
       const cList = campRes.campuses ?? [];
       const tList = acadRes.terms ?? [];
@@ -497,6 +505,7 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
       setTerms(tList);
       setGrades(gList);
       setStudents(sList);
+      setKenyaBanks(bankList);
       if (cList[0]) {
         setFsCampusId((v) => v || cList[0].id);
         setBiCampusId((v) => v || cList[0].id);
@@ -1002,6 +1011,8 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
           channelType: chType,
           displayName: chName,
           accountNumber: chAccount,
+          bankCode: chType === 'bank_account' ? chBankCode.trim() || null : undefined,
+          branchCode: chType === 'bank_account' ? chBranchCode.trim() || null : undefined,
           isActive: true,
           credentials,
         }),
@@ -1010,6 +1021,8 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
       setModal(null);
       setChName('');
       setChAccount('');
+      setChBankCode('');
+      setChBranchCode('');
       setChConsumerKey('');
       setChConsumerSecret('');
       setChPasskey('');
@@ -1861,6 +1874,14 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
                     <span>Account / Shortcode</span>
                     <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">{ch.accountNumber}</span>
                   </div>
+                  {(ch.bankCode || ch.branchCode) && (
+                    <div className="flex justify-between">
+                      <span>Bank / Branch Code</span>
+                      <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                        {ch.bankCode || '—'} / {ch.branchCode || '—'}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between">
                     <span>Credentials (AES-256-GCM)</span>
                     <span className="font-medium">{ch.hasCredentials ? 'Encrypted & Masked' : 'Not Configured'}</span>
@@ -2310,7 +2331,70 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
               <form onSubmit={(e) => void handleCreateChannel(e)} className="p-5 space-y-4">
                 <div><label className={labelClass}>Channel Type</label><select className={inputClass} value={chType} onChange={(e) => setChType(e.target.value as typeof chType)}><option value="bank_account">Bank Account</option><option value="cash">Cash Desk</option><option value="mpesa_paybill">M-Pesa Paybill (Deferred)</option><option value="mpesa_till">M-Pesa Till (Deferred)</option><option value="mpesa_ratiba">M-Pesa Ratiba (Deferred)</option></select></div>
                 <div><label className={labelClass}>Display Name</label><input required className={inputClass} value={chName} onChange={(e) => setChName(e.target.value)} /></div>
-                <div><label className={labelClass}>Account / Shortcode Number</label><input required className={inputClass} value={chAccount} onChange={(e) => setChAccount(e.target.value)} /></div>
+                {chType === 'bank_account' && (
+                  <>
+                    {kenyaBanks.length > 0 && (
+                      <div>
+                        <label className={labelClass}>Bank</label>
+                        <select
+                          className={inputClass}
+                          value={kenyaBanks.some((b) => b.code === chBankCode) ? chBankCode : ''}
+                          onChange={(e) => {
+                            const code = e.target.value;
+                            const info = kenyaBanks.find((b) => b.code === code);
+                            setChBankCode(code);
+                            if (info) {
+                              setChBranchCode(info.defaultBranchCode);
+                              if (!chName.trim()) setChName(`${info.shortName} Fee Collection`);
+                            }
+                          }}
+                        >
+                          <option value="">Select bank (optional) or enter codes below</option>
+                          {kenyaBanks.map((b) => (
+                            <option key={b.code} value={b.code}>
+                              {b.code} — {b.shortName} ({b.name})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className={labelClass}>Bank Code</label>
+                        <input
+                          required
+                          className={`${inputClass} font-mono`}
+                          value={chBankCode}
+                          onChange={(e) => {
+                            const nextCode = e.target.value;
+                            setChBankCode(nextCode);
+                            const info = kenyaBanks.find((b) => b.code === nextCode.trim());
+                            if (info && !chBranchCode.trim()) {
+                              setChBranchCode(info.defaultBranchCode);
+                            }
+                          }}
+                          placeholder="e.g. 01"
+                        />
+                      </div>
+                      <div>
+                        <label className={labelClass}>Branch Code</label>
+                        <input
+                          required
+                          className={`${inputClass} font-mono`}
+                          value={chBranchCode}
+                          onChange={(e) => setChBranchCode(e.target.value)}
+                          placeholder="e.g. 01100"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
+                <div>
+                  <label className={labelClass}>
+                    {chType === 'bank_account' ? 'Account Number' : 'Account / Shortcode Number'}
+                  </label>
+                  <input required className={`${inputClass} font-mono`} value={chAccount} onChange={(e) => setChAccount(e.target.value)} />
+                </div>
                 {chType.startsWith('mpesa_') && (
                   <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 space-y-3">
                     <div className="flex items-start gap-2 text-[11px] text-slate-600 dark:text-slate-300">
@@ -2344,6 +2428,8 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
                   <button
                     type="button"
                     onClick={() => {
+                      setChBankCode('');
+                      setChBranchCode('');
                       setChConsumerKey('');
                       setChConsumerSecret('');
                       setChPasskey('');

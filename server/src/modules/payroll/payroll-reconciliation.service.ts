@@ -14,11 +14,17 @@ import {
   toCsvLine,
 } from './engines/export.engine.ts';
 import type { PayrollRepository } from './payroll.repository.ts';
-import { assertPayrollApprove, assertPayrollCampusAccess, assertPayrollRead } from './payroll.service.ts';
+import {
+  assertPayrollApprove,
+  assertPayrollCampusAccess,
+  assertPayrollRead,
+  sumPreTaxCustomDeductions,
+} from './payroll.service.ts';
 import type {
   PayrollReconciliationRecord,
   PayrollStatementMatchItem,
   PayrollStatutoryRemittanceRecord,
+  ReconciliationStatus,
   RemittanceAuthority,
 } from './payroll.types.ts';
 
@@ -73,12 +79,15 @@ function parseAmountToCents(raw: string): number {
   return Number.isFinite(val) ? Math.round(Math.abs(val) * 100) : 0;
 }
 
+const CLEARING_GL_ACCOUNTS = ['2110', '2115', '2120', '2125', '2130', '2135', '2140', '2145', '2150'] as const;
+
 export class PayrollReconciliationService {
   constructor(
     private readonly repo: PayrollRepository,
     private readonly audit: AuditService,
     private readonly events: DomainEventBus,
-    private readonly postLedgerJournal?: (input: PostSystemJournalInput) => unknown
+    private readonly postLedgerJournal?: (input: PostSystemJournalInput) => unknown,
+    private readonly getLedgerAccountBalanceCents?: (schoolId: string, accountCode: string) => number
   ) {}
 
   public buildKraP10BundleZip(ctx: AuthzContext, runId: string): { filename: string; buffer: Buffer } {
@@ -223,6 +232,7 @@ export class PayrollReconciliationService {
     const { organizationId, schoolId } = requireSchoolContext(ctx);
     const run = this.repo.findRunById(schoolId, runId);
     if (!run) throw new ApiError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run not found.');
+    assertPayrollCampusAccess(ctx, run.campusId);
     if (run.status !== 'PAID') {
       throw new ApiError(409, 'RUN_NOT_PAID', 'Statement reconciliation is only available for PAID runs.');
     }
@@ -410,6 +420,7 @@ export class PayrollReconciliationService {
     const { organizationId, schoolId } = requireSchoolContext(ctx);
     const run = this.repo.findRunById(schoolId, runId);
     if (!run) throw new ApiError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run not found.');
+    assertPayrollCampusAccess(ctx, run.campusId);
     if (run.status !== 'PAID') {
       throw new ApiError(409, 'RUN_NOT_PAID', 'Remittances can only be recorded after a payroll run is PAID.');
     }
@@ -506,7 +517,9 @@ export class PayrollReconciliationService {
     const rbaTier2 = sumE((e) =>
       isEntryRba(e) ? e.nssfTier2EmployeeCents + e.nssfTier2EmployerCents : 0
     );
-    const rbaTotal = sumE((e) => e.voluntaryPensionCents + e.employerRbaMatchCents) + rbaTier2;
+    const rbaTotal =
+      sumE((e) => e.voluntaryPensionCents + sumPreTaxCustomDeductions(e) + e.employerRbaMatchCents) +
+      rbaTier2;
 
     const authorities: Array<{ authority: RemittanceAuthority; label: string; expectedCents: number }> = [
       { authority: 'KRA_PAYE', label: 'KRA PAYE (2120)', expectedCents: sumE((e) => e.netPayeCents) },
@@ -533,30 +546,62 @@ export class PayrollReconciliationService {
         };
       });
 
-    const bouncedOpenCount = entries.filter((e) => e.disbursementStatus === 'BOUNCED').length;
+    const bouncedEntries = entries.filter((e) => e.disbursementStatus === 'BOUNCED');
+    const bouncedOpenCount = bouncedEntries.length;
+    const bouncedNetPayTotalCents = bouncedEntries.reduce((a, e) => a + e.netPayCents, 0);
     const totalVarianceCents = statutoryRows.reduce((a, r) => a + Math.abs(r.varianceCents), 0);
+    const hasStatementIssues = reconciliations.some((r) => r.unmatchedCount > 0 || r.reversedCount > 0);
+
+    const reconciliationStatus: ReconciliationStatus = run.isReconciled
+      ? 'RECONCILED'
+      : bouncedOpenCount > 0 || totalVarianceCents > 0 || hasStatementIssues
+        ? 'VARIANCE_FLAGGED'
+        : remittances.length > 0 || reconciliations.length > 0
+          ? 'IN_PROGRESS'
+          : 'UNRECONCILED';
+
+    const ledgerClearingBalances = this.getLedgerAccountBalanceCents
+      ? Object.fromEntries(
+          CLEARING_GL_ACCOUNTS.map((code) => [code, this.getLedgerAccountBalanceCents!(schoolId, code)])
+        )
+      : undefined;
 
     return {
       runId: run.id,
       isReconciled: run.isReconciled,
+      reconciliationStatus,
       bouncedOpenCount,
+      bouncedNetPayTotalCents,
       totalVarianceCents,
       canFinalize: run.status === 'PAID' && !run.isReconciled && bouncedOpenCount === 0 && totalVarianceCents === 0,
+      ledgerClearingBalances,
       statutoryRows,
       reconciliations,
       remittances,
     };
   }
 
-  public finalizeReconciliation(ctx: AuthzContext, runId: string) {
+  public finalizeReconciliation(
+    ctx: AuthzContext,
+    runId: string,
+    options?: { signOffNotes?: string; acknowledgeBouncedLiability?: boolean }
+  ) {
     assertPayrollApprove(ctx);
     const { organizationId, schoolId } = requireSchoolContext(ctx);
     const summary = this.getReconciliationSummary(ctx, runId);
     if (summary.isReconciled) {
       throw new ApiError(409, 'ALREADY_RECONCILED', 'This payroll run is already reconciled and locked.');
     }
-    if (summary.bouncedOpenCount > 0) {
-      throw new ApiError(409, 'OPEN_BOUNCED_ENTRIES', `Resolve ${summary.bouncedOpenCount} bounced salary entry(s) before finalizing.`);
+    const run = this.repo.findRunById(schoolId, runId);
+    if (!run || run.status !== 'PAID') {
+      throw new ApiError(409, 'RUN_NOT_PAID', 'Only PAID payroll runs can be reconciled and locked.');
+    }
+    if (summary.bouncedOpenCount > 0 && !options?.acknowledgeBouncedLiability) {
+      throw new ApiError(
+        409,
+        'OPEN_BOUNCED_ENTRIES',
+        `Resolve ${summary.bouncedOpenCount} bounced salary entry(s) or explicitly acknowledge the unclaimed liability on 2115 before finalizing.`
+      );
     }
     if (summary.totalVarianceCents > 0) {
       throw new ApiError(
@@ -566,7 +611,38 @@ export class PayrollReconciliationService {
       );
     }
 
+    if (this.getLedgerAccountBalanceCents && summary.ledgerClearingBalances) {
+      const unpaidApprovedNetPayCents = this.repo
+        .listRuns(schoolId)
+        .filter((r) => r.status === 'APPROVED')
+        .reduce((a, r) => a + r.totalNetCents, 0);
+      const balance2110 = summary.ledgerClearingBalances['2110'] ?? 0;
+      if (balance2110 > unpaidApprovedNetPayCents) {
+        throw new ApiError(
+          409,
+          'OPEN_NET_SALARIES_CLEARING',
+          'GL account 2110 (Net Salaries Payable) still carries an uncleared balance for disbursed salaries.'
+        );
+      }
+      if (summary.bouncedOpenCount > 0) {
+        const balance2115 = summary.ledgerClearingBalances['2115'] ?? 0;
+        if (balance2115 < summary.bouncedNetPayTotalCents) {
+          throw new ApiError(
+            409,
+            'BOUNCED_GL_MISMATCH',
+            'GL account 2115 (Returned Salaries Payable) does not match the open bounced salary liability.'
+          );
+        }
+      }
+    }
+
     const now = new Date().toISOString();
+    const noteSuffix = options?.signOffNotes?.trim() ? ` Notes: ${options.signOffNotes.trim()}` : '';
+    const comment =
+      summary.bouncedOpenCount > 0
+        ? `3-way reconciliation verified with ${summary.bouncedOpenCount} acknowledged bounced salary liability on GL 2115.${noteSuffix}`
+        : `3-way reconciliation verified with zero clearing variance.${noteSuffix}`;
+
     const updated = this.repo.updateRun(schoolId, runId, {
       isReconciled: true,
       reconciledAt: now,
@@ -579,8 +655,14 @@ export class PayrollReconciliationService {
       runId,
       action: 'RECONCILED',
       actorUserId: ctx.userId,
-      comment: '3-way reconciliation verified with zero clearing variance.',
-      metadata: { reconciledAt: now },
+      comment,
+      metadata: {
+        reconciledAt: now,
+        acknowledgeBouncedLiability: Boolean(options?.acknowledgeBouncedLiability),
+        bouncedOpenCount: summary.bouncedOpenCount,
+        bouncedNetPayTotalCents: summary.bouncedNetPayTotalCents,
+        signOffNotes: options?.signOffNotes?.trim() || null,
+      },
       createdAt: now,
     });
     this.audit.record({
@@ -591,7 +673,11 @@ export class PayrollReconciliationService {
       action: 'payroll.run.reconciled',
       entityType: 'payroll_run',
       entityId: runId,
-      metadata: { reconciledAt: now },
+      metadata: {
+        reconciledAt: now,
+        acknowledgeBouncedLiability: Boolean(options?.acknowledgeBouncedLiability),
+        bouncedOpenCount: summary.bouncedOpenCount,
+      },
       requestId: ctx.requestId,
     });
     return updated;

@@ -7,6 +7,7 @@ import type {
   SchoolPayrollSettingsRecord,
 } from '../payroll.types.ts';
 import type { PayslipSchoolMeta, PayslipYtdSummary } from './payslip-pdf.engine.ts';
+import { prorateAmountCents } from './proration.engine.ts';
 
 export interface PayslipTemplateMeta {
   key: PayslipTemplateKey;
@@ -209,6 +210,22 @@ function collectLineItems(entry: PayrollEntryRecord, settings: SchoolPayrollSett
   const isRbaTier2 =
     (entry.nssfTier2Destination ?? (settings.nssfTier2ContractedOut ? 'RBA_SCHEME' : 'NSSF')) ===
     'RBA_SCHEME';
+  const tier2Label = isRbaTier2
+    ? settings.rbaSchemeName
+      ? `NSSF Tier II (${settings.rbaSchemeName})`
+      : 'NSSF Tier II (RBA Scheme)'
+    : 'NSSF Tier II (6%)';
+
+  const resolveLineItemCents = (item: PayrollEntryRecord['lineItems'][number]): number =>
+    item.isProratable && entry.totalPeriodDays > 0
+      ? prorateAmountCents(item.amountCents, {
+          totalPeriodDays: entry.totalPeriodDays,
+          employedDays: entry.employedDays,
+          unpaidLeaveDays: entry.unpaidLeaveDays,
+          payableDays: entry.payableDays,
+          isProrated: entry.isProrated,
+        })
+      : item.amountCents;
 
   const earnings: Array<[string, number]> = (
     [
@@ -221,14 +238,20 @@ function collectLineItems(entry: PayrollEntryRecord, settings: SchoolPayrollSett
       ['Leave Pay / Allowance', entry.leavePayCents],
       ...entry.lineItems
         .filter((i) => i.type === 'ALLOWANCE')
-        .map((i): [string, number] => [i.label, i.amountCents]),
+        .map((i): [string, number] => [i.label, resolveLineItemCents(i)]),
     ] as Array<[string, number]>
   ).filter(([, amt]) => amt > 0);
+
+  const customDeductionItems = entry.lineItems.filter((i) => i.type === 'DEDUCTION');
+  const postTaxCustomSum = customDeductionItems
+    .filter((i) => !i.isPreTax)
+    .reduce((acc, i) => acc + resolveLineItemCents(i), 0);
+  const residualOtherPostTax = Math.max(0, entry.otherPostTaxDeductionsCents - postTaxCustomSum);
 
   const deductions: Array<[string, number]> = (
     [
       ['NSSF Tier I (6%)', entry.nssfTier1EmployeeCents],
-      [isRbaTier2 ? 'NSSF Tier II (RBA Scheme)' : 'NSSF Tier II (6%)', entry.nssfTier2EmployeeCents],
+      [tier2Label, entry.nssfTier2EmployeeCents],
       ['SHIF / SHA (2.75%)', entry.shifEmployeeCents],
       ['Affordable Housing Levy (1.5%)', entry.housingLevyEmployeeCents],
       ['P.A.Y.E. Income Tax', entry.netPayeCents],
@@ -237,14 +260,29 @@ function collectLineItems(entry: PayrollEntryRecord, settings: SchoolPayrollSett
       ['HELB Loan Recovery', entry.helbDeductionCents],
       ['Sacco / Staff Welfare', entry.saccoDeductionCents],
       ['Salary Advance / Loan Recovery', entry.advanceRecoveryCents],
-      ['Other Post-Tax Deductions', entry.otherPostTaxDeductionsCents],
-      ...entry.lineItems
-        .filter((i) => i.type === 'DEDUCTION')
-        .map((i): [string, number] => [i.label, i.amountCents]),
+      ['Other Post-Tax Deductions', residualOtherPostTax],
+      ...customDeductionItems.map((i): [string, number] => [i.label, resolveLineItemCents(i)]),
     ] as Array<[string, number]>
   ).filter(([, amt]) => amt > 0);
 
   return { earnings, deductions, isRbaTier2 };
+}
+
+function formatPayslipLeaveSummary(entry: PayrollEntryRecord): string | null {
+  const parts: string[] = [];
+  if ((entry.unpaidLeaveDays ?? 0) > 0) {
+    parts.push(`Unpaid Leave Deducted: ${entry.unpaidLeaveDays}d`);
+  }
+  if ((entry.halfPaySickDays ?? 0) > 0) {
+    parts.push(`Half-Pay Sick: ${entry.halfPaySickDays}d`);
+  }
+  if (entry.annualLeaveBalanceDays !== undefined && entry.annualLeaveBalanceDays !== null) {
+    parts.push(`Annual Leave Bal: ${entry.annualLeaveBalanceDays}d`);
+  }
+  if ((entry.leaveEncashmentDays ?? 0) > 0) {
+    parts.push(`Leave Encashed: ${entry.leaveEncashmentDays}d`);
+  }
+  return parts.length > 0 ? parts.join('  ·  ') : null;
 }
 
 function formatAddressLine(meta?: PayslipSchoolMeta | null): string {
@@ -512,8 +550,21 @@ export async function renderClassicStatementPdf(input: PayslipRenderInput): Prom
     y -= 12.2;
   }
 
+  const leaveSummaryLine = formatPayslipLeaveSummary(entry);
+  if (leaveSummaryLine) {
+    y -= 2;
+    page.drawText(fitText(`Leave Summary: ${leaveSummaryLine}`, serif, 8.2, 420), {
+      x: mx,
+      y,
+      size: 8.2,
+      font: serif,
+      color: charcoal,
+    });
+    y -= 11;
+  }
+
   if (entry.adjustmentNote) {
-    y -= 6;
+    y -= 4;
     page.drawText(fitText(`NOTE: ${entry.adjustmentNote}`, serifItalic, 8.2, 420), {
       x: mx,
       y,
@@ -721,8 +772,12 @@ export async function renderCompactSlipPdf(input: PayslipRenderInput): Promise<B
   page.drawText(`Pay Date: ${formatShortDate(run.paidAt ?? run.approvedAt)}`, { x: sideX, y: 636, size: 6.8, font, color: muted });
   page.drawText(`Days: ${entry.payableDays} / ${entry.totalPeriodDays}`, { x: sideX, y: 625, size: 6.8, font, color: muted });
   page.drawText(`Ref: ${run.disbursementReference || run.runNumber}`, { x: sideX, y: 614, size: 6.8, font, color: muted });
+  const compactLeaveSummary = formatPayslipLeaveSummary(entry);
+  if (compactLeaveSummary) {
+    page.drawText(fitText(compactLeaveSummary, font, 6.6, 190), { x: sideX, y: 602, size: 6.6, font, color: slate });
+  }
   if (entry.adjustmentNote) {
-    page.drawText(fitText(`Note: ${entry.adjustmentNote}`, font, 6.8, 190), { x: sideX, y: 594, size: 6.8, font, color: slate });
+    page.drawText(fitText(`Note: ${entry.adjustmentNote}`, font, 6.8, 190), { x: sideX, y: 588, size: 6.8, font, color: slate });
   }
   if (input.signaturePng) {
     try {
@@ -879,8 +934,12 @@ export async function renderModernSplitPdf(input: PayslipRenderInput): Promise<B
 
   const qrImg = await embedQr(doc, appBaseUrl, entry.verificationHash);
   page.drawImage(qrImg, { x: rightX - 50, y: 52, width: 50, height: 50 });
-  drawRight(page, `Verify online · ${entry.verificationHash.slice(0, 14)}...`, rightX - 58, 72, font, 6.8, muted);
-  drawRight(page, `NSSF ${entry.nssfNumber || '—'} · SHA ${entry.shaNumber || '—'}`, rightX - 58, 60, font, 6.6, muted);
+  drawRight(page, `Verify online · ${entry.verificationHash.slice(0, 14)}...`, rightX - 58, 84, font, 6.8, muted);
+  drawRight(page, `NSSF ${entry.nssfNumber || '—'} · SHA ${entry.shaNumber || '—'}`, rightX - 58, 72, font, 6.6, muted);
+  const modernLeaveSummary = formatPayslipLeaveSummary(entry);
+  if (modernLeaveSummary) {
+    drawRight(page, fitText(modernLeaveSummary, font, 6.4, 240), rightX - 58, 60, font, 6.4, slate);
+  }
 
   page.drawText(`Confidential payroll statement issued to ${entry.fullName}.`, { x: mx, y: 26, size: 6.6, font, color: muted });
   drawRight(page, 'Darasa360° Payroll', rightX, 26, font, 6.6, muted);
@@ -1033,13 +1092,17 @@ export async function renderFormalVoucherPdf(input: PayslipRenderInput): Promise
   });
 
   // Compact Employee Tax Summary Strip (No employer costs)
-  const taxY = netTop - netH - 22;
+  const taxY = netTop - netH - 20;
   page.drawText(
     `Tax Summary:  Taxable KES ${kes(entry.taxableIncomeCents)}  ·  Gross Tax KES ${kes(entry.grossPayeCents)}  ·  Reliefs KES ${kes(entry.personalReliefCents + entry.insuranceReliefCents)}  ·  Net PAYE KES ${kes(entry.netPayeCents)}`,
     { x: ix, y: taxY, size: 6.9, font, color: slate }
   );
+  const voucherLeaveSummary = formatPayslipLeaveSummary(entry);
+  if (voucherLeaveSummary) {
+    page.drawText(fitText(`Leave & Attendance:  ${voucherLeaveSummary}`, font, 6.7, icw), { x: ix, y: taxY - 12, size: 6.7, font, color: slate });
+  }
   if (entry.adjustmentNote) {
-    page.drawText(fitText(`Voucher Note: ${entry.adjustmentNote}`, fontOblique, 7.0, icw), { x: ix, y: taxY - 14, size: 7.0, font: fontOblique, color: slate });
+    page.drawText(fitText(`Voucher Note: ${entry.adjustmentNote}`, fontOblique, 7.0, icw), { x: ix, y: taxY - (voucherLeaveSummary ? 24 : 13), size: 7.0, font: fontOblique, color: slate });
   }
 
   // Dual Signature Blocks + QR Panel anchored above frame bottom
