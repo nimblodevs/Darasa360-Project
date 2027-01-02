@@ -41,8 +41,12 @@ export async function seedLedgerAndPayrollIfEmpty(input: {
     const orgId = school.organizationId;
     const schoolId = school.id;
 
-    // 1. Seed Kenyan school Chart of Accounts & open fiscal periods
+    // 1. Seed Kenyan school Chart of Accounts & open fiscal periods (all of 2026 + current)
     ledger.ensureStandardCoa(orgId, schoolId);
+    const seedTaxYear = 2026;
+    for (let mo = 1; mo <= 12; mo += 1) {
+      ledgerRepo.ensureOpenPeriod(orgId, schoolId, seedTaxYear, mo);
+    }
     for (const [yr, mo] of [
       [prevYear, prevMonth],
       [currentYear, currentMonth],
@@ -60,7 +64,7 @@ export async function seedLedgerAndPayrollIfEmpty(input: {
         organizationId: orgId,
         schoolId,
         campusId: null,
-        entryDate: `${prevYear}-${String(prevMonth).padStart(2, '0')}-01`,
+        entryDate: `${seedTaxYear}-01-01`,
         sourceType: 'OPENING_BALANCE',
         sourceId: schoolId,
         idempotencyKey: `seed:opening-balance:${schoolId}`,
@@ -68,10 +72,10 @@ export async function seedLedgerAndPayrollIfEmpty(input: {
         description: 'Opening cash, bank & accumulated fund balances',
         actorUserId: actorId,
         lines: [
-          { accountCode: '1110', debitCents: 450_000_000, creditCents: 0, description: 'Opening Bank Balance (KES 4,500,000)' },
-          { accountCode: '1120', debitCents: 65_000_000, creditCents: 0, description: 'Opening M-Pesa Paybill Float' },
-          { accountCode: '1210', debitCents: 120_000_000, creditCents: 0, description: 'Opening Student Fees Receivable' },
-          { accountCode: '3100', debitCents: 0, creditCents: 635_000_000, description: 'Opening School Accumulated Fund' },
+          { accountCode: '1110', debitCents: 2_500_000_000, creditCents: 0, description: 'Opening Bank Balance (KES 25,000,000)' },
+          { accountCode: '1120', debitCents: 150_000_000, creditCents: 0, description: 'Opening M-Pesa Paybill Float' },
+          { accountCode: '1210', debitCents: 220_000_000, creditCents: 0, description: 'Opening Student Fees Receivable' },
+          { accountCode: '3100', debitCents: 0, creditCents: 2_870_000_000, description: 'Opening School Accumulated Fund' },
         ],
       });
     }
@@ -158,7 +162,7 @@ export async function seedLedgerAndPayrollIfEmpty(input: {
           voluntaryPensionCents: idx === 0 ? 500_000 : 0,
           employerRbaMatchCents: idx === 0 ? 500_000 : 0,
           postRetirementMedicalFundCents: idx === 0 ? 300_000 : 0,
-          mortgageInterestCents: 0,
+          mortgageInterestCents: idx === 1 ? 1_200_000 : 0, // KES 12,000/mo sample owner-occupied mortgage interest
           qualifyingInsurancePremiumCents: idx % 3 === 0 ? 400_000 : 0,
           monthlyHelbCents: idx % 4 === 0 ? 250_000 : 0,
           monthlySaccoCents: idx % 2 === 0 ? 300_000 : 0,
@@ -185,7 +189,7 @@ export async function seedLedgerAndPayrollIfEmpty(input: {
         principalCents: 3_000_000,
         remainingBalanceCents: 2_000_000,
         monthlyInstallmentCents: 500_000,
-        disbursedDate: `${prevYear}-${String(prevMonth).padStart(2, '0')}-05`,
+        disbursedDate: `${seedTaxYear}-01-05`,
         status: 'ACTIVE',
         createdBy: actorId,
         createdAt: nowIso,
@@ -193,23 +197,42 @@ export async function seedLedgerAndPayrollIfEmpty(input: {
       });
     }
 
-    // 5. Seed one sample PAID payroll run for previous month + GL accrual/payment + payslip PDFs
-    if (payrollRepo.listRuns(schoolId).length === 0) {
-      const profiles = payrollRepo.listProfiles(schoolId).filter((p) => p.isActive);
-      if (profiles.length === 0) continue;
+    // 5. Seed PAID payroll runs covering the ENTIRE 2026 tax year (Jan–Dec 2026) idempotently
+    const profiles = payrollRepo.listProfiles(schoolId).filter((p) => p.isActive);
+    if (profiles.length === 0) continue;
 
-      const settings = payrollRepo.getSettings(schoolId, orgId);
+    const existingRuns = payrollRepo.listRuns(schoolId);
+    const existingPeriodKeys = new Set(
+      existingRuns
+        .filter((r) => r.status !== 'VOIDED')
+        .map((r) => `${r.periodYear}-${String(r.periodMonth).padStart(2, '0')}`)
+    );
+
+    const settings = payrollRepo.getSettings(schoolId, orgId);
+    const staffById = new Map(staffList.map((s) => [s.id, s]));
+
+    // Ensure at least one staff profile demonstrates owner-occupied interest (Col I) when missing
+    const secondProfile = profiles[1];
+    if (secondProfile && secondProfile.mortgageInterestCents === 0 && !existingPeriodKeys.has('2026-01')) {
+      secondProfile.mortgageInterestCents = 1_200_000;
+      payrollRepo.upsertProfile({ ...secondProfile, updatedAt: nowIso });
+    }
+
+    for (let month = 1; month <= 12; month += 1) {
+      const periodKey = `${seedTaxYear}-${String(month).padStart(2, '0')}`;
+      if (existingPeriodKeys.has(periodKey)) continue;
+
       const runId = generateUuid();
-      const runNumber = payrollRepo.nextRunNumber(schoolId, prevYear, prevMonth);
-      const paidDate = `${prevYear}-${String(prevMonth).padStart(2, '0')}-28`;
+      const runNumber = payrollRepo.nextRunNumber(schoolId, seedTaxYear, month);
+      const paidDate = `${seedTaxYear}-${String(month).padStart(2, '0')}-28`;
       const paidIso = `${paidDate}T14:00:00.000Z`;
-      const staffById = new Map(staffList.map((s) => [s.id, s]));
 
-      const entries = profiles.map((p) => {
-        const staff = staffById.get(p.staffId)!;
+      const entries = profiles.map((p, idx) => {
+        const staff = staffById.get(p.staffId);
+        if (!staff) return null;
         const proration = calculateProration({
-          periodYear: prevYear,
-          periodMonth: prevMonth,
+          periodYear: seedTaxYear,
+          periodMonth: month,
           unpaidLeaveDays: 0,
           basis: settings.prorationBasis,
         });
@@ -217,10 +240,19 @@ export async function seedLedgerAndPayrollIfEmpty(input: {
         const pHouse = prorateAmountCents(p.housingAllowanceCents, proration);
         const pTrans = prorateAmountCents(p.transportAllowanceCents, proration);
         const pOther = prorateAmountCents(p.otherAllowancesCents, proration);
+
+        // Realistic seasonal variations across 2026 (matches real school payroll cycles & P9A samples)
+        const leavePayCents = month === 1 ? (idx === 0 ? 1_800_000 : idx % 3 === 0 ? 900_000 : 0) : 0;
+        const overtimeCents = month === 8 ? (idx % 2 === 0 ? 1_000_000 : 500_000) : 0;
+        const bonusCents = month === 12 ? Math.round(pBasic * 0.1) : 0;
+        const nonCashBenefitsCents = idx === 0 ? 250_000 : 0; // KES 2,500/mo sample non-cash benefit (Col B)
+
+        const cashGross = pBasic + pHouse + pTrans + pOther + overtimeCents + bonusCents + leavePayCents;
         const calc = calculateKenyaPayroll(
           {
-            grossPayCents: pBasic + pHouse + pTrans + pOther,
+            grossPayCents: cashGross,
             pensionablePayCents: pBasic + pHouse,
+            nonCashBenefitsCents,
             nssfTier1Only: settings.nssfTier2ContractedOut,
             isResident: p.isResident,
             hasDisabilityExemption: p.hasDisabilityExemption,
@@ -283,15 +315,22 @@ export async function seedLedgerAndPayrollIfEmpty(input: {
           proratedHousingAllowanceCents: pHouse,
           proratedTransportAllowanceCents: pTrans,
           proratedOtherAllowancesCents: pOther,
-          overtimeCents: 0,
-          bonusCents: 0,
-          leavePayCents: 0,
-          nonCashBenefitsCents: 0,
+          overtimeCents,
+          bonusCents,
+          leavePayCents,
+          nonCashBenefitsCents,
           unpaidLeaveDeductionCents: 0,
           scheduledLoanIds: [] as string[],
           lineItems: [],
           ...calc,
-          adjustmentNote: null,
+          adjustmentNote:
+            month === 1 && leavePayCents > 0
+              ? 'Term 1 leave allowance'
+              : month === 8 && overtimeCents > 0
+                ? 'Mid-year extra duties'
+                : month === 12 && bonusCents > 0
+                  ? 'Annual festive bonus'
+                  : null,
           disbursementStatus: 'DISBURSED' as const,
           bouncedAt: null,
           bouncedBy: null,
@@ -300,7 +339,7 @@ export async function seedLedgerAndPayrollIfEmpty(input: {
           reissuedBy: null,
           reissueReference: null,
           payslipStatus: 'GENERATED' as const,
-          payslipStorageKey: payrollStorage.buildPayslipKey(schoolId, prevYear, prevMonth, staff.id),
+          payslipStorageKey: payrollStorage.buildPayslipKey(schoolId, seedTaxYear, month, staff.id),
           payslipGeneratedAt: paidIso,
           payslipTemplateVersion: PAYSLIP_TEMPLATE_VERSION,
           payslipError: null,
@@ -308,7 +347,9 @@ export async function seedLedgerAndPayrollIfEmpty(input: {
           createdAt: paidIso,
           updatedAt: paidIso,
         };
-      });
+      }).filter((e): e is NonNullable<typeof e> => e !== null);
+
+      if (entries.length === 0) continue;
 
       const sum = (fn: (e: typeof entries[number]) => number) =>
         entries.reduce((a, e) => a + fn(e), 0);
@@ -319,15 +360,15 @@ export async function seedLedgerAndPayrollIfEmpty(input: {
         schoolId,
         campusId: null,
         runNumber,
-        periodYear: prevYear,
-        periodMonth: prevMonth,
+        periodYear: seedTaxYear,
+        periodMonth: month,
         status: 'PAID' as const,
-        isReconciled: false,
-        reconciledAt: null,
-        reconciledBy: null,
+        isReconciled: month < 12,
+        reconciledAt: month < 12 ? paidIso : null,
+        reconciledBy: month < 12 ? actorId : null,
         rateConfigId: KENYA_2026_STATUTORY_CONFIG.id,
         prorationBasis: settings.prorationBasis,
-        notes: 'Demo historical payroll run (paid & ready for statutory reconciliation).',
+        notes: `Seeded 2026 payroll run (${seedTaxYear}-${String(month).padStart(2, '0')}) for full-year KRA Form P9A.`,
         entryCount: entries.length,
         totalGrossCents: sum((e) => e.grossPayCents),
         totalTaxableCents: sum((e) => e.taxableIncomeCents),
@@ -352,7 +393,7 @@ export async function seedLedgerAndPayrollIfEmpty(input: {
         approvedAt: paidIso,
         paidBy: actorId,
         paidAt: paidIso,
-        disbursementReference: `EFT-KCB-${prevYear}${String(prevMonth).padStart(2, '0')}`,
+        disbursementReference: `EFT-KCB-${seedTaxYear}${String(month).padStart(2, '0')}`,
         voidedBy: null,
         voidedAt: null,
         voidReason: null,
@@ -368,24 +409,26 @@ export async function seedLedgerAndPayrollIfEmpty(input: {
         action: 'PAID',
         actorUserId: actorId,
         comment: `Disbursed via ${run.disbursementReference}`,
-        metadata: { seeded: true },
+        metadata: { seeded: true, taxYear: seedTaxYear },
         createdAt: paidIso,
       });
 
-      // Render sample PDF payslips asynchronously so downloads work immediately
-      for (const entry of entries) {
-        try {
-          const pdfBuf = await payrollPdf.renderPayslipPdf({
-            schoolName: school.name,
-            settings,
-            run,
-            entry,
-          });
-          if (entry.payslipStorageKey) {
-            payrollStorage.writePdfAtomic(entry.payslipStorageKey, pdfBuf);
+      // Render sample PDF payslips for December (or when missing on disk for latest run)
+      if (month === 12) {
+        for (const entry of entries) {
+          try {
+            const pdfBuf = await payrollPdf.renderPayslipPdf({
+              schoolName: school.name,
+              settings,
+              run,
+              entry,
+            });
+            if (entry.payslipStorageKey) {
+              payrollStorage.writePdfAtomic(entry.payslipStorageKey, pdfBuf);
+            }
+          } catch {
+            // Non-fatal in seed
           }
-        } catch {
-          // Non-fatal in seed
         }
       }
 

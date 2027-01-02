@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { describe, it } from 'node:test';
 import { DarasaDatabase } from '../../src/core/db.ts';
 import { DomainEventBus } from '../../src/events/domain-event-bus.ts';
@@ -16,7 +17,9 @@ import {
   generateNssfSf24Csv,
   generateShaShifCsv,
   KENYA_2026_STATUTORY_CONFIG,
+  PayrollRepository,
   prorateAmountCents,
+  resolveBankBranchCodes,
 } from '../../src/modules/payroll/index.ts';
 
 describe('Proration Engine', () => {
@@ -285,6 +288,83 @@ describe('Export & Statutory Engines', () => {
     );
     assert.equal(cross.isFullyReconciled, true);
   });
+
+  it('outputs combined BankCode + BranchCode column across all EFT CSV templates without double-prefixing', () => {
+    // 3-digit branch code combines cleanly with bank code
+    assert.deepEqual(resolveBankBranchCodes('01', '100', 'BANK'), {
+      bankCode: '01',
+      branchCode: '100',
+      bankBranchCode: '01100',
+    });
+    // Already-combined 5-digit branch code is preserved without double-prefixing
+    assert.deepEqual(resolveBankBranchCodes('01', '01100', 'BANK'), {
+      bankCode: '01',
+      branchCode: '100',
+      bankBranchCode: '01100',
+    });
+    // Equity CBK code 43 maps cleanly to EFT clearing code 68
+    assert.deepEqual(resolveBankBranchCodes('43', '001', 'BANK'), {
+      bankCode: '68',
+      branchCode: '001',
+      bankBranchCode: '68001',
+    });
+    assert.deepEqual(resolveBankBranchCodes('43', '43001', 'BANK'), {
+      bankCode: '68',
+      branchCode: '001',
+      bankBranchCode: '68001',
+    });
+    assert.deepEqual(resolveBankBranchCodes('68', '68001', 'BANK'), {
+      bankCode: '68',
+      branchCode: '001',
+      bankBranchCode: '68001',
+    });
+    // M-Pesa yields empty combined bank+branch code
+    assert.deepEqual(resolveBankBranchCodes(null, null, 'MPESA'), {
+      bankCode: 'MPESA',
+      branchCode: '00000',
+      bankBranchCode: '',
+    });
+
+    const baseRow = {
+      entry: {
+        netPayCents: 15_000_000,
+        paymentChannel: 'BANK' as const,
+        bankCode: '01',
+        bankBranchCode: '100',
+        fullName: 'Grace Wanjiku',
+        staffNumber: 'STF-010',
+      } as Parameters<typeof generateBankEftCsv>[0]['rows'][number]['entry'],
+      decryptedAccountOrPhone: '1102345678',
+    };
+
+    const expectations: Array<{
+      template: Parameters<typeof generateBankEftCsv>[0]['template'];
+      header: string;
+      colIndex: number;
+    }> = [
+      { template: 'KCB_IBANK', header: 'BANK_BRANCH_CODE', colIndex: 3 },
+      { template: 'EQUITY_EAZZYBIZ', header: 'Bank + Branch Code', colIndex: 4 },
+      { template: 'COOP_NET', header: 'BANK_BRANCH_CODE', colIndex: 4 },
+      { template: 'CBK_GENERIC', header: 'BANK_BRANCH_CODE', colIndex: 5 },
+    ];
+
+    for (const exp of expectations) {
+      const csv = generateBankEftCsv({
+        template: exp.template,
+        sourceBankCode: '01',
+        periodYear: 2026,
+        periodMonth: 12,
+        runNumber: 'PAY-202612-001',
+        rtgsThresholdCents: 100_000_000,
+        rows: [baseRow],
+      });
+      const [headerLine, dataLine] = csv.content.trim().split('\r\n');
+      const headers = headerLine.split(',');
+      const cells = dataLine.split(',');
+      assert.equal(headers[exp.colIndex], exp.header, `${exp.template} header mismatch`);
+      assert.equal(cells[exp.colIndex], '01100', `${exp.template} combined value mismatch`);
+    }
+  });
 });
 
 describe('General Ledger Service', () => {
@@ -367,5 +447,52 @@ describe('General Ledger Service', () => {
     assert.equal(tb.isBalanced, true);
     assert.equal(tb.totalDebitCents, 500_000);
     assert.equal(tb.totalCreditCents, 500_000);
+  });
+
+  it('resolves statutory law sections independently by per-component effectiveFrom dates', () => {
+    const db = new DarasaDatabase();
+    const repo = new PayrollRepository(db, randomBytes(32));
+    const schoolId = 'school-staggered-1';
+
+    repo.insertStatutoryConfig({
+      ...KENYA_2026_STATUTORY_CONFIG,
+      id: 'custom-staggered-2027',
+      schoolId,
+      label: 'Staggered 2027 Laws',
+      effectiveFrom: '2024-01-01',
+      createdAt: '2027-01-01T12:00:00.000Z',
+      nssf: {
+        ...KENYA_2026_STATUTORY_CONFIG.nssf,
+        effectiveFrom: '2027-02-01',
+        tier1LimitCents: 1_000_000,
+      },
+      paye: {
+        ...KENYA_2026_STATUTORY_CONFIG.paye,
+        effectiveFrom: '2027-07-01',
+        reliefsEffectiveFrom: '2027-07-01',
+        monthlyPersonalReliefCents: 280_000,
+        bands: [
+          { bandWidthCents: 2_400_000, rateBps: 1_000 },
+          { bandWidthCents: null, rateBps: 2_500 },
+        ],
+      },
+    });
+
+    const jan = repo.getStatutoryConfigForPeriod(schoolId, 2027, 1);
+    assert.equal(jan.nssf.tier1LimitCents, KENYA_2026_STATUTORY_CONFIG.nssf.tier1LimitCents);
+    assert.equal(jan.paye.bands.length, KENYA_2026_STATUTORY_CONFIG.paye.bands.length);
+
+    const mar = repo.getStatutoryConfigForPeriod(schoolId, 2027, 3);
+    assert.equal(mar.nssf.tier1LimitCents, 1_000_000);
+    assert.equal(mar.paye.bands.length, KENYA_2026_STATUTORY_CONFIG.paye.bands.length);
+    assert.equal(
+      mar.paye.monthlyPersonalReliefCents,
+      KENYA_2026_STATUTORY_CONFIG.paye.monthlyPersonalReliefCents
+    );
+
+    const aug = repo.getStatutoryConfigForPeriod(schoolId, 2027, 8);
+    assert.equal(aug.nssf.tier1LimitCents, 1_000_000);
+    assert.equal(aug.paye.bands.length, 2);
+    assert.equal(aug.paye.monthlyPersonalReliefCents, 280_000);
   });
 });

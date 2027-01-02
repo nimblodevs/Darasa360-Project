@@ -62,6 +62,15 @@ export type NssfTier2Destination = (typeof NSSF_TIER2_DESTINATIONS)[number];
 export const PROFILE_TIER2_OPTIONS = ['SCHOOL_DEFAULT', 'NSSF', 'RBA_SCHEME'] as const;
 export type ProfileTier2Destination = (typeof PROFILE_TIER2_OPTIONS)[number];
 
+export const PAYSLIP_TEMPLATES = [
+  'EXECUTIVE_GRID',
+  'CLASSIC_STATEMENT',
+  'COMPACT_SLIP',
+  'MODERN_SPLIT',
+  'FORMAL_VOUCHER',
+] as const;
+export type PayslipTemplateKey = (typeof PAYSLIP_TEMPLATES)[number];
+
 export interface KenyaBankInfo {
   code: string;
   swift: string;
@@ -82,23 +91,28 @@ export interface KenyaStatutoryRateConfig {
   id: string;
   schoolId: string | null; // null = platform default
   label: string;
-  effectiveFrom: string; // YYYY-MM-DD
+  effectiveFrom: string; // YYYY-MM-DD (schedule baseline / earliest component date)
   nssf: {
     tier1LimitCents: number;
     tier2LimitCents: number;
     employeeRateBps: number;
     employerRateBps: number;
+    effectiveFrom?: string;
   };
   shif: {
     employeeRateBps: number;
     minimumCents: number;
+    effectiveFrom?: string;
   };
   housingLevy: {
     employeeRateBps: number;
     employerRateBps: number;
+    effectiveFrom?: string;
   };
   paye: {
     bands: PayeTaxBand[];
+    effectiveFrom?: string;
+    reliefsEffectiveFrom?: string;
     monthlyPersonalReliefCents: number;
     insuranceReliefRateBps: number;
     maxMonthlyInsuranceReliefCents: number;
@@ -109,7 +123,9 @@ export interface KenyaStatutoryRateConfig {
     disabilityExemptionCents: number;
   };
   nitaEmployerLevyCents: number;
+  nitaEffectiveFrom?: string;
   rtgsThresholdCents: number;
+  rtgsEffectiveFrom?: string;
   createdAt: string;
 }
 
@@ -126,6 +142,7 @@ export interface SchoolPayrollSettingsRecord {
   enforcePayrollMakerChecker: boolean;
   defaultBankCode: string;
   defaultBankAccountMasked: string;
+  payslipTemplate?: PayslipTemplateKey;
   updatedAt: string;
 }
 
@@ -215,6 +232,7 @@ export interface StaffPayrollProfileView {
   bankCode: string | null;
   bankName: string | null;
   bankBranchCode: string | null;
+  bankBranchCombined?: string | null;
   bankAccountMasked: string | null;
   mpesaPhoneMasked: string | null;
   voluntaryPensionCents: number;
@@ -423,6 +441,7 @@ export interface PayrollEntryRecord {
   payslipStorageKey: string | null;
   payslipGeneratedAt: string | null;
   payslipTemplateVersion: number | null;
+  payslipTemplateKey?: PayslipTemplateKey | null;
   payslipError: string | null;
   verificationHash: string;
   createdAt: string;

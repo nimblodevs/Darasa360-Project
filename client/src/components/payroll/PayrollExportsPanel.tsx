@@ -377,6 +377,7 @@ export function PayrollExportsPanel({
                       · {summary.mpesaCount} M-Pesa ({fmtKes(summary.mpesaNetCents)})
                     </>
                   ) : null}
+                  {' '}· Includes separate and combined Bank+Branch code columns
                 </p>
               </div>
               {!eftUnlocked && (

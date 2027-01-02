@@ -32,6 +32,14 @@ import {
 } from '../components/PageHeader.tsx';
 import { SearchField } from '../components/SearchField.tsx';
 import { PayrollExportsPanel } from '../components/payroll/PayrollExportsPanel.tsx';
+import {
+  PayslipTemplatePicker,
+  type PayslipTemplateKey,
+} from '../components/payroll/PayslipTemplatePicker.tsx';
+import {
+  StatutoryRatesPanel,
+  type StatutoryConfigRecord,
+} from '../components/payroll/StatutoryRatesPanel.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
@@ -68,31 +76,10 @@ interface PayrollSettings {
   enforcePayrollMakerChecker: boolean;
   defaultBankCode: string;
   defaultBankAccountMasked: string;
+  payslipTemplate?: PayslipTemplateKey;
 }
 
-interface StatutoryConfig {
-  id: string;
-  label: string;
-  effectiveFrom: string;
-  nssf: {
-    tier1LimitCents: number;
-    tier2LimitCents: number;
-    employeeRateBps: number;
-    employerRateBps: number;
-  };
-  shif: { employeeRateBps: number; minimumCents: number };
-  housingLevy: { employeeRateBps: number; employerRateBps: number };
-  paye: {
-    bands: Array<{ bandWidthCents: number | null; rateBps: number }>;
-    monthlyPersonalReliefCents: number;
-    maxAllowablePensionCents: number;
-    maxPostRetirementMedicalFundCents: number;
-    maxAllowableMortgageInterestCents: number;
-    disabilityExemptionCents: number;
-  };
-  nitaEmployerLevyCents: number;
-  rtgsThresholdCents: number;
-}
+type StatutoryConfig = StatutoryConfigRecord;
 
 interface StaffProfileView {
   id: string;
@@ -113,6 +100,7 @@ interface StaffProfileView {
   bankCode: string | null;
   bankName: string | null;
   bankBranchCode: string | null;
+  bankBranchCombined?: string | null;
   bankAccountMasked: string | null;
   mpesaPhoneMasked: string | null;
   nssfNumberMasked: string | null;
@@ -147,6 +135,7 @@ interface PayrollRun {
   periodYear: number;
   periodMonth: number;
   status: 'DRAFT' | 'SUBMITTED' | 'RETURNED' | 'APPROVED' | 'PAID' | 'VOIDED';
+  rateConfigId: string;
   isReconciled: boolean;
   entryCount: number;
   totalGrossCents: number;
@@ -250,6 +239,29 @@ interface P9SummaryRow {
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+function formatCombinedBankBranch(
+  bankCode: string | null | undefined,
+  branchCode: string | null | undefined,
+  banks: KenyaBank[]
+): string {
+  if (!bankCode) return '—';
+  const cleanCode = bankCode.trim().padStart(2, '0');
+  const bank = banks.find((b) => b.code === cleanCode || b.eftCode === cleanCode);
+  const cbkCode = cleanCode.slice(-2);
+  const eftCode = (bank?.eftCode ?? cbkCode).trim().padStart(2, '0').slice(-2);
+  const digits = (branchCode ?? '').replace(/\D/g, '');
+  if (digits.length >= 5) {
+    const firstFive = digits.slice(0, 5);
+    return cbkCode !== eftCode && firstFive.startsWith(cbkCode)
+      ? `${eftCode}${firstFive.slice(2)}`
+      : firstFive;
+  }
+  if (digits.length > 0) {
+    return `${eftCode}${digits.padStart(3, '0').slice(-3)}`;
+  }
+  return bank?.defaultBranchCode ?? `${eftCode}000`;
+}
+
 const LOAN_TYPE_LABELS: Record<StaffLoan['loanType'], string> = {
   SALARY_ADVANCE: 'Salary Advance',
   SCHOOL_LOAN: 'School Loan',
@@ -298,7 +310,7 @@ const SECTION_META: Record<
   rates: {
     title: 'Statutory Rates',
     breadcrumb: 'Statutory Rates',
-    subtitle: 'Active Kenyan statutory tax bands, contribution caps, pre-tax deductions, and employer levies.',
+    subtitle: 'Manage and apply Kenyan statutory tax bands, contribution limits, reliefs, and employer levies.',
     icon: SlidersHorizontal,
   },
   p9a: {
@@ -345,22 +357,6 @@ function humanizeStatus(value: string): string {
     .replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
-function formatBandRanges(bands: StatutoryConfig['paye']['bands']) {
-  let cursorCents = 0;
-  return bands.map((band, idx) => {
-    const start = cursorCents;
-    const end = band.bandWidthCents !== null ? cursorCents + band.bandWidthCents : null;
-    if (end !== null) cursorCents = end;
-    const label =
-      end === null
-        ? `Above ${fmtKes(start)}`
-        : idx === 0
-          ? `First ${fmtKes(end)}`
-          : `Next ${fmtKes(band.bandWidthCents ?? 0)} (${fmtKes(start)} – ${fmtKes(end)})`;
-    return { label, ratePct: `${(band.rateBps / 100).toFixed(1)}%` };
-  });
-}
-
 export function PayrollModulePage({ section }: { section: PayrollSection }) {
   const { navigate } = useRouter();
   const { hasPermission, user } = useAuth();
@@ -398,7 +394,10 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
   const [runTab, setRunTab] = useState<'entries' | 'exports' | 'reconciliation'>('entries');
 
   // P9A
-  const [taxYear, setTaxYear] = useState(new Date().getUTCFullYear());
+  const [taxYear, setTaxYear] = useState(() => {
+    const now = new Date();
+    return now.getUTCMonth() === 0 ? now.getUTCFullYear() - 1 : now.getUTCFullYear();
+  });
   const [loadingP9, setLoadingP9] = useState(false);
   const [p9Summary, setP9Summary] = useState<P9SummaryRow[]>([]);
 
@@ -1967,6 +1966,7 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
                           <th className={TH_CLASS}>Staff</th>
                           <th className={TH_CLASS}>KRA PIN</th>
                           <th className={TH_CLASS}>Channel</th>
+                          <th className={TH_CLASS}>Bank + Branch</th>
                           <th className={`${TH_CLASS} text-right`}>Basic</th>
                           <th className={`${TH_CLASS} text-right`}>Allowances</th>
                           <th className={TH_CLASS}>Tier II Fund</th>
@@ -1996,6 +1996,12 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
                               {p.paymentChannel === 'MPESA'
                                 ? `M-Pesa ${p.mpesaPhoneMasked ?? 'unset'}`
                                 : `${p.bankName ?? 'Bank'} ${p.bankAccountMasked ?? 'unset'}`}
+                            </td>
+                            <td className="px-4 py-3 font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              {p.paymentChannel === 'MPESA'
+                                ? '—'
+                                : p.bankBranchCombined ??
+                                  formatCombinedBankBranch(p.bankCode, p.bankBranchCode, banks)}
                             </td>
                             <td className="px-4 py-3 font-mono tabular-nums text-right whitespace-nowrap">
                               {fmtKes(p.basicSalaryCents)}
@@ -2138,118 +2144,13 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
 
             {/* STATUTORY RATES */}
             {section === 'rates' && (
-              <div className="space-y-5">
-                {configs.map((c) => {
-                  const bands = formatBandRanges(c.paye.bands);
-                  return (
-                    <div
-                      key={c.id}
-                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-                        <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                          {c.label}
-                        </h2>
-                        <span className="text-xs text-slate-500 dark:text-slate-400">
-                          Effective <span className="font-mono">{c.effectiveFrom}</span>
-                        </span>
-                      </div>
-
-                      <InfoCardStrip
-                        items={[
-                          {
-                            label: 'NSSF (Tier I / II)',
-                            value: `${fmtKes(c.nssf.tier1LimitCents)}`,
-                            hint: `Tier II cap ${fmtKes(c.nssf.tier2LimitCents)} · ${c.nssf.employeeRateBps / 100}% + ${c.nssf.employerRateBps / 100}%`,
-                            valueVariant: 'numeric',
-                          },
-                          {
-                            label: 'SHA / SHIF',
-                            value: `${c.shif.employeeRateBps / 100}%`,
-                            hint: `Minimum ${fmtKes(c.shif.minimumCents)} / month`,
-                          },
-                          {
-                            label: 'Housing Levy',
-                            value: `${c.housingLevy.employeeRateBps / 100}%`,
-                            hint: `Matched ${c.housingLevy.employerRateBps / 100}% employer`,
-                          },
-                          {
-                            label: 'Personal Relief',
-                            value: fmtKes(c.paye.monthlyPersonalReliefCents),
-                            hint: `NITA ${fmtKes(c.nitaEmployerLevyCents)} · RTGS ≥ ${fmtKes(c.rtgsThresholdCents)}`,
-                            tone: 'positive',
-                          },
-                        ]}
-                        embedded
-                      />
-
-                      <div className="grid gap-6 md:grid-cols-2 px-5 py-5 border-t border-slate-200 dark:border-slate-800">
-                        <div>
-                          <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2.5">
-                            Monthly PAYE Tax Bands
-                          </h3>
-                          <div className="overflow-x-auto">
-                            <table className="w-full text-left text-xs">
-                              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                                {bands.map((b) => (
-                                  <tr key={b.label}>
-                                    <td className="py-2 pr-4 text-slate-700 dark:text-slate-300">
-                                      {b.label}
-                                    </td>
-                                    <td className="py-2 font-mono tabular-nums text-right font-semibold text-slate-900 dark:text-slate-100">
-                                      {b.ratePct}
-                                    </td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        </div>
-
-                        <div>
-                          <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2.5">
-                            Monthly Pre-Tax Relief &amp; Exemption Caps
-                          </h3>
-                          <dl className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-                            <div className="py-2 flex justify-between gap-4">
-                              <dt className="text-slate-600 dark:text-slate-400">
-                                Allowable Pension Contribution
-                              </dt>
-                              <dd className="font-mono tabular-nums font-semibold">
-                                {fmtKes(c.paye.maxAllowablePensionCents)}
-                              </dd>
-                            </div>
-                            <div className="py-2 flex justify-between gap-4">
-                              <dt className="text-slate-600 dark:text-slate-400">
-                                Post-Retirement Medical Fund
-                              </dt>
-                              <dd className="font-mono tabular-nums font-semibold">
-                                {fmtKes(c.paye.maxPostRetirementMedicalFundCents)}
-                              </dd>
-                            </div>
-                            <div className="py-2 flex justify-between gap-4">
-                              <dt className="text-slate-600 dark:text-slate-400">
-                                Allowable Mortgage Interest
-                              </dt>
-                              <dd className="font-mono tabular-nums font-semibold">
-                                {fmtKes(c.paye.maxAllowableMortgageInterestCents)}
-                              </dd>
-                            </div>
-                            <div className="py-2 flex justify-between gap-4">
-                              <dt className="text-slate-600 dark:text-slate-400">
-                                NCPWD Disability Exemption
-                              </dt>
-                              <dd className="font-mono tabular-nums font-semibold">
-                                {fmtKes(c.paye.disabilityExemptionCents)}
-                              </dd>
-                            </div>
-                          </dl>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              <StatutoryRatesPanel
+                configs={configs}
+                runs={runs}
+                canApprove={canApprove}
+                canPrepare={canPrepare}
+                onRefresh={loadCore}
+              />
             )}
 
             {/* ANNUAL KRA P9A & AUDIT */}
@@ -2374,7 +2275,7 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
             {section === 'settings' && settings && (
               <form
                 onSubmit={handleSaveSettings}
-                className="max-w-3xl rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-6"
+                className="max-w-5xl rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-6"
               >
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -2538,6 +2439,23 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
                       </span>
                     </span>
                   </label>
+                </div>
+
+                <div className="border-t border-slate-200 dark:border-slate-800 pt-5 space-y-4">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Payslip PDF Template
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      Choose the default payslip layout issued to staff. Previously generated payslips automatically re-render using your active template when downloaded.
+                    </p>
+                  </div>
+                  <PayslipTemplatePicker
+                    value={settings.payslipTemplate ?? 'EXECUTIVE_GRID'}
+                    disabled={!canApprove}
+                    runs={runs}
+                    onChange={(next) => setSettings({ ...settings, payslipTemplate: next })}
+                  />
                 </div>
 
                 {canApprove && (
@@ -2827,9 +2745,19 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
                         onChange={(e) =>
                           setProfileForm((s) => ({ ...s, bankBranchCode: e.target.value }))
                         }
-                        placeholder="01100"
+                        placeholder="100 or 01100"
                         className={`${INPUT_CLASS} font-mono`}
                       />
+                      <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+                        Bank + Branch:{' '}
+                        <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                          {formatCombinedBankBranch(
+                            profileForm.bankCode,
+                            profileForm.bankBranchCode,
+                            banks
+                          )}
+                        </span>
+                      </p>
                     </div>
                     <div>
                       <label className={LABEL_CLASS}>

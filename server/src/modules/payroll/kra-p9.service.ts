@@ -33,6 +33,8 @@ export class KraP9Service {
     staffId: string
   ): {
     staffName: string;
+    employeeMainName: string;
+    employeeOtherNames: string;
     staffKraPin: string;
     staffNumber: string;
     months: P9AMonthRow[];
@@ -67,37 +69,55 @@ export class KraP9Service {
       const list = byMonth.get(month) ?? [];
       const sum = (fn: (e: PayrollEntryRecord) => number) => list.reduce((a, e) => a + fn(e), 0);
 
-      const gross = sum((e) => e.grossPayCents);
-      const nonCash = sum((e) => e.nonCashBenefitsCents);
-      const totalGross = gross + nonCash;
-      const defined30 = Math.round(totalGross * 0.3);
-      const definedActual = sum((e) => e.nssfTotalEmployeeCents + e.voluntaryPensionCents);
-      const definedFixed = list.length > 0 ? 3_000_000 : 0; // KES 30,000/mo statutory cap
-      const mortMed = sum((e) => e.allowableMortgageInterestCents + e.allowableMedicalFundCents);
-      const allowablePension = sum((e) => e.allowablePensionCents);
+      const basicSalaryCents = sum((e) => e.grossPayCents);
+      const benefitsNonCashCents = sum((e) => e.nonCashBenefitsCents);
+      const valueOfQuartersCents = 0;
+      const totalGrossPayCents = basicSalaryCents + benefitsNonCashCents + valueOfQuartersCents;
+      const definedContrib30PctCents = Math.round(basicSalaryCents * 0.3);
+      const definedContribActualCents = sum((e) => e.nssfTotalEmployeeCents + e.voluntaryPensionCents);
+      const isPostDec2024 = taxYear > 2024 || (taxYear === 2024 && month >= 12);
+      const definedContribFixedCents =
+        list.length > 0 ? (isPostDec2024 ? 3_000_000 : 2_000_000) : 0; // KES 30,000/mo from Dec 2024
+      const affordableHousingLevyCents = sum((e) => e.housingLevyEmployeeCents);
+      const shifCents = sum((e) => e.shifEmployeeCents);
+      const prmfCents = sum((e) => e.allowableMedicalFundCents);
+      const ownerOccupiedInterestCents = sum((e) => e.allowableMortgageInterestCents);
+      const allowablePensionCents = sum((e) => e.allowablePensionCents);
+      const totalDeductionsCents =
+        allowablePensionCents +
+        affordableHousingLevyCents +
+        shifCents +
+        prmfCents +
+        ownerOccupiedInterestCents;
 
       months.push({
         month,
-        basicSalaryCents: gross,
-        benefitsNonCashCents: nonCash,
-        valueOfQuartersCents: 0,
-        totalGrossPayCents: totalGross,
-        definedContrib30PctCents: defined30,
-        definedContribActualCents: definedActual,
-        definedContribFixedCents: definedFixed,
-        ownerOccupiedInterestCents: mortMed,
-        retirementAndOwnerTotalCents: allowablePension + mortMed,
+        basicSalaryCents,
+        benefitsNonCashCents,
+        valueOfQuartersCents,
+        totalGrossPayCents,
+        definedContrib30PctCents,
+        definedContribActualCents,
+        definedContribFixedCents,
+        affordableHousingLevyCents,
+        shifCents,
+        prmfCents,
+        ownerOccupiedInterestCents,
+        totalDeductionsCents,
         chargeablePayCents: sum((e) => e.taxableIncomeCents),
         taxChargedCents: sum((e) => e.grossPayeCents),
         personalReliefCents: sum((e) => e.personalReliefCents),
         insuranceReliefCents: sum((e) => e.insuranceReliefCents),
+        housingReliefCents: 0,
         payeTaxCents: sum((e) => e.netPayeCents),
       });
     }
 
     return {
       staffName: latest.fullName,
-      staffKraPin: latest.kraPin,
+      employeeMainName: latest.fullName.toUpperCase(),
+      employeeOtherNames: '',
+      staffKraPin: (latest.kraPin || '').toUpperCase(),
       staffNumber: latest.staffNumber,
       months,
     };

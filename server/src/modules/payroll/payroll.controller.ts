@@ -47,6 +47,11 @@ import {
 import type { PayrollService } from './payroll.service.ts';
 import type { PayrollStorageService } from './payroll-storage.ts';
 import type { PayslipWorker } from './payslip.worker.ts';
+import {
+  PAYSLIP_TEMPLATE_CATALOG,
+  PAYSLIP_TEMPLATE_VERSION,
+} from './engines/payslip-pdf.engine.ts';
+import { PAYSLIP_TEMPLATES, type PayslipTemplateKey } from './payroll.types.ts';
 
 function safeDownloadFilename(raw: string, fallback: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/\.+/g, '.').slice(0, 120);
@@ -106,6 +111,12 @@ export class PayrollController {
     return this.payroll.updateSettings(getAuthContext(req), input);
   }
 
+  @Get('payslip-templates')
+  listPayslipTemplates(@Req() req: AuthFastifyRequest) {
+    getAuthContext(req);
+    return PAYSLIP_TEMPLATE_CATALOG;
+  }
+
   @Get('statutory-configs')
   listStatutoryConfigs(@Req() req: AuthFastifyRequest) {
     return this.payroll.listStatutoryConfigs(getAuthContext(req));
@@ -115,6 +126,26 @@ export class PayrollController {
   createStatutoryConfig(@Body() body: unknown, @Req() req: AuthFastifyRequest) {
     const input = parseOrThrow(UpsertStatutoryConfigSchema, body);
     return this.payroll.createStatutoryConfig(getAuthContext(req), input);
+  }
+
+  @Put('statutory-configs/:configId')
+  updateStatutoryConfig(
+    @Param('configId') configId: string,
+    @Body() body: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const input = parseOrThrow(UpsertStatutoryConfigSchema, body);
+    return this.payroll.updateStatutoryConfig(getAuthContext(req), parseUuid(configId, 'statutory config'), input);
+  }
+
+  @Delete('statutory-configs/:configId')
+  deleteStatutoryConfig(@Param('configId') configId: string, @Req() req: AuthFastifyRequest) {
+    return this.payroll.deleteStatutoryConfig(getAuthContext(req), parseUuid(configId, 'statutory config'));
+  }
+
+  @Post('runs/:runId/recalculate-rates')
+  recalculateRunRates(@Param('runId') runId: string, @Req() req: AuthFastifyRequest) {
+    return this.payroll.recalculateRunRates(getAuthContext(req), parseUuid(runId, 'payroll run'));
   }
 
   // ---- Staff Payroll Profiles ----
@@ -354,15 +385,35 @@ export class PayrollController {
   }
 
   @Get('entries/:entryId/payslip-pdf')
-  downloadPayslipPdf(
+  async downloadPayslipPdf(
     @Param('entryId') entryId: string,
+    @Query('template') templateParam: string | undefined,
     @Req() req: AuthFastifyRequest,
     @Res() reply: FastifyReply
   ) {
     const ctx = getAuthContext(req);
     const validId = parseUuid(entryId, 'entry');
     const resolved = this.payroll.resolvePayslipForDownload(ctx, validId);
-    const buf = this.storage.readPdf(resolved.storageKey);
+    const requestedTemplate =
+      templateParam && (PAYSLIP_TEMPLATES as readonly string[]).includes(templateParam)
+        ? (templateParam as PayslipTemplateKey)
+        : undefined;
+
+    let buf: Buffer | null = null;
+    if (requestedTemplate) {
+      buf = await this.worker.renderEntryBuffer(resolved.schoolId, validId, requestedTemplate);
+    } else {
+      const cacheFresh =
+        resolved.templateVersion >= PAYSLIP_TEMPLATE_VERSION &&
+        resolved.templateKey === resolved.activeTemplate;
+      buf = cacheFresh ? this.storage.readPdf(resolved.storageKey) : null;
+      if (!buf) {
+        const ok = await this.worker.processEntry(resolved.schoolId, validId);
+        if (ok) {
+          buf = this.storage.readPdf(resolved.storageKey);
+        }
+      }
+    }
     if (!buf) {
       throw new ApiError(404, 'PAYSLIP_FILE_MISSING', 'Payslip file could not be loaded.');
     }

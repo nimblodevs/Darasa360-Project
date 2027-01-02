@@ -5,7 +5,12 @@ import type { DomainEventBus } from '../../events/domain-event-bus.ts';
 import type { AuditService } from '../audit/index.ts';
 import type { PostSystemJournalInput } from '../ledger/index.ts';
 import { applyLoanRepayment, computeScheduledLoanInstallments } from './engines/deduction-ledger.engine.ts';
-import { findKenyaBank, getKenyaBanks, maskTail } from './engines/export.engine.ts';
+import {
+  findKenyaBank,
+  formatCombinedBankBranchCode,
+  getKenyaBanks,
+  maskTail,
+} from './engines/export.engine.ts';
 import { calculateProration, prorateAmountCents } from './engines/proration.engine.ts';
 import { calculateKenyaPayroll } from './engines/statutory-kenya.engine.ts';
 import type { PayrollRepository } from './payroll.repository.ts';
@@ -162,11 +167,41 @@ export class PayrollService {
     return this.repo.listStatutoryConfigs(schoolId);
   }
 
+  private assertValidPayeBands(bands: KenyaStatutoryRateConfig['paye']['bands']): void {
+    if (bands.length === 0) {
+      throw new ApiError(400, 'INVALID_PAYE_BANDS', 'At least one PAYE tax band is required.');
+    }
+    for (let i = 0; i < bands.length - 1; i += 1) {
+      if (bands[i].bandWidthCents === null || bands[i].bandWidthCents! <= 0) {
+        throw new ApiError(
+          400,
+          'INVALID_PAYE_BANDS',
+          'Only the final PAYE tax band can be unbounded. Provide a positive width for earlier bands.'
+        );
+      }
+    }
+    if (bands[bands.length - 1].bandWidthCents !== null) {
+      throw new ApiError(
+        400,
+        'INVALID_PAYE_BANDS',
+        'The final PAYE tax band must have no upper limit to cover all higher earnings.'
+      );
+    }
+  }
+
   public createStatutoryConfig(
     ctx: AuthzContext,
     input: Omit<KenyaStatutoryRateConfig, 'id' | 'schoolId' | 'createdAt'>
   ): KenyaStatutoryRateConfig {
     assertPayrollApprove(ctx);
+    this.assertValidPayeBands(input.paye.bands);
+    if (input.nssf.tier2LimitCents < input.nssf.tier1LimitCents) {
+      throw new ApiError(
+        400,
+        'INVALID_NSSF_LIMITS',
+        'NSSF Tier II upper limit cannot be lower than Tier I limit.'
+      );
+    }
     const { organizationId, schoolId } = requireSchoolContext(ctx);
     const created = this.repo.insertStatutoryConfig({
       ...input,
@@ -186,6 +221,150 @@ export class PayrollService {
       requestId: ctx.requestId,
     });
     return created;
+  }
+
+  public updateStatutoryConfig(
+    ctx: AuthzContext,
+    configId: string,
+    input: Omit<KenyaStatutoryRateConfig, 'id' | 'schoolId' | 'createdAt'>
+  ): KenyaStatutoryRateConfig {
+    assertPayrollApprove(ctx);
+    this.assertValidPayeBands(input.paye.bands);
+    if (input.nssf.tier2LimitCents < input.nssf.tier1LimitCents) {
+      throw new ApiError(
+        400,
+        'INVALID_NSSF_LIMITS',
+        'NSSF Tier II upper limit cannot be lower than Tier I limit.'
+      );
+    }
+    const { organizationId, schoolId } = requireSchoolContext(ctx);
+    const existing = this.repo.findStatutoryConfigById(schoolId, configId);
+    if (!existing) {
+      throw new ApiError(404, 'STATUTORY_CONFIG_NOT_FOUND', 'Statutory rate schedule not found.');
+    }
+    if (existing.schoolId === null) {
+      throw new ApiError(
+        400,
+        'BUILTIN_RATE_PROTECTED',
+        'Built-in baseline rates cannot be edited directly. Duplicate this schedule with a new effective date instead.'
+      );
+    }
+    const updated = this.repo.updateStatutoryConfig({
+      ...input,
+      id: existing.id,
+      schoolId,
+      createdAt: existing.createdAt,
+    });
+    this.audit.record({
+      organizationId,
+      schoolId,
+      campusId: ctx.campusId,
+      actorUserId: ctx.userId,
+      action: 'payroll.statutory_config.updated',
+      entityType: 'statutory_rate_config',
+      entityId: updated.id,
+      metadata: { label: updated.label, effectiveFrom: updated.effectiveFrom },
+      requestId: ctx.requestId,
+    });
+    return updated;
+  }
+
+  public deleteStatutoryConfig(ctx: AuthzContext, configId: string): { deleted: boolean } {
+    assertPayrollApprove(ctx);
+    const { organizationId, schoolId } = requireSchoolContext(ctx);
+    const existing = this.repo.findStatutoryConfigById(schoolId, configId);
+    if (!existing) {
+      throw new ApiError(404, 'STATUTORY_CONFIG_NOT_FOUND', 'Statutory rate schedule not found.');
+    }
+    if (existing.schoolId === null) {
+      throw new ApiError(
+        400,
+        'BUILTIN_RATE_PROTECTED',
+        'Built-in baseline rates cannot be deleted.'
+      );
+    }
+    const usedByFinalizedRun = this.repo
+      .listRuns(schoolId)
+      .some(
+        (r) =>
+          r.rateConfigId === configId &&
+          (r.status === 'SUBMITTED' || r.status === 'APPROVED' || r.status === 'PAID')
+      );
+    if (usedByFinalizedRun) {
+      throw new ApiError(
+        409,
+        'STATUTORY_CONFIG_IN_USE',
+        'This schedule is referenced by a submitted, approved, or paid payroll run and cannot be deleted.'
+      );
+    }
+    const deleted = this.repo.deleteStatutoryConfig(schoolId, configId);
+    this.audit.record({
+      organizationId,
+      schoolId,
+      campusId: ctx.campusId,
+      actorUserId: ctx.userId,
+      action: 'payroll.statutory_config.deleted',
+      entityType: 'statutory_rate_config',
+      entityId: configId,
+      metadata: { label: existing.label, effectiveFrom: existing.effectiveFrom },
+      requestId: ctx.requestId,
+    });
+    return { deleted };
+  }
+
+  public recalculateRunRates(
+    ctx: AuthzContext,
+    runId: string
+  ): { run: PayrollRunRecord; rateConfig: KenyaStatutoryRateConfig; updatedEntries: number } {
+    assertPayrollPrepare(ctx);
+    const { organizationId, schoolId } = requireSchoolContext(ctx);
+    const run = this.repo.findRunById(schoolId, runId);
+    if (!run) throw new ApiError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run not found.');
+    assertPayrollCampusAccess(ctx, run.campusId);
+    this.assertEditable(run);
+
+    const settings = this.repo.getSettings(schoolId, organizationId);
+    const rateConfig = this.repo.getStatutoryConfigForPeriod(
+      schoolId,
+      run.periodYear,
+      run.periodMonth
+    );
+    const entries = this.repo.listEntriesByRun(schoolId, runId);
+
+    const saved = this.repo.transaction(() => {
+      for (const entry of entries) {
+        const nextEntry = this.computeEntryAmounts(entry, rateConfig, settings);
+        if (nextEntry.netPayCents < 0) {
+          throw new ApiError(
+            400,
+            'NEGATIVE_NET_PAY',
+            `Applying "${rateConfig.label}" would cause negative net pay for ${entry.fullName}. Adjust deductions before recalculating.`
+          );
+        }
+        this.repo.updateEntry(schoolId, entry.id, nextEntry);
+      }
+      this.repo.updateRun(schoolId, runId, { rateConfigId: rateConfig.id });
+      return this.repo.rollupRunTotals(schoolId, runId)!;
+    });
+
+    this.audit.record({
+      organizationId,
+      schoolId,
+      campusId: run.campusId,
+      actorUserId: ctx.userId,
+      action: 'payroll.run.rates_recalculated',
+      entityType: 'payroll_run',
+      entityId: run.id,
+      metadata: {
+        runNumber: run.runNumber,
+        rateConfigId: rateConfig.id,
+        rateConfigLabel: rateConfig.label,
+        updatedEntries: entries.length,
+      },
+      requestId: ctx.requestId,
+    });
+
+    return { run: saved, rateConfig, updatedEntries: entries.length };
   }
 
   // ---- Staff Payroll Profiles (references existing staff_profiles without duplicating identity) ----
@@ -239,6 +418,11 @@ export class PayrollService {
       bankCode: profile?.bankCode ?? null,
       bankName: bank?.shortName ?? null,
       bankBranchCode: profile?.bankBranchCode ?? null,
+      bankBranchCombined: formatCombinedBankBranchCode(
+        profile?.bankCode,
+        profile?.bankBranchCode,
+        profile?.paymentChannel ?? 'BANK'
+      ),
       bankAccountMasked: profile?.bankAccountMasked ?? null,
       mpesaPhoneMasked: profile?.mpesaPhoneMasked ?? null,
       voluntaryPensionCents: profile?.voluntaryPensionCents ?? 0,
@@ -1471,8 +1655,15 @@ export class PayrollService {
   public resolvePayslipForDownload(
     ctx: AuthzContext,
     entryId: string
-  ): { staffNumber: string; storageKey: string } {
-    const { schoolId } = requireSchoolContext(ctx);
+  ): {
+    schoolId: string;
+    staffNumber: string;
+    storageKey: string;
+    templateVersion: number;
+    templateKey: string;
+    activeTemplate: string;
+  } {
+    const { organizationId, schoolId } = requireSchoolContext(ctx);
     const entry = this.repo.findEntryById(schoolId, entryId);
     if (!entry) {
       throw new ApiError(404, 'PAYROLL_ENTRY_NOT_FOUND', 'Payslip entry not found.');
@@ -1496,9 +1687,14 @@ export class PayrollService {
       throw new ApiError(404, 'PAYSLIP_NOT_READY', 'Payslip PDF is not available yet.');
     }
 
+    const settings = this.repo.getSettings(schoolId, organizationId);
     return {
+      schoolId,
       staffNumber: entry.staffNumber,
       storageKey: entry.payslipStorageKey,
+      templateVersion: entry.payslipTemplateVersion ?? 1,
+      templateKey: entry.payslipTemplateKey ?? 'EXECUTIVE_GRID',
+      activeTemplate: settings.payslipTemplate ?? 'EXECUTIVE_GRID',
     };
   }
 

@@ -61,7 +61,11 @@ export class PayrollRepository {
   // ---- School Payroll Settings ----
   public getSettings(schoolId: string, organizationId: string): SchoolPayrollSettingsRecord {
     const existing = this.store.settings.find((s) => s.schoolId === schoolId);
-    if (existing) return existing;
+    if (existing) {
+      return existing.payslipTemplate
+        ? existing
+        : { ...existing, payslipTemplate: 'EXECUTIVE_GRID' };
+    }
     return {
       schoolId,
       organizationId,
@@ -75,6 +79,7 @@ export class PayrollRepository {
       enforcePayrollMakerChecker: true,
       defaultBankCode: '01',
       defaultBankAccountMasked: '',
+      payslipTemplate: 'EXECUTIVE_GRID',
       updatedAt: new Date().toISOString(),
     };
   }
@@ -94,7 +99,20 @@ export class PayrollRepository {
     );
     const hasDefault = custom.some((c) => c.id === KENYA_2026_STATUTORY_CONFIG.id);
     const all = hasDefault ? custom : [KENYA_2026_STATUTORY_CONFIG, ...custom];
-    return all.sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom));
+    return all.sort(
+      (a, b) =>
+        b.effectiveFrom.localeCompare(a.effectiveFrom) ||
+        b.createdAt.localeCompare(a.createdAt)
+    );
+  }
+
+  public findStatutoryConfigById(schoolId: string, id: string): KenyaStatutoryRateConfig | null {
+    if (id === KENYA_2026_STATUTORY_CONFIG.id) return KENYA_2026_STATUTORY_CONFIG;
+    return (
+      this.store.statutoryConfigs.find(
+        (c) => c.id === id && (c.schoolId === schoolId || c.schoolId === null)
+      ) ?? null
+    );
   }
 
   public getStatutoryConfigForPeriod(
@@ -104,14 +122,82 @@ export class PayrollRepository {
   ): KenyaStatutoryRateConfig {
     const periodDate = `${year}-${String(month).padStart(2, '0')}-28`;
     const candidates = this.listStatutoryConfigs(schoolId);
-    const matched = candidates.find((c) => c.effectiveFrom <= periodDate);
-    return matched ?? KENYA_2026_STATUTORY_CONFIG;
+    const pickLatest = (getDate: (c: KenyaStatutoryRateConfig) => string): KenyaStatutoryRateConfig => {
+      const eligible = candidates
+        .filter((c) => getDate(c) <= periodDate)
+        .sort(
+          (a, b) =>
+            getDate(b).localeCompare(getDate(a)) ||
+            b.createdAt.localeCompare(a.createdAt)
+        );
+      return eligible[0] ?? KENYA_2026_STATUTORY_CONFIG;
+    };
+
+    const base = pickLatest((c) => c.effectiveFrom);
+    const nssfSrc = pickLatest((c) => c.nssf.effectiveFrom ?? c.effectiveFrom);
+    const shifSrc = pickLatest((c) => c.shif.effectiveFrom ?? c.effectiveFrom);
+    const ahlSrc = pickLatest((c) => c.housingLevy.effectiveFrom ?? c.effectiveFrom);
+    const payeBandsSrc = pickLatest((c) => c.paye.effectiveFrom ?? c.effectiveFrom);
+    const reliefsSrc = pickLatest(
+      (c) => c.paye.reliefsEffectiveFrom ?? c.paye.effectiveFrom ?? c.effectiveFrom
+    );
+    const nitaSrc = pickLatest((c) => c.nitaEffectiveFrom ?? c.effectiveFrom);
+    const rtgsSrc = pickLatest((c) => c.rtgsEffectiveFrom ?? c.effectiveFrom);
+
+    return {
+      ...base,
+      nssf: nssfSrc.nssf,
+      shif: shifSrc.shif,
+      housingLevy: ahlSrc.housingLevy,
+      paye: {
+        bands: payeBandsSrc.paye.bands,
+        effectiveFrom: payeBandsSrc.paye.effectiveFrom ?? payeBandsSrc.effectiveFrom,
+        reliefsEffectiveFrom:
+          reliefsSrc.paye.reliefsEffectiveFrom ??
+          reliefsSrc.paye.effectiveFrom ??
+          reliefsSrc.effectiveFrom,
+        monthlyPersonalReliefCents: reliefsSrc.paye.monthlyPersonalReliefCents,
+        insuranceReliefRateBps: reliefsSrc.paye.insuranceReliefRateBps,
+        maxMonthlyInsuranceReliefCents: reliefsSrc.paye.maxMonthlyInsuranceReliefCents,
+        maxAllowablePensionCents: reliefsSrc.paye.maxAllowablePensionCents,
+        maxPensionPercentBps: reliefsSrc.paye.maxPensionPercentBps,
+        maxPostRetirementMedicalFundCents: reliefsSrc.paye.maxPostRetirementMedicalFundCents,
+        maxAllowableMortgageInterestCents: reliefsSrc.paye.maxAllowableMortgageInterestCents,
+        disabilityExemptionCents: reliefsSrc.paye.disabilityExemptionCents,
+      },
+      nitaEmployerLevyCents: nitaSrc.nitaEmployerLevyCents,
+      nitaEffectiveFrom: nitaSrc.nitaEffectiveFrom ?? nitaSrc.effectiveFrom,
+      rtgsThresholdCents: rtgsSrc.rtgsThresholdCents,
+      rtgsEffectiveFrom: rtgsSrc.rtgsEffectiveFrom ?? rtgsSrc.effectiveFrom,
+    };
   }
 
   public insertStatutoryConfig(config: KenyaStatutoryRateConfig): KenyaStatutoryRateConfig {
     this.store.statutoryConfigs.push(config);
     this.persist();
     return config;
+  }
+
+  public updateStatutoryConfig(config: KenyaStatutoryRateConfig): KenyaStatutoryRateConfig {
+    const idx = this.store.statutoryConfigs.findIndex(
+      (c) => c.id === config.id && c.schoolId === config.schoolId
+    );
+    if (idx === -1) {
+      throw new Error('Statutory configuration not found.');
+    }
+    this.store.statutoryConfigs[idx] = config;
+    this.persist();
+    return config;
+  }
+
+  public deleteStatutoryConfig(schoolId: string, id: string): boolean {
+    const idx = this.store.statutoryConfigs.findIndex(
+      (c) => c.id === id && c.schoolId === schoolId
+    );
+    if (idx === -1) return false;
+    this.store.statutoryConfigs.splice(idx, 1);
+    this.persist();
+    return true;
   }
 
   // ---- Profiles ----

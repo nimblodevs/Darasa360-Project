@@ -3,6 +3,7 @@ import {
   EFT_TEMPLATES,
   LOAN_STATUSES,
   PAYMENT_CHANNELS,
+  PAYSLIP_TEMPLATES,
   PROFILE_TIER2_OPTIONS,
   PRORATION_BASES,
   REMITTANCE_AUTHORITIES,
@@ -21,6 +22,7 @@ export const UpdatePayrollSettingsSchema = z.object({
   enforcePayrollMakerChecker: z.boolean().optional(),
   defaultBankCode: z.string().trim().max(10).optional(),
   defaultBankAccountMasked: z.string().trim().max(40).optional(),
+  payslipTemplate: z.enum(PAYSLIP_TEMPLATES).optional(),
 });
 
 export const UpsertStatutoryConfigSchema = z.object({
@@ -31,14 +33,17 @@ export const UpsertStatutoryConfigSchema = z.object({
     tier2LimitCents: z.number().int().min(0),
     employeeRateBps: z.number().int().min(0).max(5000),
     employerRateBps: z.number().int().min(0).max(5000),
+    effectiveFrom: isoDateSchema.optional(),
   }),
   shif: z.object({
     employeeRateBps: z.number().int().min(0).max(5000),
     minimumCents: z.number().int().min(0),
+    effectiveFrom: isoDateSchema.optional(),
   }),
   housingLevy: z.object({
     employeeRateBps: z.number().int().min(0).max(5000),
     employerRateBps: z.number().int().min(0).max(5000),
+    effectiveFrom: isoDateSchema.optional(),
   }),
   paye: z.object({
     bands: z.array(
@@ -47,6 +52,8 @@ export const UpsertStatutoryConfigSchema = z.object({
         rateBps: z.number().int().min(0).max(10000),
       })
     ).min(1),
+    effectiveFrom: isoDateSchema.optional(),
+    reliefsEffectiveFrom: isoDateSchema.optional(),
     monthlyPersonalReliefCents: z.number().int().min(0),
     insuranceReliefRateBps: z.number().int().min(0).max(10000),
     maxMonthlyInsuranceReliefCents: z.number().int().min(0),
@@ -57,7 +64,9 @@ export const UpsertStatutoryConfigSchema = z.object({
     disabilityExemptionCents: z.number().int().min(0),
   }),
   nitaEmployerLevyCents: z.number().int().min(0),
+  nitaEffectiveFrom: isoDateSchema.optional(),
   rtgsThresholdCents: z.number().int().positive().default(100_000_000),
+  rtgsEffectiveFrom: isoDateSchema.optional(),
 });
 
 export const UpsertStaffPayrollProfileSchema = z.object({

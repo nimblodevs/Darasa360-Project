@@ -28,9 +28,12 @@ export {
 export {
   getKenyaBanks,
   findKenyaBank,
+  resolveBankBranchCodes,
+  formatCombinedBankBranchCode,
   maskTail,
   sanitizeCsvText,
   toCsvLine,
+  type ResolvedBankBranchCodes,
   generateBankEftCsv,
   generateItaxP10MacroCsvs,
   generateNssfSf24Csv,

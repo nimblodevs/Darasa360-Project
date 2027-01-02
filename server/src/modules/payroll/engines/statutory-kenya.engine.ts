@@ -24,14 +24,17 @@ export const KENYA_2026_STATUTORY_CONFIG: KenyaStatutoryRateConfig = {
     tier2LimitCents: 10_800_000, // KES 108,000
     employeeRateBps: 600, // 6.00%
     employerRateBps: 600, // 6.00%
+    effectiveFrom: '2026-02-01',
   },
   shif: {
     employeeRateBps: 275, // 2.75%
     minimumCents: 30_000, // KES 300
+    effectiveFrom: '2024-10-01',
   },
   housingLevy: {
     employeeRateBps: 150, // 1.50%
     employerRateBps: 150, // 1.50%
+    effectiveFrom: '2024-03-19',
   },
   paye: {
     bands: [
@@ -41,6 +44,8 @@ export const KENYA_2026_STATUTORY_CONFIG: KenyaStatutoryRateConfig = {
       { bandWidthCents: 30_000_000, rateBps: 3250 }, // Next KES 300,000 (up to 800k) @ 32.5%
       { bandWidthCents: null, rateBps: 3500 }, // Above KES 800,000 @ 35%
     ],
+    effectiveFrom: '2023-07-01',
+    reliefsEffectiveFrom: '2024-12-27',
     monthlyPersonalReliefCents: 240_000, // KES 2,400
     insuranceReliefRateBps: 1500, // 15%
     maxMonthlyInsuranceReliefCents: 500_000, // KES 5,000
@@ -51,7 +56,9 @@ export const KENYA_2026_STATUTORY_CONFIG: KenyaStatutoryRateConfig = {
     disabilityExemptionCents: 15_000_000, // KES 150,000
   },
   nitaEmployerLevyCents: 5_000, // KES 50
+  nitaEffectiveFrom: '2024-01-01',
   rtgsThresholdCents: 100_000_000, // KES 1,000,000
+  rtgsEffectiveFrom: '2024-01-01',
   createdAt: '2026-02-01T00:00:00.000Z',
 };
 

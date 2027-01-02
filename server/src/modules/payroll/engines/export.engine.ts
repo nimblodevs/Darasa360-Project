@@ -20,7 +20,64 @@ export function getKenyaBanks(): KenyaBankInfo[] {
 export function findKenyaBank(bankCode: string | null | undefined): KenyaBankInfo | null {
   if (!bankCode) return null;
   const clean = bankCode.trim().padStart(2, '0');
-  return getKenyaBanks().find((b) => b.code === clean) ?? null;
+  return getKenyaBanks().find((b) => b.code === clean || b.eftCode === clean) ?? null;
+}
+
+export interface ResolvedBankBranchCodes {
+  bankCode: string;
+  branchCode: string;
+  /** Combined 5-digit BankCode + BranchCode sort format (e.g. "01100", "68001"). */
+  bankBranchCode: string;
+}
+
+/**
+ * Resolves separate and combined (BankCode + BranchCode) codes without double-prefixing.
+ * Supports both 3-digit branch codes (e.g. "100") and already-combined 5-digit codes (e.g. "01100").
+ */
+export function resolveBankBranchCodes(
+  bankCode: string | null | undefined,
+  bankBranchCode: string | null | undefined,
+  paymentChannel: 'BANK' | 'MPESA' = 'BANK'
+): ResolvedBankBranchCodes {
+  if (paymentChannel === 'MPESA') {
+    return { bankCode: 'MPESA', branchCode: '00000', bankBranchCode: '' };
+  }
+
+  const bank = findKenyaBank(bankCode);
+  const cbkCode = (bankCode ?? bank?.code ?? '01').trim().padStart(2, '0').slice(-2);
+  const eftCode = (bank?.eftCode ?? cbkCode).trim().padStart(2, '0').slice(-2);
+  const rawDigits = (bankBranchCode ?? '').replace(/\D/g, '');
+
+  let combined: string;
+  if (rawDigits.length >= 5) {
+    const firstFive = rawDigits.slice(0, 5);
+    // Normalize Equity-style CBK prefix (43xxx) to its EFT clearing prefix (68xxx)
+    combined =
+      cbkCode !== eftCode && firstFive.startsWith(cbkCode)
+        ? `${eftCode}${firstFive.slice(2)}`
+        : firstFive;
+  } else if (rawDigits.length > 0) {
+    combined = `${eftCode}${rawDigits.padStart(3, '0').slice(-3)}`;
+  } else if (bank?.defaultBranchCode) {
+    combined = bank.defaultBranchCode.replace(/\D/g, '').padStart(5, '0').slice(0, 5);
+  } else {
+    combined = `${eftCode}000`;
+  }
+
+  return {
+    bankCode: eftCode,
+    branchCode: combined.slice(2, 5),
+    bankBranchCode: combined,
+  };
+}
+
+export function formatCombinedBankBranchCode(
+  bankCode: string | null | undefined,
+  bankBranchCode: string | null | undefined,
+  paymentChannel: 'BANK' | 'MPESA' = 'BANK'
+): string | null {
+  if (paymentChannel === 'MPESA' || !bankCode) return null;
+  return resolveBankBranchCodes(bankCode, bankBranchCode, 'BANK').bankBranchCode;
 }
 
 export function maskTail(value: string | null | undefined, visibleTail = 4): string | null {
@@ -99,13 +156,13 @@ export function generateBankEftCsv(input: {
   let totalNetCents = 0;
 
   if (input.template === 'KCB_IBANK') {
-    lines.push(toCsvLine(['BENEFICIARY_NAME', 'BANK_CODE', 'BRANCH_CODE', 'ACCOUNT_NUMBER', 'AMOUNT_KES', 'PAYMENT_TYPE', 'REFERENCE', 'NARRATION']));
+    lines.push(toCsvLine(['BENEFICIARY_NAME', 'BANK_CODE', 'BRANCH_CODE', 'BANK_BRANCH_CODE', 'ACCOUNT_NUMBER', 'AMOUNT_KES', 'PAYMENT_TYPE', 'REFERENCE', 'NARRATION']));
   } else if (input.template === 'EQUITY_EAZZYBIZ') {
-    lines.push(toCsvLine(['Beneficiary Name', 'Account / Mobile', 'Bank Code', 'Branch Code', 'Amount', 'Transfer Channel', 'Narrative', 'Staff No']));
+    lines.push(toCsvLine(['Beneficiary Name', 'Account / Mobile', 'Bank Code', 'Branch Code', 'Bank + Branch Code', 'Amount', 'Transfer Channel', 'Narrative', 'Staff No']));
   } else if (input.template === 'COOP_NET') {
-    lines.push(toCsvLine(['STAFF_NO', 'PAYEE_NAME', 'EFT_BANK_CODE', 'BRANCH', 'ACCOUNT_NO', 'AMOUNT', 'RAIL', 'REMARKS']));
+    lines.push(toCsvLine(['STAFF_NO', 'PAYEE_NAME', 'EFT_BANK_CODE', 'BRANCH', 'BANK_BRANCH_CODE', 'ACCOUNT_NO', 'AMOUNT', 'RAIL', 'REMARKS']));
   } else {
-    lines.push(toCsvLine(['STAFF_NUMBER', 'FULL_NAME', 'BANK_NAME', 'BANK_CODE', 'BRANCH_CODE', 'ACCOUNT_OR_PHONE', 'AMOUNT_KES', 'CHANNEL', 'REFERENCE']));
+    lines.push(toCsvLine(['STAFF_NUMBER', 'FULL_NAME', 'BANK_NAME', 'BANK_CODE', 'BRANCH_CODE', 'BANK_BRANCH_CODE', 'ACCOUNT_OR_PHONE', 'AMOUNT_KES', 'CHANNEL', 'REFERENCE']));
   }
 
   for (const { entry, decryptedAccountOrPhone } of input.rows) {
@@ -115,8 +172,11 @@ export function generateBankEftCsv(input: {
     if (isRtgs) rtgsCount += 1;
 
     const bank = findKenyaBank(entry.bankCode);
-    const destCode = entry.paymentChannel === 'MPESA' ? 'MPESA' : (entry.bankCode ?? '01').padStart(2, '0');
-    const isIntraBank = entry.paymentChannel === 'BANK' && destCode === srcBank;
+    const codes = resolveBankBranchCodes(entry.bankCode, entry.bankBranchCode, entry.paymentChannel);
+    const destCode = codes.bankCode;
+    const isIntraBank =
+      entry.paymentChannel === 'BANK' &&
+      (destCode === srcBank || (entry.bankCode ?? '').padStart(2, '0') === srcBank);
     const rail =
       entry.paymentChannel === 'MPESA'
         ? 'MPESA'
@@ -128,18 +188,17 @@ export function generateBankEftCsv(input: {
 
     const cleanName = sanitizeUpperAscii(entry.fullName, 70);
     const amount = formatCentsDecimal(entry.netPayCents);
-    const branch = (entry.bankBranchCode || bank?.defaultBranchCode || '00000').slice(0, 5);
     const ref = sanitizeUpperAscii(`${input.runNumber}-${entry.staffNumber}`, 32);
     const narration = sanitizeUpperAscii(`SALARY ${period} ${entry.staffNumber}`, 50);
 
     if (input.template === 'KCB_IBANK') {
-      lines.push(toCsvLine([cleanName, destCode, branch, decryptedAccountOrPhone, amount, rail === 'IFT' ? 'OWN' : rail, ref, narration]));
+      lines.push(toCsvLine([cleanName, destCode, codes.branchCode, codes.bankBranchCode, decryptedAccountOrPhone, amount, rail === 'IFT' ? 'OWN' : rail, ref, narration]));
     } else if (input.template === 'EQUITY_EAZZYBIZ') {
-      lines.push(toCsvLine([cleanName, decryptedAccountOrPhone, bank?.eftCode ?? destCode, branch, amount, rail, narration, entry.staffNumber]));
+      lines.push(toCsvLine([cleanName, decryptedAccountOrPhone, destCode, codes.branchCode, codes.bankBranchCode, amount, rail, narration, entry.staffNumber]));
     } else if (input.template === 'COOP_NET') {
-      lines.push(toCsvLine([entry.staffNumber, cleanName, bank?.eftCode ?? destCode, branch, decryptedAccountOrPhone, amount, rail, narration]));
+      lines.push(toCsvLine([entry.staffNumber, cleanName, destCode, codes.branchCode, codes.bankBranchCode, decryptedAccountOrPhone, amount, rail, narration]));
     } else {
-      lines.push(toCsvLine([entry.staffNumber, cleanName, bank?.name ?? (entry.paymentChannel === 'MPESA' ? 'M-PESA' : 'OTHER'), destCode, branch, decryptedAccountOrPhone, amount, rail, ref]));
+      lines.push(toCsvLine([entry.staffNumber, cleanName, bank?.name ?? (entry.paymentChannel === 'MPESA' ? 'M-PESA' : 'OTHER'), destCode, codes.branchCode, codes.bankBranchCode, decryptedAccountOrPhone, amount, rail, ref]));
     }
   }
 
