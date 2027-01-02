@@ -76,6 +76,33 @@ export const UpsertStaffPayrollProfileSchema = z.object({
   otherAllowancesCents: z.number().int().min(0).default(0),
   isResident: z.boolean().default(true),
   isPrimaryEmployee: z.boolean().default(true),
+  staffEmployerType: z.enum(['BOM', 'TSC_SECONDED']).optional(),
+  secondaryFlatPayeRateBps: z.number().int().min(0).max(5000).nullable().optional(),
+  campusAllocations: z
+    .array(
+      z.object({
+        campusId: z.string().uuid(),
+        percentage: z.number().min(0.01).max(100),
+      })
+    )
+    .max(20)
+    .superRefine((items, ctx) => {
+      if (items.length === 0) return;
+      const seen = new Set<string>();
+      let sum = 0;
+      for (const item of items) {
+        if (seen.has(item.campusId)) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Duplicate campus in allocations.' });
+          return;
+        }
+        seen.add(item.campusId);
+        sum += item.percentage;
+      }
+      if (Math.abs(sum - 100) > 0.01) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Campus allocation percentages must total 100%.' });
+      }
+    })
+    .optional(),
   hasDisabilityExemption: z.boolean().default(false),
   disabilityCertificateRef: z.string().trim().max(80).nullable().optional(),
   nssfNumber: z.string().trim().max(40).nullable().optional(),
@@ -214,3 +241,35 @@ export const CrossCheckP10Schema = z.object({
 });
 
 export const EftTemplateParamSchema = z.enum(EFT_TEMPLATES);
+
+export const CreateBankChangeRequestSchema = z
+  .object({
+    paymentChannel: z.enum(PAYMENT_CHANNELS),
+    bankCode: z.string().trim().max(10).nullable().optional(),
+    bankBranchCode: z.string().trim().max(10).nullable().optional(),
+    bankAccountNumber: z.string().trim().max(32).nullable().optional(),
+    mpesaPhone: z.string().trim().max(20).nullable().optional(),
+    reason: z.string().trim().min(3, 'Provide a reason for updating your payment details.').max(500),
+  })
+  .superRefine((val, ctx) => {
+    if (val.paymentChannel === 'BANK') {
+      if (!val.bankCode || !val.bankAccountNumber) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Bank and account number are required for bank transfers.',
+          path: ['bankAccountNumber'],
+        });
+      }
+    } else if (!val.mpesaPhone) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'M-Pesa phone number is required for M-Pesa disbursement.',
+        path: ['mpesaPhone'],
+      });
+    }
+  });
+
+export const ReviewBankChangeRequestSchema = z.object({
+  decision: z.enum(['APPROVE', 'REJECT']),
+  reviewNote: z.string().trim().max(500).optional(),
+});

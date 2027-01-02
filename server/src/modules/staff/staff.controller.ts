@@ -16,14 +16,22 @@ import {
 import type { FastifyReply } from 'fastify';
 import {
   archiveStaffSchema,
+  createStaffLeaveRequestSchema,
   createStaffSchema,
   createTeacherAssignmentSchema,
+  reviewStaffLeaveRequestSchema,
   staffDocumentSchema,
   updateStaffSchema,
+  upsertLeaveEntitlementSchema,
 } from './staff.schema.ts';
 import type { ConfigService } from '../../config/config.service.ts';
 import type { DarasaDatabase } from '../../core/db.ts';
 import { ApiError } from '../../core/errors.ts';
+import {
+  assertNotStaffPreviewMutation,
+  listRolePreviewCandidates,
+  resolveEffectiveStaffSubject,
+} from '../../common/utils/role-preview.ts';
 import {
   createMedicalHistorySchema,
   createMedicalLeaveSchema,
@@ -36,6 +44,7 @@ import type { MembershipService } from '../memberships/index.ts';
 import {
   buildStaffExportColumns,
   formatStaffStatusLabel,
+  type ComplianceAlertsWorker,
   type StaffService,
 } from './index.ts';
 import { JwtAuthGuard } from '../../common/guards/auth.guard.ts';
@@ -68,9 +77,298 @@ export class StaffController {
     @Inject(TOKENS.DB) private readonly db: DarasaDatabase,
     @Inject(TOKENS.CONFIG) private readonly config: ConfigService,
     @Inject(TOKENS.STAFF) private readonly staff: StaffService,
+    @Inject(TOKENS.STAFF_COMPLIANCE_WORKER) private readonly complianceWorker: ComplianceAlertsWorker,
     @Inject(TOKENS.AUTHZ) private readonly authz: AuthzService,
     @Inject(TOKENS.MEMBERSHIPS) private readonly memberships: MembershipService
   ) {}
+
+  // ---- Staff Self-Service (Own Contract, Compliance Docs & Leave) ----
+  @Get('staff/me/preview-candidates')
+  getPreviewCandidates(@Req() req: AuthFastifyRequest) {
+    const ctx = getAuthContext(req);
+    return listRolePreviewCandidates(this.db, ctx);
+  }
+
+  @Get('staff/me/profile')
+  getMyStaffProfile(
+    @Query('viewAsStaffId') viewAsStaffId: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    if (!ctx.schoolId) {
+      throw new ApiError(400, 'SCHOOL_CONTEXT_REQUIRED', 'An active school context is required.');
+    }
+    const subject = resolveEffectiveStaffSubject(this.db, ctx, viewAsStaffId);
+    return this.staff.getSelfProfile(ctx.schoolId, subject.userId);
+  }
+
+  @Get('staff/me/documents/:documentId')
+  downloadMyStaffDocument(
+    @Param('documentId') documentId: string,
+    @Query('viewAsStaffId') viewAsStaffId: string | undefined,
+    @Req() req: AuthFastifyRequest,
+    @Res() reply: FastifyReply
+  ) {
+    const ctx = getAuthContext(req);
+    if (!ctx.schoolId) {
+      throw new ApiError(400, 'SCHOOL_CONTEXT_REQUIRED', 'An active school context is required.');
+    }
+    const subject = resolveEffectiveStaffSubject(this.db, ctx, viewAsStaffId);
+    const doc = this.staff.getSelfDocument(ctx.schoolId, subject.userId, documentId);
+    const base64 = doc.dataUrl.split(',')[1] ?? '';
+    const buffer = Buffer.from(base64, 'base64');
+    const ext =
+      doc.mimeType === 'application/pdf'
+        ? 'pdf'
+        : doc.mimeType === 'image/jpeg'
+          ? 'jpg'
+          : doc.mimeType === 'image/webp'
+            ? 'webp'
+            : 'png';
+    const baseName = doc.name
+      .replace(/\.[^.]+$/, '')
+      .replace(/[^a-zA-Z0-9._-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 80) || 'document';
+    const safeName = `${baseName}.${ext}`;
+    return reply
+      .header('Content-Type', doc.mimeType)
+      .header('Content-Disposition', `attachment; filename="${safeName}"`)
+      .header('X-Content-Type-Options', 'nosniff')
+      .send(buffer);
+  }
+
+  @Get('staff/me/leave-summary')
+  getMyLeaveSummary(
+    @Query('year') yearParam: string | undefined,
+    @Query('viewAsStaffId') viewAsStaffId: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    if (!ctx.organizationId || !ctx.schoolId) {
+      throw new ApiError(400, 'SCHOOL_CONTEXT_REQUIRED', 'An active school context is required.');
+    }
+    const subject = resolveEffectiveStaffSubject(this.db, ctx, viewAsStaffId);
+    const parsedYear = Number(yearParam);
+    const year = Number.isInteger(parsedYear) && parsedYear >= 2024 && parsedYear <= 2100
+      ? parsedYear
+      : new Date().getFullYear();
+    return this.staff.getSelfLeaveSummary(ctx.schoolId, ctx.organizationId, subject.userId, year);
+  }
+
+  @Post('staff/me/leave-requests')
+  @HttpCode(201)
+  submitMyLeaveRequest(
+    @Query('viewAsStaffId') viewAsStaffId: string | undefined,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    if (!ctx.organizationId || !ctx.schoolId) {
+      throw new ApiError(400, 'SCHOOL_CONTEXT_REQUIRED', 'An active school context is required.');
+    }
+    assertNotStaffPreviewMutation(ctx, viewAsStaffId);
+    const body = createStaffLeaveRequestSchema.parse(rawBody);
+    const request = this.staff.submitSelfLeaveRequest({
+      organizationId: ctx.organizationId,
+      schoolId: ctx.schoolId,
+      category: body.category,
+      startDate: body.startDate,
+      endDate: body.endDate,
+      reason: body.reason,
+      attachment: body.attachment ?? null,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { request };
+  }
+
+  @Get('staff/leave-requests/:requestId/attachment')
+  downloadLeaveAttachment(
+    @Param('requestId') requestId: string,
+    @Query('viewAsStaffId') viewAsStaffId: string | undefined,
+    @Req() req: AuthFastifyRequest,
+    @Res() reply: FastifyReply
+  ) {
+    const ctx = getAuthContext(req);
+    if (!ctx.schoolId) {
+      throw new ApiError(400, 'SCHOOL_CONTEXT_REQUIRED', 'An active school context is required.');
+    }
+    const subject = resolveEffectiveStaffSubject(this.db, ctx, viewAsStaffId);
+    const canManageStaff = ctx.isPlatformAdmin || ctx.permissions.includes('staff.manage');
+    let allowedCampusIds: string[] | null = ctx.authorizedCampusIds ?? null;
+    if (canManageStaff && !ctx.isPlatformAdmin) {
+      try {
+        allowedCampusIds = resolveSchoolScopeAndPermission(
+          ctx,
+          ctx.schoolId,
+          'staff.read',
+          this.authz,
+          this.memberships
+        ).allowedCampusIds;
+      } catch {
+        allowedCampusIds = ctx.authorizedCampusIds ?? null;
+      }
+    }
+    const file = this.staff.getLeaveAttachment(
+      ctx.schoolId,
+      requestId,
+      subject.userId,
+      canManageStaff,
+      allowedCampusIds
+    );
+    const base64 = file.dataUrl.split(',')[1] ?? '';
+    const buffer = Buffer.from(base64, 'base64');
+    const ext =
+      file.mimeType === 'application/pdf'
+        ? 'pdf'
+        : file.mimeType === 'image/jpeg'
+          ? 'jpg'
+          : file.mimeType === 'image/webp'
+            ? 'webp'
+            : 'png';
+    const baseName = file.name
+      .replace(/\.[^.]+$/, '')
+      .replace(/[^a-zA-Z0-9._-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 80) || 'medical-note';
+    const safeName = `${baseName}.${ext}`;
+    return reply
+      .header('Content-Type', file.mimeType)
+      .header('Content-Disposition', `attachment; filename="${safeName}"`)
+      .header('X-Content-Type-Options', 'nosniff')
+      .send(buffer);
+  }
+
+  // ---- Compliance Expiry Alerts (30-Day Background Worker) ----
+  @Get('schools/:schoolId/staff/compliance-alerts')
+  listComplianceAlerts(
+    @Param('schoolId') schoolId: string,
+    @Query('days') daysParam: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.read',
+      this.authz,
+      this.memberships
+    );
+    const parsedDays = Number(daysParam);
+    const windowDays = Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 180 ? parsedDays : 30;
+    const alerts = this.complianceWorker.listAlerts(schoolId, allowedCampusIds, windowDays);
+    return {
+      windowDays,
+      expiredCount: alerts.filter((a) => a.severity === 'EXPIRED').length,
+      expiringSoonCount: alerts.filter((a) => a.severity === 'EXPIRING_SOON').length,
+      alerts,
+    };
+  }
+
+  @Post('schools/:schoolId/staff/compliance-alerts/run')
+  @HttpCode(200)
+  runComplianceAlertsScan(
+    @Param('schoolId') schoolId: string,
+    @Query('days') daysParam: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    resolveSchoolScopeAndPermission(ctx, schoolId, 'staff.manage', this.authz, this.memberships);
+    const parsedDays = Number(daysParam);
+    const windowDays = Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 180 ? parsedDays : 30;
+    return this.complianceWorker.runScan(schoolId, windowDays);
+  }
+
+  // ---- HR Leave Approval Queue & Entitlements ----
+  @Get('schools/:schoolId/staff/leave-requests')
+  listSchoolLeaveRequests(
+    @Param('schoolId') schoolId: string,
+    @Query('status') statusParam: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.read',
+      this.authz,
+      this.memberships
+    );
+    const status =
+      statusParam === 'PENDING' || statusParam === 'APPROVED' || statusParam === 'REJECTED'
+        ? statusParam
+        : undefined;
+    return { requests: this.staff.listSchoolLeaveRequests(schoolId, allowedCampusIds, status) };
+  }
+
+  @Post('schools/:schoolId/staff/leave-requests/:requestId/review')
+  @HttpCode(200)
+  reviewStaffLeaveRequest(
+    @Param('schoolId') schoolId: string,
+    @Param('requestId') requestId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    const body = reviewStaffLeaveRequestSchema.parse(rawBody);
+    const request = this.staff.reviewLeaveRequest({
+      organizationId,
+      schoolId,
+      leaveRequestId: requestId,
+      allowedCampusIds,
+      reviewerName: ctx.fullName || ctx.email,
+      decision: body.decision,
+      reviewNote: body.reviewNote,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { request };
+  }
+
+  @Patch('schools/:schoolId/staff/:staffId/leave-entitlements')
+  upsertStaffLeaveEntitlement(
+    @Param('schoolId') schoolId: string,
+    @Param('staffId') staffId: string,
+    @Body() rawBody: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
+      ctx,
+      schoolId,
+      'staff.manage',
+      this.authz,
+      this.memberships
+    );
+    const body = upsertLeaveEntitlementSchema.parse(rawBody);
+    const entitlement = this.staff.upsertLeaveEntitlement({
+      organizationId,
+      schoolId,
+      staffId,
+      allowedCampusIds,
+      year: body.year,
+      annualDays: body.annualDays,
+      sickDays: body.sickDays,
+      compassionateDays: body.compassionateDays,
+      actorUserId: ctx.userId,
+      requestId: req.requestId,
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+    });
+    return { entitlement };
+  }
 
   @Get('schools/:schoolId/staff')
   listStaff(

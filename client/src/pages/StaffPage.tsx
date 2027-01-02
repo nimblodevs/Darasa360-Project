@@ -37,6 +37,10 @@ import {
   StaffDetailModal,
   type StaffDetailRecord,
 } from '../components/StaffDetailModal.tsx';
+import {
+  ComplianceAlertsPanel,
+  StaffLeaveQueuePanel,
+} from '../components/staff/ComplianceAndLeavePanels.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { VerifiedContactField } from '../components/VerifiedContactField.tsx';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
@@ -120,6 +124,7 @@ export function StaffPage() {
     return 'active';
   });
 
+  const [staffViewTab, setStaffViewTab] = useState<'directory' | 'alerts' | 'leaves'>('directory');
   const [addOpen, setAddOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [selectedStaff, setSelectedStaff] = useState<StaffDetailRecord | null>(null);
@@ -1022,7 +1027,51 @@ export function StaffPage() {
             }
           />
 
-          {/* Unified Staff Directory Table */}
+          {/* Staff Module View Switcher */}
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-xl w-fit">
+            {(
+              [
+                { id: 'directory', label: 'Directory' },
+                { id: 'alerts', label: 'Compliance Alerts' },
+                { id: 'leaves', label: 'Leave Requests' },
+              ] as const
+            ).map((tab) => {
+              const active = staffViewTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStaffViewTab(tab.id)}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                    active
+                      ? 'bg-white dark:bg-slate-900 text-[#1B6E1B] dark:text-[#4ade80] shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {staffViewTab === 'alerts' ? (
+            selectedSchoolId && !isAllSchools ? (
+              <ComplianceAlertsPanel schoolId={selectedSchoolId} canManage={canManage} />
+            ) : (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 text-sm text-slate-600 dark:text-slate-300">
+                Select a specific school above to view or run 30-day compliance expiry alerts.
+              </div>
+            )
+          ) : staffViewTab === 'leaves' ? (
+            selectedSchoolId && !isAllSchools ? (
+              <StaffLeaveQueuePanel schoolId={selectedSchoolId} canManage={canManage} />
+            ) : (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 text-sm text-slate-600 dark:text-slate-300">
+                Select a specific school above to review staff leave requests.
+              </div>
+            )
+          ) : (
+          /* Unified Staff Directory Table */
           <DataTable
             columns={columns}
             rows={staffList}
@@ -1158,6 +1207,7 @@ export function StaffPage() {
               ) : undefined
             }
           />
+          )}
         </div>
       )}
 

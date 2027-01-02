@@ -6,10 +6,25 @@ export {
   type UpdateStaffInput,
   type AssignTeacherInput,
 } from './staff.service.ts';
+export {
+  ComplianceAlertsWorker,
+  type ComplianceAlertScanResult,
+} from './compliance-alerts.worker.ts';
 export type {
+  CampusAllocation,
   EmploymentType,
+  StaffComplianceAlertItemType,
+  StaffComplianceAlertRecord,
+  StaffComplianceAlertSeverity,
   StaffDocumentRecord,
   StaffDocumentType,
+  StaffEmployerType,
+  StaffLeaveBalanceItem,
+  StaffLeaveCategory,
+  StaffLeaveEntitlementRecord,
+  StaffLeaveRequestRecord,
+  StaffLeaveRequestStatus,
+  StaffLeaveRequestView,
   StaffProfileRecord,
   StaffStatus,
   StaffWithAssignments,

@@ -1,4 +1,5 @@
 import type { AuthzContext } from '../../common/types/authz-context.ts';
+import { resolveEffectiveStaffSubject } from '../../common/utils/role-preview.ts';
 import { generateUuid } from '../../core/crypto.ts';
 import { ApiError } from '../../core/errors.ts';
 import type { DomainEventBus } from '../../events/domain-event-bus.ts';
@@ -28,6 +29,8 @@ import {
   type PayrollRunStatus,
   type ProfileTier2Destination,
   type SchoolPayrollSettingsRecord,
+  type StaffBankChangeRequestRecord,
+  type StaffBankChangeRequestView,
   type StaffLoanRecord,
   type StaffPayrollProfileRecord,
   type StaffPayrollProfileView,
@@ -383,10 +386,29 @@ export class PayrollService {
       contractEndDate?: string | null;
       nationalIdNumber?: string | null;
       kraPin?: string | null;
+      staffEmployerType?: 'BOM' | 'TSC_SECONDED';
+      campusAllocations?: Array<{ campusId: string; campusName?: string; percentage: number }>;
     },
     profile: StaffPayrollProfileRecord | null
   ): StaffPayrollProfileView {
     const bank = findKenyaBank(profile?.bankCode);
+    const campusMap = new Map(
+      this.repo
+        .getDb()
+        .tables.campuses.filter((c) => c.schoolId === schoolId && c.deletedAt === null)
+        .map((c) => [c.id, c.name])
+    );
+    const rawAllocations =
+      profile?.campusAllocations && profile.campusAllocations.length > 0
+        ? profile.campusAllocations
+        : staff.campusAllocations && staff.campusAllocations.length > 0
+          ? staff.campusAllocations
+          : [{ campusId: staff.campusId, percentage: 100 }];
+    const campusAllocations = rawAllocations.map((a) => ({
+      campusId: a.campusId,
+      campusName: campusMap.get(a.campusId) ?? 'Campus',
+      percentage: a.percentage,
+    }));
     return {
       id: profile?.id ?? `unconfigured:${staff.id}`,
       organizationId: profile?.organizationId ?? '',
@@ -409,6 +431,9 @@ export class PayrollService {
       otherAllowancesCents: profile?.otherAllowancesCents ?? 0,
       isResident: profile?.isResident ?? true,
       isPrimaryEmployee: profile?.isPrimaryEmployee ?? true,
+      staffEmployerType: profile?.staffEmployerType ?? staff.staffEmployerType ?? 'BOM',
+      secondaryFlatPayeRateBps: profile?.secondaryFlatPayeRateBps ?? null,
+      campusAllocations,
       hasDisabilityExemption: profile?.hasDisabilityExemption ?? false,
       disabilityCertificateRef: profile?.disabilityCertificateRef ?? null,
       nssfNumberMasked: profile?.nssfNumberMasked ?? null,
@@ -475,6 +500,9 @@ export class PayrollService {
       otherAllowancesCents: number;
       isResident: boolean;
       isPrimaryEmployee: boolean;
+      staffEmployerType?: 'BOM' | 'TSC_SECONDED';
+      secondaryFlatPayeRateBps?: number | null;
+      campusAllocations?: Array<{ campusId: string; percentage: number }>;
       hasDisabilityExemption: boolean;
       disabilityCertificateRef?: string | null;
       nssfNumber?: string | null;
@@ -528,19 +556,48 @@ export class PayrollService {
       ? this.repo.encrypt(input.mpesaPhone.replace(/\s+/g, ''))
       : existing?.mpesaPhoneEncrypted ?? null;
 
+    let validatedAllocations = input.campusAllocations ?? existing?.campusAllocations ?? staff.campusAllocations;
+    if (input.campusAllocations && input.campusAllocations.length > 0) {
+      const validCampusIds = new Set(
+        this.repo
+          .getDb()
+          .tables.campuses.filter((c) => c.schoolId === schoolId && c.deletedAt === null)
+          .map((c) => c.id)
+      );
+      for (const a of input.campusAllocations) {
+        if (!validCampusIds.has(a.campusId)) {
+          throw new ApiError(400, 'INVALID_CAMPUS_ALLOCATION', 'Allocation campus does not belong to this school.');
+        }
+      }
+      validatedAllocations = input.campusAllocations.map((a) => ({
+        campusId: a.campusId,
+        percentage: Math.round(a.percentage * 100) / 100,
+      }));
+    }
+
+    const resolvedEmployerType =
+      input.staffEmployerType ?? existing?.staffEmployerType ?? staff.staffEmployerType ?? 'BOM';
+    const resolvedSecondaryRateBps =
+      input.secondaryFlatPayeRateBps !== undefined
+        ? input.secondaryFlatPayeRateBps
+        : existing?.secondaryFlatPayeRateBps ?? (resolvedEmployerType === 'TSC_SECONDED' && !input.isPrimaryEmployee ? 3000 : null);
+
     const record: StaffPayrollProfileRecord = {
       id: existing?.id ?? generateUuid(),
       organizationId,
       schoolId,
       campusId: staff.campusId,
       staffId: staff.id,
-      userId: staff.userId ?? null,
+      userId: staff.userId ?? existing?.userId ?? null,
       basicSalaryCents: input.basicSalaryCents,
       housingAllowanceCents: input.housingAllowanceCents,
       transportAllowanceCents: input.transportAllowanceCents,
       otherAllowancesCents: input.otherAllowancesCents,
       isResident: input.isResident,
       isPrimaryEmployee: input.isPrimaryEmployee,
+      staffEmployerType: resolvedEmployerType,
+      secondaryFlatPayeRateBps: input.isPrimaryEmployee ? null : resolvedSecondaryRateBps,
+      campusAllocations: validatedAllocations,
       hasDisabilityExemption: input.hasDisabilityExemption,
       disabilityCertificateRef: input.disabilityCertificateRef ?? null,
       nssfNumberEncrypted: nssfEnc,
@@ -744,6 +801,9 @@ export class PayrollService {
         // Tier II is ALWAYS mandatory under NSSF Act 2013; contracting out routes Tier II to RBA instead of waiving it.
         nssfTier1Only: false,
         isResident: entry.isResident,
+        isPrimaryEmployee: entry.isPrimaryEmployee,
+        staffEmployerType: entry.staffEmployerType,
+        secondaryFlatPayeRateBps: entry.secondaryFlatPayeRateBps,
         hasDisabilityExemption: entry.hasDisabilityExemption,
         voluntaryPensionCents: entry.voluntaryPensionCents + customPreTaxDeductions,
         employerRbaMatchCents: entry.employerRbaMatchCents,
@@ -884,7 +944,13 @@ export class PayrollService {
     const entries: PayrollEntryRecord[] = [];
     for (const staff of activeStaff) {
       const profile = profilesByStaff.get(staff.id);
-      if (!profile || !profile.isActive || profile.basicSalaryCents <= 0) continue;
+      if (!profile || !profile.isActive) continue;
+      const totalBaseEarnings =
+        profile.basicSalaryCents +
+        profile.housingAllowanceCents +
+        profile.transportAllowanceCents +
+        profile.otherAllowancesCents;
+      if (totalBaseEarnings <= 0) continue;
 
       const proration = calculateProration({
         periodYear: input.periodYear,
@@ -917,6 +983,9 @@ export class PayrollService {
           // Tier II is ALWAYS calculated; resolvedTier2Dest determines whether it is remitted to NSSF or an RBA scheme.
           nssfTier1Only: false,
           isResident: profile.isResident,
+          isPrimaryEmployee: profile.isPrimaryEmployee,
+          staffEmployerType: profile.staffEmployerType ?? staff.staffEmployerType ?? 'BOM',
+          secondaryFlatPayeRateBps: profile.secondaryFlatPayeRateBps ?? null,
           hasDisabilityExemption: profile.hasDisabilityExemption,
           voluntaryPensionCents: profile.voluntaryPensionCents,
           employerRbaMatchCents: profile.employerRbaMatchCents,
@@ -959,6 +1028,14 @@ export class PayrollService {
         shaNumber: this.repo.decrypt(profile.shaNumberEncrypted) ?? '',
         isResident: profile.isResident,
         isPrimaryEmployee: profile.isPrimaryEmployee,
+        staffEmployerType: profile.staffEmployerType ?? staff.staffEmployerType ?? 'BOM',
+        secondaryFlatPayeRateBps: profile.secondaryFlatPayeRateBps ?? null,
+        campusAllocations:
+          profile.campusAllocations && profile.campusAllocations.length > 0
+            ? profile.campusAllocations
+            : staff.campusAllocations && staff.campusAllocations.length > 0
+              ? staff.campusAllocations
+              : [{ campusId: staff.campusId, percentage: 100 }],
         hasDisabilityExemption: profile.hasDisabilityExemption,
         paymentChannel: profile.paymentChannel,
         bankCode: profile.bankCode,
@@ -1391,9 +1468,81 @@ export class PayrollService {
             e.otherPostTaxDeductionsCents
         );
 
+        const campusNameById = new Map(
+          this.repo
+            .getDb()
+            .tables.campuses.filter((c) => c.schoolId === schoolId && c.deletedAt === null)
+            .map((c) => [c.id, c.name])
+        );
+        const allocateByCampus = (amountCents: number, entry: PayrollEntryRecord, map: Map<string, number>) => {
+          if (amountCents <= 0) return;
+          const allocs =
+            entry.campusAllocations && entry.campusAllocations.length > 0
+              ? entry.campusAllocations
+              : [{ campusId: entry.campusId || run.campusId || '', percentage: 100 }];
+          let allocated = 0;
+          let largestCampusId = allocs[0].campusId;
+          let largestPct = -1;
+          const shares: Array<{ campusId: string; cents: number }> = [];
+          for (const a of allocs) {
+            if (a.percentage > largestPct) {
+              largestPct = a.percentage;
+              largestCampusId = a.campusId;
+            }
+            const share = Math.round((amountCents * a.percentage) / 100);
+            shares.push({ campusId: a.campusId, cents: share });
+            allocated += share;
+          }
+          const remainder = amountCents - allocated;
+          if (remainder !== 0) {
+            const target = shares.find((s) => s.campusId === largestCampusId) ?? shares[0];
+            target.cents += remainder;
+          }
+          for (const s of shares) {
+            if (s.cents <= 0) continue;
+            const key = s.campusId || run.campusId || '';
+            map.set(key, (map.get(key) ?? 0) + s.cents);
+          }
+        };
+
+        const grossByCampus = new Map<string, number>();
+        const emprStatByCampus = new Map<string, number>();
+        for (const e of entries) {
+          allocateByCampus(e.grossPayCents, e, grossByCampus);
+          const eEmprStat =
+            e.nssfTotalEmployerCents +
+            e.housingLevyEmployerCents +
+            e.employerRbaMatchCents +
+            e.nitaEmployerLevyCents;
+          allocateByCampus(eEmprStat, e, emprStatByCampus);
+        }
+
+        const grossLines = Array.from(grossByCampus.entries()).map(([cid, cents]) => ({
+          accountCode: '5100',
+          debitCents: cents,
+          creditCents: 0,
+          campusId: cid || run.campusId,
+          description:
+            grossByCampus.size > 1
+              ? `Gross salaries & allowances (${campusNameById.get(cid) ?? 'Campus'})`
+              : 'Gross salaries & allowances',
+        }));
+
+        const emprStatLines = Array.from(emprStatByCampus.entries()).map(([cid, cents]) => ({
+          accountCode: '5110',
+          debitCents: cents,
+          creditCents: 0,
+          campusId: cid || run.campusId,
+          description:
+            emprStatByCampus.size > 1
+              ? `Employer NSSF/AHL/RBA/NITA (${campusNameById.get(cid) ?? 'Campus'})`
+              : 'Employer NSSF/AHL/RBA/NITA',
+        }));
+
+        void grossCents;
         const lines = [
-          { accountCode: '5100', debitCents: grossCents, creditCents: 0, description: 'Gross salaries & allowances' },
-          ...(emprStatutoryTotal > 0 ? [{ accountCode: '5110', debitCents: emprStatutoryTotal, creditCents: 0, description: 'Employer NSSF/AHL/RBA/NITA' }] : []),
+          ...grossLines,
+          ...(emprStatutoryTotal > 0 ? emprStatLines : []),
           ...(netPay > 0 ? [{ accountCode: '2110', debitCents: 0, creditCents: netPay, description: 'Net salaries payable' }] : []),
           ...(paye > 0 ? [{ accountCode: '2120', debitCents: 0, creditCents: paye, description: 'PAYE payable' }] : []),
           ...(empAhl + emprAhl > 0 ? [{ accountCode: '2125', debitCents: 0, creditCents: empAhl + emprAhl, description: 'AHL payable' }] : []),
@@ -1609,8 +1758,9 @@ export class PayrollService {
   }
 
   // ---- Staff Self-Service ----
-  public listMyPayslips(ctx: AuthzContext) {
+  public listMyPayslips(ctx: AuthzContext, viewAsStaffId?: string | null) {
     const { schoolId } = requireSchoolContext(ctx);
+    const subject = resolveEffectiveStaffSubject(this.repo.getDb(), ctx, viewAsStaffId);
     const paidRunIds = new Map(
       this.repo
         .listRuns(schoolId)
@@ -1621,7 +1771,7 @@ export class PayrollService {
     const mine = this.repo.store.entries
       .filter((e) => {
         if (e.schoolId !== schoolId) return false;
-        if (e.userId !== ctx.userId) return false;
+        if (e.userId !== subject.userId) return false;
         if (!paidRunIds.has(e.runId)) return false;
         return e.payslipStatus === 'GENERATED';
       })
@@ -1633,9 +1783,46 @@ export class PayrollService {
           runNumber: run.runNumber,
           periodYear: run.periodYear,
           periodMonth: run.periodMonth,
+          paidAt: run.paidAt,
+          staffNumber: e.staffNumber,
+          fullName: e.fullName,
+          designation: e.designation,
+          department: e.department,
+          staffEmployerType: e.staffEmployerType ?? 'BOM',
+          isPrimaryEmployee: e.isPrimaryEmployee,
+          paymentChannel: e.paymentChannel,
+          bankAccountMasked: e.bankAccountMasked,
+          mpesaPhoneMasked: e.mpesaPhoneMasked,
+          // Earnings breakdown
+          proratedBasicSalaryCents: e.proratedBasicSalaryCents,
+          proratedHousingAllowanceCents: e.proratedHousingAllowanceCents,
+          proratedTransportAllowanceCents: e.proratedTransportAllowanceCents,
+          proratedOtherAllowancesCents: e.proratedOtherAllowancesCents,
+          overtimeCents: e.overtimeCents,
+          bonusCents: e.bonusCents,
+          leavePayCents: e.leavePayCents,
+          nonCashBenefitsCents: e.nonCashBenefitsCents,
           grossPayCents: e.grossPayCents,
+          // Tax & statutory breakdown
+          taxableIncomeCents: e.taxableIncomeCents,
+          grossPayeCents: e.grossPayeCents,
+          personalReliefCents: e.personalReliefCents,
+          insuranceReliefCents: e.insuranceReliefCents,
+          netPayeCents: e.netPayeCents,
+          nssfTotalEmployeeCents: e.nssfTotalEmployeeCents,
+          shifEmployeeCents: e.shifEmployeeCents,
+          housingLevyEmployeeCents: e.housingLevyEmployeeCents,
+          totalStatutoryDeductionsCents: e.totalStatutoryDeductionsCents,
+          // Voluntary & other deductions
+          voluntaryPensionCents: e.voluntaryPensionCents,
+          helbDeductionCents: e.helbDeductionCents,
+          saccoDeductionCents: e.saccoDeductionCents,
+          advanceRecoveryCents: e.advanceRecoveryCents,
+          unpaidLeaveDeductionCents: e.unpaidLeaveDeductionCents,
+          otherPostTaxDeductionsCents: e.otherPostTaxDeductionsCents,
           totalDeductionsCents: e.totalDeductionsCents,
           netPayCents: e.netPayCents,
+          adjustmentNote: e.adjustmentNote,
           disbursementStatus: e.disbursementStatus,
           payslipStatus: e.payslipStatus,
           payslipGeneratedAt: e.payslipGeneratedAt,
@@ -1654,7 +1841,8 @@ export class PayrollService {
    */
   public resolvePayslipForDownload(
     ctx: AuthzContext,
-    entryId: string
+    entryId: string,
+    viewAsStaffId?: string | null
   ): {
     schoolId: string;
     staffNumber: string;
@@ -1664,6 +1852,7 @@ export class PayrollService {
     activeTemplate: string;
   } {
     const { organizationId, schoolId } = requireSchoolContext(ctx);
+    const subject = resolveEffectiveStaffSubject(this.repo.getDb(), ctx, viewAsStaffId);
     const entry = this.repo.findEntryById(schoolId, entryId);
     if (!entry) {
       throw new ApiError(404, 'PAYROLL_ENTRY_NOT_FOUND', 'Payslip entry not found.');
@@ -1673,7 +1862,7 @@ export class PayrollService {
       throw new ApiError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run not found.');
     }
 
-    const isOwner = entry.userId !== null && entry.userId === ctx.userId && run.status === 'PAID';
+    const isOwner = entry.userId !== null && entry.userId === subject.userId && run.status === 'PAID';
     const isAdminReader = hasAnyPerm(ctx, ['payroll.read', 'payroll.prepare', 'payroll.approve']);
 
     if (!isOwner) {
@@ -1743,5 +1932,326 @@ export class PayrollService {
       runNumber: run?.runNumber ?? '—',
       issuedAt: found.payslipGeneratedAt ?? run?.paidAt ?? null,
     };
+  }
+
+  // ---- Bank Account Update Requests (Self-Service & HR/Bursar Approval) ----
+  private toBankChangeView(row: StaffBankChangeRequestRecord): StaffBankChangeRequestView {
+    const bank = findKenyaBank(row.bankCode);
+    return {
+      id: row.id,
+      organizationId: row.organizationId,
+      schoolId: row.schoolId,
+      campusId: row.campusId,
+      staffId: row.staffId,
+      staffNumber: row.staffNumber,
+      staffName: row.staffName,
+      userId: row.userId,
+      paymentChannel: row.paymentChannel,
+      bankCode: row.bankCode,
+      bankName: bank?.shortName ?? null,
+      bankBranchCode: row.bankBranchCode,
+      bankAccountMasked: row.bankAccountMasked,
+      mpesaPhoneMasked: row.mpesaPhoneMasked,
+      previousChannel: row.previousChannel,
+      previousAccountMasked: row.previousAccountMasked,
+      reason: row.reason,
+      status: row.status,
+      reviewedBy: row.reviewedBy,
+      reviewedByName: row.reviewedByName,
+      reviewedAt: row.reviewedAt,
+      reviewNote: row.reviewNote,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  private resolveSelfStaffAndProfile(ctx: AuthzContext, viewAsStaffId?: string | null) {
+    const { organizationId, schoolId } = requireSchoolContext(ctx);
+    const subject = resolveEffectiveStaffSubject(this.repo.getDb(), ctx, viewAsStaffId);
+    const staff = this.repo.getDb().tables.staffProfiles.find(
+      (s) => s.schoolId === schoolId && s.deletedAt === null && s.userId === subject.userId
+    );
+    if (!staff) {
+      return { organizationId, schoolId, userId: subject.userId, staff: null, profile: null };
+    }
+    const profile = this.repo.findProfileByStaffId(schoolId, staff.id);
+    return { organizationId, schoolId, userId: subject.userId, staff, profile };
+  }
+
+  public getMyBankChangeOverview(ctx: AuthzContext, viewAsStaffId?: string | null) {
+    const { schoolId, userId, staff, profile } = this.resolveSelfStaffAndProfile(ctx, viewAsStaffId);
+    if (!staff) {
+      return { linked: false, currentPayment: null, requests: [] as StaffBankChangeRequestView[] };
+    }
+    const bank = findKenyaBank(profile?.bankCode);
+    const requests = this.repo
+      .listBankChangeRequests(schoolId)
+      .filter((r) => r.staffId === staff.id && r.userId === userId)
+      .map((r) => this.toBankChangeView(r));
+    return {
+      linked: true,
+      currentPayment: profile
+        ? {
+            paymentChannel: profile.paymentChannel,
+            bankCode: profile.bankCode,
+            bankName: bank?.shortName ?? null,
+            bankBranchCode: profile.bankBranchCode,
+            bankAccountMasked: profile.bankAccountMasked,
+            mpesaPhoneMasked: profile.mpesaPhoneMasked,
+          }
+        : null,
+      requests,
+    };
+  }
+
+  public submitMyBankChangeRequest(
+    ctx: AuthzContext,
+    input: {
+      paymentChannel: 'BANK' | 'MPESA';
+      bankCode?: string | null;
+      bankBranchCode?: string | null;
+      bankAccountNumber?: string | null;
+      mpesaPhone?: string | null;
+      reason: string;
+    }
+  ): StaffBankChangeRequestView {
+    const { organizationId, schoolId, staff, profile } = this.resolveSelfStaffAndProfile(ctx);
+    if (!staff) {
+      throw new ApiError(
+        404,
+        'STAFF_PROFILE_NOT_LINKED',
+        'No active staff profile is linked to your account in this school.'
+      );
+    }
+
+    let bankCode: string | null = null;
+    let bankBranchCode: string | null = null;
+    let bankAccountEncrypted: string | null = null;
+    let bankAccountMasked: string | null = null;
+    let mpesaPhoneEncrypted: string | null = null;
+    let mpesaPhoneMasked: string | null = null;
+
+    if (input.paymentChannel === 'BANK') {
+      const cleanCode = (input.bankCode ?? '').trim();
+      const cleanAccount = (input.bankAccountNumber ?? '').replace(/\s+/g, '');
+      if (!cleanCode || !cleanAccount) {
+        throw new ApiError(400, 'INVALID_BANK_DETAILS', 'Bank and account number are required.');
+      }
+      validateKenyaBankAccount(cleanCode, cleanAccount);
+      bankCode = cleanCode;
+      bankBranchCode = (input.bankBranchCode ?? '').trim() || findKenyaBank(cleanCode)?.defaultBranchCode || null;
+      bankAccountEncrypted = this.repo.encrypt(cleanAccount);
+      bankAccountMasked = maskTail(cleanAccount, 4);
+    } else {
+      const cleanPhone = (input.mpesaPhone ?? '').replace(/[\s-]/g, '');
+      if (!/^(?:\+?254|0)(?:7|1)\d{8}$/.test(cleanPhone)) {
+        throw new ApiError(400, 'INVALID_MPESA_PHONE', 'Enter a valid Kenyan M-Pesa phone number (07XX or 01XX).');
+      }
+      const normalized = cleanPhone.startsWith('0')
+        ? `+254${cleanPhone.slice(1)}`
+        : cleanPhone.startsWith('254')
+          ? `+${cleanPhone}`
+          : cleanPhone;
+      mpesaPhoneEncrypted = this.repo.encrypt(normalized);
+      mpesaPhoneMasked = maskTail(normalized, 4);
+    }
+
+    const now = new Date().toISOString();
+    const record: StaffBankChangeRequestRecord = {
+      id: generateUuid(),
+      organizationId,
+      schoolId,
+      campusId: staff.campusId,
+      staffId: staff.id,
+      staffNumber: staff.staffNumber,
+      staffName: staff.fullName,
+      userId: ctx.userId,
+      paymentChannel: input.paymentChannel,
+      bankCode,
+      bankBranchCode,
+      bankAccountEncrypted,
+      bankAccountMasked,
+      mpesaPhoneEncrypted,
+      mpesaPhoneMasked,
+      previousChannel: profile?.paymentChannel ?? null,
+      previousAccountMasked:
+        profile?.paymentChannel === 'MPESA'
+          ? profile.mpesaPhoneMasked ?? null
+          : profile?.bankAccountMasked ?? null,
+      reason: input.reason.trim(),
+      status: 'PENDING',
+      reviewedBy: null,
+      reviewedByName: null,
+      reviewedAt: null,
+      reviewNote: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    this.repo.insertBankChangeRequest(record);
+    this.audit.record({
+      organizationId,
+      schoolId,
+      campusId: staff.campusId,
+      actorUserId: ctx.userId,
+      action: 'payroll.bank_change.requested',
+      entityType: 'staff_bank_change_request',
+      entityId: record.id,
+      metadata: {
+        staffId: staff.id,
+        paymentChannel: record.paymentChannel,
+        bankCode: record.bankCode,
+        accountMasked: record.bankAccountMasked ?? record.mpesaPhoneMasked,
+      },
+      requestId: ctx.requestId,
+    });
+    return this.toBankChangeView(record);
+  }
+
+  public listBankChangeRequests(
+    ctx: AuthzContext,
+    status?: string
+  ): StaffBankChangeRequestView[] {
+    assertPayrollRead(ctx);
+    const { schoolId } = requireSchoolContext(ctx);
+    return this.repo
+      .listBankChangeRequests(schoolId)
+      .filter((r) => isSchoolWidePayroll(ctx) || ctx.authorizedCampusIds?.includes(r.campusId))
+      .filter((r) => !status || status === 'ALL' || r.status === status)
+      .map((r) => this.toBankChangeView(r));
+  }
+
+  public reviewBankChangeRequest(
+    ctx: AuthzContext,
+    requestId: string,
+    input: { decision: 'APPROVE' | 'REJECT'; reviewNote?: string }
+  ): StaffBankChangeRequestView {
+    assertPayrollApprove(ctx);
+    const { organizationId, schoolId } = requireSchoolContext(ctx);
+    const reqRow = this.repo.findBankChangeRequestById(schoolId, requestId);
+    if (!reqRow) {
+      throw new ApiError(404, 'BANK_CHANGE_REQUEST_NOT_FOUND', 'Bank update request not found.');
+    }
+    assertPayrollCampusAccess(ctx, reqRow.campusId);
+    if (reqRow.status !== 'PENDING') {
+      throw new ApiError(409, 'REQUEST_ALREADY_REVIEWED', `This request has already been ${reqRow.status.toLowerCase()}.`);
+    }
+
+    const settings = this.repo.getSettings(schoolId, organizationId);
+    if (settings.enforcePayrollMakerChecker && reqRow.userId === ctx.userId) {
+      throw new ApiError(
+        403,
+        'MAKER_CHECKER_VIOLATION',
+        'You cannot approve or reject your own bank account update request.'
+      );
+    }
+
+    const now = new Date().toISOString();
+    const nextStatus = input.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+
+    const updated = this.repo.transaction(() => {
+      if (nextStatus === 'APPROVED') {
+        const staff = this.repo.getDb().tables.staffProfiles.find(
+          (s) => s.schoolId === schoolId && s.id === reqRow.staffId && s.deletedAt === null
+        );
+        if (!staff) {
+          throw new ApiError(404, 'STAFF_NOT_FOUND', 'Associated staff profile was not found.');
+        }
+        const existingProfile = this.repo.findProfileByStaffId(schoolId, reqRow.staffId);
+        const nextProfile: StaffPayrollProfileRecord = existingProfile
+          ? {
+              ...existingProfile,
+              paymentChannel: reqRow.paymentChannel,
+              ...(reqRow.paymentChannel === 'BANK'
+                ? {
+                    bankCode: reqRow.bankCode,
+                    bankBranchCode: reqRow.bankBranchCode,
+                    bankAccountEncrypted: reqRow.bankAccountEncrypted,
+                    bankAccountMasked: reqRow.bankAccountMasked,
+                  }
+                : {
+                    mpesaPhoneEncrypted: reqRow.mpesaPhoneEncrypted,
+                    mpesaPhoneMasked: reqRow.mpesaPhoneMasked,
+                  }),
+              updatedBy: ctx.userId,
+              updatedAt: now,
+            }
+          : {
+              id: generateUuid(),
+              organizationId,
+              schoolId,
+              campusId: staff.campusId,
+              staffId: staff.id,
+              userId: staff.userId ?? reqRow.userId,
+              basicSalaryCents: 0,
+              housingAllowanceCents: 0,
+              transportAllowanceCents: 0,
+              otherAllowancesCents: 0,
+              isResident: true,
+              isPrimaryEmployee: true,
+              staffEmployerType: staff.staffEmployerType ?? 'BOM',
+              secondaryFlatPayeRateBps: null,
+              campusAllocations: staff.campusAllocations,
+              hasDisabilityExemption: false,
+              disabilityCertificateRef: null,
+              nssfNumberEncrypted: null,
+              nssfNumberMasked: null,
+              shaNumberEncrypted: null,
+              shaNumberMasked: null,
+              helbAccountEncrypted: null,
+              helbAccountMasked: null,
+              kraPinOverride: null,
+              paymentChannel: reqRow.paymentChannel,
+              bankCode: reqRow.bankCode,
+              bankBranchCode: reqRow.bankBranchCode,
+              bankAccountEncrypted: reqRow.bankAccountEncrypted,
+              bankAccountMasked: reqRow.bankAccountMasked,
+              mpesaPhoneEncrypted: reqRow.mpesaPhoneEncrypted,
+              mpesaPhoneMasked: reqRow.mpesaPhoneMasked,
+              voluntaryPensionCents: 0,
+              employerRbaMatchCents: 0,
+              nssfTier2Destination: 'SCHOOL_DEFAULT',
+              postRetirementMedicalFundCents: 0,
+              mortgageInterestCents: 0,
+              qualifyingInsurancePremiumCents: 0,
+              monthlyHelbCents: 0,
+              monthlySaccoCents: 0,
+              isActive: false,
+              updatedBy: ctx.userId,
+              createdAt: now,
+              updatedAt: now,
+            };
+        this.repo.upsertProfile(nextProfile);
+      }
+
+      return this.repo.updateBankChangeRequest(schoolId, requestId, {
+        status: nextStatus,
+        reviewedBy: ctx.userId,
+        reviewedByName: ctx.fullName || ctx.email,
+        reviewedAt: now,
+        reviewNote: input.reviewNote?.trim() || null,
+      })!;
+    });
+
+    this.audit.record({
+      organizationId,
+      schoolId,
+      campusId: reqRow.campusId,
+      actorUserId: ctx.userId,
+      action:
+        nextStatus === 'APPROVED'
+          ? 'payroll.bank_change.approved'
+          : 'payroll.bank_change.rejected',
+      entityType: 'staff_bank_change_request',
+      entityId: updated.id,
+      metadata: {
+        staffId: reqRow.staffId,
+        paymentChannel: reqRow.paymentChannel,
+        accountMasked: reqRow.bankAccountMasked ?? reqRow.mpesaPhoneMasked,
+        reviewNote: updated.reviewNote,
+      },
+      requestId: ctx.requestId,
+    });
+    return this.toBankChangeView(updated);
   }
 }

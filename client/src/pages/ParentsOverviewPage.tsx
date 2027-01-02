@@ -83,6 +83,7 @@ export function ParentsOverviewPage() {
   const isSelfStudent = !isPlatformAdmin && effectiveRoleKey === 'student';
   const isSelfParent = !isPlatformAdmin && effectiveRoleKey === 'parent';
   const isGateSecurity = !isPlatformAdmin && effectiveRoleKey === 'gate_security';
+  const isSelfStaff = !isPlatformAdmin && effectiveRoleKey === 'staff';
   const isSelfUser =
     !isPlatformAdmin && ((contexts.length === 0 && !activeContext) || effectiveRoleKey === 'user');
   const activeOrganizationId = activeContext?.organizationId ?? null;
@@ -91,7 +92,7 @@ export function ParentsOverviewPage() {
 
   const isStaffWorkspace =
     isPlatformAdmin ||
-    Boolean(activeContext && !isSelfUser && !isSelfStudent && !isSelfParent && !isGateSecurity);
+    Boolean(activeContext && !isSelfUser && !isSelfStudent && !isSelfParent && !isGateSecurity && !isSelfStaff);
 
   const canViewGuardians = isPlatformAdmin || Boolean(activeContext && hasPermission('guardian.read'));
   const canManageGuardians =

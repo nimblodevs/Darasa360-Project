@@ -19,6 +19,7 @@ import { TOKENS } from '../../common/constants/tokens.ts';
 import { JwtAuthGuard } from '../../common/guards/auth.guard.ts';
 import { getAuthContext, type AuthFastifyRequest } from '../../common/utils/http.helpers.ts';
 import { ApiError } from '../../core/errors.ts';
+import { assertNotStaffPreviewMutation } from '../../common/utils/role-preview.ts';
 import type { SlidingWindowRateLimiter } from '../../core/rateLimiter.ts';
 import type { KraP9Service } from './kra-p9.service.ts';
 import type { PayrollDisbursementService } from './payroll-disbursement.service.ts';
@@ -26,6 +27,7 @@ import type { PayrollReconciliationService } from './payroll-reconciliation.serv
 import {
   AddCustomLineItemSchema,
   ApprovePayrollRunSchema,
+  CreateBankChangeRequestSchema,
   CreatePayrollRunSchema,
   CreateStaffLoanSchema,
   CrossCheckP10Schema,
@@ -36,6 +38,7 @@ import {
   RecordRemittanceSchema,
   ReissueEntryPaymentSchema,
   ReturnPayrollRunSchema,
+  ReviewBankChangeRequestSchema,
   SubmitPayrollRunSchema,
   UpdatePayrollEntrySchema,
   UpdatePayrollSettingsSchema,
@@ -388,12 +391,13 @@ export class PayrollController {
   async downloadPayslipPdf(
     @Param('entryId') entryId: string,
     @Query('template') templateParam: string | undefined,
+    @Query('viewAsStaffId') viewAsStaffId: string | undefined,
     @Req() req: AuthFastifyRequest,
     @Res() reply: FastifyReply
   ) {
     const ctx = getAuthContext(req);
     const validId = parseUuid(entryId, 'entry');
-    const resolved = this.payroll.resolvePayslipForDownload(ctx, validId);
+    const resolved = this.payroll.resolvePayslipForDownload(ctx, validId, viewAsStaffId);
     const requestedTemplate =
       templateParam && (PAYSLIP_TEMPLATES as readonly string[]).includes(templateParam)
         ? (templateParam as PayslipTemplateKey)
@@ -556,27 +560,78 @@ export class PayrollController {
 
   // ---- Staff Self-Service ----
   @Get('me/payslips')
-  listMyPayslips(@Req() req: AuthFastifyRequest) {
-    return this.payroll.listMyPayslips(getAuthContext(req));
+  listMyPayslips(
+    @Query('viewAsStaffId') viewAsStaffId: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    return this.payroll.listMyPayslips(getAuthContext(req), viewAsStaffId);
   }
 
   @Get('me/p9a-years')
-  listMyP9Years(@Req() req: AuthFastifyRequest) {
-    return this.p9.listMyP9Years(getAuthContext(req));
+  listMyP9Years(
+    @Query('viewAsStaffId') viewAsStaffId: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    return this.p9.listMyP9Years(getAuthContext(req), viewAsStaffId);
   }
 
   @Get('me/p9a/:year/pdf')
   async downloadMyP9a(
     @Param('year') year: string,
+    @Query('viewAsStaffId') viewAsStaffId: string | undefined,
     @Req() req: AuthFastifyRequest,
     @Res() reply: FastifyReply
   ) {
-    const result = await this.p9.renderMyP9aPdf(getAuthContext(req), parseYear(year));
+    const result = await this.p9.renderMyP9aPdf(getAuthContext(req), parseYear(year), viewAsStaffId);
     reply
       .header('Content-Type', 'application/pdf')
       .header('Content-Disposition', `attachment; filename="${safeDownloadFilename(result.filename, 'kra-p9a.pdf')}"`)
       .header('X-Content-Type-Options', 'nosniff')
       .send(result.buffer);
+  }
+
+  @Get('me/bank-change-requests')
+  getMyBankChangeOverview(
+    @Query('viewAsStaffId') viewAsStaffId: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    return this.payroll.getMyBankChangeOverview(getAuthContext(req), viewAsStaffId);
+  }
+
+  @Post('me/bank-change-requests')
+  submitMyBankChangeRequest(
+    @Query('viewAsStaffId') viewAsStaffId: string | undefined,
+    @Body() body: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const ctx = getAuthContext(req);
+    assertNotStaffPreviewMutation(ctx, viewAsStaffId);
+    const input = parseOrThrow(CreateBankChangeRequestSchema, body);
+    return { request: this.payroll.submitMyBankChangeRequest(ctx, input) };
+  }
+
+  @Get('bank-change-requests')
+  listBankChangeRequests(
+    @Query('status') status: string | undefined,
+    @Req() req: AuthFastifyRequest
+  ) {
+    return { requests: this.payroll.listBankChangeRequests(getAuthContext(req), status) };
+  }
+
+  @Post('bank-change-requests/:requestId/review')
+  reviewBankChangeRequest(
+    @Param('requestId') requestId: string,
+    @Body() body: unknown,
+    @Req() req: AuthFastifyRequest
+  ) {
+    const input = parseOrThrow(ReviewBankChangeRequestSchema, body);
+    return {
+      request: this.payroll.reviewBankChangeRequest(
+        getAuthContext(req),
+        parseUuid(requestId, 'request'),
+        input
+      ),
+    };
   }
 }
 

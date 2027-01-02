@@ -1081,10 +1081,19 @@ export type StaffDocumentType =
   | 'ACADEMIC_CERTIFICATE'
   | 'TSC_CERTIFICATE'
   | 'GOOD_CONDUCT'
+  | 'WORK_PERMIT'
   | 'KRA_PIN'
   | 'MEDICAL_CERTIFICATE'
   | 'CV_RESUME'
   | 'OTHER';
+
+export type StaffEmployerType = 'BOM' | 'TSC_SECONDED';
+
+export interface CampusAllocation {
+  campusId: string;
+  campusName?: string;
+  percentage: number;
+}
 
 export interface StaffDocumentRecord {
   id: string;
@@ -1093,6 +1102,7 @@ export interface StaffDocumentRecord {
   mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
   sizeBytes: number;
   dataUrl: string;
+  expiresAt?: string | null;
   uploadedAt: string;
 }
 
@@ -1106,6 +1116,8 @@ export interface StaffProfileRecord {
   schoolId: string;
   campusId: string;
   campusName?: string;
+  authorizedCampusIds?: string[];
+  campusAllocations?: CampusAllocation[];
   userId: string | null;
   staffNumber: string;
   fullName: string;
@@ -1119,6 +1131,7 @@ export interface StaffProfileRecord {
   emailVerifiedAt?: string | null;
   phoneVerifiedAt?: string | null;
   staffCategory?: StaffCategory | null;
+  staffEmployerType?: StaffEmployerType;
   department: string | null;
   designation: string;
   employmentType: EmploymentType;
@@ -1126,6 +1139,7 @@ export interface StaffProfileRecord {
   kraPin?: string | null;
   highestQualification?: string | null;
   hireDate?: string | null;
+  probationEndDate?: string | null;
   contractEndDate?: string | null;
   reportingTo?: string | null;
   county?: string | null;
@@ -1366,6 +1380,7 @@ export const SYSTEM_PERMISSIONS: Array<{
   { key: 'exams.fee_clearance.bypass', resource: 'exams', action: 'fee_clearance.bypass', description: 'Grant or revoke student fee clearance waivers for report card access' },
   { key: 'signature.self.manage', resource: 'signature', action: 'self.manage', description: 'Preview, upload, rotate, and revoke own official digital signature' },
   { key: 'signature.manage', resource: 'signature', action: 'manage', description: 'View, upload, and revoke staff digital signatures within authorized scope' },
+  { key: 'payroll.self.read', resource: 'payroll', action: 'self.read', description: 'View and download own paid payslips and annual KRA Form P9A tax cards' },
 ];
 
 export const SYSTEM_ROLES: Array<{
@@ -1782,6 +1797,16 @@ export const SYSTEM_ROLES: Array<{
       'student.read',
       'parent.pickup.verify',
       'attendance.override',
+    ],
+  },
+  {
+    key: 'staff',
+    name: 'Staff Member',
+    scopeDefault: 'CAMPUS',
+    permissionKeys: [
+      'school.read',
+      'campus.read',
+      'payroll.self.read',
     ],
   },
   {

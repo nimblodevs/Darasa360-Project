@@ -1,4 +1,5 @@
 import type { AuthzContext } from '../../common/types/authz-context.ts';
+import { resolveEffectiveStaffSubject } from '../../common/utils/role-preview.ts';
 import { ApiError } from '../../core/errors.ts';
 import {
   buildAnnualP9VsP10AuditReport,
@@ -200,12 +201,13 @@ export class KraP9Service {
     ctx: AuthzContext,
     taxYear: number,
     staffId: string,
-    options?: { selfOnly?: boolean }
+    options?: { selfOnly?: boolean; subjectUserId?: string }
   ): Promise<{ filename: string; buffer: Buffer }> {
     const { organizationId, schoolId } = requireSchoolContext(ctx);
     if (options?.selfOnly) {
+      const targetUserId = options.subjectUserId ?? ctx.userId;
       const ownsStaff = this.repo.getDb().tables.staffProfiles.some(
-        (s) => s.schoolId === schoolId && s.id === staffId && s.userId === ctx.userId
+        (s) => s.schoolId === schoolId && s.id === staffId && s.userId === targetUserId
       );
       if (!ownsStaff) {
         throw new ApiError(403, 'SELF_ACCESS_ONLY', 'You can only download your own Form P9A.');
@@ -243,26 +245,32 @@ export class KraP9Service {
 
   public async renderMyP9aPdf(
     ctx: AuthzContext,
-    taxYear: number
+    taxYear: number,
+    viewAsStaffId?: string | null
   ): Promise<{ filename: string; buffer: Buffer }> {
     const { schoolId } = requireSchoolContext(ctx);
+    const subject = resolveEffectiveStaffSubject(this.repo.getDb(), ctx, viewAsStaffId);
     const staff = this.repo.getDb().tables.staffProfiles.find(
-      (s) => s.schoolId === schoolId && s.userId === ctx.userId && s.deletedAt === null
+      (s) => s.schoolId === schoolId && s.userId === subject.userId && s.deletedAt === null
     );
     if (!staff) {
       throw new ApiError(404, 'STAFF_PROFILE_NOT_LINKED', 'Your account is not linked to a staff profile.');
     }
-    return this.renderStaffP9aPdf(ctx, taxYear, staff.id, { selfOnly: true });
+    return this.renderStaffP9aPdf(ctx, taxYear, staff.id, {
+      selfOnly: true,
+      subjectUserId: subject.userId,
+    });
   }
 
-  public listMyP9Years(ctx: AuthzContext): number[] {
+  public listMyP9Years(ctx: AuthzContext, viewAsStaffId?: string | null): number[] {
     const { schoolId } = requireSchoolContext(ctx);
+    const subject = resolveEffectiveStaffSubject(this.repo.getDb(), ctx, viewAsStaffId);
     const paidYears = new Set<number>();
     const paidRuns = new Map(
       this.repo.listRuns(schoolId).filter((r) => r.status === 'PAID').map((r) => [r.id, r])
     );
     for (const e of this.repo.store.entries) {
-      if (e.schoolId === schoolId && e.userId === ctx.userId && paidRuns.has(e.runId)) {
+      if (e.schoolId === schoolId && e.userId === subject.userId && paidRuns.has(e.runId)) {
         if (e.disbursementStatus !== 'BOUNCED' && e.payslipStatus !== 'REVOKED') {
           paidYears.add(paidRuns.get(e.runId)!.periodYear);
         }

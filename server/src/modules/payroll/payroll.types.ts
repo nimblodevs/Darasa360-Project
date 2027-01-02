@@ -171,6 +171,9 @@ export interface StaffPayrollProfileRecord {
   otherAllowancesCents: number;
   isResident: boolean;
   isPrimaryEmployee: boolean;
+  staffEmployerType?: 'BOM' | 'TSC_SECONDED';
+  secondaryFlatPayeRateBps?: number | null;
+  campusAllocations?: Array<{ campusId: string; percentage: number }>;
   hasDisabilityExemption: boolean;
   disabilityCertificateRef: string | null;
   nssfNumberEncrypted: string | null;
@@ -223,6 +226,9 @@ export interface StaffPayrollProfileView {
   otherAllowancesCents: number;
   isResident: boolean;
   isPrimaryEmployee: boolean;
+  staffEmployerType: 'BOM' | 'TSC_SECONDED';
+  secondaryFlatPayeRateBps: number | null;
+  campusAllocations: Array<{ campusId: string; campusName?: string; percentage: number }>;
   hasDisabilityExemption: boolean;
   disabilityCertificateRef: string | null;
   nssfNumberMasked: string | null;
@@ -359,6 +365,9 @@ export interface PayrollEntryRecord {
   shaNumber: string;
   isResident: boolean;
   isPrimaryEmployee: boolean;
+  staffEmployerType?: 'BOM' | 'TSC_SECONDED';
+  secondaryFlatPayeRateBps?: number | null;
+  campusAllocations?: Array<{ campusId: string; percentage: number }>;
   hasDisabilityExemption: boolean;
   // Disbursement snapshot
   paymentChannel: PayrollPaymentChannel;
@@ -488,6 +497,63 @@ export interface PayrollStatutoryRemittanceRecord {
   createdAt: string;
 }
 
+export type BankChangeRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface StaffBankChangeRequestRecord {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string;
+  staffId: string;
+  staffNumber: string;
+  staffName: string;
+  userId: string;
+  paymentChannel: PayrollPaymentChannel;
+  bankCode: string | null;
+  bankBranchCode: string | null;
+  bankAccountEncrypted: string | null;
+  bankAccountMasked: string | null;
+  mpesaPhoneEncrypted: string | null;
+  mpesaPhoneMasked: string | null;
+  previousChannel: PayrollPaymentChannel | null;
+  previousAccountMasked: string | null;
+  reason: string;
+  status: BankChangeRequestStatus;
+  reviewedBy: string | null;
+  reviewedByName: string | null;
+  reviewedAt: string | null;
+  reviewNote: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StaffBankChangeRequestView {
+  id: string;
+  organizationId: string;
+  schoolId: string;
+  campusId: string;
+  staffId: string;
+  staffNumber: string;
+  staffName: string;
+  userId: string;
+  paymentChannel: PayrollPaymentChannel;
+  bankCode: string | null;
+  bankName: string | null;
+  bankBranchCode: string | null;
+  bankAccountMasked: string | null;
+  mpesaPhoneMasked: string | null;
+  previousChannel: PayrollPaymentChannel | null;
+  previousAccountMasked: string | null;
+  reason: string;
+  status: BankChangeRequestStatus;
+  reviewedBy: string | null;
+  reviewedByName: string | null;
+  reviewedAt: string | null;
+  reviewNote: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface PayrollStoreState {
   settings: SchoolPayrollSettingsRecord[];
   statutoryConfigs: KenyaStatutoryRateConfig[];
@@ -499,6 +565,7 @@ export interface PayrollStoreState {
   entries: PayrollEntryRecord[];
   reconciliations: PayrollReconciliationRecord[];
   remittances: PayrollStatutoryRemittanceRecord[];
+  bankChangeRequests?: StaffBankChangeRequestRecord[];
   runSequences: Record<string, number>;
 }
 
@@ -514,6 +581,7 @@ export function createEmptyPayrollState(): PayrollStoreState {
     entries: [],
     reconciliations: [],
     remittances: [],
+    bankChangeRequests: [],
     runSequences: {},
   };
 }

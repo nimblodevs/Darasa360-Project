@@ -27,7 +27,7 @@ import { AuthzService, AUTHZ_CONTRACT } from '../modules/authz/index.ts';
 import { IdentityService, IDENTITY_CONTRACT } from '../modules/identity/index.ts';
 import { MembershipService, MEMBERSHIPS_CONTRACT } from '../modules/memberships/index.ts';
 import { RbacService, RBAC_CONTRACT } from '../modules/rbac/index.ts';
-import { StaffService, STAFF_CONTRACT } from '../modules/staff/index.ts';
+import { ComplianceAlertsWorker, StaffService, STAFF_CONTRACT } from '../modules/staff/index.ts';
 import { StudentsService, STUDENTS_CONTRACT } from '../modules/students/index.ts';
 import { AdmissionsService, ADMISSIONS_CONTRACT } from '../modules/admissions/index.ts';
 import { OrganizationsService, ORGANIZATIONS_CONTRACT } from '../modules/organizations/index.ts';
@@ -101,6 +101,7 @@ import { seedParentDataIfEmpty } from './seedParent.ts';
 import { seedAttendanceDataIfEmpty } from './seedAttendance.ts';
 import { seedExamsDataIfEmpty } from './seedExams.ts';
 import { seedLedgerAndPayrollIfEmpty } from './seedLedgerAndPayroll.ts';
+import { seedCompleteSampleData } from './seedCompleteSampleData.ts';
 import { PostgresClient } from '../database/postgres.client.ts';
 
 const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -151,6 +152,7 @@ export interface DarasaRuntime {
   attendanceWorker: AttendanceAlertsWorker;
   attendance: AttendanceService;
   staff: StaffService;
+  staffComplianceWorker: ComplianceAlertsWorker;
   mail: MailService;
   signaturesRepository: SignaturesRepository;
   signaturesStorage: SignatureStorageService;
@@ -305,6 +307,10 @@ export function createDarasaRuntime(): DarasaRuntime {
   }
   const attendance = new AttendanceService(attendanceRepository, attendanceWorker, audit);
   const staff = new StaffService(db, organizations, audit, events);
+  const staffComplianceWorker = new ComplianceAlertsWorker(db);
+  if (cfg.nodeEnv !== 'test') {
+    staffComplianceWorker.startScheduler();
+  }
 
   const payrollRepository = new PayrollRepository(db, cfg.twoFactorEncryptionKey);
   const payrollStorage = new PayrollStorageService(config, serverRoot);
@@ -353,6 +359,18 @@ export function createDarasaRuntime(): DarasaRuntime {
       payrollRepo: payrollRepository,
       payrollStorage,
       payrollPdf,
+    }).finally(() => {
+      try {
+        seedCompleteSampleData({
+          db,
+          encryptionKey: cfg.twoFactorEncryptionKey,
+          complianceWorker: staffComplianceWorker,
+          payrollStorage,
+          payrollPdf,
+        });
+      } catch (err) {
+        console.warn('[seed] seedCompleteSampleData warning:', err);
+      }
     });
   }
 
@@ -422,6 +440,7 @@ export function createDarasaRuntime(): DarasaRuntime {
     attendanceWorker,
     attendance,
     staff,
+    staffComplianceWorker,
     mail,
     signaturesRepository,
     signaturesStorage,
@@ -489,6 +508,7 @@ export class CoreModule {
       { provide: TOKENS.ATTENDANCE, useValue: runtime.attendance },
       { provide: TOKENS.ATTENDANCE_WORKER, useValue: runtime.attendanceWorker },
       { provide: TOKENS.STAFF, useValue: runtime.staff },
+      { provide: TOKENS.STAFF_COMPLIANCE_WORKER, useValue: runtime.staffComplianceWorker },
       { provide: TOKENS.MAIL, useValue: runtime.mail },
       { provide: TOKENS.SIGNATURES, useValue: runtime.signatures },
       { provide: TOKENS.SIGNATURES_REPOSITORY, useValue: runtime.signaturesRepository },
@@ -575,6 +595,7 @@ export class CoreModule {
         TOKENS.ATTENDANCE,
         TOKENS.ATTENDANCE_WORKER,
         TOKENS.STAFF,
+        TOKENS.STAFF_COMPLIANCE_WORKER,
         TOKENS.MAIL,
         TOKENS.SIGNATURES,
         TOKENS.SIGNATURES_REPOSITORY,

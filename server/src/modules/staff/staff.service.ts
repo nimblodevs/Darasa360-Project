@@ -1,9 +1,18 @@
 import type {
+  CampusAllocation,
   EmploymentType,
   StaffCategory,
   StaffDocumentRecord,
   StaffDocumentType,
+  StaffEmployerType,
   StaffGender,
+  StaffLeaveAttachmentRecord,
+  StaffLeaveBalanceItem,
+  StaffLeaveCategory,
+  StaffLeaveEntitlementRecord,
+  StaffLeaveRequestRecord,
+  StaffLeaveRequestStatus,
+  StaffLeaveRequestView,
   StaffProfileRecord,
   StaffStatus,
   StaffWithAssignments,
@@ -53,6 +62,8 @@ export interface CreateStaffInput extends StaffActorMeta {
   allowedCampusIds: string[] | null;
   data: {
     campusId?: string;
+    authorizedCampusIds?: string[];
+    campusAllocations?: CampusAllocation[];
     staffNumber?: string;
     fullName: string;
     gender?: StaffGender | null;
@@ -65,6 +76,7 @@ export interface CreateStaffInput extends StaffActorMeta {
     emailVerifiedAt?: string | null;
     phoneVerifiedAt?: string | null;
     staffCategory?: StaffCategory | null;
+    staffEmployerType?: StaffEmployerType;
     department?: string | null;
     designation: string;
     employmentType: EmploymentType;
@@ -72,6 +84,7 @@ export interface CreateStaffInput extends StaffActorMeta {
     kraPin?: string | null;
     highestQualification?: string | null;
     hireDate?: string | null;
+    probationEndDate?: string | null;
     contractEndDate?: string | null;
     reportingTo?: string | null;
     county?: string | null;
@@ -90,6 +103,8 @@ export interface UpdateStaffInput extends StaffActorMeta {
   allowedCampusIds: string[] | null;
   patch: {
     campusId?: string;
+    authorizedCampusIds?: string[];
+    campusAllocations?: CampusAllocation[];
     fullName?: string;
     gender?: StaffGender | null;
     dateOfBirth?: string | null;
@@ -99,6 +114,7 @@ export interface UpdateStaffInput extends StaffActorMeta {
     alternativePhone?: string | null;
     phoneVerifiedAt?: string | null;
     staffCategory?: StaffCategory | null;
+    staffEmployerType?: StaffEmployerType;
     department?: string | null;
     designation?: string;
     employmentType?: EmploymentType;
@@ -106,6 +122,7 @@ export interface UpdateStaffInput extends StaffActorMeta {
     kraPin?: string | null;
     highestQualification?: string | null;
     hireDate?: string | null;
+    probationEndDate?: string | null;
     contractEndDate?: string | null;
     reportingTo?: string | null;
     county?: string | null;
@@ -350,6 +367,17 @@ export class StaffService {
         emailVerifiedAt: input.data.emailVerifiedAt ?? null,
         phoneVerifiedAt: input.data.phone?.trim() ? (input.data.phoneVerifiedAt ?? null) : null,
         staffCategory: input.data.staffCategory ?? null,
+        staffEmployerType: input.data.staffEmployerType ?? 'BOM',
+        authorizedCampusIds: this.normalizeAuthorizedCampusIds(
+          input.schoolId,
+          campusId,
+          input.data.authorizedCampusIds
+        ),
+        campusAllocations: this.normalizeCampusAllocations(
+          input.schoolId,
+          campusId,
+          input.data.campusAllocations
+        ),
         department: input.data.department?.trim() || null,
         designation: input.data.designation,
         employmentType: input.data.employmentType,
@@ -357,6 +385,7 @@ export class StaffService {
         kraPin: input.data.kraPin?.trim().toUpperCase() || null,
         highestQualification: input.data.highestQualification?.trim() || null,
         hireDate: input.data.hireDate || now.slice(0, 10),
+        probationEndDate: input.data.probationEndDate || null,
         contractEndDate: input.data.contractEndDate || null,
         reportingTo: input.data.reportingTo?.trim() || null,
         county: input.data.county?.trim() || null,
@@ -445,6 +474,24 @@ export class StaffService {
     const updated = this.db.transaction(() => {
       const row = this.db.updateStaffProfile(input.staffId, input.schoolId, input.organizationId, {
         ...(input.patch.campusId !== undefined ? { campusId: nextCampusId } : {}),
+        ...(input.patch.authorizedCampusIds !== undefined
+          ? {
+              authorizedCampusIds: this.normalizeAuthorizedCampusIds(
+                input.schoolId,
+                nextCampusId,
+                input.patch.authorizedCampusIds
+              ),
+            }
+          : {}),
+        ...(input.patch.campusAllocations !== undefined
+          ? {
+              campusAllocations: this.normalizeCampusAllocations(
+                input.schoolId,
+                nextCampusId,
+                input.patch.campusAllocations
+              ),
+            }
+          : {}),
         ...(input.patch.fullName !== undefined ? { fullName: input.patch.fullName } : {}),
         ...(input.patch.gender !== undefined ? { gender: input.patch.gender } : {}),
         ...(input.patch.dateOfBirth !== undefined ? { dateOfBirth: input.patch.dateOfBirth } : {}),
@@ -459,6 +506,9 @@ export class StaffService {
           ? { alternativePhone: input.patch.alternativePhone?.trim() || null }
           : {}),
         ...(input.patch.staffCategory !== undefined ? { staffCategory: input.patch.staffCategory } : {}),
+        ...(input.patch.staffEmployerType !== undefined
+          ? { staffEmployerType: input.patch.staffEmployerType }
+          : {}),
         ...(input.patch.department !== undefined ? { department: input.patch.department?.trim() || null } : {}),
         ...(input.patch.designation !== undefined ? { designation: input.patch.designation } : {}),
         ...(input.patch.employmentType !== undefined ? { employmentType: input.patch.employmentType } : {}),
@@ -472,6 +522,9 @@ export class StaffService {
           ? { highestQualification: input.patch.highestQualification?.trim() || null }
           : {}),
         ...(input.patch.hireDate !== undefined ? { hireDate: input.patch.hireDate } : {}),
+        ...(input.patch.probationEndDate !== undefined
+          ? { probationEndDate: input.patch.probationEndDate }
+          : {}),
         ...(input.patch.contractEndDate !== undefined
           ? { contractEndDate: input.patch.contractEndDate }
           : {}),
@@ -1382,6 +1435,7 @@ export class StaffService {
         mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
         sizeBytes: number;
         dataUrl: string;
+        expiresAt?: string | null;
       };
     }
   ): StaffWithAssignments {
@@ -1409,6 +1463,7 @@ export class StaffService {
       mimeType: input.document.mimeType,
       sizeBytes: input.document.sizeBytes,
       dataUrl: input.document.dataUrl,
+      expiresAt: input.document.expiresAt ?? null,
       uploadedAt: new Date().toISOString(),
     };
     this.db.transaction(() => {
@@ -1496,5 +1551,549 @@ export class StaffService {
       input.allowedCampusIds,
       existing.id
     )!;
+  }
+
+  // ---- Multi-Campus Helpers ----
+  private normalizeAuthorizedCampusIds(
+    schoolId: string,
+    primaryCampusId: string,
+    raw?: string[]
+  ): string[] {
+    const validCampuses = new Set(
+      this.db.tables.campuses
+        .filter((c) => c.schoolId === schoolId && c.deletedAt === null)
+        .map((c) => c.id)
+    );
+    const out = new Set<string>([primaryCampusId]);
+    for (const cid of raw ?? []) {
+      if (!validCampuses.has(cid)) {
+        throw new ApiError(400, 'INVALID_CAMPUS_SCOPE', 'One or more assigned campuses do not belong to this school.');
+      }
+      out.add(cid);
+    }
+    return Array.from(out);
+  }
+
+  private normalizeCampusAllocations(
+    schoolId: string,
+    primaryCampusId: string,
+    raw?: CampusAllocation[]
+  ): CampusAllocation[] {
+    if (!raw || raw.length === 0) {
+      return [{ campusId: primaryCampusId, percentage: 100 }];
+    }
+    const validCampuses = new Set(
+      this.db.tables.campuses
+        .filter((c) => c.schoolId === schoolId && c.deletedAt === null)
+        .map((c) => c.id)
+    );
+    let sum = 0;
+    const seen = new Set<string>();
+    const normalized: CampusAllocation[] = [];
+    for (const item of raw) {
+      if (!validCampuses.has(item.campusId)) {
+        throw new ApiError(400, 'INVALID_CAMPUS_ALLOCATION', 'Allocation campus does not belong to this school.');
+      }
+      if (seen.has(item.campusId)) {
+        throw new ApiError(400, 'INVALID_CAMPUS_ALLOCATION', 'Duplicate campus in allocation split.');
+      }
+      seen.add(item.campusId);
+      const pct = Math.round(item.percentage * 100) / 100;
+      sum += pct;
+      normalized.push({ campusId: item.campusId, percentage: pct });
+    }
+    if (Math.abs(sum - 100) > 0.01) {
+      throw new ApiError(400, 'INVALID_CAMPUS_ALLOCATION', 'Campus allocation percentages must total 100%.');
+    }
+    return normalized;
+  }
+
+  // ---- Staff Self-Service: Contract Summary & Compliance Documents ----
+  private findLinkedStaffProfile(schoolId: string, userId: string): StaffProfileRecord | null {
+    return (
+      this.db.tables.staffProfiles.find(
+        (s) => s.schoolId === schoolId && s.deletedAt === null && s.userId === userId
+      ) ?? null
+    );
+  }
+
+  public getSelfProfile(schoolId: string, userId: string) {
+    const staff = this.findLinkedStaffProfile(schoolId, userId);
+    if (!staff) {
+      return { linked: false, profile: null };
+    }
+    const campusMap = new Map(
+      this.db.tables.campuses
+        .filter((c) => c.schoolId === schoolId && c.deletedAt === null)
+        .map((c) => [c.id, c.name])
+    );
+    const school = this.db.tables.schools.find((s) => s.id === schoolId && s.deletedAt === null);
+    const todayYmd = new Date().toISOString().slice(0, 10);
+    const msPerDay = 86_400_000;
+    const calcDaysLeft = (ymd?: string | null) => {
+      if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null;
+      return Math.round((Date.parse(`${ymd}T00:00:00.000Z`) - Date.parse(`${todayYmd}T00:00:00.000Z`)) / msPerDay);
+    };
+
+    const docs = (staff.documents ?? []).map((d) => {
+      const daysRemaining = calcDaysLeft(d.expiresAt);
+      const expiryStatus =
+        daysRemaining === null
+          ? 'NO_EXPIRY'
+          : daysRemaining < 0
+            ? 'EXPIRED'
+            : daysRemaining <= 30
+              ? 'EXPIRING_SOON'
+              : 'VALID';
+      return {
+        id: d.id,
+        type: d.type,
+        name: d.name,
+        mimeType: d.mimeType,
+        sizeBytes: d.sizeBytes,
+        expiresAt: d.expiresAt ?? null,
+        daysRemaining,
+        expiryStatus,
+        uploadedAt: d.uploadedAt,
+      };
+    });
+
+    const checklistTypes: Array<{ type: StaffDocumentType; label: string; required: boolean }> = [
+      { type: 'NATIONAL_ID', label: 'National ID / Passport', required: true },
+      { type: 'KRA_PIN', label: 'KRA PIN Certificate', required: true },
+      { type: 'EMPLOYMENT_CONTRACT', label: 'Employment Contract', required: true },
+      { type: 'GOOD_CONDUCT', label: 'Certificate of Good Conduct', required: true },
+      {
+        type: 'TSC_CERTIFICATE',
+        label: 'TSC Practicing Certificate',
+        required: staff.staffCategory === 'TEACHING' || staff.staffEmployerType === 'TSC_SECONDED',
+      },
+      { type: 'WORK_PERMIT', label: 'Work Permit (Expatriate Staff)', required: false },
+    ];
+
+    const complianceChecklist = checklistTypes.map((item) => {
+      const matched = docs.find((d) => d.type === item.type) ?? null;
+      return {
+        type: item.type,
+        label: item.label,
+        required: item.required,
+        uploaded: Boolean(matched),
+        documentId: matched?.id ?? null,
+        expiresAt: matched?.expiresAt ?? null,
+        daysRemaining: matched?.daysRemaining ?? null,
+        expiryStatus: matched ? matched.expiryStatus : 'MISSING',
+      };
+    });
+
+    const rawAllocations =
+      staff.campusAllocations && staff.campusAllocations.length > 0
+        ? staff.campusAllocations
+        : [{ campusId: staff.campusId, percentage: 100 }];
+
+    return {
+      linked: true,
+      profile: {
+        id: staff.id,
+        staffNumber: staff.staffNumber,
+        fullName: staff.fullName,
+        email: staff.email,
+        phone: staff.phone,
+        schoolName: school?.name ?? 'School',
+        campusId: staff.campusId,
+        campusName: campusMap.get(staff.campusId) ?? 'Main Campus',
+        authorizedCampusIds: staff.authorizedCampusIds ?? [staff.campusId],
+        authorizedCampusNames: (staff.authorizedCampusIds ?? [staff.campusId]).map(
+          (cid) => campusMap.get(cid) ?? 'Campus'
+        ),
+        campusAllocations: rawAllocations.map((a) => ({
+          campusId: a.campusId,
+          campusName: campusMap.get(a.campusId) ?? 'Campus',
+          percentage: a.percentage,
+        })),
+        staffCategory: staff.staffCategory ?? null,
+        staffEmployerType: staff.staffEmployerType ?? 'BOM',
+        department: staff.department,
+        designation: staff.designation,
+        employmentType: staff.employmentType,
+        tscNumber: staff.tscNumber ?? null,
+        kraPin: staff.kraPin ?? null,
+        hireDate: staff.hireDate ?? null,
+        probationEndDate: staff.probationEndDate ?? null,
+        probationDaysRemaining: calcDaysLeft(staff.probationEndDate),
+        contractEndDate: staff.contractEndDate ?? null,
+        contractDaysRemaining: calcDaysLeft(staff.contractEndDate),
+        reportingTo: staff.reportingTo ?? null,
+        status: staff.status,
+        documents: docs,
+        complianceChecklist,
+      },
+    };
+  }
+
+  public getSelfDocument(schoolId: string, userId: string, documentId: string): StaffDocumentRecord {
+    const staff = this.findLinkedStaffProfile(schoolId, userId);
+    if (!staff) {
+      throw new ApiError(404, 'STAFF_PROFILE_NOT_LINKED', 'No staff profile is linked to your account.');
+    }
+    const doc = (staff.documents ?? []).find((d) => d.id === documentId);
+    if (!doc) {
+      throw new ApiError(404, 'DOCUMENT_NOT_FOUND', 'Compliance document not found.');
+    }
+    return doc;
+  }
+
+  // ---- Staff Leave Balances & Self-Service Requests ----
+  private get leaveEntitlementStore(): StaffLeaveEntitlementRecord[] {
+    const tables = this.db.tables as { staffLeaveEntitlements?: StaffLeaveEntitlementRecord[] };
+    if (!Array.isArray(tables.staffLeaveEntitlements)) tables.staffLeaveEntitlements = [];
+    return tables.staffLeaveEntitlements;
+  }
+
+  private get leaveRequestStore(): StaffLeaveRequestRecord[] {
+    const tables = this.db.tables as { staffLeaveRequests?: StaffLeaveRequestRecord[] };
+    if (!Array.isArray(tables.staffLeaveRequests)) tables.staffLeaveRequests = [];
+    return tables.staffLeaveRequests;
+  }
+
+  private toLeaveRequestView(row: StaffLeaveRequestRecord): StaffLeaveRequestView {
+    const { attachment, ...rest } = row;
+    return {
+      ...rest,
+      hasAttachment: Boolean(attachment),
+      attachmentName: attachment?.name ?? null,
+      attachmentMimeType: attachment?.mimeType ?? null,
+      attachmentSizeBytes: attachment?.sizeBytes ?? null,
+    };
+  }
+
+  public getLeaveEntitlement(
+    schoolId: string,
+    organizationId: string,
+    staffId: string,
+    year: number
+  ): StaffLeaveEntitlementRecord {
+    const existing = this.leaveEntitlementStore.find(
+      (e) => e.schoolId === schoolId && e.staffId === staffId && e.year === year
+    );
+    if (existing) return existing;
+    return {
+      id: `default:${staffId}:${year}`,
+      organizationId,
+      schoolId,
+      staffId,
+      year,
+      annualDays: 21, // Kenyan Employment Act statutory minimum
+      sickDays: 14, // 7 full + 7 half statutory sick leave baseline
+      compassionateDays: 3,
+      updatedBy: null,
+      updatedAt: '',
+    };
+  }
+
+  public upsertLeaveEntitlement(
+    input: StaffActorMeta & {
+      organizationId: string;
+      schoolId: string;
+      staffId: string;
+      allowedCampusIds: string[] | null;
+      year: number;
+      annualDays: number;
+      sickDays: number;
+      compassionateDays: number;
+    }
+  ): StaffLeaveEntitlementRecord {
+    const staff = this.getStaffScoped(
+      input.organizationId,
+      input.schoolId,
+      input.allowedCampusIds,
+      input.staffId
+    );
+    if (!staff) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff profile not found.');
+
+    const store = this.leaveEntitlementStore;
+    const idx = store.findIndex(
+      (e) => e.schoolId === input.schoolId && e.staffId === input.staffId && e.year === input.year
+    );
+    const now = new Date().toISOString();
+    const record: StaffLeaveEntitlementRecord = {
+      id: idx === -1 ? generateUuid() : store[idx].id,
+      organizationId: input.organizationId,
+      schoolId: input.schoolId,
+      staffId: input.staffId,
+      year: input.year,
+      annualDays: input.annualDays,
+      sickDays: input.sickDays,
+      compassionateDays: input.compassionateDays,
+      updatedBy: input.actorUserId,
+      updatedAt: now,
+    };
+    if (idx === -1) store.push(record);
+    else store[idx] = record;
+    this.db.flushStaffState();
+
+    this.audit.record({
+      organizationId: input.organizationId,
+      schoolId: input.schoolId,
+      campusId: staff.campusId,
+      actorUserId: input.actorUserId,
+      action: 'staff.leave_entitlement.updated',
+      entityType: 'staff_leave_entitlement',
+      entityId: record.id,
+      metadata: {
+        staffId: staff.id,
+        year: input.year,
+        annualDays: input.annualDays,
+        sickDays: input.sickDays,
+        compassionateDays: input.compassionateDays,
+      },
+      requestId: input.requestId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
+    return record;
+  }
+
+  public getSelfLeaveSummary(schoolId: string, organizationId: string, userId: string, year: number) {
+    const staff = this.findLinkedStaffProfile(schoolId, userId);
+    if (!staff) {
+      return {
+        linked: false,
+        year,
+        balances: [] as StaffLeaveBalanceItem[],
+        requests: [] as StaffLeaveRequestView[],
+      };
+    }
+
+    const entitlement = this.getLeaveEntitlement(schoolId, organizationId, staff.id, year);
+    const myRequests = this.leaveRequestStore
+      .filter((r) => r.schoolId === schoolId && r.staffId === staff.id && r.userId === userId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    const yearPrefix = `${year}-`;
+    const calcBalance = (
+      category: 'ANNUAL' | 'SICK' | 'COMPASSIONATE',
+      entitledDays: number
+    ): StaffLeaveBalanceItem => {
+      let usedDays = 0;
+      let pendingDays = 0;
+      for (const r of myRequests) {
+        if (r.category !== category || !r.startDate.startsWith(yearPrefix)) continue;
+        if (r.status === 'APPROVED') usedDays += r.daysCount;
+        else if (r.status === 'PENDING') pendingDays += r.daysCount;
+      }
+      return {
+        category,
+        entitledDays,
+        usedDays,
+        pendingDays,
+        remainingDays: Math.max(0, entitledDays - usedDays),
+      };
+    };
+
+    return {
+      linked: true,
+      year,
+      balances: [
+        calcBalance('ANNUAL', entitlement.annualDays),
+        calcBalance('SICK', entitlement.sickDays),
+        calcBalance('COMPASSIONATE', entitlement.compassionateDays),
+      ],
+      requests: myRequests.map((r) => this.toLeaveRequestView(r)),
+    };
+  }
+
+  public submitSelfLeaveRequest(
+    input: StaffActorMeta & {
+      organizationId: string;
+      schoolId: string;
+      category: StaffLeaveCategory;
+      startDate: string;
+      endDate: string;
+      reason: string;
+      attachment?: StaffLeaveAttachmentRecord | null;
+    }
+  ): StaffLeaveRequestView {
+    const staff = this.findLinkedStaffProfile(input.schoolId, input.actorUserId);
+    if (!staff) {
+      throw new ApiError(
+        404,
+        'STAFF_PROFILE_NOT_LINKED',
+        'No active staff profile is linked to your account in this school.'
+      );
+    }
+    const daysCount = computeInclusiveDays(input.startDate, input.endDate);
+    if (daysCount <= 0 || daysCount > 180) {
+      throw new ApiError(400, 'INVALID_LEAVE_DATES', 'Leave duration must be between 1 and 180 days.');
+    }
+
+    const reqYear = Number(input.startDate.slice(0, 4));
+    if (input.category === 'ANNUAL' || input.category === 'SICK' || input.category === 'COMPASSIONATE') {
+      const summary = this.getSelfLeaveSummary(input.schoolId, input.organizationId, input.actorUserId, reqYear);
+      const bal = summary.balances.find((b) => b.category === input.category);
+      if (bal && daysCount > bal.remainingDays - bal.pendingDays) {
+        throw new ApiError(
+          400,
+          'INSUFFICIENT_LEAVE_BALANCE',
+          `Insufficient ${input.category.toLowerCase()} leave balance (${Math.max(0, bal.remainingDays - bal.pendingDays)} day(s) available after pending requests).`
+        );
+      }
+    }
+
+    const campus = this.db.tables.campuses.find((c) => c.id === staff.campusId);
+    const now = new Date().toISOString();
+    const record: StaffLeaveRequestRecord = {
+      id: generateUuid(),
+      organizationId: input.organizationId,
+      schoolId: input.schoolId,
+      campusId: staff.campusId,
+      campusName: campus?.name ?? 'Campus',
+      staffId: staff.id,
+      staffNumber: staff.staffNumber,
+      staffName: staff.fullName,
+      userId: input.actorUserId,
+      category: input.category,
+      startDate: input.startDate,
+      endDate: input.endDate,
+      daysCount,
+      reason: input.reason.trim(),
+      attachment: input.attachment ?? null,
+      status: 'PENDING',
+      reviewedBy: null,
+      reviewedByName: null,
+      reviewedAt: null,
+      reviewNote: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    this.leaveRequestStore.push(record);
+    this.db.flushStaffState();
+
+    this.audit.record({
+      organizationId: input.organizationId,
+      schoolId: input.schoolId,
+      campusId: staff.campusId,
+      actorUserId: input.actorUserId,
+      action: 'staff.leave_request.submitted',
+      entityType: 'staff_leave_request',
+      entityId: record.id,
+      metadata: {
+        staffId: staff.id,
+        category: record.category,
+        startDate: record.startDate,
+        endDate: record.endDate,
+        daysCount: record.daysCount,
+        hasAttachment: Boolean(record.attachment),
+      },
+      requestId: input.requestId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
+    return this.toLeaveRequestView(record);
+  }
+
+  public listSchoolLeaveRequests(
+    schoolId: string,
+    allowedCampusIds: string[] | null,
+    status?: StaffLeaveRequestStatus
+  ): StaffLeaveRequestView[] {
+    return this.leaveRequestStore
+      .filter((r) => r.schoolId === schoolId)
+      .filter((r) => allowedCampusIds === null || allowedCampusIds.includes(r.campusId))
+      .filter((r) => !status || r.status === status)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((r) => this.toLeaveRequestView(r));
+  }
+
+  public reviewLeaveRequest(
+    input: StaffActorMeta & {
+      organizationId: string;
+      schoolId: string;
+      leaveRequestId: string;
+      allowedCampusIds: string[] | null;
+      reviewerName: string;
+      decision: 'APPROVE' | 'REJECT';
+      reviewNote?: string;
+    }
+  ): StaffLeaveRequestView {
+    const store = this.leaveRequestStore;
+    const idx = store.findIndex(
+      (r) => r.schoolId === input.schoolId && r.id === input.leaveRequestId
+    );
+    if (idx === -1) {
+      throw new ApiError(404, 'LEAVE_REQUEST_NOT_FOUND', 'Leave request not found.');
+    }
+    const existing = store[idx];
+    if (input.allowedCampusIds !== null && !input.allowedCampusIds.includes(existing.campusId)) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this campus scope.');
+    }
+    if (existing.status !== 'PENDING') {
+      throw new ApiError(409, 'REQUEST_ALREADY_REVIEWED', `This leave request has already been ${existing.status.toLowerCase()}.`);
+    }
+    if (existing.userId === input.actorUserId) {
+      throw new ApiError(403, 'SELF_APPROVAL_FORBIDDEN', 'You cannot approve or reject your own leave request.');
+    }
+
+    const now = new Date().toISOString();
+    const nextStatus: StaffLeaveRequestStatus = input.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+    const updated: StaffLeaveRequestRecord = {
+      ...existing,
+      status: nextStatus,
+      reviewedBy: input.actorUserId,
+      reviewedByName: input.reviewerName,
+      reviewedAt: now,
+      reviewNote: input.reviewNote?.trim() || null,
+      updatedAt: now,
+    };
+    store[idx] = updated;
+    this.db.flushStaffState();
+
+    this.audit.record({
+      organizationId: input.organizationId,
+      schoolId: input.schoolId,
+      campusId: existing.campusId,
+      actorUserId: input.actorUserId,
+      action:
+        nextStatus === 'APPROVED'
+          ? 'staff.leave_request.approved'
+          : 'staff.leave_request.rejected',
+      entityType: 'staff_leave_request',
+      entityId: updated.id,
+      metadata: {
+        staffId: existing.staffId,
+        category: existing.category,
+        daysCount: existing.daysCount,
+        reviewNote: updated.reviewNote,
+      },
+      requestId: input.requestId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+    });
+    return this.toLeaveRequestView(updated);
+  }
+
+  public getLeaveAttachment(
+    schoolId: string,
+    requestId: string,
+    actorUserId: string,
+    canManageStaff: boolean,
+    allowedCampusIds: string[] | null
+  ): StaffLeaveAttachmentRecord {
+    const req = this.leaveRequestStore.find(
+      (r) => r.schoolId === schoolId && r.id === requestId
+    );
+    if (!req || !req.attachment) {
+      throw new ApiError(404, 'ATTACHMENT_NOT_FOUND', 'Leave attachment not found.');
+    }
+    const isOwner = req.userId === actorUserId;
+    if (!isOwner) {
+      if (!canManageStaff) {
+        throw new ApiError(403, 'FORBIDDEN_SCOPE', 'You do not have permission to view this attachment.');
+      }
+      if (allowedCampusIds !== null && !allowedCampusIds.includes(req.campusId)) {
+        throw new ApiError(403, 'FORBIDDEN_SCOPE', 'Access denied for this campus scope.');
+      }
+    }
+    return req.attachment;
   }
 }

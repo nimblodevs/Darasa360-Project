@@ -68,6 +68,9 @@ export interface StatutoryCalculationInput {
   nonCashBenefitsCents?: number;
   nssfTier1Only?: boolean;
   isResident?: boolean;
+  isPrimaryEmployee?: boolean;
+  staffEmployerType?: 'BOM' | 'TSC_SECONDED';
+  secondaryFlatPayeRateBps?: number | null;
   hasDisabilityExemption?: boolean;
   voluntaryPensionCents?: number;
   employerRbaMatchCents?: number;
@@ -208,20 +211,36 @@ export function calculateKenyaPayroll(
 
   const taxableIncomeCents = Math.max(0, totalTaxableBaseCents - allowableDeductionsCents);
 
-  // 5. Graduated PAYE bands
-  let remaining = taxableIncomeCents;
+  // 5. PAYE computation
+  // For primary employment (default), use graduated Kenyan PAYE bands.
+  // For secondary employment (e.g. TSC-seconded teachers receiving school top-up/remedial/duty allowances),
+  // suppress personal relief and optionally apply a flat marginal PAYE rate so basic-salary lower bands are not duplicated.
+  const isPrimaryEmployee = input.isPrimaryEmployee !== false;
+  const secondaryRateBps =
+    !isPrimaryEmployee &&
+    typeof input.secondaryFlatPayeRateBps === 'number' &&
+    input.secondaryFlatPayeRateBps >= 0 &&
+    input.secondaryFlatPayeRateBps <= 10_000
+      ? Math.round(input.secondaryFlatPayeRateBps)
+      : null;
+
   let grossPayeCents = 0;
-  for (const band of config.paye.bands) {
-    if (remaining <= 0) break;
-    const slice = band.bandWidthCents === null ? remaining : Math.min(remaining, band.bandWidthCents);
-    grossPayeCents += applyBps(slice, band.rateBps);
-    remaining -= slice;
+  if (secondaryRateBps !== null) {
+    grossPayeCents = applyBps(taxableIncomeCents, secondaryRateBps);
+  } else {
+    let remaining = taxableIncomeCents;
+    for (const band of config.paye.bands) {
+      if (remaining <= 0) break;
+      const slice = band.bandWidthCents === null ? remaining : Math.min(remaining, band.bandWidthCents);
+      grossPayeCents += applyBps(slice, band.rateBps);
+      remaining -= slice;
+    }
   }
 
-  // Personal relief (residents only) + Insurance relief (15%, max KES 5,000/mo)
+  // Personal relief (primary residents only) + Insurance relief (15%, max KES 5,000/mo)
   const isResident = input.isResident !== false;
   const personalReliefCents =
-    grossPayCents > 0 && isResident ? config.paye.monthlyPersonalReliefCents : 0;
+    grossPayCents > 0 && isResident && isPrimaryEmployee ? config.paye.monthlyPersonalReliefCents : 0;
   const rawInsuranceRelief = applyBps(
     Math.max(0, Math.round(input.qualifyingInsurancePremiumCents ?? 0)),
     config.paye.insuranceReliefRateBps

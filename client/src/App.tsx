@@ -66,6 +66,7 @@ import { VerifyReportCardPage } from './pages/VerifyReportCardPage.tsx';
 import { LedgerModulePage } from './pages/LedgerModulePage.tsx';
 import { PayrollModulePage } from './pages/PayrollModulePage.tsx';
 import { MyPayslipsPage } from './pages/MyPayslipsPage.tsx';
+import { MyStaffPortalPage } from './pages/MyStaffPortalPage.tsx';
 import { VerifyPayslipPage } from './pages/VerifyPayslipPage.tsx';
 
 function AppRoutes() {
@@ -78,6 +79,7 @@ function AppRoutes() {
   const isSelfStudent = !isPlatformAdmin && effectiveRoleKey === 'student';
   const isSelfParent = !isPlatformAdmin && effectiveRoleKey === 'parent';
   const isGateSecurity = !isPlatformAdmin && effectiveRoleKey === 'gate_security';
+  const isSelfStaff = !isPlatformAdmin && effectiveRoleKey === 'staff';
   const isSelfUser =
     !isPlatformAdmin && ((contexts.length === 0 && !activeContext) || effectiveRoleKey === 'user');
   const defaultHomeRoute = isSelfStudent
@@ -86,9 +88,11 @@ function AppRoutes() {
       ? '/app/family'
       : isGateSecurity
         ? '/app/gate-pickups'
-        : isSelfUser
-          ? '/app/apply'
-          : '/app/dashboard';
+        : isSelfStaff
+          ? '/app/my-staff'
+          : isSelfUser
+            ? '/app/apply'
+            : '/app/dashboard';
   const { canViewSchools, canViewBranches } = getSchoolsBranchAccess(
     activeContext,
     activeRoleKey,
@@ -245,10 +249,10 @@ function AppRoutes() {
           isSelfParent ||
             activeContext?.roleKeys?.includes('parent') ||
             hasPermission('parent.self.portal') ||
-            (activeContext?.schoolId && !isSelfStudent && !isSelfUser && !isGateSecurity)
+            (activeContext?.schoolId && !isSelfStudent && !isSelfUser && !isGateSecurity && !isSelfStaff)
         );
       case '/app/parents': {
-        if (!activeContext || isSelfStudent || isSelfParent || isSelfUser || isGateSecurity) {
+        if (!activeContext || isSelfStudent || isSelfParent || isSelfUser || isGateSecurity || isSelfStaff) {
           return false;
         }
         const roleKeys = activeContext.roleKeys?.map((r) => r.toLowerCase()) ?? [];
@@ -270,6 +274,7 @@ function AppRoutes() {
             !isSelfStudent &&
             !isSelfParent &&
             !isSelfUser &&
+            !isSelfStaff &&
             (hasPermission('parent.link.manage') ||
               activeContext.roleKeys?.some((r) =>
                 ['school_admin', 'campus_admin', 'organization_admin'].includes(r.toLowerCase())
@@ -281,6 +286,7 @@ function AppRoutes() {
             !isSelfStudent &&
             !isSelfParent &&
             !isSelfUser &&
+            !isSelfStaff &&
             (hasPermission('parent.leave.review') ||
               activeContext.roleKeys?.some((r) =>
                 ['school_admin', 'campus_admin', 'teacher', 'organization_admin'].includes(r.toLowerCase())
@@ -292,6 +298,7 @@ function AppRoutes() {
             !isSelfStudent &&
             !isSelfParent &&
             !isSelfUser &&
+            !isSelfStaff &&
             (hasPermission('parent.pickup.verify') ||
               activeContext.roleKeys?.some((r) =>
                 ['school_admin', 'campus_admin', 'gate_security', 'organization_admin'].includes(r.toLowerCase())
@@ -303,6 +310,7 @@ function AppRoutes() {
             !isSelfStudent &&
             !isSelfParent &&
             !isSelfUser &&
+            !isSelfStaff &&
             (hasPermission('parent.announcement.manage') ||
               activeContext.roleKeys?.some((r) =>
                 ['school_admin', 'campus_admin', 'organization_admin'].includes(r.toLowerCase())
@@ -315,6 +323,7 @@ function AppRoutes() {
             !isSelfParent &&
             !isSelfUser &&
             !isGateSecurity &&
+            !isSelfStaff &&
             (isPlatformAdmin ||
               hasPermission('exams.read') ||
               hasPermission('exams.manage') ||
@@ -337,6 +346,7 @@ function AppRoutes() {
             !isSelfParent &&
             !isSelfUser &&
             !isGateSecurity &&
+            !isSelfStaff &&
             (isPlatformAdmin ||
               hasPermission('exams.manage') ||
               hasPermission('exams.fee_clearance.bypass') ||
@@ -431,6 +441,7 @@ function AppRoutes() {
           activeContext &&
             (hasPermission('payroll.read') || hasPermission('payroll.prepare') || hasPermission('payroll.approve'))
         );
+      case '/app/my-staff':
       case '/app/my-payslips':
         return Boolean(
           activeContext &&
@@ -450,6 +461,7 @@ function AppRoutes() {
             !isSelfUser &&
             !isSelfStudent &&
             !isSelfParent &&
+            !isSelfStaff &&
             (isPlatformAdmin ||
               activeContext.roleKeys?.some((r) =>
                 ['platform_admin', 'organization_admin', 'school_admin', 'academic_head', 'campus_admin', 'teacher'].includes(
@@ -471,6 +483,7 @@ function AppRoutes() {
             !isSelfStudent &&
             !isSelfParent &&
             !isGateSecurity &&
+            !isSelfStaff &&
             (hasPermission('attendance.take') ||
               activeContext.roleKeys?.some((r) =>
                 [
@@ -491,6 +504,7 @@ function AppRoutes() {
             !isSelfStudent &&
             !isSelfParent &&
             !isGateSecurity &&
+            !isSelfStaff &&
             (hasPermission('attendance.monitor.read') ||
               activeContext.roleKeys?.some((r) =>
                 [
@@ -508,6 +522,7 @@ function AppRoutes() {
             !isSelfUser &&
             !isSelfStudent &&
             !isSelfParent &&
+            !isSelfStaff &&
             (hasPermission('attendance.override') ||
               activeContext.roleKeys?.some((r) =>
                 [
@@ -527,6 +542,7 @@ function AppRoutes() {
             !isSelfStudent &&
             !isSelfParent &&
             !isGateSecurity &&
+            !isSelfStaff &&
             (hasPermission('attendance.settings.read') ||
               hasPermission('attendance.settings.manage') ||
               hasPermission('attendance.take') ||
@@ -604,7 +620,7 @@ function AppRoutes() {
         }
       } else if (isAuthRoute || path === '/change-password' || path === '/' || path === '/app') {
         navigate(defaultHomeRoute, true);
-      } else if (path === '/app/dashboard' && (isSelfUser || isSelfStudent || isSelfParent || isGateSecurity)) {
+      } else if (path === '/app/dashboard' && (isSelfUser || isSelfStudent || isSelfParent || isGateSecurity || isSelfStaff)) {
         navigate(defaultHomeRoute, true);
       } else if (path === '/app/account') {
         navigate('/app/profile', true);
@@ -692,6 +708,8 @@ function AppRoutes() {
       <ParentPortalPage section="overview" />
     ) : isGateSecurity ? (
       <GatePickupVerifyPage />
+    ) : isSelfStaff ? (
+      <MyPayslipsPage />
     ) : isSelfUser ? (
       <ApplicationFormPage />
     ) : (
@@ -912,6 +930,8 @@ function AppRoutes() {
       return <PayrollModulePage section="p9a" />;
     case '/app/payroll/settings':
       return <PayrollModulePage section="settings" />;
+    case '/app/my-staff':
+      return <MyStaffPortalPage />;
     case '/app/my-payslips':
       return <MyPayslipsPage />;
     case '/app/academics/years':
@@ -960,6 +980,7 @@ function AppRoutes() {
       if (isSelfStudent) return <MyStudentProfilePage />;
       if (isSelfParent) return <ParentPortalPage section="overview" />;
       if (isGateSecurity) return <GatePickupVerifyPage />;
+      if (isSelfStaff) return <MyPayslipsPage />;
       if (contextsLoaded && contexts.length === 0 && !activeContext && !isPlatformAdmin) {
         return <ApplicationFormPage />;
       }

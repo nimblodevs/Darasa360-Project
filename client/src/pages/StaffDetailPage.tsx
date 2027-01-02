@@ -104,6 +104,7 @@ const STAFF_DOCUMENT_TYPES: RecordDocumentTypeOption[] = [
   { value: 'KRA_PIN', label: 'KRA PIN Certificate', category: 'Identity' },
   { value: 'EMPLOYMENT_CONTRACT', label: 'Employment Contract / Appointment Letter', category: 'Compliance' },
   { value: 'GOOD_CONDUCT', label: 'Police Clearance / Good Conduct', category: 'Compliance' },
+  { value: 'WORK_PERMIT', label: 'Work Permit (Expatriate Staff)', category: 'Compliance' },
   { value: 'MEDICAL_CERTIFICATE', label: 'Medical Fitness Certificate', category: 'Compliance' },
   { value: 'TSC_CERTIFICATE', label: 'TSC Registration Certificate', category: 'Credentials' },
   { value: 'ACADEMIC_CERTIFICATE', label: 'Academic Certificate / Transcript', category: 'Credentials' },
@@ -1636,6 +1637,14 @@ export function StaffDetailPage({ staffId }: { staffId: string }) {
                   status: hasDoc('TSC_CERTIFICATE') ? 'Uploaded' : 'Missing',
                   complete: hasDoc('TSC_CERTIFICATE'),
                   uploadType: 'TSC_CERTIFICATE',
+                },
+                {
+                  id: 'work_permit',
+                  label: 'Work permit',
+                  detail: hasDoc('WORK_PERMIT') ? 'Uploaded on file' : 'Expatriate staff',
+                  status: hasDoc('WORK_PERMIT') ? 'Uploaded' : 'Optional',
+                  complete: hasDoc('WORK_PERMIT'),
+                  uploadType: 'WORK_PERMIT',
                 },
               ];
 

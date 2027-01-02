@@ -259,6 +259,9 @@ export interface DarasaSchemaState {
   payroll?: unknown;
   exams?: unknown;
   signatures?: unknown;
+  staffComplianceAlerts?: unknown;
+  staffLeaveEntitlements?: unknown;
+  staffLeaveRequests?: unknown;
   settings?: DbSettingsStore;
 }
 
@@ -779,6 +782,10 @@ export class DarasaDatabase {
   }
 
   public flushPayrollState(): void {
+    this.flushIfNeeded();
+  }
+
+  public flushStaffState(): void {
     this.flushIfNeeded();
   }
 

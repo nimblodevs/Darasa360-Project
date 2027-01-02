@@ -46,6 +46,8 @@ interface AuthContextValue {
   activeRoleKey: string | null;
   setActiveRoleKey: (roleKey: string | null) => void;
   switchRole: (roleKey: string, ctx?: AuthorizedContext | null) => Promise<void>;
+  previewStaffId: string | null;
+  setPreviewStaffId: React.Dispatch<React.SetStateAction<string | null>>;
   serverContext: RequestAuthContext | null;
   contexts: AuthorizedContext[];
   contextsLoaded: boolean;
@@ -125,6 +127,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [contextsLoaded, setContextsLoaded] = useState<boolean>(false);
   const [activeContext, setActiveContext] = useState<AuthorizedContext | null>(null);
   const [activeRoleKey, setActiveRoleKey] = useState<string | null>(null);
+  const [previewStaffId, setPreviewStaffId] = useState<string | null>(null);
   const [serverContext, setServerContext] = useState<RequestAuthContext | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [defaultExportFormat, setDefaultExportFormat] = useState<SettingsExportFormat>('both');
@@ -655,6 +658,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const switchContext = useCallback(
     async (ctx: AuthorizedContext | null) => {
+      setPreviewStaffId(null);
       if (!ctx) {
         setActiveContextHeader(null, null, null);
         setActiveContext(null);
@@ -702,6 +706,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       const normalized = roleKey.trim().toLowerCase();
       const prevRole = activeRoleKey;
+      setPreviewStaffId(null);
       setActiveRoleHeader(normalized);
 
       try {
@@ -764,6 +769,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       activeRoleKey,
       setActiveRoleKey,
       switchRole,
+      previewStaffId,
+      setPreviewStaffId,
       serverContext,
       contexts,
       contextsLoaded,
@@ -797,6 +804,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       activeContext,
       activeRoleKey,
       switchRole,
+      previewStaffId,
       serverContext,
       contexts,
       contextsLoaded,

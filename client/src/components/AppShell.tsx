@@ -503,6 +503,13 @@ const NAV_ITEMS: NavItem[] = [
     parentPath: '/app/payroll',
   },
   {
+    label: 'My Staff Profile',
+    path: '/app/my-staff',
+    icon: UserCheck,
+    section: 'primary',
+    anyPermissions: ['payroll.self.read', 'payroll.read', 'payroll.prepare', 'payroll.approve'],
+  },
+  {
     label: 'My Payslips',
     path: '/app/my-payslips',
     icon: Receipt,
@@ -896,6 +903,7 @@ function formatRoleLabel(roleKey: string | null | undefined): string {
   if (roleKey === 'school_admin') return 'School Admin';
   if (roleKey === 'campus_admin') return 'Campus Admin';
   if (roleKey === 'gate_security') return 'Gate Security';
+  if (roleKey === 'staff') return 'Staff Member';
   return roleKey
     .split(/[_-]+/)
     .filter(Boolean)
@@ -1310,6 +1318,7 @@ export function AppShell({
   const isSelfStudent = !user?.isPlatformAdmin && effectiveRoleKey === 'student';
   const isSelfParent = !user?.isPlatformAdmin && effectiveRoleKey === 'parent';
   const isGateSecurity = !user?.isPlatformAdmin && effectiveRoleKey === 'gate_security';
+  const isSelfStaff = !user?.isPlatformAdmin && effectiveRoleKey === 'staff';
   const isSelfUser = !user?.isPlatformAdmin && (!activeContext || effectiveRoleKey === 'user');
   const hasParentRoleInContext = Boolean(activeContext?.roleKeys?.includes('parent'));
   const activeSchoolId = activeContext?.schoolId ?? null;
@@ -1410,7 +1419,7 @@ export function AppShell({
       item.path === '/app/assignments/settings'
     ) {
       if (user?.isPlatformAdmin) return true;
-      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity) return false;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity || isSelfStaff) return false;
       const hasStaffAssignmentRole = activeContext.roleKeys?.some((r) =>
         ['platform_admin', 'organization_admin', 'school_admin', 'academic_head', 'campus_admin', 'teacher'].includes(
           r.toLowerCase()
@@ -1425,7 +1434,7 @@ export function AppShell({
     }
     if (item.path === '/app/attendance') {
       if (user?.isPlatformAdmin) return true;
-      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity) return false;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity || isSelfStaff) return false;
       const hasTakeRole = activeContext.roleKeys?.some((r) =>
         ['platform_admin', 'organization_admin', 'school_admin', 'academic_head', 'campus_admin', 'teacher'].includes(
           r.toLowerCase()
@@ -1435,7 +1444,7 @@ export function AppShell({
     }
     if (item.path === '/app/attendance/monitor' || item.path === '/app/attendance/analytics') {
       if (user?.isPlatformAdmin) return true;
-      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity) return false;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity || isSelfStaff) return false;
       const hasMonitorRole = activeContext.roleKeys?.some((r) =>
         ['platform_admin', 'organization_admin', 'school_admin', 'academic_head', 'campus_admin'].includes(
           r.toLowerCase()
@@ -1445,7 +1454,7 @@ export function AppShell({
     }
     if (item.path === '/app/attendance/gate') {
       if (user?.isPlatformAdmin) return true;
-      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent) return false;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isSelfStaff) return false;
       const hasGateRole = activeContext.roleKeys?.some((r) =>
         [
           'platform_admin',
@@ -1460,7 +1469,7 @@ export function AppShell({
     }
     if (item.path === '/app/attendance/settings') {
       if (user?.isPlatformAdmin) return true;
-      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity) return false;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity || isSelfStaff) return false;
       const hasSettingsRole = activeContext.roleKeys?.some((r) =>
         ['platform_admin', 'organization_admin', 'school_admin', 'academic_head', 'campus_admin', 'teacher'].includes(
           r.toLowerCase()
@@ -1475,7 +1484,7 @@ export function AppShell({
     }
     if (item.path === '/app/exams') {
       if (user?.isPlatformAdmin) return true;
-      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity) return false;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity || isSelfStaff) return false;
       const hasExamStaffRole = activeContext.roleKeys?.some((r) =>
         [
           'school_admin',
@@ -1495,7 +1504,7 @@ export function AppShell({
     }
     if (item.path === '/app/report-cards') {
       if (user?.isPlatformAdmin) return true;
-      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity) return false;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity || isSelfStaff) return false;
       const hasExamAdminRole = activeContext.roleKeys?.some((r) =>
         [
           'school_admin',
@@ -1513,7 +1522,7 @@ export function AppShell({
     }
     if (item.path === '/app/parents') {
       if (user?.isPlatformAdmin) return true;
-      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity) {
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity || isSelfStaff) {
         return false;
       }
       const roleKeys = activeContext.roleKeys?.map((r) => r.toLowerCase()) ?? [];
@@ -1531,7 +1540,7 @@ export function AppShell({
     }
     if (item.path === '/app/parents/management') {
       if (user?.isPlatformAdmin) return true;
-      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent) return false;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isSelfStaff) return false;
       return Boolean(
         hasPermission('parent.link.manage') ||
           activeContext.roleKeys?.some((r) =>
@@ -1541,7 +1550,7 @@ export function AppShell({
     }
     if (item.path === '/app/leave-requests') {
       if (user?.isPlatformAdmin) return true;
-      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent) return false;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isSelfStaff) return false;
       return Boolean(
         hasPermission('parent.leave.review') ||
           activeContext.roleKeys?.some((r) =>
@@ -1553,7 +1562,7 @@ export function AppShell({
     }
     if (item.path === '/app/gate-pickups') {
       if (user?.isPlatformAdmin) return true;
-      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent) return false;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isSelfStaff) return false;
       return Boolean(
         hasPermission('parent.pickup.verify') ||
           activeContext.roleKeys?.some((r) =>
@@ -1565,7 +1574,7 @@ export function AppShell({
     }
     if (item.path === '/app/announcements') {
       if (user?.isPlatformAdmin) return true;
-      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent) return false;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isSelfStaff) return false;
       return Boolean(
         hasPermission('parent.announcement.manage') ||
           activeContext.roleKeys?.some((r) =>
@@ -1574,7 +1583,7 @@ export function AppShell({
       );
     }
     if (item.path === '/app/dashboard') {
-      return !isSelfUser && !isSelfStudent && !isSelfParent && !isGateSecurity;
+      return !isSelfUser && !isSelfStudent && !isSelfParent && !isGateSecurity && !isSelfStaff;
     }
     if (item.path === '/app/organizations/new') {
       return (

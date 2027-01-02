@@ -13,6 +13,7 @@ import {
   type PayrollStatutoryRemittanceRecord,
   type PayrollStoreState,
   type SchoolPayrollSettingsRecord,
+  type StaffBankChangeRequestRecord,
   type StaffLoanRecord,
   type StaffLoanRepaymentRecord,
   type StaffPayrollProfileRecord,
@@ -430,5 +431,54 @@ export class PayrollRepository {
     return this.store.remittances
       .filter((r) => r.schoolId === schoolId && r.runId === runId)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  // ---- Bank Account Update Requests ----
+  private get bankChangeRequests(): StaffBankChangeRequestRecord[] {
+    if (!Array.isArray(this.store.bankChangeRequests)) {
+      this.store.bankChangeRequests = [];
+    }
+    return this.store.bankChangeRequests;
+  }
+
+  public listBankChangeRequests(schoolId: string): StaffBankChangeRequestRecord[] {
+    return this.bankChangeRequests
+      .filter((r) => r.schoolId === schoolId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  public findBankChangeRequestById(
+    schoolId: string,
+    requestId: string
+  ): StaffBankChangeRequestRecord | null {
+    return (
+      this.bankChangeRequests.find((r) => r.schoolId === schoolId && r.id === requestId) ?? null
+    );
+  }
+
+  public insertBankChangeRequest(
+    row: StaffBankChangeRequestRecord
+  ): StaffBankChangeRequestRecord {
+    this.bankChangeRequests.push(row);
+    this.persist();
+    return row;
+  }
+
+  public updateBankChangeRequest(
+    schoolId: string,
+    requestId: string,
+    patch: Partial<StaffBankChangeRequestRecord>
+  ): StaffBankChangeRequestRecord | null {
+    const idx = this.bankChangeRequests.findIndex(
+      (r) => r.schoolId === schoolId && r.id === requestId
+    );
+    if (idx === -1) return null;
+    this.bankChangeRequests[idx] = {
+      ...this.bankChangeRequests[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.persist();
+    return this.bankChangeRequests[idx];
   }
 }

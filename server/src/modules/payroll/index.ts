@@ -79,6 +79,9 @@ export {
   type StaffLoanRecord,
   type StaffLoanRepaymentRecord,
   type StaffLoanStatus,
+  type BankChangeRequestStatus,
+  type StaffBankChangeRequestRecord,
+  type StaffBankChangeRequestView,
   type StaffPayrollProfileRecord,
   type StaffPayrollProfileView,
 } from './payroll.types.ts';

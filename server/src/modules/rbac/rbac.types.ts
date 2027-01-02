@@ -569,6 +569,16 @@ export const SYSTEM_ROLES: Array<{
     ],
   },
   {
+    key: 'staff',
+    name: 'Staff Member',
+    scopeDefault: 'CAMPUS',
+    permissionKeys: [
+      'school.read',
+      'campus.read',
+      'payroll.self.read',
+    ],
+  },
+  {
     key: 'parent',
     name: 'Parent / Guardian',
     scopeDefault: 'SCHOOL',

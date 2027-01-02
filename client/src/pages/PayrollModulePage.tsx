@@ -40,6 +40,7 @@ import {
   StatutoryRatesPanel,
   type StatutoryConfigRecord,
 } from '../components/payroll/StatutoryRatesPanel.tsx';
+import { BankChangeRequestsPanel } from '../components/payroll/BankChangeRequestsPanel.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
@@ -95,6 +96,9 @@ interface StaffProfileView {
   otherAllowancesCents: number;
   isResident: boolean;
   isPrimaryEmployee: boolean;
+  staffEmployerType?: 'BOM' | 'TSC_SECONDED';
+  secondaryFlatPayeRateBps?: number | null;
+  campusAllocations?: Array<{ campusId: string; campusName?: string; percentage: number }>;
   hasDisabilityExemption: boolean;
   paymentChannel: 'BANK' | 'MPESA';
   bankCode: string | null;
@@ -438,6 +442,9 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
     monthlyHelb: '0',
     monthlySacco: '0',
     hasDisabilityExemption: false,
+    isPrimaryEmployee: true,
+    staffEmployerType: 'BOM' as 'BOM' | 'TSC_SECONDED',
+    secondaryFlatPayeRatePct: '30',
     isActive: true,
   });
   const [showCreateLoan, setShowCreateLoan] = useState(false);
@@ -750,6 +757,12 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
           monthlyHelbCents: Math.round((Number(profileForm.monthlyHelb) || 0) * 100),
           monthlySaccoCents: Math.round((Number(profileForm.monthlySacco) || 0) * 100),
           hasDisabilityExemption: profileForm.hasDisabilityExemption,
+          isPrimaryEmployee: profileForm.isPrimaryEmployee,
+          staffEmployerType: profileForm.staffEmployerType,
+          secondaryFlatPayeRateBps:
+            !profileForm.isPrimaryEmployee && profileForm.secondaryFlatPayeRatePct.trim() !== ''
+              ? Math.round(Number(profileForm.secondaryFlatPayeRatePct) * 100)
+              : null,
           isActive: profileForm.isActive,
         }),
       });
@@ -889,6 +902,10 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
       monthlyHelb: String(p.monthlyHelbCents / 100),
       monthlySacco: String(p.monthlySaccoCents / 100),
       hasDisabilityExemption: p.hasDisabilityExemption,
+      isPrimaryEmployee: p.isPrimaryEmployee ?? true,
+      staffEmployerType: p.staffEmployerType ?? 'BOM',
+      secondaryFlatPayeRatePct:
+        p.secondaryFlatPayeRateBps != null ? String(p.secondaryFlatPayeRateBps / 100) : '30',
       isActive: p.isActive,
     });
   };
@@ -1981,12 +1998,29 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
                             className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
                           >
                             <td className="px-4 py-3 whitespace-nowrap">
-                              <div className="font-semibold text-slate-900 dark:text-slate-100">
-                                {p.fullName}
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                  {p.fullName}
+                                </span>
+                                {p.staffEmployerType === 'TSC_SECONDED' && (
+                                  <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                                    TSC
+                                  </span>
+                                )}
+                                {!p.isPrimaryEmployee && (
+                                  <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                    Secondary
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[11px] text-slate-500 dark:text-slate-400">
                                 <span className="font-mono">{p.staffNumber}</span> ·{' '}
                                 {p.designation || 'Staff'}
+                                {p.campusAllocations && p.campusAllocations.length > 1 && (
+                                  <span className="ml-1.5 text-[#1B6E1B] dark:text-[#4ade80] font-medium">
+                                    · {p.campusAllocations.length} campuses split
+                                  </span>
+                                )}
                               </div>
                             </td>
                             <td className="px-4 py-3 font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">
@@ -2051,6 +2085,13 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
                   </div>
                 )}
               </div>
+            )}
+
+            {section === 'profiles' && (
+              <BankChangeRequestsPanel
+                canApprove={canApprove}
+                onApproved={() => void loadCore()}
+              />
             )}
 
             {/* LOANS & ADVANCES */}
@@ -2960,6 +3001,73 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
                   </select>
                 </div>
               </div>
+            </div>
+
+            <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-3">
+              <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Employer Classification &amp; PAYE Treatment
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className={LABEL_CLASS}>Employer Type</label>
+                  <select
+                    value={profileForm.staffEmployerType}
+                    onChange={(e) => {
+                      const next = e.target.value as 'BOM' | 'TSC_SECONDED';
+                      setProfileForm((s) => ({
+                        ...s,
+                        staffEmployerType: next,
+                        isPrimaryEmployee: next === 'TSC_SECONDED' ? false : s.isPrimaryEmployee,
+                      }));
+                    }}
+                    className={INPUT_CLASS}
+                  >
+                    <option value="BOM">BOM (School Payroll)</option>
+                    <option value="TSC_SECONDED">TSC-Seconded (Top-up / Remedial)</option>
+                  </select>
+                </div>
+                <div className="flex items-end pb-2">
+                  <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 accent-[#228B22]"
+                      checked={profileForm.isPrimaryEmployee}
+                      onChange={(e) =>
+                        setProfileForm((s) => ({ ...s, isPrimaryEmployee: e.target.checked }))
+                      }
+                    />
+                    Primary Employer (applies personal relief)
+                  </label>
+                </div>
+                {!profileForm.isPrimaryEmployee && (
+                  <div>
+                    <label className={LABEL_CLASS}>Secondary Flat PAYE Rate (%)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={45}
+                      step="0.5"
+                      value={profileForm.secondaryFlatPayeRatePct}
+                      onChange={(e) =>
+                        setProfileForm((s) => ({
+                          ...s,
+                          secondaryFlatPayeRatePct: e.target.value,
+                        }))
+                      }
+                      className={`${INPUT_CLASS} font-mono tabular-nums`}
+                      placeholder="e.g. 30"
+                    />
+                  </div>
+                )}
+              </div>
+              {editingProfile.campusAllocations && editingProfile.campusAllocations.length > 0 && (
+                <div className="rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300">
+                  <span className="font-semibold">Campus GL Split (5100/5110):</span>{' '}
+                  {editingProfile.campusAllocations
+                    .map((a) => `${a.campusName ?? a.campusId} (${a.percentage}%)`)
+                    .join(' · ')}
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap gap-5 pt-1 text-xs text-slate-700 dark:text-slate-300">
