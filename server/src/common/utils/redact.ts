@@ -8,6 +8,17 @@ const SENSITIVE_KEYS = new Set([
   'twofactorsecret',
   'secret',
   'apikey',
+  'bankaccountnumber',
+  'bankaccountencrypted',
+  'accountnumber',
+  'krapin',
+  'nssfnumber',
+  'shanumber',
+  'shifnumber',
+  'helbaccountnumber',
+  'mpesaphone',
+  'mpesaphoneencrypted',
+  'nationalidnumber',
 ]);
 
 export function redactSensitive<T>(input: T): T {

@@ -7,6 +7,7 @@ import {
   canSeeCampus,
   resolveFinanceActor,
 } from './finance.policy.ts';
+import type { PostSystemJournalInput } from '../ledger/index.ts';
 import type { FinanceRepository } from './finance.repository.ts';
 import {
   addMoney,
@@ -20,7 +21,10 @@ import {
 } from './finance.types.ts';
 
 export class FinanceAdjustmentsService {
-  constructor(private readonly repo: FinanceRepository) {}
+  constructor(
+    private readonly repo: FinanceRepository,
+    private readonly postLedgerJournal?: (input: PostSystemJournalInput) => unknown
+  ) {}
 
   /**
    * Internal credit application helper (exact minor-unit math across open invoices).
@@ -391,6 +395,25 @@ export class FinanceAdjustmentsService {
           surplusCredited: outcome.surplusCredited,
         },
       });
+      if (this.postLedgerJournal && toCents(updated.amount) > 0) {
+        const adjCents = toCents(updated.amount);
+        this.postLedgerJournal({
+          organizationId: actor.organizationId,
+          schoolId: actor.schoolId,
+          campusId: updated.campusId,
+          entryDate: now.slice(0, 10),
+          sourceType: 'FEE_ADJUSTMENT',
+          sourceId: updated.id,
+          idempotencyKey: `finance:adjustment:${updated.id}`,
+          reference: updated.referenceNo ?? updated.id,
+          description: `Approved fee ${updated.type}: ${updated.reason}`,
+          actorUserId: actor.userId,
+          lines: [
+            { accountCode: '5220', debitCents: adjCents, creditCents: 0, description: `Fee ${updated.type} expense` },
+            { accountCode: '1210', debitCents: 0, creditCents: adjCents, description: 'Reduce fees receivable' },
+          ],
+        });
+      }
       return { adjustment: updated, ...outcome };
     });
   }
@@ -508,6 +531,26 @@ export class FinanceAdjustmentsService {
         affectedInvoices,
       },
     });
+
+    if (this.postLedgerJournal && toCents(payment.amount) > 0) {
+      const revCents = toCents(payment.amount);
+      this.postLedgerJournal({
+        organizationId: actor.organizationId,
+        schoolId: actor.schoolId,
+        campusId: payment.campusId,
+        entryDate: new Date().toISOString().slice(0, 10),
+        sourceType: 'FEE_REVERSAL',
+        sourceId: payment.id,
+        idempotencyKey: `finance:reversal:${payment.id}`,
+        reference: payment.receiptNumber ?? payment.id,
+        description: `Reversed payment ${payment.receiptNumber ?? payment.id}: ${reason}`,
+        actorUserId: actor.userId,
+        lines: [
+          { accountCode: '1210', debitCents: revCents, creditCents: 0, description: 'Restore fees receivable' },
+          { accountCode: '1110', debitCents: 0, creditCents: revCents, description: 'Reverse bank/cash receipt' },
+        ],
+      });
+    }
 
     return {
       payment: updatedPayment,

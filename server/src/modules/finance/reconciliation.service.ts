@@ -9,6 +9,7 @@ import {
   resolveFinanceActor,
   resolveParentFinanceActor,
 } from './finance.policy.ts';
+import type { PostSystemJournalInput } from '../ledger/index.ts';
 import type { FinanceRepository } from './finance.repository.ts';
 import {
   addMoney,
@@ -39,7 +40,8 @@ export class FinanceReconciliationService {
   constructor(
     private readonly repo: FinanceRepository,
     private readonly channels: FinanceChannelsService,
-    private readonly resolveActiveSignature?: ActiveSignatureLookup
+    private readonly resolveActiveSignature?: ActiveSignatureLookup,
+    private readonly postLedgerJournal?: (input: PostSystemJournalInput) => unknown
   ) {}
 
   /**
@@ -228,6 +230,26 @@ export class FinanceReconciliationService {
         },
       });
 
+      if (this.postLedgerJournal && toCents(payment.amount) > 0) {
+        const payCents = toCents(payment.amount);
+        this.postLedgerJournal({
+          organizationId: actor.organizationId,
+          schoolId: actor.schoolId,
+          campusId: student.campusId,
+          entryDate: paidAt.slice(0, 10),
+          sourceType: 'FEE_PAYMENT',
+          sourceId: payment.id,
+          idempotencyKey: `finance:payment:${payment.id}`,
+          reference: receiptNumber,
+          description: `Student fee payment ${receiptNumber} (${input.paymentMethod})`,
+          actorUserId: actor.userId,
+          lines: [
+            { accountCode: '1110', debitCents: payCents, creditCents: 0, description: `Receipt ${receiptNumber}` },
+            { accountCode: '1210', debitCents: 0, creditCents: payCents, description: `Receivable settled (${receiptNumber})` },
+          ],
+        });
+      }
+
       return { payment, allocation };
     });
   }
@@ -355,6 +377,25 @@ export class FinanceReconciliationService {
           entityId: payment.id,
           metadataJson: { providerTxRef: input.providerTxRef, method, amount: payment.amount },
         });
+        if (this.postLedgerJournal && toCents(payment.amount) > 0) {
+          const payCents = toCents(payment.amount);
+          this.postLedgerJournal({
+            organizationId: school.organizationId,
+            schoolId: input.schoolId,
+            campusId: matchedStudent.campusId,
+            entryDate: paidAt.slice(0, 10),
+            sourceType: 'FEE_PAYMENT',
+            sourceId: payment.id,
+            idempotencyKey: `finance:webhook:${payment.id}`,
+            reference: receiptNumber,
+            description: `Incoming ${method} payment ${receiptNumber}`,
+            actorUserId: matchedStudent.id,
+            lines: [
+              { accountCode: '1110', debitCents: payCents, creditCents: 0, description: `Receipt ${receiptNumber}` },
+              { accountCode: '1210', debitCents: 0, creditCents: payCents, description: `Receivable settled (${receiptNumber})` },
+            ],
+          });
+        }
         return { status: 'reconciled' as const, payment, resultCode: 0 as const };
       }
 
@@ -399,6 +440,25 @@ export class FinanceReconciliationService {
           amount: payment.amount,
         },
       });
+      if (this.postLedgerJournal && toCents(payment.amount) > 0) {
+        const payCents = toCents(payment.amount);
+        this.postLedgerJournal({
+          organizationId: school.organizationId,
+          schoolId: input.schoolId,
+          campusId: payment.campusId,
+          entryDate: paidAt.slice(0, 10),
+          sourceType: 'FEE_PAYMENT',
+          sourceId: payment.id,
+          idempotencyKey: `finance:webhook-suspense:${payment.id}`,
+          reference: input.providerTxRef,
+          description: `Unallocated ${input.provider} payment parked in suspense`,
+          actorUserId: 'system',
+          lines: [
+            { accountCode: '1110', debitCents: payCents, creditCents: 0, description: `Ref ${input.providerTxRef}` },
+            { accountCode: '2160', debitCents: 0, creditCents: payCents, description: 'Unallocated fee suspense' },
+          ],
+        });
+      }
       return { status: 'unallocated' as const, payment, resultCode: 0 as const };
     });
   }
@@ -475,6 +535,25 @@ export class FinanceReconciliationService {
           allocatedTotal: allocation.allocatedTotal,
         },
       });
+      if (this.postLedgerJournal && toCents(updated.amount) > 0) {
+        const amtCents = toCents(updated.amount);
+        this.postLedgerJournal({
+          organizationId: actor.organizationId,
+          schoolId: actor.schoolId,
+          campusId: targetCampusId,
+          entryDate: new Date().toISOString().slice(0, 10),
+          sourceType: 'FEE_PAYMENT',
+          sourceId: updated.id,
+          idempotencyKey: `finance:suspense-match:${updated.id}`,
+          reference: receiptNumber,
+          description: `Suspense fee payment matched (${receiptNumber})`,
+          actorUserId: actor.userId,
+          lines: [
+            { accountCode: '2160', debitCents: amtCents, creditCents: 0, description: 'Clear unallocated fee suspense' },
+            { accountCode: '1210', debitCents: 0, creditCents: amtCents, description: `Receivable settled (${receiptNumber})` },
+          ],
+        });
+      }
       return { payment: updated, allocation };
     });
   }

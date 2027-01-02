@@ -1,0 +1,142 @@
+[
+  {
+    "code": "01",
+    "swift": "KCBLKENX",
+    "name": "KCB Bank Kenya",
+    "shortName": "KCB",
+    "eftCode": "01",
+    "accountLengths": [10],
+    "defaultBranchCode": "01100",
+    "template": "KCB_IBANK"
+  },
+  {
+    "code": "02",
+    "swift": "SCBLKENX",
+    "name": "Standard Chartered Bank Kenya",
+    "shortName": "SCB",
+    "eftCode": "02",
+    "accountLengths": [13],
+    "defaultBranchCode": "02001",
+    "template": "CBK_GENERIC"
+  },
+  {
+    "code": "03",
+    "swift": "BARCKENX",
+    "name": "Absa Bank Kenya",
+    "shortName": "Absa",
+    "eftCode": "03",
+    "accountLengths": [10, 11],
+    "defaultBranchCode": "03001",
+    "template": "CBK_GENERIC"
+  },
+  {
+    "code": "07",
+    "swift": "CBAFKENX",
+    "name": "NCBA Bank Kenya",
+    "shortName": "NCBA",
+    "eftCode": "07",
+    "accountLengths": [10, 12],
+    "defaultBranchCode": "07000",
+    "template": "CBK_GENERIC"
+  },
+  {
+    "code": "11",
+    "swift": "KCOOKENA",
+    "name": "Co-operative Bank of Kenya",
+    "shortName": "Co-op",
+    "eftCode": "11",
+    "accountLengths": [14],
+    "defaultBranchCode": "11000",
+    "template": "COOP_NET"
+  },
+  {
+    "code": "12",
+    "swift": "NBKEKENX",
+    "name": "National Bank of Kenya",
+    "shortName": "NBK",
+    "eftCode": "12",
+    "accountLengths": [13],
+    "defaultBranchCode": "12001",
+    "template": "CBK_GENERIC"
+  },
+  {
+    "code": "16",
+    "swift": "CITIKENA",
+    "name": "Citibank N.A. Kenya",
+    "shortName": "Citi",
+    "eftCode": "16",
+    "accountLengths": [10],
+    "defaultBranchCode": "16000",
+    "template": "CBK_GENERIC"
+  },
+  {
+    "code": "19",
+    "swift": "BOKLKENX",
+    "name": "Bank of Africa Kenya",
+    "shortName": "BOA",
+    "eftCode": "19",
+    "accountLengths": [11],
+    "defaultBranchCode": "19000",
+    "template": "CBK_GENERIC"
+  },
+  {
+    "code": "23",
+    "swift": "COPRKENX",
+    "name": "Consolidated Bank of Kenya",
+    "shortName": "Consolidated",
+    "eftCode": "23",
+    "accountLengths": [13],
+    "defaultBranchCode": "23001",
+    "template": "CBK_GENERIC"
+  },
+  {
+    "code": "31",
+    "swift": "SBICKENX",
+    "name": "Stanbic Bank Kenya",
+    "shortName": "Stanbic",
+    "eftCode": "31",
+    "accountLengths": [13],
+    "defaultBranchCode": "31001",
+    "template": "CBK_GENERIC"
+  },
+  {
+    "code": "43",
+    "swift": "EQBLKENA",
+    "name": "Equity Bank Kenya",
+    "shortName": "Equity",
+    "eftCode": "68",
+    "accountLengths": [13],
+    "defaultBranchCode": "68001",
+    "template": "EQUITY_EAZZYBIZ"
+  },
+  {
+    "code": "57",
+    "swift": "IMBLKENA",
+    "name": "I&M Bank Kenya",
+    "shortName": "I&M",
+    "eftCode": "57",
+    "accountLengths": [12, 13, 14],
+    "defaultBranchCode": "57001",
+    "template": "CBK_GENERIC"
+  },
+  {
+    "code": "63",
+    "swift": "DTKEKENA",
+    "name": "Diamond Trust Bank Kenya",
+    "shortName": "DTB",
+    "eftCode": "63",
+    "accountLengths": [10, 12],
+    "defaultBranchCode": "63001",
+    "template": "CBK_GENERIC"
+  },
+  {
+    "code": "70",
+    "swift": "FABLKENA",
+    "name": "Family Bank Kenya",
+    "shortName": "Family",
+    "eftCode": "70",
+    "accountLengths": [12],
+    "defaultBranchCode": "70001",
+    "template": "CBK_GENERIC"
+  }
+]

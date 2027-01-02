@@ -255,6 +255,8 @@ export interface DarasaSchemaState {
   attendanceRecords: AttendanceRecordItem[];
   attendanceAuditLogs: AttendanceAuditLogRecord[];
   finance?: unknown;
+  ledger?: unknown;
+  payroll?: unknown;
   exams?: unknown;
   signatures?: unknown;
   settings?: DbSettingsStore;
@@ -769,6 +771,14 @@ export class DarasaDatabase {
   }
 
   public flushFinanceState(): void {
+    this.flushIfNeeded();
+  }
+
+  public flushLedgerState(): void {
+    this.flushIfNeeded();
+  }
+
+  public flushPayrollState(): void {
     this.flushIfNeeded();
   }
 

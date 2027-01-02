@@ -102,6 +102,13 @@ export const SYSTEM_PERMISSIONS: Array<{
   { key: 'exams.fee_clearance.bypass', resource: 'exams', action: 'fee_clearance.bypass', description: 'Grant or revoke student fee clearance waivers for report card access' },
   { key: 'signature.self.manage', resource: 'signature', action: 'self.manage', description: 'Preview, upload, rotate, and revoke own official digital signature' },
   { key: 'signature.manage', resource: 'signature', action: 'manage', description: 'View, upload, and revoke staff digital signatures within authorized scope' },
+  { key: 'ledger.read', resource: 'ledger', action: 'read', description: 'View chart of accounts, fiscal periods, journals, trial balance, P&L, and balance sheet' },
+  { key: 'ledger.manage', resource: 'ledger', action: 'manage', description: 'Manage chart of accounts, fiscal periods, and draft manual journal entries' },
+  { key: 'ledger.approve', resource: 'ledger', action: 'approve', description: 'Approve, return, reverse manual journals and close fiscal periods' },
+  { key: 'payroll.read', resource: 'payroll', action: 'read', description: 'View payroll profiles, runs, reports, statutory packs, and reconciliation history' },
+  { key: 'payroll.prepare', resource: 'payroll', action: 'prepare', description: 'Manage staff payroll profiles, loans, draft runs, line items, and submit for approval' },
+  { key: 'payroll.approve', resource: 'payroll', action: 'approve', description: 'Return, approve, mark paid, void runs, manage bounces/reissues, and finalize reconciliation' },
+  { key: 'payroll.self.read', resource: 'payroll', action: 'self.read', description: 'View and download own paid payslips and annual KRA Form P9A tax cards' },
 ];
 
 export const SYSTEM_ROLES: Array<{
@@ -179,6 +186,13 @@ export const SYSTEM_ROLES: Array<{
       'exams.fee_clearance.bypass',
       'signature.self.manage',
       'signature.manage',
+      'ledger.read',
+      'ledger.manage',
+      'ledger.approve',
+      'payroll.read',
+      'payroll.prepare',
+      'payroll.approve',
+      'payroll.self.read',
     ],
   },
   {
@@ -247,6 +261,13 @@ export const SYSTEM_ROLES: Array<{
       'exams.fee_clearance.bypass',
       'signature.self.manage',
       'signature.manage',
+      'ledger.read',
+      'ledger.manage',
+      'ledger.approve',
+      'payroll.read',
+      'payroll.prepare',
+      'payroll.approve',
+      'payroll.self.read',
     ],
   },
   {
@@ -312,6 +333,13 @@ export const SYSTEM_ROLES: Array<{
       'exams.fee_clearance.bypass',
       'signature.self.manage',
       'signature.manage',
+      'ledger.read',
+      'ledger.manage',
+      'ledger.approve',
+      'payroll.read',
+      'payroll.prepare',
+      'payroll.approve',
+      'payroll.self.read',
     ],
   },
   {
@@ -363,6 +391,10 @@ export const SYSTEM_ROLES: Array<{
       'exams.manage',
       'signature.self.manage',
       'signature.manage',
+      'ledger.read',
+      'payroll.read',
+      'payroll.prepare',
+      'payroll.self.read',
     ],
   },
   {
@@ -387,6 +419,7 @@ export const SYSTEM_ROLES: Array<{
       'exams.read',
       'exams.manage',
       'signature.self.manage',
+      'payroll.self.read',
     ],
   },
   {
@@ -409,6 +442,7 @@ export const SYSTEM_ROLES: Array<{
       'guardian.read',
       'guardian.manage',
       'signature.self.manage',
+      'payroll.self.read',
     ],
   },
   {
@@ -428,6 +462,7 @@ export const SYSTEM_ROLES: Array<{
       'attendance.take',
       'exams.read',
       'signature.self.manage',
+      'payroll.self.read',
     ],
   },
   {
@@ -445,6 +480,7 @@ export const SYSTEM_ROLES: Array<{
       'attendance.settings.read',
       'attendance.override',
       'signature.self.manage',
+      'payroll.self.read',
     ],
   },
   {
@@ -462,6 +498,11 @@ export const SYSTEM_ROLES: Array<{
       'settings.finance.read',
       'settings.finance.manage',
       'signature.self.manage',
+      'ledger.read',
+      'ledger.manage',
+      'payroll.read',
+      'payroll.prepare',
+      'payroll.self.read',
     ],
   },
   {
@@ -482,6 +523,9 @@ export const SYSTEM_ROLES: Array<{
       'membership.read',
       'membership.create',
       'signature.self.manage',
+      'payroll.read',
+      'payroll.prepare',
+      'payroll.self.read',
     ],
   },
   {
@@ -506,6 +550,9 @@ export const SYSTEM_ROLES: Array<{
       'settings.finance.read',
       'settings.compliance.read',
       'exams.read',
+      'ledger.read',
+      'payroll.read',
+      'payroll.self.read',
     ],
   },
   {
@@ -518,6 +565,7 @@ export const SYSTEM_ROLES: Array<{
       'student.read',
       'parent.pickup.verify',
       'attendance.override',
+      'payroll.self.read',
     ],
   },
   {

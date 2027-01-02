@@ -72,6 +72,22 @@ import {
   SignaturesService,
   SignatureStorageService,
 } from '../modules/signatures/index.ts';
+import {
+  LEDGER_CONTRACT,
+  LedgerRepository,
+  LedgerService,
+} from '../modules/ledger/index.ts';
+import {
+  KraP9Service,
+  PAYROLL_CONTRACT,
+  PayrollDisbursementService,
+  PayrollReconciliationService,
+  PayrollRepository,
+  PayrollService,
+  PayrollStorageService,
+  PayslipPdfEngine,
+  PayslipWorker,
+} from '../modules/payroll/index.ts';
 import { DarasaDatabase } from './db.ts';
 import { SlidingWindowRateLimiter } from './rateLimiter.ts';
 import {
@@ -84,6 +100,7 @@ import { seedFinanceDataIfEmpty } from './seedFinance.ts';
 import { seedParentDataIfEmpty } from './seedParent.ts';
 import { seedAttendanceDataIfEmpty } from './seedAttendance.ts';
 import { seedExamsDataIfEmpty } from './seedExams.ts';
+import { seedLedgerAndPayrollIfEmpty } from './seedLedgerAndPayroll.ts';
 import { PostgresClient } from '../database/postgres.client.ts';
 
 const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -138,6 +155,17 @@ export interface DarasaRuntime {
   signaturesRepository: SignaturesRepository;
   signaturesStorage: SignatureStorageService;
   signatures: SignaturesService;
+  ledgerRepository: LedgerRepository;
+  ledger: LedgerService;
+  payrollRepository: PayrollRepository;
+  payrollStorage: PayrollStorageService;
+  payrollPdf: PayslipPdfEngine;
+  payrollWorker: PayslipWorker;
+  payroll: PayrollService;
+  payrollDisbursement: PayrollDisbursementService;
+  payrollReconciliation: PayrollReconciliationService;
+  payrollP9: KraP9Service;
+  payrollVerifyLimiter: SlidingWindowRateLimiter;
   authIpLimiter: SlidingWindowRateLimiter;
   loginAccountLimiter: SlidingWindowRateLimiter;
   authContextResolver: AuthContextResolver;
@@ -196,15 +224,20 @@ export function createDarasaRuntime(): DarasaRuntime {
   const signaturesRepository = new SignaturesRepository(db);
   const signaturesStorage = new SignatureStorageService(config, serverRoot);
   const signatures = new SignaturesService(signaturesRepository, signaturesStorage, audit);
+  const ledgerRepository = new LedgerRepository(db);
+  const ledger = new LedgerService(ledgerRepository, audit, events);
+  const postLedgerJournal = (input: Parameters<LedgerService['postSystemJournal']>[0]) =>
+    ledger.postSystemJournal(input);
   const financeRepository = new FinanceRepository(db);
   const financeChannels = new FinanceChannelsService(financeRepository, config);
-  const financeInvoicing = new FinanceInvoicingService(financeRepository);
+  const financeInvoicing = new FinanceInvoicingService(financeRepository, postLedgerJournal);
   const financeReconciliation = new FinanceReconciliationService(
     financeRepository,
     financeChannels,
-    (schoolId, userId) => signatures.findActiveSignatureForUser(schoolId, userId)
+    (schoolId, userId) => signatures.findActiveSignatureForUser(schoolId, userId),
+    postLedgerJournal
   );
-  const financeAdjustments = new FinanceAdjustmentsService(financeRepository);
+  const financeAdjustments = new FinanceAdjustmentsService(financeRepository, postLedgerJournal);
   const financePdf = new FinancePdfService(financeRepository, config);
   const financeReporting = new FinanceReportingService(financeRepository);
   const financeExports = new FinanceExportService(financeRepository);
@@ -272,6 +305,56 @@ export function createDarasaRuntime(): DarasaRuntime {
   }
   const attendance = new AttendanceService(attendanceRepository, attendanceWorker, audit);
   const staff = new StaffService(db, organizations, audit, events);
+
+  const payrollRepository = new PayrollRepository(db, cfg.twoFactorEncryptionKey);
+  const payrollStorage = new PayrollStorageService(config, serverRoot);
+  const payrollPdf = new PayslipPdfEngine(config);
+  const payrollWorker = new PayslipWorker(
+    payrollRepository,
+    payrollPdf,
+    payrollStorage,
+    events,
+    {
+      findActiveForUser: (schoolId, userId) => signatures.findActiveSignatureForUser(schoolId, userId),
+      resolveImmutablePng: (schoolId, signatureId) =>
+        signatures.resolveImmutableSignaturePng(schoolId, signatureId)?.buffer ?? null,
+    }
+  );
+  payrollWorker.register();
+  const payroll = new PayrollService(
+    payrollRepository,
+    payrollStorage,
+    audit,
+    events,
+    postLedgerJournal
+  );
+  const payrollDisbursement = new PayrollDisbursementService(
+    payrollRepository,
+    payrollStorage,
+    audit,
+    events,
+    postLedgerJournal
+  );
+  const payrollReconciliation = new PayrollReconciliationService(
+    payrollRepository,
+    audit,
+    events,
+    postLedgerJournal
+  );
+  const payrollP9 = new KraP9Service(payrollRepository, payrollPdf);
+  const payrollVerifyLimiter = new SlidingWindowRateLimiter(60_000, 30);
+
+  if (cfg.nodeEnv !== 'production') {
+    void seedLedgerAndPayrollIfEmpty({
+      db,
+      encryptionKey: cfg.twoFactorEncryptionKey,
+      ledgerRepo: ledgerRepository,
+      ledger,
+      payrollRepo: payrollRepository,
+      payrollStorage,
+      payrollPdf,
+    });
+  }
 
   const authIpLimiter = new SlidingWindowRateLimiter(60_000, 30);
   const loginAccountLimiter = new SlidingWindowRateLimiter(60_000, 12);
@@ -343,6 +426,17 @@ export function createDarasaRuntime(): DarasaRuntime {
     signaturesRepository,
     signaturesStorage,
     signatures,
+    ledgerRepository,
+    ledger,
+    payrollRepository,
+    payrollStorage,
+    payrollPdf,
+    payrollWorker,
+    payroll,
+    payrollDisbursement,
+    payrollReconciliation,
+    payrollP9,
+    payrollVerifyLimiter,
     authIpLimiter,
     loginAccountLimiter,
     authContextResolver,
@@ -399,6 +493,17 @@ export class CoreModule {
       { provide: TOKENS.SIGNATURES, useValue: runtime.signatures },
       { provide: TOKENS.SIGNATURES_REPOSITORY, useValue: runtime.signaturesRepository },
       { provide: TOKENS.SIGNATURES_STORAGE, useValue: runtime.signaturesStorage },
+      { provide: TOKENS.LEDGER_REPOSITORY, useValue: runtime.ledgerRepository },
+      { provide: TOKENS.LEDGER, useValue: runtime.ledger },
+      { provide: TOKENS.PAYROLL_REPOSITORY, useValue: runtime.payrollRepository },
+      { provide: TOKENS.PAYROLL_STORAGE, useValue: runtime.payrollStorage },
+      { provide: TOKENS.PAYROLL_PDF, useValue: runtime.payrollPdf },
+      { provide: TOKENS.PAYROLL_WORKER, useValue: runtime.payrollWorker },
+      { provide: TOKENS.PAYROLL, useValue: runtime.payroll },
+      { provide: TOKENS.PAYROLL_DISBURSEMENT, useValue: runtime.payrollDisbursement },
+      { provide: TOKENS.PAYROLL_RECONCILIATION, useValue: runtime.payrollReconciliation },
+      { provide: TOKENS.PAYROLL_P9, useValue: runtime.payrollP9 },
+      { provide: TOKENS.PAYROLL_VERIFY_LIMITER, useValue: runtime.payrollVerifyLimiter },
       { provide: TOKENS.AUTH_IP_LIMITER, useValue: runtime.authIpLimiter },
       { provide: TOKENS.LOGIN_ACCOUNT_LIMITER, useValue: runtime.loginAccountLimiter },
       { provide: AUTH_CONTEXT_RESOLVER, useValue: runtime.authContextResolver },
@@ -421,6 +526,8 @@ export class CoreModule {
       { provide: STAFF_CONTRACT, useValue: runtime.staff },
       { provide: MAIL_CONTRACT, useValue: runtime.mail },
       { provide: SIGNATURES_CONTRACT, useValue: runtime.signatures },
+      { provide: LEDGER_CONTRACT, useValue: runtime.ledger },
+      { provide: PAYROLL_CONTRACT, useValue: runtime.payroll },
     ];
 
     return {
@@ -472,6 +579,17 @@ export class CoreModule {
         TOKENS.SIGNATURES,
         TOKENS.SIGNATURES_REPOSITORY,
         TOKENS.SIGNATURES_STORAGE,
+        TOKENS.LEDGER_REPOSITORY,
+        TOKENS.LEDGER,
+        TOKENS.PAYROLL_REPOSITORY,
+        TOKENS.PAYROLL_STORAGE,
+        TOKENS.PAYROLL_PDF,
+        TOKENS.PAYROLL_WORKER,
+        TOKENS.PAYROLL,
+        TOKENS.PAYROLL_DISBURSEMENT,
+        TOKENS.PAYROLL_RECONCILIATION,
+        TOKENS.PAYROLL_P9,
+        TOKENS.PAYROLL_VERIFY_LIMITER,
         TOKENS.AUTH_IP_LIMITER,
         TOKENS.LOGIN_ACCOUNT_LIMITER,
         AUTH_CONTEXT_RESOLVER,
@@ -494,6 +612,8 @@ export class CoreModule {
         STAFF_CONTRACT,
         MAIL_CONTRACT,
         SIGNATURES_CONTRACT,
+        LEDGER_CONTRACT,
+        PAYROLL_CONTRACT,
       ],
     };
   }

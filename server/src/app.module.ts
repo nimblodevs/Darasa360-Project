@@ -31,6 +31,8 @@ import { AdmissionsModule } from './modules/admissions/admissions.module.ts';
 import { SystemModule } from './modules/system/system.module.ts';
 import { OrganizationsModule } from './modules/organizations/organizations.module.ts';
 import { SignaturesModule } from './modules/signatures/signatures.module.ts';
+import { LedgerModule } from './modules/ledger/ledger.module.ts';
+import { PayrollModule } from './modules/payroll/payroll.module.ts';
 import { SwaggerModuleConfig } from './swagger/swagger.module.ts';
 
 @Module({})
@@ -76,6 +78,8 @@ export class AppModule {
         AttendanceModule,
         StaffModule,
         SignaturesModule,
+        LedgerModule,
+        PayrollModule,
       ],
     };
   }

@@ -9,6 +9,7 @@ import {
   resolveParentFinanceActor,
   resolveStudentIdForUser,
 } from './finance.policy.ts';
+import type { PostSystemJournalInput } from '../ledger/index.ts';
 import type { FinanceRepository } from './finance.repository.ts';
 import {
   addMoney,
@@ -122,7 +123,10 @@ function roundAdjustedMoney(amount: number, pct: number): number {
 }
 
 export class FinanceInvoicingService {
-  constructor(private readonly repo: FinanceRepository) {}
+  constructor(
+    private readonly repo: FinanceRepository,
+    private readonly postLedgerJournal?: (input: PostSystemJournalInput) => unknown
+  ) {}
 
   // ---- Voteheads ----
   public createVotehead(
@@ -1307,6 +1311,25 @@ export class FinanceInvoicingService {
           },
           invoiceItems
         );
+
+        if (this.postLedgerJournal && netTotalCents > 0) {
+          this.postLedgerJournal({
+            organizationId: actor.organizationId,
+            schoolId: actor.schoolId,
+            campusId: input.campusId,
+            entryDate: now.slice(0, 10),
+            sourceType: 'FEE_INVOICE',
+            sourceId: invoiceId,
+            idempotencyKey: `finance:invoice:${invoiceId}`,
+            reference: invoiceNumber,
+            description: `Student fee invoice ${invoiceNumber}`,
+            actorUserId: actor.userId,
+            lines: [
+              { accountCode: '1210', debitCents: netTotalCents, creditCents: 0, description: `Receivable for ${invoiceNumber}` },
+              { accountCode: '4100', debitCents: 0, creditCents: netTotalCents, description: `Tuition & fee income (${invoiceNumber})` },
+            ],
+          });
+        }
 
         invoicedCount += 1;
         totalBilledCents += netTotalCents;

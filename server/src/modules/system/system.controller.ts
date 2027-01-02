@@ -153,7 +153,8 @@ export class SystemController {
 
   private readMigration(filename: string): string {
     const sqlPath = path.resolve(serverDocsDir, filename);
-    if (!fs.existsSync(sqlPath)) {
+    const rootWithSep = serverDocsDir.endsWith(path.sep) ? serverDocsDir : `${serverDocsDir}${path.sep}`;
+    if (!sqlPath.startsWith(rootWithSep) || !fs.existsSync(sqlPath)) {
       throw new ApiError(404, 'MIGRATION_NOT_FOUND', 'Migration file not found.');
     }
     return fs.readFileSync(sqlPath, 'utf8');

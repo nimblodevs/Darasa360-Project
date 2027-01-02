@@ -29,23 +29,34 @@ export interface AuditQueryInput {
 
 const REDACTED_KEYS = new Set([
   'password',
-  'passwordHash',
-  'refreshToken',
-  'accessToken',
+  'passwordhash',
+  'refreshtoken',
+  'accesstoken',
   'token',
-  'tokenHash',
+  'tokenhash',
   'authorization',
-  'twoFactorCode',
-  'twoFactorSecret',
-  'twoFactorSecretEncrypted',
-  'recoveryCodes',
+  'twofactorcode',
+  'twofactorsecret',
+  'twofactorsecretencrypted',
+  'recoverycodes',
+  'bankaccountnumber',
+  'bankaccountencrypted',
+  'accountnumber',
+  'krapin',
+  'nssfnumber',
+  'shanumber',
+  'shifnumber',
+  'helbaccountnumber',
+  'mpesaphone',
+  'mpesaphoneencrypted',
+  'nationalidnumber',
 ]);
 
 function redactMetadata(input: Record<string, unknown> | undefined): Record<string, unknown> {
   if (!input) return {};
   const clean: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(input)) {
-    if (REDACTED_KEYS.has(k)) {
+    if (REDACTED_KEYS.has(k.toLowerCase())) {
       clean[k] = '[REDACTED]';
     } else if (v && typeof v === 'object' && !Array.isArray(v)) {
       clean[k] = redactMetadata(v as Record<string, unknown>);

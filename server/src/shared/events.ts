@@ -53,7 +53,18 @@ export type DomainEventName =
   | 'ParentLeaveReviewed'
   | 'AuthorizedPickupRegistered'
   | 'AnnouncementPublished'
-  | 'AnnouncementAcknowledged';
+  | 'AnnouncementAcknowledged'
+  | 'ledger.journal_posted'
+  | 'ledger.journal_reversed'
+  | 'ledger.period_closed'
+  | 'payroll.run_submitted'
+  | 'payroll.run_returned'
+  | 'payroll.run_approved'
+  | 'payroll.run_paid'
+  | 'payroll.run_voided'
+  | 'payroll.entry_bounced'
+  | 'payroll.entry_reissued'
+  | 'payroll.statutory_remitted';
 
 export interface DomainEvent<TPayload = Record<string, unknown>> {
   name: DomainEventName;

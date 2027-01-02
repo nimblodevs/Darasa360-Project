@@ -63,6 +63,10 @@ import { MyAttendancePage } from './pages/attendance/MyAttendancePage.tsx';
 import { ExamMarksPage } from './pages/ExamMarksPage.tsx';
 import { ReportCardBundlesPage } from './pages/ReportCardBundlesPage.tsx';
 import { VerifyReportCardPage } from './pages/VerifyReportCardPage.tsx';
+import { LedgerModulePage } from './pages/LedgerModulePage.tsx';
+import { PayrollModulePage } from './pages/PayrollModulePage.tsx';
+import { MyPayslipsPage } from './pages/MyPayslipsPage.tsx';
+import { VerifyPayslipPage } from './pages/VerifyPayslipPage.tsx';
 
 function AppRoutes() {
   const { user, activeContext, activeRoleKey, contexts, contextsLoaded, hasPermission } = useAuth();
@@ -405,6 +409,36 @@ function AppRoutes() {
       case '/app/finance/audit-logs':
       case '/app/finance/settings':
         return Boolean(activeContext && (hasPermission('finance.read') || hasPermission('finance.manage')));
+      case '/app/ledger':
+      case '/app/ledger/accounts':
+      case '/app/ledger/periods':
+      case '/app/ledger/journals':
+      case '/app/ledger/trial-balance':
+      case '/app/ledger/profit-and-loss':
+      case '/app/ledger/balance-sheet':
+        return Boolean(
+          activeContext &&
+            (hasPermission('ledger.read') || hasPermission('ledger.manage') || hasPermission('ledger.approve'))
+        );
+      case '/app/payroll':
+      case '/app/payroll/runs':
+      case '/app/payroll/profiles':
+      case '/app/payroll/loans':
+      case '/app/payroll/rates':
+      case '/app/payroll/p9a':
+      case '/app/payroll/settings':
+        return Boolean(
+          activeContext &&
+            (hasPermission('payroll.read') || hasPermission('payroll.prepare') || hasPermission('payroll.approve'))
+        );
+      case '/app/my-payslips':
+        return Boolean(
+          activeContext &&
+            (hasPermission('payroll.self.read') ||
+              hasPermission('payroll.read') ||
+              hasPermission('payroll.prepare') ||
+              hasPermission('payroll.approve'))
+        );
       case '/app/students':
       case '/app/students/list':
         return Boolean(activeContext && hasPermission('student.read'));
@@ -520,15 +554,18 @@ function AppRoutes() {
 
   const verifyReportMatch = path.match(/^\/verify-report\/([^/]+)$/);
   const verifyReportHash = verifyReportMatch ? decodeURIComponent(verifyReportMatch[1]) : null;
+  const verifyPayslipMatch = path.match(/^\/verify-payslip\/([^/]+)$/);
+  const verifyPayslipHash = verifyPayslipMatch ? decodeURIComponent(verifyPayslipMatch[1]) : null;
   const isAuthRoute =
     path === '/login' ||
     path === '/register' ||
     path === '/verify-email' ||
     path === '/2fa' ||
-    Boolean(verifyReportHash);
+    Boolean(verifyReportHash) ||
+    Boolean(verifyPayslipHash);
 
   useEffect(() => {
-    if (verifyReportHash) {
+    if (verifyReportHash || verifyPayslipHash) {
       return;
     }
     if (!user && !isAuthRoute) {
@@ -620,6 +657,9 @@ function AppRoutes() {
 
   if (verifyReportHash) {
     return <VerifyReportCardPage verificationHash={verifyReportHash} />;
+  }
+  if (verifyPayslipHash) {
+    return <VerifyPayslipPage verificationHash={verifyPayslipHash} />;
   }
 
   if (!user) {
@@ -844,6 +884,36 @@ function AppRoutes() {
     case '/app/finance/fee-schedules':
     case '/app/finance/wallets':
       return <FinancePage />;
+    case '/app/ledger':
+      return <LedgerModulePage section="overview" />;
+    case '/app/ledger/accounts':
+      return <LedgerModulePage section="accounts" />;
+    case '/app/ledger/periods':
+      return <LedgerModulePage section="periods" />;
+    case '/app/ledger/journals':
+      return <LedgerModulePage section="journals" />;
+    case '/app/ledger/trial-balance':
+      return <LedgerModulePage section="trial-balance" />;
+    case '/app/ledger/profit-and-loss':
+      return <LedgerModulePage section="profit-and-loss" />;
+    case '/app/ledger/balance-sheet':
+      return <LedgerModulePage section="balance-sheet" />;
+    case '/app/payroll':
+      return <PayrollModulePage section="overview" />;
+    case '/app/payroll/runs':
+      return <PayrollModulePage section="runs" />;
+    case '/app/payroll/profiles':
+      return <PayrollModulePage section="profiles" />;
+    case '/app/payroll/loans':
+      return <PayrollModulePage section="loans" />;
+    case '/app/payroll/rates':
+      return <PayrollModulePage section="rates" />;
+    case '/app/payroll/p9a':
+      return <PayrollModulePage section="p9a" />;
+    case '/app/payroll/settings':
+      return <PayrollModulePage section="settings" />;
+    case '/app/my-payslips':
+      return <MyPayslipsPage />;
     case '/app/academics/years':
       return <AcademicsPage section="years" />;
     case '/app/academics/terms':
