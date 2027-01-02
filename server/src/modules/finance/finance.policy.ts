@@ -7,6 +7,7 @@ export type FinanceRoleCategory =
   | 'school_admin'
   | 'campus_admin'
   | 'bursar'
+  | 'auditor'
   | 'parent'
   | 'student'
   | 'denied';
@@ -28,6 +29,7 @@ export function resolveFinanceRoleCategory(ctx: AuthzContext): FinanceRoleCatego
   if (keys.has('organization_admin') || keys.has('school_admin')) return 'school_admin';
   if (keys.has('bursar')) return 'bursar';
   if (keys.has('campus_admin')) return 'campus_admin';
+  if (keys.has('auditor')) return 'auditor';
   if (keys.has('parent')) return 'parent';
   if (keys.has('student')) return 'student';
   // Strictly deny teacher and any other non-finance role
@@ -61,6 +63,7 @@ export function resolveFinanceActor(
   const isSchoolWide =
     category === 'school_admin' ||
     category === 'bursar' ||
+    category === 'auditor' ||
     Boolean(ctx.isPlatformAdmin) ||
     ctx.roleKeys.includes('organization_admin');
 

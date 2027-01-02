@@ -21,6 +21,7 @@ import {
 import type { CampusRecord } from '@shared/types.ts';
 import { FormModal } from '../FormModal.tsx';
 import { useToast } from '../ToastProvider.tsx';
+import { DatePicker } from '../ui/index.ts';
 import { apiFetch } from '../../lib/api.ts';
 import { useRouter } from '../../lib/router.tsx';
 
@@ -1495,13 +1496,12 @@ export function StaffDisciplinaryPanel({
                 <label htmlFor="dsc-date" className={LABEL_CLASS}>
                   Incident date
                 </label>
-                <input
+                <DatePicker
                   id="dsc-date"
-                  type="date"
+                  size="lg"
                   required
                   value={form.incidentDate}
-                  onChange={(e) => setForm((f) => ({ ...f, incidentDate: e.target.value }))}
-                  className={`${INPUT_CLASS} font-mono tabular-nums`}
+                  onChange={(val) => setForm((f) => ({ ...f, incidentDate: val }))}
                 />
               </div>
             )}
@@ -1546,12 +1546,12 @@ export function StaffDisciplinaryPanel({
               <label htmlFor="dsc-deadline" className={LABEL_CLASS}>
                 Show-cause response deadline
               </label>
-              <input
+              <DatePicker
                 id="dsc-deadline"
-                type="date"
+                size="lg"
+                clearable
                 value={form.showCauseDeadline}
-                onChange={(e) => setForm((f) => ({ ...f, showCauseDeadline: e.target.value }))}
-                className={`${INPUT_CLASS} font-mono tabular-nums`}
+                onChange={(val) => setForm((f) => ({ ...f, showCauseDeadline: val }))}
               />
             </div>
             <div>
@@ -1989,12 +1989,12 @@ export function QuickOnboardStaffModal({
               <label htmlFor="qo-hire" className={LABEL_CLASS}>
                 Start / hire date
               </label>
-              <input
+              <DatePicker
                 id="qo-hire"
-                type="date"
+                size="lg"
+                clearable
                 value={form.hireDate}
-                onChange={(e) => setForm((f) => ({ ...f, hireDate: e.target.value }))}
-                className={`${INPUT_CLASS} font-mono tabular-nums`}
+                onChange={(val) => setForm((f) => ({ ...f, hireDate: val }))}
               />
             </div>
           </div>
@@ -2085,25 +2085,25 @@ export function QuickOnboardStaffModal({
               <label htmlFor="qo-probation" className={LABEL_CLASS}>
                 Probation end date (optional)
               </label>
-              <input
+              <DatePicker
                 id="qo-probation"
-                type="date"
+                size="lg"
+                clearable
                 value={form.probationEndDate}
-                onChange={(e) => setForm((f) => ({ ...f, probationEndDate: e.target.value }))}
-                className={`${INPUT_CLASS} font-mono tabular-nums`}
+                onChange={(val) => setForm((f) => ({ ...f, probationEndDate: val }))}
               />
             </div>
             <div>
               <label htmlFor="qo-enddate" className={LABEL_CLASS}>
                 Contract end date {form.contractType === 'FIXED_TERM' ? '(required)' : '(optional)'}
               </label>
-              <input
+              <DatePicker
                 id="qo-enddate"
-                type="date"
+                size="lg"
+                clearable={form.contractType !== 'FIXED_TERM'}
                 required={form.contractType === 'FIXED_TERM'}
                 value={form.contractEndDate}
-                onChange={(e) => setForm((f) => ({ ...f, contractEndDate: e.target.value }))}
-                className={`${INPUT_CLASS} font-mono tabular-nums`}
+                onChange={(val) => setForm((f) => ({ ...f, contractEndDate: val }))}
               />
             </div>
             <div>

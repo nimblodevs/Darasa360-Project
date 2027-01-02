@@ -43,6 +43,7 @@ import {
   PageHeader,
 } from '../../components/PageHeader.tsx';
 import { useToast } from '../../components/ToastProvider.tsx';
+import { DatePicker, TimePicker } from '../../components/ui/index.ts';
 import { apiFetch } from '../../lib/api.ts';
 import { useAuth } from '../../lib/authContext.tsx';
 import { useRouter } from '../../lib/router.tsx';
@@ -871,11 +872,10 @@ export function AttendanceHubPage({ section = 'register' }: AttendanceHubPagePro
                   <label className="block text-[11px] font-medium text-slate-500 mb-1">
                     Session Date
                   </label>
-                  <input
-                    type="date"
+                  <DatePicker
+                    size="md"
                     value={sessionDate}
-                    onChange={(e) => setSessionDate(e.target.value)}
-                    className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 text-xs font-mono"
+                    onChange={setSessionDate}
                   />
                 </div>
 
@@ -1107,18 +1107,29 @@ export function AttendanceHubPage({ section = 'register' }: AttendanceHubPagePro
                             <td className="py-2.5 px-3 min-w-[220px]">
                               <div className="flex items-center gap-2">
                                 {draft.status === 'late' && (
-                                  <input
-                                    type="time"
-                                    value={draft.arrivalTime}
-                                    disabled={prepared.isLockedForActor}
-                                    onChange={(e) =>
-                                      setDraftRows((prev) => ({
-                                        ...prev,
-                                        [student.studentId]: { ...draft, arrivalTime: e.target.value },
-                                      }))
-                                    }
-                                    className="h-8 w-24 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 text-xs font-mono"
-                                  />
+                                  <div className="w-[122px] shrink-0">
+                                    <TimePicker
+                                      size="sm"
+                                      minuteStep={1}
+                                      hideSecondaryPreview
+                                      ariaLabel={`Arrival time for ${student.fullName}`}
+                                      value={draft.arrivalTime}
+                                      disabled={prepared.isLockedForActor}
+                                      onChange={(val) =>
+                                        setDraftRows((prev) => ({
+                                          ...prev,
+                                          [student.studentId]: { ...draft, arrivalTime: val },
+                                        }))
+                                      }
+                                      presets={[
+                                        { label: '07:45', value: '07:45' },
+                                        { label: '08:00', value: '08:00' },
+                                        { label: '08:15', value: '08:15' },
+                                        { label: '08:30', value: '08:30' },
+                                        { label: '09:00', value: '09:00' },
+                                      ]}
+                                    />
+                                  </div>
                                 )}
                                 <input
                                   type="text"
@@ -1168,12 +1179,13 @@ export function AttendanceHubPage({ section = 'register' }: AttendanceHubPagePro
                   <label className="block text-[11px] font-medium text-slate-500 mb-1">
                     Date
                   </label>
-                  <input
-                    type="date"
-                    value={monitorDate}
-                    onChange={(e) => setMonitorDate(e.target.value)}
-                    className="h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 text-xs font-mono"
-                  />
+                  <div className="w-[152px]">
+                    <DatePicker
+                      size="md"
+                      value={monitorDate}
+                      onChange={setMonitorDate}
+                    />
+                  </div>
                 </div>
                 <div>
                   <label className="block text-[11px] font-medium text-slate-500 mb-1">
@@ -1402,24 +1414,32 @@ export function AttendanceHubPage({ section = 'register' }: AttendanceHubPagePro
                   <label className="block text-[11px] font-medium text-slate-500 mb-1">
                     Date
                   </label>
-                  <input
-                    type="date"
+                  <DatePicker
+                    size="md"
                     value={gateDate}
-                    onChange={(e) => setGateDate(e.target.value)}
-                    className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 text-xs font-mono"
+                    onChange={setGateDate}
                   />
                 </div>
                 {gateActionMode === 'late_arrival' && (
                   <div>
                     <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                      Arrival Time (EAT)
+                      Arrival Time
                     </label>
-                    <input
-                      type="time"
-                      value={gateTime}
-                      onChange={(e) => setGateTime(e.target.value)}
+                    <TimePicker
+                      size="md"
                       required
-                      className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 text-xs font-mono"
+                      minuteStep={1}
+                      showTimezoneBadge="EAT"
+                      value={gateTime}
+                      onChange={setGateTime}
+                      presets={[
+                        { label: '07:30', value: '07:30' },
+                        { label: '07:45', value: '07:45' },
+                        { label: '08:00', value: '08:00' },
+                        { label: '08:15', value: '08:15' },
+                        { label: '08:30', value: '08:30' },
+                        { label: '09:00', value: '09:00' },
+                      ]}
                     />
                   </div>
                 )}
@@ -1682,19 +1702,27 @@ export function AttendanceHubPage({ section = 'register' }: AttendanceHubPagePro
 
                 <div>
                   <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                    Morning Cutoff Time (EAT)
+                    Morning Cutoff Time
                   </label>
-                  <input
-                    type="time"
+                  <TimePicker
+                    size="md"
+                    minuteStep={5}
+                    showTimezoneBadge="EAT"
                     value={settingsDraft.morningCutoffTime}
                     disabled={!canEditSettings}
-                    onChange={(e) =>
+                    onChange={(val) =>
                       setSettingsDraft((prev) => ({
                         ...prev,
-                        morningCutoffTime: e.target.value,
+                        morningCutoffTime: val,
                       }))
                     }
-                    className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 text-xs font-mono"
+                    presets={[
+                      { label: '07:30', value: '07:30' },
+                      { label: '07:45', value: '07:45' },
+                      { label: '08:00', value: '08:00' },
+                      { label: '08:15', value: '08:15' },
+                      { label: '08:30', value: '08:30' },
+                    ]}
                   />
                 </div>
 
@@ -1792,12 +1820,12 @@ export function AttendanceHubPage({ section = 'register' }: AttendanceHubPagePro
 
               {canManageExceptions && (
                 <form onSubmit={(e) => void handleAddException(e)} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <input
-                    type="date"
-                    value={newExDate}
-                    onChange={(e) => setNewExDate(e.target.value)}
+                  <DatePicker
+                    size="md"
                     required
-                    className="h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 text-xs font-mono"
+                    ariaLabel="Exception date"
+                    value={newExDate}
+                    onChange={setNewExDate}
                   />
                   <input
                     type="text"

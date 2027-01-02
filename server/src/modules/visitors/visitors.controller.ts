@@ -204,7 +204,7 @@ export class VisitorsController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       schoolId,
-      'visitors.manage',
+      'settings.compliance.manage',
       this.authz,
       this.memberships
     );
@@ -231,7 +231,7 @@ export class VisitorsController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       schoolId,
-      'visitors.manage',
+      'settings.compliance.manage',
       this.authz,
       this.memberships
     );

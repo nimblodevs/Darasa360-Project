@@ -13,6 +13,7 @@ import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { FormModal } from '../FormModal.tsx';
 import { InfoCardStrip } from '../InfoCard.tsx';
 import { useToast } from '../ToastProvider.tsx';
+import { DatePicker } from '../ui/index.ts';
 import { apiFetch } from '../../lib/api.ts';
 
 export interface StatutoryPayeBand {
@@ -1449,13 +1450,15 @@ export function StatutoryRatesPanel({
                     Quick-fill all dates
                   </label>
                   <div className="flex items-center gap-2">
-                    <input
-                      id="rate-bulk-date"
-                      type="date"
-                      value={bulkEffectiveDate}
-                      onChange={(e) => setBulkEffectiveDate(e.target.value)}
-                      className={`${INPUT_CLASS} w-[160px] font-mono tabular-nums`}
-                    />
+                    <div className="w-[160px]">
+                      <DatePicker
+                        id="rate-bulk-date"
+                        size="md"
+                        clearable
+                        value={bulkEffectiveDate}
+                        onChange={setBulkEffectiveDate}
+                      />
+                    </div>
                     <button
                       type="button"
                       onClick={applyDateToAllLaws}
@@ -1508,14 +1511,15 @@ export function StatutoryRatesPanel({
                     <label htmlFor="nssf-effective" className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
                       Effective From
                     </label>
-                    <input
-                      id="nssf-effective"
-                      type="date"
-                      required
-                      value={form.nssfEffectiveFrom}
-                      onChange={(e) => setForm({ ...form, nssfEffectiveFrom: e.target.value })}
-                      className={`${INPUT_CLASS} w-[152px] py-1.5 font-mono tabular-nums`}
-                    />
+                    <div className="w-[156px]">
+                      <DatePicker
+                        id="nssf-effective"
+                        size="sm"
+                        required
+                        value={form.nssfEffectiveFrom}
+                        onChange={(val) => setForm({ ...form, nssfEffectiveFrom: val })}
+                      />
+                    </div>
                   </div>
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -1583,14 +1587,15 @@ export function StatutoryRatesPanel({
                       <label htmlFor="shif-effective" className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
                         Effective From
                       </label>
-                      <input
-                        id="shif-effective"
-                        type="date"
-                        required
-                        value={form.shifEffectiveFrom}
-                        onChange={(e) => setForm({ ...form, shifEffectiveFrom: e.target.value })}
-                        className={`${INPUT_CLASS} w-[148px] py-1.5 font-mono tabular-nums`}
-                      />
+                      <div className="w-[152px]">
+                        <DatePicker
+                          id="shif-effective"
+                          size="sm"
+                          required
+                          value={form.shifEffectiveFrom}
+                          onChange={(val) => setForm({ ...form, shifEffectiveFrom: val })}
+                        />
+                      </div>
                     </div>
                   </div>
                   <div className="grid gap-4 grid-cols-2">
@@ -1631,14 +1636,15 @@ export function StatutoryRatesPanel({
                       <label htmlFor="ahl-effective" className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
                         Effective From
                       </label>
-                      <input
-                        id="ahl-effective"
-                        type="date"
-                        required
-                        value={form.ahlEffectiveFrom}
-                        onChange={(e) => setForm({ ...form, ahlEffectiveFrom: e.target.value })}
-                        className={`${INPUT_CLASS} w-[148px] py-1.5 font-mono tabular-nums`}
-                      />
+                      <div className="w-[152px]">
+                        <DatePicker
+                          id="ahl-effective"
+                          size="sm"
+                          required
+                          value={form.ahlEffectiveFrom}
+                          onChange={(val) => setForm({ ...form, ahlEffectiveFrom: val })}
+                        />
+                      </div>
                     </div>
                   </div>
                   <div className="grid gap-4 grid-cols-2">
@@ -1683,14 +1689,15 @@ export function StatutoryRatesPanel({
                       <label htmlFor="nita-effective" className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
                         Effective From
                       </label>
-                      <input
-                        id="nita-effective"
-                        type="date"
-                        required
-                        value={form.nitaEffectiveFrom}
-                        onChange={(e) => setForm({ ...form, nitaEffectiveFrom: e.target.value })}
-                        className={`${INPUT_CLASS} w-[148px] py-1.5 font-mono tabular-nums`}
-                      />
+                      <div className="w-[152px]">
+                        <DatePicker
+                          id="nita-effective"
+                          size="sm"
+                          required
+                          value={form.nitaEffectiveFrom}
+                          onChange={(val) => setForm({ ...form, nitaEffectiveFrom: val })}
+                        />
+                      </div>
                     </div>
                   </div>
                   <div>
@@ -1716,14 +1723,15 @@ export function StatutoryRatesPanel({
                       <label htmlFor="rtgs-effective" className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
                         Effective From
                       </label>
-                      <input
-                        id="rtgs-effective"
-                        type="date"
-                        required
-                        value={form.rtgsEffectiveFrom}
-                        onChange={(e) => setForm({ ...form, rtgsEffectiveFrom: e.target.value })}
-                        className={`${INPUT_CLASS} w-[148px] py-1.5 font-mono tabular-nums`}
-                      />
+                      <div className="w-[152px]">
+                        <DatePicker
+                          id="rtgs-effective"
+                          size="sm"
+                          required
+                          value={form.rtgsEffectiveFrom}
+                          onChange={(val) => setForm({ ...form, rtgsEffectiveFrom: val })}
+                        />
+                      </div>
                     </div>
                   </div>
                   <div>
@@ -1758,14 +1766,15 @@ export function StatutoryRatesPanel({
                     <label htmlFor="paye-effective" className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
                       Effective From
                     </label>
-                    <input
-                      id="paye-effective"
-                      type="date"
-                      required
-                      value={form.payeEffectiveFrom}
-                      onChange={(e) => setForm({ ...form, payeEffectiveFrom: e.target.value })}
-                      className={`${INPUT_CLASS} w-[152px] py-1.5 font-mono tabular-nums`}
-                    />
+                    <div className="w-[156px]">
+                      <DatePicker
+                        id="paye-effective"
+                        size="sm"
+                        required
+                        value={form.payeEffectiveFrom}
+                        onChange={(val) => setForm({ ...form, payeEffectiveFrom: val })}
+                      />
+                    </div>
                   </div>
                   {form.bands.length < 10 && (
                     <button
@@ -1860,14 +1869,15 @@ export function StatutoryRatesPanel({
                   <label htmlFor="reliefs-effective" className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
                     Effective From
                   </label>
-                  <input
-                    id="reliefs-effective"
-                    type="date"
-                    required
-                    value={form.reliefsEffectiveFrom}
-                    onChange={(e) => setForm({ ...form, reliefsEffectiveFrom: e.target.value })}
-                    className={`${INPUT_CLASS} w-[152px] py-1.5 font-mono tabular-nums`}
-                  />
+                  <div className="w-[156px]">
+                    <DatePicker
+                      id="reliefs-effective"
+                      size="sm"
+                      required
+                      value={form.reliefsEffectiveFrom}
+                      onChange={(val) => setForm({ ...form, reliefsEffectiveFrom: val })}
+                    />
+                  </div>
                 </div>
               </div>
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

@@ -19,6 +19,7 @@ import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import { DatePicker } from '../components/ui/index.ts';
 
 export type LedgerSection =
   | 'overview'
@@ -1063,10 +1064,16 @@ export function LedgerModulePage({ section }: { section: LedgerSection }) {
               <button type="button" onClick={() => setShowJournalComposer(false)}><X className="h-4 w-4" /></button>
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
-              <label className="text-xs space-y-1">
-                <span className="font-medium">Entry Date</span>
-                <input type="date" required value={journalDraft.entryDate} onChange={(e) => setJournalDraft((s) => ({ ...s, entryDate: e.target.value }))} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-mono text-xs" />
-              </label>
+              <div className="text-xs space-y-1">
+                <label htmlFor="ledger-entry-date" className="block font-medium">Entry Date</label>
+                <DatePicker
+                  id="ledger-entry-date"
+                  size="md"
+                  required
+                  value={journalDraft.entryDate}
+                  onChange={(val) => setJournalDraft((s) => ({ ...s, entryDate: val }))}
+                />
+              </div>
               <label className="text-xs space-y-1 sm:col-span-2">
                 <span className="font-medium">Reference (optional)</span>
                 <input value={journalDraft.reference} onChange={(e) => setJournalDraft((s) => ({ ...s, reference: e.target.value }))} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-xs" placeholder="Voucher / Receipt #" />

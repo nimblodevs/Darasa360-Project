@@ -1,4 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext } from 'react';
+import { BrowserRouter, useNavigate, useLocation } from 'react-router-dom';
 
 interface RouterContextValue {
   path: string;
@@ -8,32 +9,16 @@ interface RouterContextValue {
 
 const RouterContext = createContext<RouterContextValue | null>(null);
 
-export function RouterProvider({ children }: { children: React.ReactNode }) {
-  const [path, setPath] = useState<string>(() => window.location.pathname || '/');
-  const [search, setSearch] = useState<string>(() => window.location.search || '');
+function RouterInner({ children }: { children: React.ReactNode }) {
+  const location = useLocation();
+  const navigateFn = useNavigate();
 
-  useEffect(() => {
-    const handlePop = () => {
-      setPath(window.location.pathname || '/');
-      setSearch(window.location.search || '');
-    };
-    window.addEventListener('popstate', handlePop);
-    return () => window.removeEventListener('popstate', handlePop);
-  }, []);
+  const path = location.pathname || '/';
+  const search = location.search || '';
 
   const navigate = useCallback((to: string, replace = false) => {
-    const qIdx = to.indexOf('?');
-    const pathname = qIdx >= 0 ? to.slice(0, qIdx) : to;
-    const nextSearch = qIdx >= 0 ? to.slice(qIdx) : '';
-    if (to === `${window.location.pathname}${window.location.search}`) return;
-    if (replace) {
-      window.history.replaceState(null, '', to);
-    } else {
-      window.history.pushState(null, '', to);
-    }
-    setPath(pathname || '/');
-    setSearch(nextSearch);
-  }, []);
+    navigateFn(to, { replace });
+  }, [navigateFn]);
 
   return (
     <RouterContext.Provider value={{ path, search, navigate }}>
@@ -42,8 +27,17 @@ export function RouterProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
+export function RouterProvider({ children }: { children: React.ReactNode }) {
+  return (
+    <BrowserRouter>
+      <RouterInner>{children}</RouterInner>
+    </BrowserRouter>
+  );
+}
+
 export function useRouter(): RouterContextValue {
   const ctx = useContext(RouterContext);
   if (!ctx) throw new Error('useRouter must be used inside RouterProvider');
   return ctx;
 }
+

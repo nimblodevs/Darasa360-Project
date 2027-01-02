@@ -7,6 +7,8 @@ Manages staff records and teaching assignments within a school.
 - List staff within the caller's school/campus scope.
 - Create, update, archive, and restore staff profiles.
 - Assign teachers to classes and subjects and remove assignments.
+- Manage HR leave policies, public holidays, leave accruals/transactions, leave requests, and staff self-service leave views.
+- Track staff compliance alerts, employment contracts, and offboarding exit clearances.
 - Provide sample staff data for development/testing.
 
 Staff profiles are distinct from [Identity](../identity/README.md) user accounts. The service coordinates organizations and audit operations where needed.

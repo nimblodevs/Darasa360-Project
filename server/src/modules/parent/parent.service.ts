@@ -1423,7 +1423,7 @@ export class ParentService {
     ctx: AuthzContext,
     query: { status?: string; campusId?: string; studentId?: string }
   ) {
-    const scope = resolveStaffScope(ctx, ['school_admin', 'campus_admin', 'teacher']);
+    const scope = resolveStaffScope(ctx, ['school_admin', 'campus_admin', 'teacher', 'nurse']);
     const db = this.repo.getDb();
     const campusesById = new Map(db.tables.campuses.map((c) => [c.id, c]));
 
@@ -1478,7 +1478,7 @@ export class ParentService {
     input: AcknowledgeLeaveRequestInput,
     meta: { requestId: string; ip: string | null; userAgent: string | null }
   ) {
-    const scope = resolveStaffScope(ctx, ['school_admin', 'campus_admin', 'teacher']);
+    const scope = resolveStaffScope(ctx, ['school_admin', 'campus_admin', 'teacher', 'nurse']);
     const existing = this.repo.findLeaveRequestById(scope.schoolId, leaveId);
     if (!existing) {
       throw new ApiError(404, 'LEAVE_REQUEST_NOT_FOUND', 'Leave request not found.');
@@ -1488,7 +1488,7 @@ export class ParentService {
       throw new ApiError(404, 'STUDENT_NOT_FOUND', 'Student not found.');
     }
 
-    if (scope.roleTier === 'campus_admin') {
+    if (scope.roleTier === 'campus_admin' || scope.roleTier === 'nurse') {
       assertCampusAccess(scope, student.campusId);
     } else if (scope.roleTier === 'teacher') {
       const db = this.repo.getDb();

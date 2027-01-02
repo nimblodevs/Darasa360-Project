@@ -48,6 +48,7 @@ import { FormModal } from '../../components/FormModal.tsx';
 import { FormFieldLabel } from '../../components/FormFieldLabel.tsx';
 import { LoadingState } from '../../components/LoadingState.tsx';
 import { useToast } from '../../components/ToastProvider.tsx';
+import { DatePicker } from '../../components/ui/index.ts';
 import { useRouter } from '../../lib/router.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import { FamilyAssignmentsPanel } from '../../components/assignments/v2/FamilyAssignmentsPanel.tsx';
@@ -1657,24 +1658,26 @@ export function ParentPortalPage({ section }: { section: ParentPortalSection }) 
           <div className="grid grid-cols-2 gap-3">
             <div>
               <FormFieldLabel htmlFor="lv-start" label="Start Date" required />
-              <input
+              <DatePicker
                 id="lv-start"
-                type="date"
+                size="lg"
                 required
                 value={leaveStart}
-                onChange={(e) => setLeaveStart(e.target.value)}
-                className={INPUT_CLASS}
+                onChange={(val) => {
+                  setLeaveStart(val);
+                  if (val && (!leaveEnd || leaveEnd < val)) setLeaveEnd(val);
+                }}
               />
             </div>
             <div>
               <FormFieldLabel htmlFor="lv-end" label="End Date" required />
-              <input
+              <DatePicker
                 id="lv-end"
-                type="date"
+                size="lg"
                 required
+                min={leaveStart || undefined}
                 value={leaveEnd}
-                onChange={(e) => setLeaveEnd(e.target.value)}
-                className={INPUT_CLASS}
+                onChange={setLeaveEnd}
               />
             </div>
           </div>
@@ -1767,12 +1770,12 @@ export function ParentPortalPage({ section }: { section: ParentPortalSection }) 
             </div>
             <div>
               <FormFieldLabel htmlFor="pk-exp" label="Valid Until" optional />
-              <input
+              <DatePicker
                 id="pk-exp"
-                type="date"
+                size="lg"
+                clearable
                 value={pickupValidUntil}
-                onChange={(e) => setPickupValidUntil(e.target.value)}
-                className={INPUT_CLASS}
+                onChange={setPickupValidUntil}
               />
             </div>
           </div>

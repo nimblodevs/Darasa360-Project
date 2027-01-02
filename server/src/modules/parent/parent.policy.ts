@@ -10,6 +10,7 @@ export type ParentPortalActorTier =
   | 'school_admin'
   | 'campus_admin'
   | 'teacher'
+  | 'nurse'
   | 'gate_security'
   | 'parent'
   | 'unauthorized';
@@ -43,6 +44,7 @@ export function resolveParentModuleTier(ctx: AuthzContext): ParentPortalActorTie
   if (roles.has('organization_admin') || roles.has('school_admin')) return 'school_admin';
   if (roles.has('campus_admin')) return 'campus_admin';
   if (roles.has('gate_security')) return 'gate_security';
+  if (roles.has('nurse')) return 'nurse';
   if (roles.has('teacher')) return 'teacher';
   if (roles.has('parent')) return 'parent';
   if (ctx.permissions.includes('parent.link.manage') || ctx.permissions.includes('parent.announcement.manage')) {

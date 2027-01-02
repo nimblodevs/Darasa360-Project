@@ -675,15 +675,22 @@ export class DarasaDatabase {
       } else if (role.isSystem && role.name !== def.name) {
         role.name = def.name;
       }
+      const targetPermIds = new Set<string>();
       for (const permKey of def.permissionKeys) {
         const perm = permByKey.get(permKey);
         if (!perm) continue;
+        targetPermIds.add(perm.id);
         const exists = this.state.rolePermissions.some(
           (rp) => rp.roleId === role!.id && rp.permissionId === perm.id
         );
         if (!exists) {
           this.state.rolePermissions.push({ roleId: role.id, permissionId: perm.id });
         }
+      }
+      if (role.isSystem) {
+        this.state.rolePermissions = this.state.rolePermissions.filter(
+          (rp) => rp.roleId !== role!.id || targetPermIds.has(rp.permissionId)
+        );
       }
     }
   }
@@ -812,6 +819,18 @@ export class DarasaDatabase {
   }
 
   public flushProcurementState(): void {
+    this.flushIfNeeded();
+  }
+
+  public flushPromissoryState(): void {
+    this.flushIfNeeded();
+  }
+
+  public flushClearanceState(): void {
+    this.flushIfNeeded();
+  }
+
+  public flushCbaState(): void {
     this.flushIfNeeded();
   }
 

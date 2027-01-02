@@ -25,6 +25,7 @@ import {
   PageHeader,
 } from '../components/PageHeader.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import { DatePicker } from '../components/ui/index.ts';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
@@ -1597,25 +1598,28 @@ export function ExamMarksPage() {
               </select>
             </label>
 
-            <label className="block space-y-1 text-xs font-medium text-slate-700 dark:text-slate-300">
-              <span>Start Date (optional)</span>
-              <input
-                type="date"
+            <div className="block space-y-1 text-xs font-medium text-slate-700 dark:text-slate-300">
+              <label htmlFor="exam-cycle-start" className="block">Start Date (optional)</label>
+              <DatePicker
+                id="exam-cycle-start"
+                size="lg"
+                clearable
                 value={newStartsAt}
-                onChange={(e) => setNewStartsAt(e.target.value)}
-                className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm"
+                onChange={setNewStartsAt}
               />
-            </label>
+            </div>
 
-            <label className="block space-y-1 text-xs font-medium text-slate-700 dark:text-slate-300">
-              <span>End Date (optional)</span>
-              <input
-                type="date"
+            <div className="block space-y-1 text-xs font-medium text-slate-700 dark:text-slate-300">
+              <label htmlFor="exam-cycle-end" className="block">End Date (optional)</label>
+              <DatePicker
+                id="exam-cycle-end"
+                size="lg"
+                clearable
+                min={newStartsAt || undefined}
                 value={newEndsAt}
-                onChange={(e) => setNewEndsAt(e.target.value)}
-                className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm"
+                onChange={setNewEndsAt}
               />
-            </label>
+            </div>
           </div>
 
           <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">

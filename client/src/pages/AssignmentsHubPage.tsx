@@ -29,6 +29,7 @@ import {
   PageHeader,
 } from '../components/PageHeader.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import { DatePicker, TimePicker } from '../components/ui/index.ts';
 import { AssignmentComposerModal } from '../components/assignments/v2/AssignmentComposerModal.tsx';
 import { AssignmentDetailDrawer } from '../components/assignments/v2/AssignmentDetailDrawer.tsx';
 import { SubmissionsReviewDrawer } from '../components/assignments/v2/SubmissionsReviewDrawer.tsx';
@@ -978,23 +979,16 @@ export function AssignmentsHubPage({ section = 'coursework' }: AssignmentsHubPag
                 </select>
               )}
               <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-                <label htmlFor="wl-week">Week starting:</label>
-                <input
-                  id="wl-week"
-                  type="date"
-                  value={analyticsWeekStart}
-                  onChange={(e) => setAnalyticsWeekStart(e.target.value)}
-                  className="h-9 px-2.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                />
-                {analyticsWeekStart && (
-                  <button
-                    type="button"
-                    onClick={() => setAnalyticsWeekStart('')}
-                    className="text-xs text-[#1B6E1B] dark:text-[#4ade80] hover:underline"
-                  >
-                    Clear
-                  </button>
-                )}
+                <label htmlFor="wl-week" className="whitespace-nowrap">Week starting:</label>
+                <div className="w-[152px]">
+                  <DatePicker
+                    id="wl-week"
+                    size="md"
+                    clearable
+                    value={analyticsWeekStart}
+                    onChange={setAnalyticsWeekStart}
+                  />
+                </div>
               </div>
             </div>
 
@@ -1240,32 +1234,50 @@ export function AssignmentsHubPage({ section = 'coursework' }: AssignmentsHubPag
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-4 border-t border-slate-100 dark:border-slate-800">
               <div>
                 <label htmlFor="set-quiet-start" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Quiet hours start (Africa/Nairobi)
+                  Quiet hours start
                 </label>
-                <input
+                <TimePicker
                   id="set-quiet-start"
-                  type="time"
+                  size="lg"
+                  clearable
                   disabled={!canUpdateSettings}
+                  showTimezoneBadge="EAT"
+                  placeholder="No quiet start"
                   value={settingsDraft.quietHoursStart ?? ''}
-                  onChange={(e) =>
-                    setSettingsDraft((d) => ({ ...d, quietHoursStart: e.target.value || null }))
+                  onChange={(val) =>
+                    setSettingsDraft((d) => ({ ...d, quietHoursStart: val || null }))
                   }
-                  className="w-full h-10 px-3 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                  presets={[
+                    { label: '18:00', value: '18:00' },
+                    { label: '19:00', value: '19:00' },
+                    { label: '20:00', value: '20:00' },
+                    { label: '21:00', value: '21:00' },
+                    { label: '22:00', value: '22:00' },
+                  ]}
                 />
               </div>
               <div>
                 <label htmlFor="set-quiet-end" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Quiet hours end (Africa/Nairobi)
+                  Quiet hours end
                 </label>
-                <input
+                <TimePicker
                   id="set-quiet-end"
-                  type="time"
+                  size="lg"
+                  clearable
                   disabled={!canUpdateSettings}
+                  showTimezoneBadge="EAT"
+                  placeholder="No quiet end"
                   value={settingsDraft.quietHoursEnd ?? ''}
-                  onChange={(e) =>
-                    setSettingsDraft((d) => ({ ...d, quietHoursEnd: e.target.value || null }))
+                  onChange={(val) =>
+                    setSettingsDraft((d) => ({ ...d, quietHoursEnd: val || null }))
                   }
-                  className="w-full h-10 px-3 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                  presets={[
+                    { label: '05:30', value: '05:30' },
+                    { label: '06:00', value: '06:00' },
+                    { label: '06:30', value: '06:30' },
+                    { label: '07:00', value: '07:00' },
+                    { label: '07:30', value: '07:30' },
+                  ]}
                 />
               </div>
             </div>

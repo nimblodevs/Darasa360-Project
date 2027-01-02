@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import { DatePicker, TimePicker } from '../components/ui/index.ts';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
@@ -922,42 +923,46 @@ export function TransportPage() {
                   ))}
                 </select>
               </label>
-              <label className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
-                <span>PSV insurance expiry</span>
-                <input
-                  type="date"
+              <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
+                <label htmlFor="veh-psv-expiry" className="block">PSV insurance expiry</label>
+                <DatePicker
+                  id="veh-psv-expiry"
+                  size="lg"
+                  clearable
                   value={vehicleForm.psvInsuranceExpiry}
-                  onChange={(e) => setVehicleForm((p) => ({ ...p, psvInsuranceExpiry: e.target.value }))}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-sm"
+                  onChange={(val) => setVehicleForm((p) => ({ ...p, psvInsuranceExpiry: val }))}
                 />
-              </label>
-              <label className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
-                <span>NTSA inspection expiry</span>
-                <input
-                  type="date"
+              </div>
+              <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
+                <label htmlFor="veh-ntsa-expiry" className="block">NTSA inspection expiry</label>
+                <DatePicker
+                  id="veh-ntsa-expiry"
+                  size="lg"
+                  clearable
                   value={vehicleForm.ntsaInspectionExpiry}
-                  onChange={(e) => setVehicleForm((p) => ({ ...p, ntsaInspectionExpiry: e.target.value }))}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-sm"
+                  onChange={(val) => setVehicleForm((p) => ({ ...p, ntsaInspectionExpiry: val }))}
                 />
-              </label>
-              <label className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
-                <span>Speed governor expiry</span>
-                <input
-                  type="date"
+              </div>
+              <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
+                <label htmlFor="veh-speed-expiry" className="block">Speed governor expiry</label>
+                <DatePicker
+                  id="veh-speed-expiry"
+                  size="lg"
+                  clearable
                   value={vehicleForm.speedGovernorCertExpiry}
-                  onChange={(e) => setVehicleForm((p) => ({ ...p, speedGovernorCertExpiry: e.target.value }))}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-sm"
+                  onChange={(val) => setVehicleForm((p) => ({ ...p, speedGovernorCertExpiry: val }))}
                 />
-              </label>
-              <label className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
-                <span>TLB license expiry</span>
-                <input
-                  type="date"
+              </div>
+              <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
+                <label htmlFor="veh-tlb-expiry" className="block">TLB license expiry</label>
+                <DatePicker
+                  id="veh-tlb-expiry"
+                  size="lg"
+                  clearable
                   value={vehicleForm.tlbLicenseExpiry}
-                  onChange={(e) => setVehicleForm((p) => ({ ...p, tlbLicenseExpiry: e.target.value }))}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-sm"
+                  onChange={(val) => setVehicleForm((p) => ({ ...p, tlbLicenseExpiry: val }))}
                 />
-              </label>
+              </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -1053,15 +1058,27 @@ export function TransportPage() {
                   className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
                 />
               </label>
-              <label className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
-                <span>Scheduled time</span>
-                <input
-                  type="time"
+              <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
+                <label htmlFor="route-first-stop-time" className="block">Scheduled time</label>
+                <TimePicker
+                  id="route-first-stop-time"
+                  size="lg"
+                  clearable
+                  showTimezoneBadge="EAT"
+                  placeholder="Optional time"
                   value={routeForm.firstStopTime}
-                  onChange={(e) => setRouteForm((p) => ({ ...p, firstStopTime: e.target.value }))}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-sm"
+                  onChange={(val) => setRouteForm((p) => ({ ...p, firstStopTime: val }))}
+                  presets={[
+                    { label: '06:00', value: '06:00' },
+                    { label: '06:30', value: '06:30' },
+                    { label: '07:00', value: '07:00' },
+                    { label: '07:30', value: '07:30' },
+                    { label: '16:00', value: '16:00' },
+                    { label: '16:30', value: '16:30' },
+                    { label: '17:00', value: '17:00' },
+                  ]}
                 />
-              </label>
+              </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setShowRouteModal(false)} className="h-10 px-4 rounded-lg border border-slate-300 dark:border-slate-700 text-sm">
@@ -1197,16 +1214,16 @@ export function TransportPage() {
                 </select>
               </label>
               <div className="grid grid-cols-2 gap-3">
-                <label className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
-                  <span>Trip date</span>
-                  <input
+                <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
+                  <label htmlFor="trip-date" className="block">Trip date</label>
+                  <DatePicker
+                    id="trip-date"
+                    size="lg"
                     required
-                    type="date"
                     value={tripForm.tripDate}
-                    onChange={(e) => setTripForm((p) => ({ ...p, tripDate: e.target.value }))}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-sm"
+                    onChange={(val) => setTripForm((p) => ({ ...p, tripDate: val }))}
                   />
-                </label>
+                </div>
                 <label className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
                   <span>Direction</span>
                   <select

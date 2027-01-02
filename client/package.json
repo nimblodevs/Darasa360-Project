@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --config vite.config.ts",
-    "build": "vite build --config vite.config.ts",
+    "build": "vite build --config vite.config.ts --bypass-lock",
     "preview": "vite preview --config vite.config.ts",
     "lint": "tsc --noEmit -p tsconfig.json",
     "clean": "rm -rf dist"

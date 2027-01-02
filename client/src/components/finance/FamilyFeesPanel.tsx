@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useToast } from '../ToastProvider.tsx';
+import { DatePicker } from '../ui/index.ts';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../../lib/api.ts';
 
 interface LinkedChild {
@@ -897,11 +898,25 @@ export function FamilyFeesPanel({ mode, forcedChildId }: { mode: 'parent' | 'stu
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className={labelClass}>Start Date</label>
-                    <input required type="date" className={inputClass} value={soStart} onChange={(e) => setSoStart(e.target.value)} />
+                    <DatePicker
+                      size="lg"
+                      required
+                      value={soStart}
+                      onChange={(val) => {
+                        setSoStart(val);
+                        if (val && (!soEnd || soEnd < val)) setSoEnd(val);
+                      }}
+                    />
                   </div>
                   <div>
                     <label className={labelClass}>End Date</label>
-                    <input required type="date" className={inputClass} value={soEnd} onChange={(e) => setSoEnd(e.target.value)} />
+                    <DatePicker
+                      size="lg"
+                      required
+                      min={soStart || undefined}
+                      value={soEnd}
+                      onChange={setSoEnd}
+                    />
                   </div>
                 </div>
                 <div className="flex justify-end gap-2">

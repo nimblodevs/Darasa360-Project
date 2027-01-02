@@ -11,13 +11,13 @@ Multi-tenant school management architecture built as an npm workspaces monorepo 
 │   ├── Agent.md             # Agent conventions for frontend work
 │   ├── Design.md            # Frontend design system & visual tokens
 │   └── README.md            # Client guide & UI Laws verification checklist
-├── server/                  # NestJS + Fastify modular monolith API
-│   ├── docs/                # PostgreSQL SQL migrations (0001..0009)
+├── server/                  # NestJS + Fastify modular monolith API (37 modules)
+│   ├── docs/                # PostgreSQL SQL migrations (0001..0021)
 │   ├── src/                 # Core runtime, common guards, domain modules
 │   ├── test/                # Architecture & module test suites
 │   ├── Agent.md             # Agent conventions for backend work
 │   ├── Design.md            # Backend architecture & API design spec
-│   └── README.md            # (see module READMEs inside src/modules/*)
+│   └── src/modules/*/README.md # Per-module documentation
 ├── Dockerfile
 ├── docker-compose.yml
 ├── .env.example
@@ -44,15 +44,36 @@ Common workspace scripts:
 
 When `DATABASE_URL` is unset or PostgreSQL is unreachable in development, the server automatically uses its built-in JSON store under `server/data/`. In production (`NODE_ENV=production`), configure all required variables listed in `.env.example`.
 
+## Domain Modules (`server/src/modules/`)
+
+- **Platform & Access**: `auth`, `authz`, `identity`, `memberships`, `organizations`, `platform`, `rbac`, `settings`, `audit`, `mail`, `signatures`, `isolation`, `openapi`, `system`
+- **Academics & Learners**: `academics`, `admissions`, `assignments`, `attendance`, `cba` (KNEC SBA & CSV export), `clearance` (department checklists & leaving certificates), `exams`, `parent`, `students`, `timetable` _(backend scaffold)_
+- **Finance & Accounting**: `billing`, `cashier` _(backend scaffold)_, `finance`, `ledger`, `payroll`, `promissory`, `wallet` _(backend scaffold)_
+- **Operations & HR**: `inventory`, `library`, `procurement` (Internal Purchase Requisitions, RFQs, LPOs, GRNs, eTIMS matching), `staff` (HR, leave, compliance & offboarding), `transport`, `visitors`
+
+> **Note:** Form S11 Kitchen Counter Requisitions are intentionally excluded from this build. `cashier`, `timetable`, and `wallet` currently contain starter scaffolding pending full DI/persistence wiring.
+
 ## Key Endpoints
 
 - **Health**: `GET /api/health`, `GET /api/health/ready`
-- **API Docs (non-production)**: `GET /api/docs`
+- **API Docs (non-production)**: `GET /api/docs`, `GET /api/docs-json`
 - **Auth & Identity**: `POST /api/auth/login`, `GET /api/me/contexts`
+- **Academics & KNEC CBA**: `/api/schools/:schoolId/*`, `/api/v1/academics/cba/schools/:schoolId/*`
+- **Students & Clearance**: `/api/schools/:schoolId/students/*`, `/api/v1/students/clearance/schools/:schoolId/*`
 - **Parent Portal & Report Cards**: `/api/v1/parent/*`
 - **Exams & Bulk Print Bundles**: `/api/v1/exams/*`
-- **Public Report Card Verification**: `GET /api/v1/public/verify-report/:verificationHash` (rate-limited)
+- **Finance, Billing & Promissory Notes**: `/api/v1/finance/*`, `/api/schools/:schoolId/billing/*`, `/api/v1/finance/promissory-notes/schools/:schoolId/*`
+- **General Ledger & Payroll**: `/api/v1/ledger/*`, `/api/v1/payroll/*`
+- **Operations**: `/api/v1/library/*`, `/api/v1/inventory/*`, `/api/v1/procurement/*`, `/api/v1/transport/*`, `/api/v1/visitors/*`
+- **Public Verification (rate-limited)**:
+  - `GET /api/v1/public/verify-report/:verificationHash`
+  - `GET /api/v1/public/verify-payslip/:verificationHash`
+  - `GET /api/v1/public/verify-lpo/:verificationHash`
 - **Signed Bundle Downloads**: `GET /api/v1/exams/report-bundles/download?key=...&expires=...&sig=...`
+
+## Database Migrations (`server/docs/`)
+
+SQL reference migrations run sequentially from `0001_foundation.sql` through `0021_additional_features.sql` (foundation, students, academics, assignments, fee structure builder, parent module, general ledger, payroll, HR leave, timetable, wallet, cashier, promissory notes, student clearance, and KNEC CBA).
 
 ---
 

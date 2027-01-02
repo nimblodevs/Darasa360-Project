@@ -112,7 +112,7 @@ export function ParentsOverviewPage() {
       Boolean(
         hasPermission('parent.leave.review') ||
           activeContext?.roleKeys?.some((r) =>
-            ['school_admin', 'campus_admin', 'teacher', 'organization_admin'].includes(
+            ['school_admin', 'campus_admin', 'teacher', 'nurse', 'organization_admin'].includes(
               r.toLowerCase()
             )
           )

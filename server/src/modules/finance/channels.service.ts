@@ -192,7 +192,7 @@ export class FinanceChannelsService {
   }
 
   public listChannels(ctx: AuthzContext): MaskedPaymentChannelView[] {
-    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin']);
+    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'auditor']);
     return this.repo
       .listChannels(actor.schoolId)
       .filter((c) => {

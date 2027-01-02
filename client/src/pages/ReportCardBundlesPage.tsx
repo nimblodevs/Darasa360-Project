@@ -16,6 +16,7 @@ import { AppShell } from '../components/AppShell.tsx';
 import { FormModal } from '../components/FormModal.tsx';
 import { PageHeader, PAGE_HEADER_PRIMARY_BTN, PAGE_HEADER_SECONDARY_BTN } from '../components/PageHeader.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import { DatePicker } from '../components/ui/index.ts';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 
@@ -841,16 +842,17 @@ export function ReportCardBundlesPage() {
               />
             </label>
 
-            <label className="block space-y-1.5 text-xs font-medium">
-              <span>Expiry Date (optional)</span>
-              <input
-                type="date"
+            <div className="block space-y-1.5 text-xs font-medium">
+              <label htmlFor="rc-bypass-expiry" className="block">Expiry Date (optional)</label>
+              <DatePicker
+                id="rc-bypass-expiry"
+                size="lg"
+                clearable
                 min={new Date().toISOString().slice(0, 10)}
                 value={bypassExpiresAt}
-                onChange={(e) => setBypassExpiresAt(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+                onChange={setBypassExpiresAt}
               />
-            </label>
+            </div>
 
             <label className="flex items-center gap-2 text-xs cursor-pointer">
               <input

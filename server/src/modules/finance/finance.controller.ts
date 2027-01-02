@@ -221,7 +221,7 @@ export class FinanceController {
   @Get('finance/settings')
   getSettings(@Req() req: AuthFastifyRequest) {
     const ctx = getAuthContext(req);
-    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin']);
+    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'auditor']);
     return { settings: this.repo.getSettings(actor.schoolId, actor.organizationId) };
   }
 

@@ -22,7 +22,8 @@ export interface TimePickerProps {
   showTimezoneBadge?: string;
   timezone?: string;
   clearable?: boolean;
-  size?: 'sm' | 'md';
+  size?: 'sm' | 'md' | 'lg';
+  hideSecondaryPreview?: boolean;
   defaultClockFormat?: TimePickerClockFormat;
   ariaLabel?: string;
   className?: string;
@@ -108,6 +109,7 @@ export function TimePicker({
   timezone = 'Africa/Nairobi',
   clearable = false,
   size = 'md',
+  hideSecondaryPreview = false,
   defaultClockFormat = '24h',
   ariaLabel,
   className = '',
@@ -263,19 +265,18 @@ export function TimePicker({
     onChange(`${pad2(selectedHour)}:${pad2(minute)}`);
   };
 
-  const sizeClass = size === 'sm' ? 'h-8 px-2.5 text-xs' : 'h-9 px-3 text-xs';
+  const sizeClass =
+    size === 'sm'
+      ? 'h-8 px-2.5 text-xs'
+      : size === 'lg'
+        ? 'h-10 px-3 text-sm'
+        : 'h-9 px-3 text-xs';
 
   const triggerText = parsed
     ? clockFormat === '12h'
       ? format12Hour(parsed.hour, parsed.minute)
       : `${pad2(parsed.hour)}:${pad2(parsed.minute)}`
     : value || placeholder;
-
-  const secondaryPreview = parsed
-    ? clockFormat === '12h'
-      ? `${pad2(parsed.hour)}:${pad2(parsed.minute)}`
-      : format12Hour(parsed.hour, parsed.minute)
-    : null;
 
   return (
     <div className={`relative w-full ${className}`}>
@@ -303,16 +304,16 @@ export function TimePicker({
         onClick={() => {
           if (!disabled) setOpen((prev) => !prev);
         }}
-        className={`w-full ${sizeClass} inline-flex items-center justify-between gap-2 rounded-lg border bg-white dark:bg-slate-950 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-[#228B22]/30 focus:border-[#228B22] disabled:bg-slate-50 disabled:dark:bg-slate-900/60 disabled:text-slate-500 disabled:cursor-not-allowed ${
+        className={`w-full ${sizeClass} inline-flex items-center justify-between gap-2 rounded-lg border bg-white dark:bg-slate-950 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#228B22]/30 focus-visible:border-[#228B22] disabled:bg-slate-50 disabled:dark:bg-slate-900/60 disabled:text-slate-500 disabled:cursor-not-allowed ${
           open
             ? 'border-[#228B22] ring-2 ring-[#228B22]/25'
-            : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+            : 'border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-600'
         }`}
       >
         <span className="inline-flex items-center gap-2 min-w-0">
           <Clock className="w-3.5 h-3.5 shrink-0 text-slate-400 dark:text-slate-500" aria-hidden="true" />
           <span
-            className={`truncate font-mono ${
+            className={`truncate font-mono tabular-nums ${
               value
                 ? 'text-slate-900 dark:text-slate-100'
                 : 'text-slate-400 dark:text-slate-500 font-sans'
@@ -320,11 +321,6 @@ export function TimePicker({
           >
             {triggerText}
           </span>
-          {secondaryPreview && (
-            <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500 hidden sm:inline">
-              {secondaryPreview}
-            </span>
-          )}
         </span>
         <span className="inline-flex items-center gap-1.5 shrink-0">
           {showTimezoneBadge && (
@@ -377,12 +373,11 @@ export function TimePicker({
                     ? format12Hour(selectedHour, selectedMinute)
                     : `${pad2(selectedHour)}:${pad2(selectedMinute)}`}
                 </div>
-                <div className="text-[10px] font-mono text-slate-400 dark:text-slate-500 leading-tight mt-0.5">
-                  {clockFormat === '12h'
-                    ? `${pad2(selectedHour)}:${pad2(selectedMinute)}`
-                    : format12Hour(selectedHour, selectedMinute)}
-                  {showTimezoneBadge ? ` · ${showTimezoneBadge}` : ''}
-                </div>
+                {showTimezoneBadge && (
+                  <div className="text-[10px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500 leading-tight mt-0.5">
+                    {showTimezoneBadge}
+                  </div>
+                )}
               </div>
 
               <div

@@ -1,16 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Award,
+  Banknote,
   BookOpen,
   Briefcase,
   Building2,
   Check,
   ChevronDown,
   ChevronUp,
+  ClipboardCheck,
+  FileSignature,
   GraduationCap,
   ScrollText,
   Shield,
   ShieldCheck,
+  ShoppingCart,
   Sparkles,
   UserPlus,
 } from 'lucide-react';
@@ -31,6 +36,42 @@ import { getSchoolsBranchAccess, useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { useToast } from '../components/ToastProvider.tsx';
+import {
+  AuditorDashboard,
+  BursarDashboard,
+  ProcurementDashboard,
+  StorekeeperDashboard,
+} from '../components/dashboards/FinanceAndOpsDashboards.tsx';
+import {
+  AcademicHeadDashboard,
+  AdmissionsDashboard,
+  HrDashboard,
+  NurseDashboard,
+  StaffSelfDashboard,
+  TeacherDashboard,
+} from '../components/dashboards/AcademicAndPeopleDashboards.tsx';
+import {
+  GateSecurityDashboard,
+  LibrarianDashboard,
+  TransportDashboard,
+} from '../components/dashboards/CampusServicesDashboards.tsx';
+
+const SPECIALIZED_ROLE_DASHBOARDS = new Set([
+  'bursar',
+  'academic_head',
+  'teacher',
+  'admissions_officer',
+  'hr_officer',
+  'nurse',
+  'auditor',
+  'gate_security',
+  'driver',
+  'bus_minder',
+  'librarian',
+  'storekeeper',
+  'procurement_officer',
+  'staff',
+]);
 
 interface AcademicClassRow {
   id: string;
@@ -159,10 +200,29 @@ export function DashboardPage() {
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
   const [platformOverview, setPlatformOverview] = useState<PlatformOverviewStats | null>(null);
 
+  const primaryRoleKey = (
+    activeRoleKey ??
+    serverContext?.roleKeys?.[0] ??
+    activeContext?.roleKeys?.[0] ??
+    (isPlatformAdmin ? 'platform_admin' : '')
+  ).toLowerCase();
+  const hasRoleSpecificDashboard =
+    !isPlatformAdmin &&
+    Boolean(activeContext?.schoolId || primaryRoleKey === 'staff') &&
+    SPECIALIZED_ROLE_DASHBOARDS.has(primaryRoleKey);
+
   const canReadAudit = isPlatformAdmin || !activeContext || hasPermission('audit.read');
   const canReadStudents = Boolean(activeContext?.schoolId) && hasPermission('student.read');
   const canReadAcademics = Boolean(activeContext?.schoolId) && hasPermission('academic.read');
   const canReadStaff = Boolean(activeContext?.schoolId) && hasPermission('staff.read');
+  const canReadFinance = Boolean(activeContext?.schoolId) && (hasPermission('finance.read') || hasPermission('finance.manage'));
+  const canReadProcurement = Boolean(activeContext?.schoolId) && (
+    hasPermission('procurement.read') ||
+    hasPermission('procurement.request') ||
+    hasPermission('procurement.manage') ||
+    hasPermission('procurement.approve') ||
+    hasPermission('procurement.receive')
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -190,6 +250,23 @@ export function DashboardPage() {
         setPlatformOverview(null);
         setData(EMPTY_DATA);
         setLoading(false);
+        return;
+      }
+
+      if (hasRoleSpecificDashboard) {
+        if (organizationId) {
+          const organizationRes = await apiFetch<{ organization: OrganizationRecord; schoolCount: number }>(
+            `/organizations/${organizationId}`
+          ).catch(() => null);
+          if (!cancelled && organizationRes?.organization) {
+            setData((prev) => ({
+              ...prev,
+              organization: organizationRes.organization,
+              schoolCount: organizationRes.schoolCount ?? 0,
+            }));
+          }
+        }
+        if (!cancelled) setLoading(false);
         return;
       }
 
@@ -242,6 +319,7 @@ export function DashboardPage() {
     canReadStudents,
     canReadStaff,
     canReadAudit,
+    hasRoleSpecificDashboard,
     isPlatformAdmin,
   ]);
 
@@ -431,25 +509,86 @@ export function DashboardPage() {
     </button>
   );
 
+  const canAccessHr =
+    isPlatformAdmin ||
+    hasPermission('staff.manage') ||
+    hasPermission('staff.assignment.manage') ||
+    canReadAudit;
+  const canAccessRoles =
+    isPlatformAdmin ||
+    hasPermission('rbac.read') ||
+    hasPermission('rbac.manage') ||
+    hasPermission('membership.role.assign');
+
   const quickLinks = [
-    {
-      title: 'Academics',
-      description: 'Curricula, years, locked terms, classes, and subjects.',
-      path: '/app/academics',
-      icon: BookOpen,
-    },
-    {
-      title: 'Students',
-      description: 'Enrollments, learner records, and guardian links.',
-      path: '/app/students',
-      icon: GraduationCap,
-    },
-    {
-      title: 'Human Resource',
-      description: 'Staff profiles, leave, appraisals, compliance, and assignments.',
-      path: '/app/staff',
-      icon: Briefcase,
-    },
+    ...(canReadAcademics
+      ? [
+          {
+            title: 'Academics',
+            description: 'Curricula, years, locked terms, classes, and subjects.',
+            path: '/app/academics',
+            icon: BookOpen,
+          },
+          {
+            title: 'KNEC CBA Assessments',
+            description: 'CBC project/practical scoring with EE–BE bands and KNEC CSV export.',
+            path: '/app/academics/cba',
+            icon: Award,
+          },
+        ]
+      : []),
+    ...(canReadStudents
+      ? [
+          {
+            title: 'Students',
+            description: 'Enrollments, learner records, and guardian links.',
+            path: '/app/students',
+            icon: GraduationCap,
+          },
+          {
+            title: 'Student Clearance',
+            description: 'Department exit checklists and leaving certificate generation.',
+            path: '/app/students/clearance',
+            icon: ClipboardCheck,
+          },
+        ]
+      : []),
+    ...(canAccessHr
+      ? [
+          {
+            title: 'Human Resource',
+            description: 'Staff profiles, leave, appraisals, compliance, and assignments.',
+            path: '/app/staff',
+            icon: Briefcase,
+          },
+        ]
+      : []),
+    ...(canReadFinance
+      ? [
+          {
+            title: 'Finance & Fees',
+            description: 'Fee structures, invoices, receipts, and suspense allocation.',
+            path: '/app/finance',
+            icon: Banknote,
+          },
+          {
+            title: 'Promissory Notes',
+            description: 'Parent fee payment commitments and overdue tracking.',
+            path: '/app/finance/promissory-notes',
+            icon: FileSignature,
+          },
+        ]
+      : []),
+    ...(canReadProcurement
+      ? [
+          {
+            title: 'Procurement',
+            description: 'Internal Purchase Requisitions, RFQs, LPOs, and eTIMS matching.',
+            path: '/app/procurement',
+            icon: ShoppingCart,
+          },
+        ]
+      : []),
     ...(canViewSchools || canViewBranches
       ? [
           {
@@ -462,20 +601,26 @@ export function DashboardPage() {
           },
         ]
       : []),
-    {
-      title: 'Roles & permissions',
-      description: 'Configure team access and custom role boundaries.',
-      path: '/app/roles',
-      icon: Shield,
-    },
-    {
-      title: canReadAudit ? 'Audit logs' : 'Isolation tests',
-      description: canReadAudit
-        ? 'Review organization actions, sign-ins, and record changes.'
-        : 'Verify organization and campus access boundaries.',
-      path: canReadAudit ? '/app/audit' : '/app/isolation',
-      icon: canReadAudit ? ScrollText : ShieldCheck,
-    },
+    ...(canAccessRoles
+      ? [
+          {
+            title: 'Roles & permissions',
+            description: 'Configure team access and custom role boundaries.',
+            path: '/app/roles',
+            icon: Shield,
+          },
+        ]
+      : []),
+    ...(canReadAudit
+      ? [
+          {
+            title: 'Audit logs',
+            description: 'Review organization actions, sign-ins, and record changes.',
+            path: '/app/audit',
+            icon: ScrollText,
+          },
+        ]
+      : []),
   ];
 
   const kpiCards = activeContext?.schoolId
@@ -576,6 +721,58 @@ export function DashboardPage() {
             path: '/app/roles',
           },
         ];
+
+  if (hasRoleSpecificDashboard) {
+    const logoUrl = data.organization?.logoUrl;
+    let roleView: React.ReactNode = null;
+    switch (primaryRoleKey) {
+      case 'bursar':
+        roleView = <BursarDashboard logoUrl={logoUrl} />;
+        break;
+      case 'academic_head':
+        roleView = <AcademicHeadDashboard logoUrl={logoUrl} />;
+        break;
+      case 'teacher':
+        roleView = <TeacherDashboard logoUrl={logoUrl} />;
+        break;
+      case 'admissions_officer':
+        roleView = <AdmissionsDashboard logoUrl={logoUrl} />;
+        break;
+      case 'hr_officer':
+        roleView = <HrDashboard logoUrl={logoUrl} />;
+        break;
+      case 'nurse':
+        roleView = <NurseDashboard logoUrl={logoUrl} />;
+        break;
+      case 'auditor':
+        roleView = <AuditorDashboard logoUrl={logoUrl} />;
+        break;
+      case 'gate_security':
+        roleView = <GateSecurityDashboard logoUrl={logoUrl} />;
+        break;
+      case 'driver':
+      case 'bus_minder':
+        roleView = <TransportDashboard roleKey={primaryRoleKey} logoUrl={logoUrl} />;
+        break;
+      case 'librarian':
+        roleView = <LibrarianDashboard logoUrl={logoUrl} />;
+        break;
+      case 'storekeeper':
+        roleView = <StorekeeperDashboard logoUrl={logoUrl} />;
+        break;
+      case 'procurement_officer':
+        roleView = <ProcurementDashboard logoUrl={logoUrl} />;
+        break;
+      case 'staff':
+        roleView = <StaffSelfDashboard logoUrl={logoUrl} />;
+        break;
+      default:
+        roleView = null;
+    }
+    if (roleView) {
+      return <AppShell title="Overview">{roleView}</AppShell>;
+    }
+  }
 
   return (
     <AppShell title="Overview">

@@ -7,6 +7,7 @@ import { FormModal } from '../../components/FormModal.tsx';
 import { FormFieldLabel } from '../../components/FormFieldLabel.tsx';
 import { LoadingState } from '../../components/LoadingState.tsx';
 import { useToast } from '../../components/ToastProvider.tsx';
+import { DatePicker } from '../../components/ui/index.ts';
 import { useAuth } from '../../lib/authContext.tsx';
 import { apiFetch } from '../../lib/api.ts';
 import {
@@ -257,12 +258,12 @@ export function AnnouncementsAdminPage() {
             </div>
             <div>
               <FormFieldLabel htmlFor="ann-deadline" label="Consent Deadline" optional />
-              <input
+              <DatePicker
                 id="ann-deadline"
-                type="date"
+                size="lg"
+                clearable
                 value={consentDeadline}
-                onChange={(e) => setConsentDeadline(e.target.value)}
-                className={INPUT_CLASS}
+                onChange={setConsentDeadline}
               />
             </div>
           </div>

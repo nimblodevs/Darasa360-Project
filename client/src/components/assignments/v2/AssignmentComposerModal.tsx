@@ -17,6 +17,7 @@ import type {
 import { FormFieldLabel } from '../../FormFieldLabel.tsx';
 import { FormModal } from '../../FormModal.tsx';
 import { useToast } from '../../ToastProvider.tsx';
+import { DatePicker, TimePicker } from '../../ui/index.ts';
 import { apiFetch } from '../../../lib/api.ts';
 import {
   CATEGORY_LABELS,
@@ -481,15 +482,43 @@ export function AssignmentComposerModal({
         {/* Due Date + Live Workload Warning */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-100 dark:border-slate-800">
           <div>
-            <FormFieldLabel htmlFor="v2-due" label="Due date & time (EAT)" required />
-            <input
-              id="v2-due"
-              type="datetime-local"
-              required
-              value={dueLocal}
-              onChange={(e) => setDueLocal(e.target.value)}
-              className="w-full h-10 px-3 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-            />
+            <FormFieldLabel htmlFor="v2-due-date" label="Due date & time (EAT)" required />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <DatePicker
+                id="v2-due-date"
+                size="lg"
+                required
+                ariaLabel="Due date"
+                value={dueLocal.slice(0, 10)}
+                onChange={(nextDate) =>
+                  setDueLocal(
+                    nextDate ? `${nextDate}T${dueLocal.slice(11, 16) || '17:00'}` : ''
+                  )
+                }
+              />
+              <TimePicker
+                id="v2-due-time"
+                size="lg"
+                required
+                hideSecondaryPreview
+                ariaLabel="Due time"
+                showTimezoneBadge="EAT"
+                value={dueLocal.slice(11, 16)}
+                onChange={(nextTime) =>
+                  setDueLocal(
+                    `${dueLocal.slice(0, 10) || new Date().toISOString().slice(0, 10)}T${nextTime || '17:00'}`
+                  )
+                }
+                presets={[
+                  { label: '08:00', value: '08:00' },
+                  { label: '12:00', value: '12:00' },
+                  { label: '16:00', value: '16:00' },
+                  { label: '17:00', value: '17:00' },
+                  { label: '20:00', value: '20:00' },
+                  { label: '23:59', value: '23:59' },
+                ]}
+              />
+            </div>
           </div>
           <div className="flex flex-col justify-end gap-2">
             <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">

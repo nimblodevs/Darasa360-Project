@@ -56,7 +56,7 @@ function getInitials(name: string): string {
 }
 
 export function StudentsOverviewPage() {
-  const { user, activeContext, activeRoleKey, serverContext, contexts } = useAuth();
+  const { user, activeContext, activeRoleKey, serverContext, contexts, hasPermission } = useAuth();
   const { navigate } = useRouter();
   const { notify } = useToast();
 
@@ -101,6 +101,14 @@ export function StudentsOverviewPage() {
     activeOrganizationId,
     contexts,
   ]);
+
+  const canAccessStudentAssignments =
+    isPlatformAdmin ||
+    hasPermission('placement.manage') ||
+    hasPermission('enrollment.manage') ||
+    hasPermission('academic.coursework.manage') ||
+    hasPermission('student.create') ||
+    hasPermission('audit.read');
 
   const selectedSchool = useMemo(
     () =>
@@ -184,9 +192,11 @@ export function StudentsOverviewPage() {
           students?: Array<{ id: string }>;
           stats: StudentSummaryStats;
         }>(`/schools/${selectedSchoolId}/students?limit=1&offset=0`),
-        apiFetch<{
-          stats?: StudentAssignmentSummaryStats;
-        }>(`/schools/${selectedSchoolId}/student-assignments`),
+        canAccessStudentAssignments
+          ? apiFetch<{
+              stats?: StudentAssignmentSummaryStats;
+            }>(`/schools/${selectedSchoolId}/student-assignments`)
+          : Promise.resolve({ stats: undefined }),
       ]);
 
       if (studentsRes.status === 'fulfilled') {
@@ -209,7 +219,7 @@ export function StudentsOverviewPage() {
       setLoading(false);
       setHasLoaded(true);
     }
-  }, [isAllSchools, selectedSchoolId, notify]);
+  }, [isAllSchools, selectedSchoolId, notify, canAccessStudentAssignments]);
 
   useEffect(() => {
     void loadSchools();
@@ -322,23 +332,27 @@ export function StudentsOverviewPage() {
         'Inspect individual learner profiles, linked guardians, medical notes, documents, and enrollment history.',
       onOpen: () => void handleOpenStudentDetails(),
     },
-    {
-      key: 'assignments',
-      title: 'Student Assignments',
-      icon: ClipboardList,
-      metric: isAllSchools ? '—' : `${assignmentStats.total}`,
-      metricLabel: isAllSchools
-        ? 'select a school'
-        : `assignment${assignmentStats.total === 1 ? '' : 's'}`,
-      status: isAllSchools
-        ? 'Coursework & class placements'
-        : assignmentStats.total > 0
-          ? `${assignmentStats.published} published · ${assignmentStats.pendingGrading} to grade`
-          : 'No assignments posted yet',
-      description:
-        'Track coursework, due dates, grading progress, class placements, and unassigned learners.',
-      onOpen: () => navigate('/app/students/assignments'),
-    },
+    ...(canAccessStudentAssignments
+      ? [
+          {
+            key: 'assignments',
+            title: 'Student Assignments',
+            icon: ClipboardList,
+            metric: isAllSchools ? '—' : `${assignmentStats.total}`,
+            metricLabel: isAllSchools
+              ? 'select a school'
+              : `assignment${assignmentStats.total === 1 ? '' : 's'}`,
+            status: isAllSchools
+              ? 'Coursework & class placements'
+              : assignmentStats.total > 0
+                ? `${assignmentStats.published} published · ${assignmentStats.pendingGrading} to grade`
+                : 'No assignments posted yet',
+            description:
+              'Track coursework, due dates, grading progress, class placements, and unassigned learners.',
+            onOpen: () => navigate('/app/students/assignments'),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -402,7 +416,7 @@ export function StudentsOverviewPage() {
                   value: stats.guardiansLinked,
                   icon: ShieldCheck,
                 },
-                ...(!isAllSchools
+                ...(!isAllSchools && canAccessStudentAssignments
                   ? [
                       {
                         label: 'Assignments',

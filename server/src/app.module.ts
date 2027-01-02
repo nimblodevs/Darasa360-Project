@@ -38,6 +38,12 @@ import { VisitorsModule } from './modules/visitors/visitors.module.ts';
 import { LibraryModule } from './modules/library/library.module.ts';
 import { InventoryModule } from './modules/inventory/inventory.module.ts';
 import { ProcurementModule } from './modules/procurement/procurement.module.ts';
+import { TimetableModule } from './modules/timetable/timetable.module.ts';
+import { WalletModule } from './modules/wallet/wallet.module.ts';
+import { CashierModule } from './modules/cashier/cashier.module.ts';
+import { PromissoryModule } from './modules/promissory/promissory.module.ts';
+import { ClearanceModule } from './modules/clearance/clearance.module.ts';
+import { CbaModule } from './modules/cba/cba.module.ts';
 import { SwaggerModuleConfig } from './swagger/swagger.module.ts';
 
 @Module({})
@@ -90,6 +96,12 @@ export class AppModule {
         LibraryModule,
         InventoryModule,
         ProcurementModule,
+        TimetableModule,
+        WalletModule,
+        CashierModule,
+        PromissoryModule,
+        ClearanceModule,
+        CbaModule,
       ],
     };
   }

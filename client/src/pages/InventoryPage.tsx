@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import { BTN_OUTLINE, BTN_PRIMARY, INPUT_CLS } from '../components/ui/index.ts';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
@@ -155,13 +156,6 @@ function getTabFromSearch(): InventoryTab {
   const allowed: InventoryTab[] = ['balances', 'stores', 'assets', 'batches', 'transfers', 'stocktakes', 'ledger'];
   return allowed.includes(raw as InventoryTab) ? (raw as InventoryTab) : 'balances';
 }
-
-const INPUT_CLS =
-  'h-10 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#228B22]/40';
-const BTN_PRIMARY =
-  'h-10 px-4 inline-flex items-center justify-center gap-2 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white text-sm font-medium transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#228B22]/50';
-const BTN_OUTLINE =
-  'h-10 px-3.5 inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm font-medium transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#228B22]/40';
 
 export function InventoryPage() {
   const { activeContext, hasPermission, user } = useAuth();

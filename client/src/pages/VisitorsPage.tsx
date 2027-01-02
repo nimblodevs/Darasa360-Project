@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import { DatePicker, TimePicker } from '../components/ui/index.ts';
 import { apiFetch } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
@@ -102,6 +103,7 @@ export function VisitorsPage() {
   const schoolId = activeContext?.schoolId ?? '';
 
   const canManage = hasPermission('visitors.manage');
+  const canManageCompliance = hasPermission('settings.compliance.manage');
   const canOperate = hasPermission('visitors.gate.operate') || canManage;
 
   const currentTab = useMemo<VisitorsTab>(() => {
@@ -631,7 +633,7 @@ export function VisitorsPage() {
                   ID numbers are masked in logs and dashboards. Retention window: <span className="font-mono">{policy.retentionDays} days</span> · Overstay threshold: <span className="font-mono">{policy.overstayHoursThreshold}h</span>.
                 </p>
               </div>
-              {canManage && (
+              {canManageCompliance && (
                 <button
                   type="button"
                   onClick={handleAnonymize}
@@ -752,17 +754,54 @@ export function VisitorsPage() {
                 <span>Phone number</span>
                 <input required value={preInviteForm.phone} onChange={(e) => setPreInviteForm((p) => ({ ...p, phone: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-sm" />
               </label>
-              <div className="grid grid-cols-2 gap-3">
-                <label className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
-                  <span>Purpose</span>
-                  <select value={preInviteForm.purpose} onChange={(e) => setPreInviteForm((p) => ({ ...p, purpose: e.target.value as VisitorPass['purpose'] }))} className="w-full h-10 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm">
-                    {PURPOSES.map((pr) => <option key={pr.value} value={pr.value}>{pr.label}</option>)}
-                  </select>
-                </label>
-                <label className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
-                  <span>Expected at</span>
-                  <input required type="datetime-local" value={preInviteForm.expectedAt} onChange={(e) => setPreInviteForm((p) => ({ ...p, expectedAt: e.target.value }))} className="w-full h-10 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs" />
-                </label>
+              <label className="block text-xs text-slate-600 dark:text-slate-300 space-y-1">
+                <span>Purpose</span>
+                <select value={preInviteForm.purpose} onChange={(e) => setPreInviteForm((p) => ({ ...p, purpose: e.target.value as VisitorPass['purpose'] }))} className="w-full h-10 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm">
+                  {PURPOSES.map((pr) => <option key={pr.value} value={pr.value}>{pr.label}</option>)}
+                </select>
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
+                  <label htmlFor="pre-invite-date" className="block">Expected date</label>
+                  <DatePicker
+                    id="pre-invite-date"
+                    size="lg"
+                    required
+                    value={preInviteForm.expectedAt.slice(0, 10)}
+                    onChange={(nextDate) =>
+                      setPreInviteForm((p) => ({
+                        ...p,
+                        expectedAt: nextDate
+                          ? `${nextDate}T${p.expectedAt.slice(11, 16) || '09:00'}`
+                          : '',
+                      }))
+                    }
+                  />
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
+                  <label htmlFor="pre-invite-time" className="block">Expected time</label>
+                  <TimePicker
+                    id="pre-invite-time"
+                    size="lg"
+                    required
+                    hideSecondaryPreview
+                    showTimezoneBadge="EAT"
+                    value={preInviteForm.expectedAt.slice(11, 16)}
+                    onChange={(nextTime) =>
+                      setPreInviteForm((p) => ({
+                        ...p,
+                        expectedAt: `${p.expectedAt.slice(0, 10) || new Date().toISOString().slice(0, 10)}T${nextTime || '09:00'}`,
+                      }))
+                    }
+                    presets={[
+                      { label: '08:00', value: '08:00' },
+                      { label: '09:00', value: '09:00' },
+                      { label: '10:30', value: '10:30' },
+                      { label: '14:00', value: '14:00' },
+                      { label: '16:00', value: '16:00' },
+                    ]}
+                  />
+                </div>
               </div>
               <label className="block text-xs text-slate-600 dark:text-slate-300 space-y-1">
                 <span>Host staff</span>

@@ -12,3 +12,7 @@ Implements Phase 3 (Cached Individual Report Card PDFs with QR Verification & Fe
 - `exams.service.ts` — RBAC, fee clearance gate, cache-first rendering, verification, and bundle orchestration.
 - `exams.controller.ts` — Authenticated `/api/v1/exams/*` and public `/api/v1/public/verify-report/:verificationHash` endpoints.
 - `exams.module.ts` — NestJS module registration.
+
+## Related Modules & UI
+- Frontend: `/app/exams` (`ExamMarksPage.tsx`), `/app/report-cards` (`ReportCardBundlesPage.tsx`), and public `/verify-report/:hash` (`VerifyReportCardPage.tsx`).
+- School-Based Assessments (CBC projects, practicals, portfolios, and KNEC CSV exports) live in [KNEC CBA](../cba/README.md).

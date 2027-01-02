@@ -464,7 +464,7 @@ export class FinanceReconciliationService {
   }
 
   public listUnallocatedPayments(ctx: AuthzContext, campusId?: string): FeePaymentRecord[] {
-    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin']);
+    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'auditor']);
     if (campusId) assertCampusScope(actor, campusId);
     return this.repo.store.feePayments
       .filter((p) => {
@@ -572,7 +572,7 @@ export class FinanceReconciliationService {
       offset: number;
     }
   ) {
-    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin']);
+    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'auditor']);
     if (query.campusId) assertCampusScope(actor, query.campusId);
 
     const studentsMap = this.repo.getStudentNameMap(actor.schoolId);

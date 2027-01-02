@@ -14,7 +14,7 @@ export class FinanceReportingService {
     ctx: AuthzContext,
     query: { campusId?: string; academicTermId?: string }
   ) {
-    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin']);
+    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'auditor']);
     if (query.campusId) assertCampusScope(actor, query.campusId);
 
     const invoices = this.repo.store.studentInvoices.filter((inv) => {

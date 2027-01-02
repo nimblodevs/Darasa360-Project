@@ -9,7 +9,7 @@ Manages the academic structure within a school and the placement of students int
 - Enroll students, transition enrollment status, and provide school academic overviews.
 - Provide sample academic data for development/testing.
 
-Student profiles and guardian links belong to [Students](../students/README.md); this module owns academic placement and enrollment.
+Student profiles and guardian links belong to [Students](../students/README.md); this module owns academic placement and enrollment. School-Based Assessments live in [KNEC CBA](../cba/README.md), and scheduling scaffolding lives in [Timetable](../timetable/README.md).
 
 ## Request flow
 `AcademicsController` handles school-scoped HTTP requests. `AcademicsService` applies the academic operations and uses organizations, audit, and domain-event contracts where needed.

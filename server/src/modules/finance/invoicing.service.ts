@@ -183,7 +183,7 @@ export class FinanceInvoicingService {
   }
 
   public listVoteheads(ctx: AuthzContext, includeInactive = false): FeeVoteheadRecord[] {
-    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin']);
+    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'auditor']);
     return this.repo.listVoteheads(actor.schoolId, includeInactive);
   }
 
@@ -397,7 +397,7 @@ export class FinanceInvoicingService {
     ctx: AuthzContext,
     filters: { campusId?: string; academicTermId?: string; gradeLevelId?: string; status?: FeeStructureStatus }
   ): FeeStructureWithItems[] {
-    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin']);
+    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'auditor']);
     if (filters.campusId) assertCampusScope(actor, filters.campusId);
     return this.repo
       .listFeeStructures(actor.schoolId, filters)
@@ -1384,7 +1384,7 @@ export class FinanceInvoicingService {
       offset: number;
     }
   ): { items: StudentInvoiceWithItems[]; total: number; limit: number; offset: number } {
-    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin']);
+    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'auditor']);
     if (query.campusId) assertCampusScope(actor, query.campusId);
 
     const studentsMap = this.repo.getStudentNameMap(actor.schoolId);
@@ -1418,7 +1418,7 @@ export class FinanceInvoicingService {
   }
 
   public getInvoiceById(ctx: AuthzContext, id: string): StudentInvoiceWithItems {
-    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin']);
+    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'auditor']);
     const inv = this.repo.findInvoiceById(actor.schoolId, id);
     if (!inv) throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Invoice not found.');
     assertCampusScope(actor, inv.campusId);

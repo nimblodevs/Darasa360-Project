@@ -335,7 +335,7 @@ export class StaffController {
     const { allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       schoolId,
-      'staff.read',
+      ['staff.manage', 'audit.read'],
       this.authz,
       this.memberships
     );
@@ -375,7 +375,7 @@ export class StaffController {
     const { allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       schoolId,
-      'staff.read',
+      ['staff.manage', 'audit.read'],
       this.authz,
       this.memberships
     );
@@ -459,7 +459,7 @@ export class StaffController {
     const { organizationId } = resolveSchoolScopeAndPermission(
       ctx,
       schoolId,
-      'staff.read',
+      ['staff.manage', 'audit.read'],
       this.authz,
       this.memberships
     );
@@ -662,7 +662,7 @@ export class StaffController {
     @Req() req: AuthFastifyRequest
   ) {
     const ctx = getAuthContext(req);
-    resolveSchoolScopeAndPermission(ctx, schoolId, 'staff.read', this.authz, this.memberships);
+    resolveSchoolScopeAndPermission(ctx, schoolId, ['staff.manage', 'audit.read'], this.authz, this.memberships);
     const parsedYear = Number(yearParam);
     const year = Number.isInteger(parsedYear) ? parsedYear : undefined;
     return {
@@ -681,7 +681,7 @@ export class StaffController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       schoolId,
-      'staff.read',
+      ['staff.manage', 'audit.read'],
       this.authz,
       this.memberships
     );
@@ -708,7 +708,7 @@ export class StaffController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       schoolId,
-      'staff.read',
+      ['staff.manage', 'audit.read'],
       this.authz,
       this.memberships
     );
@@ -814,7 +814,7 @@ export class StaffController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       schoolId,
-      'staff.read',
+      ['staff.manage', 'audit.read'],
       this.authz,
       this.memberships
     );
@@ -865,7 +865,7 @@ export class StaffController {
     const { allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       schoolId,
-      'staff.read',
+      ['staff.manage', 'audit.read'],
       this.authz,
       this.memberships
     );
@@ -976,7 +976,7 @@ export class StaffController {
     const { allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       schoolId,
-      'staff.read',
+      ['staff.manage', 'audit.read'],
       this.authz,
       this.memberships
     );
@@ -1075,7 +1075,7 @@ export class StaffController {
     const { allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       schoolId,
-      'staff.read',
+      ['staff.manage', 'audit.read'],
       this.authz,
       this.memberships
     );
@@ -1910,7 +1910,7 @@ export class StaffController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      ['student.restore', 'staff.read'],
+      ['staff.manage', 'student.restore'],
       this.authz,
       this.memberships
     );
@@ -2010,7 +2010,7 @@ export class StaffController {
     const { organizationId, allowedCampusIds } = resolveSchoolScopeAndPermission(
       ctx,
       raw.schoolId,
-      'staff.read',
+      ['staff.manage', 'audit.read'],
       this.authz,
       this.memberships
     );

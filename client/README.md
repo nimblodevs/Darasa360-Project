@@ -1,12 +1,12 @@
 # Darasa360° Client
 
-Frontend SPA built with **React 19**, **Vite**, **TypeScript**, **Tailwind CSS v4**, **TanStack Query**, **lucide-react**, **qrcode**, and **pdfjs-dist**.
+Frontend SPA built with **React 19**, **Vite**, **TypeScript**, **Tailwind CSS v4**, **React Router DOM**, **TanStack Query**, **lucide-react**, **qrcode**, and **pdfjs-dist**.
 
 ## Commands
 
 ```bash
 npm --prefix client run dev       # Vite dev server on port 3000 (proxies /api)
-npm --prefix client run build     # Production build -> client/dist
+npm --prefix client run build     # Production build -> client/dist (--bypass-lock)
 npm --prefix client run preview   # Preview built dist
 npm --prefix client run lint      # TypeScript type-check (tsc --noEmit)
 ```
@@ -19,7 +19,7 @@ client/
 ├── src/
 │   ├── assets/             # Bundled & copied media assets
 │   ├── components/         # Shared UI primitives, modals, AppShell, domain panels
-│   ├── lib/                # API client, AuthContext, Router, form error helpers
+│   ├── lib/                # API client, AuthContext, BrowserRouter wrapper, form helpers
 │   ├── pages/              # Route-level pages (admin, staff, parent, student, public)
 │   ├── shared/             # Shared client types & Kenya location data
 │   ├── App.tsx             # Route table & role/permission gating
@@ -28,6 +28,16 @@ client/
 ├── Agent.md                # Agent coding guidelines for client/
 └── Design.md               # Visual design system & token reference
 ```
+
+## Key Routes & Navigation (`App.tsx` / `AppShell.tsx`)
+
+- **Core & Access**: `/app/dashboard`, `/app/organization/*`, `/app/schools/*`, `/app/branches`, `/app/users/*`, `/app/roles/*`, `/app/permissions`, `/app/audit`, `/app/settings`, `/app/profile`
+- **Academics & Assessments**: `/app/academics/*`, `/app/academics/cba` (**KNEC CBA Assessments**), `/app/assignments/*`, `/app/attendance/*`, `/app/exams`, `/app/report-cards`
+- **Students & Admissions**: `/app/applicants/*`, `/app/students/*`, `/app/students/clearance` (**Student Clearance & Leaving Certificates**), `/app/parents/*`, `/app/guardians/*`
+- **Finance, Ledger & Payroll**: `/app/finance/*`, `/app/finance/promissory-notes` (**Promissory Notes**), `/app/ledger/*`, `/app/payroll/*`, `/app/my-staff`, `/app/my-payslips`
+- **Campus Operations**: `/app/transport`, `/app/visitors`, `/app/library`, `/app/inventory`, `/app/procurement` (**Internal Purchase Requisitions**, RFQs, KYC suppliers with searchable selectors, LPOs, GRNs, eTIMS matching)
+- **Self-Service Portals**: `/app/family/*`, `/app/my-profile`, `/app/my-fees`, `/app/my-assignments`, `/app/my-attendance`, `/app/my-applications`, `/app/apply`
+- **Public Verification**: `/verify-report/:hash`, `/verify-payslip/:hash`, `/verify-lpo/:hash`
 
 ---
 

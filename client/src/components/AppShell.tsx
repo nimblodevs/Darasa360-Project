@@ -121,7 +121,8 @@ function isNavItemActive(item: NavItem, path: string): boolean {
       path !== '/app/students/new' &&
       path !== '/app/students/applicants' &&
       path !== '/app/students/details' &&
-      path !== '/app/students/assignments'
+      path !== '/app/students/assignments' &&
+      path !== '/app/students/clearance'
     );
   }
   if (item.detailKind === 'staff') {
@@ -152,7 +153,7 @@ function isNavItemActive(item: NavItem, path: string): boolean {
   if (item.path === '/app/students/list') {
     return (
       path === '/app/students/list' ||
-      (/^\/app\/students\/(?!list$|new$|details$|applicants$|assignments$)[^/]+(\/edit)?$/.test(
+      (/^\/app\/students\/(?!list$|new$|details$|applicants$|assignments$|clearance$)[^/]+(\/edit)?$/.test(
         path
       ))
     );
@@ -413,6 +414,15 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Finance Settings',
     path: '/app/finance/settings',
     icon: SlidersHorizontal,
+    section: 'operations',
+    anyPermissions: ['finance.read', 'finance.manage'],
+    indent: true,
+    parentPath: '/app/finance',
+  },
+  {
+    label: 'Promissory Notes',
+    path: '/app/finance/promissory-notes',
+    icon: FileSignature,
     section: 'operations',
     anyPermissions: ['finance.read', 'finance.manage'],
     indent: true,
@@ -833,6 +843,15 @@ const NAV_ITEMS: NavItem[] = [
     parentPath: '/app/academics',
   },
   {
+    label: 'KNEC CBA',
+    path: '/app/academics/cba',
+    icon: Award,
+    section: 'operations',
+    anyPermissions: ['academic.manage', 'academic.coursework.manage', 'audit.read'],
+    indent: true,
+    parentPath: '/app/academics',
+  },
+  {
     label: 'Students',
     path: '/app/students',
     icon: GraduationCap,
@@ -861,6 +880,15 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Student Assignments',
     path: '/app/students/assignments',
     icon: ClipboardList,
+    section: 'operations',
+    permission: 'student.read',
+    indent: true,
+    parentPath: '/app/students',
+  },
+  {
+    label: 'Clearance',
+    path: '/app/students/clearance',
+    icon: ClipboardCheck,
     section: 'operations',
     permission: 'student.read',
     indent: true,
@@ -931,14 +959,14 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/staff',
     icon: Briefcase,
     section: 'operations',
-    permission: 'staff.read',
+    anyPermissions: ['staff.manage', 'staff.assignment.manage', 'audit.read'],
   },
   {
     label: 'Staff List',
     path: '/app/staff/list',
     icon: Users,
     section: 'operations',
-    permission: 'staff.read',
+    anyPermissions: ['staff.manage', 'staff.assignment.manage', 'audit.read'],
     indent: true,
     parentPath: '/app/staff',
   },
@@ -956,7 +984,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/staff/assignments',
     icon: ClipboardCheck,
     section: 'operations',
-    permission: 'staff.read',
+    anyPermissions: ['staff.manage', 'staff.assignment.manage', 'audit.read'],
     indent: true,
     parentPath: '/app/staff',
   },
@@ -965,7 +993,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/staff/list?tab=alerts',
     icon: AlertTriangle,
     section: 'operations',
-    permission: 'staff.read',
+    anyPermissions: ['staff.manage', 'audit.read'],
     indent: true,
     parentPath: '/app/staff',
   },
@@ -974,7 +1002,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/staff/list?tab=leaves',
     icon: CalendarDays,
     section: 'operations',
-    permission: 'staff.read',
+    anyPermissions: ['staff.manage', 'audit.read'],
     indent: true,
     parentPath: '/app/staff',
   },
@@ -983,7 +1011,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/staff/list?tab=policies',
     icon: CalendarRange,
     section: 'operations',
-    permission: 'staff.read',
+    anyPermissions: ['staff.manage', 'audit.read'],
     indent: true,
     parentPath: '/app/staff',
   },
@@ -992,7 +1020,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/staff/list?tab=appraisals',
     icon: Award,
     section: 'operations',
-    permission: 'staff.read',
+    anyPermissions: ['staff.manage', 'audit.read'],
     indent: true,
     parentPath: '/app/staff',
   },
@@ -1001,7 +1029,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/staff/list?tab=disciplinary',
     icon: ShieldAlert,
     section: 'operations',
-    permission: 'staff.read',
+    anyPermissions: ['staff.manage', 'audit.read'],
     indent: true,
     parentPath: '/app/staff',
   },
@@ -1010,7 +1038,7 @@ const NAV_ITEMS: NavItem[] = [
     path: '/app/staff/list?tab=offboarding',
     icon: UserMinus,
     section: 'operations',
-    permission: 'staff.read',
+    anyPermissions: ['staff.manage', 'audit.read'],
     indent: true,
     parentPath: '/app/staff',
   },
@@ -1627,6 +1655,9 @@ export function AppShell({
   const isGateSecurity = !user?.isPlatformAdmin && effectiveRoleKey === 'gate_security';
   const isSelfStaff = !user?.isPlatformAdmin && effectiveRoleKey === 'staff';
   const isSelfUser = !user?.isPlatformAdmin && (!activeContext || effectiveRoleKey === 'user');
+  const isOpsLookupOnlyRole =
+    !user?.isPlatformAdmin &&
+    ['gate_security', 'driver', 'bus_minder'].includes(effectiveRoleKey);
   const hasParentRoleInContext = Boolean(activeContext?.roleKeys?.includes('parent'));
   const activeSchoolId = activeContext?.schoolId ?? null;
   const [hasLinkedChildren, setHasLinkedChildren] = useState(false);
@@ -1726,7 +1757,7 @@ export function AppShell({
       item.path === '/app/assignments/settings'
     ) {
       if (user?.isPlatformAdmin) return true;
-      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity || isSelfStaff) return false;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isOpsLookupOnlyRole || isSelfStaff) return false;
       const hasStaffAssignmentRole = activeContext.roleKeys?.some((r) =>
         ['platform_admin', 'organization_admin', 'school_admin', 'academic_head', 'campus_admin', 'teacher'].includes(
           r.toLowerCase()
@@ -1735,8 +1766,7 @@ export function AppShell({
       return Boolean(
         hasStaffAssignmentRole ||
           hasPermission('academic.manage') ||
-          hasPermission('academic.coursework.manage') ||
-          hasPermission('academic.read')
+          hasPermission('academic.coursework.manage')
       );
     }
     if (item.path === '/app/attendance') {
@@ -1829,7 +1859,7 @@ export function AppShell({
     }
     if (item.path === '/app/parents') {
       if (user?.isPlatformAdmin) return true;
-      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isGateSecurity || isSelfStaff) {
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isOpsLookupOnlyRole || isSelfStaff) {
         return false;
       }
       const roleKeys = activeContext.roleKeys?.map((r) => r.toLowerCase()) ?? [];
@@ -1838,7 +1868,6 @@ export function AppShell({
           hasPermission('guardian.manage') ||
           hasPermission('parent.link.manage') ||
           hasPermission('parent.leave.review') ||
-          hasPermission('parent.pickup.verify') ||
           hasPermission('parent.announcement.manage') ||
           roleKeys.some((r) =>
             ['school_admin', 'campus_admin', 'organization_admin', 'teacher'].includes(r)
@@ -1861,7 +1890,7 @@ export function AppShell({
       return Boolean(
         hasPermission('parent.leave.review') ||
           activeContext.roleKeys?.some((r) =>
-            ['school_admin', 'campus_admin', 'teacher', 'organization_admin'].includes(
+            ['school_admin', 'campus_admin', 'teacher', 'nurse', 'organization_admin'].includes(
               r.toLowerCase()
             )
           )
@@ -1890,7 +1919,7 @@ export function AppShell({
       );
     }
     if (item.path === '/app/dashboard') {
-      return !isSelfUser && !isSelfStudent && !isSelfParent && !isGateSecurity && !isSelfStaff;
+      return !isSelfUser && !isSelfStudent && !isSelfParent;
     }
     if (item.path === '/app/organizations/new') {
       return (
@@ -1927,6 +1956,17 @@ export function AppShell({
         )
       );
     }
+    if (
+      item.path === '/app/students' ||
+      item.path === '/app/students/list' ||
+      item.path === '/app/students/clearance'
+    ) {
+      if (user?.isPlatformAdmin) return true;
+      if (!activeContext || isSelfUser || isSelfStudent || isSelfParent || isSelfStaff || isOpsLookupOnlyRole) {
+        return false;
+      }
+      return hasPermission('student.read');
+    }
     if (item.path === '/app/students/assignments') {
       return (
         Boolean(user?.isPlatformAdmin) ||
@@ -1935,7 +1975,13 @@ export function AppShell({
             !isSelfUser &&
             !isSelfStudent &&
             !isSelfParent &&
-            (hasPermission('academic.read') || hasPermission('student.read'))
+            !isSelfStaff &&
+            !isOpsLookupOnlyRole &&
+            (hasPermission('placement.manage') ||
+              hasPermission('enrollment.manage') ||
+              hasPermission('academic.coursework.manage') ||
+              hasPermission('student.create') ||
+              hasPermission('audit.read'))
         )
       );
     }

@@ -31,6 +31,7 @@ import { AppShell } from '../components/AppShell.tsx';
 import { GradeFeeStructureBuilder } from '../components/finance/GradeFeeStructureBuilder.tsx';
 import { PAGE_HEADER_PRIMARY_BTN, PAGE_HEADER_SECONDARY_BTN, PageHeader } from '../components/PageHeader.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import { DatePicker } from '../components/ui/index.ts';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
@@ -274,7 +275,7 @@ const SECTION_META: Record<
   },
   voteheads: {
     title: 'Fee Voteheads',
-    subtitle: 'Configure fee line-item categories and payment auto-allocation priority order.',
+    subtitle: 'Configure fee line-item categories.',
     breadcrumb: 'Voteheads',
     icon: ListChecks,
   },
@@ -423,7 +424,6 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
   // Form states
   const [vhName, setVhName] = useState('');
   const [vhCode, setVhCode] = useState('');
-  const [vhPriority, setVhPriority] = useState(10);
 
   const [fsCampusId, setFsCampusId] = useState('');
   const [fsTermId, setFsTermId] = useState('');
@@ -717,7 +717,6 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
         body: JSON.stringify({
           name: vhName,
           code: vhCode,
-          allocationPriority: Number(vhPriority),
           isActive: true,
         }),
       });
@@ -725,7 +724,6 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
       setModal(null);
       setVhName('');
       setVhCode('');
-      setVhPriority(10);
       void loadSectionData();
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Failed to create votehead.');
@@ -1340,7 +1338,7 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {[
-                { label: 'Voteheads', desc: 'Configure line items & priority', path: '/app/finance/voteheads', icon: ListChecks },
+                { label: 'Voteheads', desc: 'Configure fee line items', path: '/app/finance/voteheads', icon: ListChecks },
                 { label: 'Fee Structures', desc: 'Day & Boarding term schedules', path: '/app/finance/fee-structures', icon: Layers },
                 { label: 'Term Invoices', desc: 'Bulk generate & download statements', path: '/app/finance/invoices', icon: FileText },
                 { label: 'Payments & Receipts', desc: 'Record deposits, PDF receipts & reversals', path: '/app/finance/payments', icon: Receipt },
@@ -1378,7 +1376,6 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
             <table className="w-full min-w-[600px] divide-y divide-slate-200 dark:divide-slate-800">
               <thead className="bg-slate-50 dark:bg-slate-800/50">
                 <tr>
-                  <th className={thClass}>Priority</th>
                   <th className={thClass}>Code</th>
                   <th className={thClass}>Votehead Name</th>
                   <th className={thClass}>Status</th>
@@ -1386,10 +1383,9 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {voteheads.length === 0 ? (
-                  <tr><td colSpan={4} className="px-4 py-8 text-center text-sm text-slate-500">No voteheads configured yet.</td></tr>
+                  <tr><td colSpan={3} className="px-4 py-8 text-center text-sm text-slate-500">No voteheads configured yet.</td></tr>
                 ) : voteheads.map((v) => (
                   <tr key={v.id}>
-                    <td className={`${tdClass} font-mono font-semibold`}>{v.allocationPriority}</td>
                     <td className={`${tdClass} font-mono`}>{v.code}</td>
                     <td className={`${tdClass} font-medium text-slate-900 dark:text-slate-100`}>{v.name}</td>
                     <td className={tdClass}><StatusLabel status={v.isActive ? 'active' : 'inactive'} /></td>
@@ -1609,20 +1605,27 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
                 <option value="reversed">Reversed</option>
                 <option value="failed">Failed</option>
               </select>
-              <input
-                type="date"
-                value={payFromDate}
-                onChange={(e) => { setPayFromDate(e.target.value); setPayOffset(0); }}
-                aria-label="From date"
-                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs"
-              />
-              <input
-                type="date"
-                value={payToDate}
-                onChange={(e) => { setPayToDate(e.target.value); setPayOffset(0); }}
-                aria-label="To date"
-                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs"
-              />
+              <div className="w-[144px]">
+                <DatePicker
+                  size="sm"
+                  clearable
+                  placeholder="From date"
+                  ariaLabel="From date"
+                  value={payFromDate}
+                  onChange={(val) => { setPayFromDate(val); setPayOffset(0); }}
+                />
+              </div>
+              <div className="w-[144px]">
+                <DatePicker
+                  size="sm"
+                  clearable
+                  min={payFromDate || undefined}
+                  placeholder="To date"
+                  ariaLabel="To date"
+                  value={payToDate}
+                  onChange={(val) => { setPayToDate(val); setPayOffset(0); }}
+                />
+              </div>
               {(payCampusFilter || payChannelFilter || payMethodFilter || payStatusFilter || payFromDate || payToDate) && (
                 <button
                   type="button"
@@ -1958,13 +1961,14 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
                   </>
                 )}
                 {reportTab === 'eod' && (
-                  <input
-                    type="date"
-                    value={eodDate}
-                    onChange={(e) => setEodDate(e.target.value)}
-                    aria-label="End of day date"
-                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs"
-                  />
+                  <div className="w-[152px]">
+                    <DatePicker
+                      size="sm"
+                      ariaLabel="End of day date"
+                      value={eodDate}
+                      onChange={setEodDate}
+                    />
+                  </div>
                 )}
               </div>
             </div>
@@ -2196,7 +2200,6 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
               <form onSubmit={(e) => void handleCreateVotehead(e)} className="p-5 space-y-4">
                 <div><label className={labelClass}>Name</label><input required className={inputClass} value={vhName} onChange={(e) => setVhName(e.target.value)} placeholder="e.g. Tuition" /></div>
                 <div><label className={labelClass}>Code</label><input required className={inputClass} value={vhCode} onChange={(e) => setVhCode(e.target.value)} placeholder="e.g. TUI" /></div>
-                <div><label className={labelClass}>Allocation Priority (1 = highest)</label><input required type="number" min={1} max={1000} className={inputClass} value={vhPriority} onChange={(e) => setVhPriority(Number(e.target.value))} /></div>
                 <div className="flex justify-end gap-2"><button type="button" onClick={() => setModal(null)} className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700">Cancel</button><button type="submit" disabled={busy} className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] text-white">Create</button></div>
               </form>
             )}
@@ -2229,7 +2232,7 @@ export function FinanceModulePage({ section }: { section: FinanceSection }) {
                 <div><label className={labelClass}>Campus</label><select required className={inputClass} value={biCampusId} onChange={(e) => setBiCampusId(e.target.value)}>{campuses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
                 <div><label className={labelClass}>Term</label><select required className={inputClass} value={biTermId} onChange={(e) => setBiTermId(e.target.value)}>{terms.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>
                 <div><label className={labelClass}>Grade (optional)</label><select className={inputClass} value={biGradeId} onChange={(e) => setBiGradeId(e.target.value)}><option value="">All Grades</option>{grades.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></div>
-                <div><label className={labelClass}>Due Date</label><input required type="date" className={inputClass} value={biDueDate} onChange={(e) => setBiDueDate(e.target.value)} /></div>
+                <div><label className={labelClass}>Due Date</label><DatePicker size="lg" required value={biDueDate} onChange={setBiDueDate} /></div>
                 <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={biCarryForward} onChange={(e) => setBiCarryForward(e.target.checked)} /> Include carry-forward arrears</label>
                 <div className="flex justify-end gap-2"><button type="button" onClick={() => setModal(null)} className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700">Cancel</button><button type="submit" disabled={busy} className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#228B22] text-white">Generate Invoices</button></div>
               </form>

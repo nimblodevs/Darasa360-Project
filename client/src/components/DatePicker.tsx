@@ -16,7 +16,7 @@ export interface DatePickerProps {
   max?: string;
   clearable?: boolean;
   displayFormat?: DatePickerDisplayFormat;
-  size?: 'sm' | 'md';
+  size?: 'sm' | 'md' | 'lg';
   ariaLabel?: string;
   className?: string;
   yearRange?: { start: number; end: number };
@@ -270,7 +270,12 @@ export function DatePicker({
   };
 
   const todayDisabled = Boolean((min && todayIso < min) || (max && todayIso > max));
-  const sizeClass = size === 'sm' ? 'h-8 px-2.5 text-xs' : 'h-9 px-3 text-xs';
+  const sizeClass =
+    size === 'sm'
+      ? 'h-8 px-2.5 text-xs'
+      : size === 'lg'
+        ? 'h-10 px-3 text-sm'
+        : 'h-9 px-3 text-xs';
 
   return (
     <div className={`relative w-full ${className}`}>

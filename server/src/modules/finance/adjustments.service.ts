@@ -676,7 +676,7 @@ export class FinanceAdjustmentsService {
       offset: number;
     }
   ) {
-    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin']);
+    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'auditor']);
     if (query.campusId) assertCampusScope(actor, query.campusId);
 
     const studentsMap = this.repo.getStudentNameMap(actor.schoolId);

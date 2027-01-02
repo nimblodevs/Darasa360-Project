@@ -13,3 +13,9 @@ Tenant-scoped double-entry-aligned school finance module covering Phases 1–4 o
 - Parent endpoints verify active guardian-to-student linkage in the same school.
 - Webhook endpoints require `MPESA_WEBHOOK_SECRET` (timing-safe match) and return `503 MPESA_NOT_ENABLED` while M-Pesa is deferred.
 - Channel secrets are encrypted at rest with AES-256-GCM and never returned by API responses.
+
+## Related Modules
+- [Billing](../billing/README.md) — Fee schedules, term invoices, credit notes, and student credit balances.
+- [Promissory Notes](../promissory/README.md) — Parent fee payment promises, overdue tracking, and partial/full settlement.
+- [General Ledger](../ledger/README.md) — Double-entry chart of accounts, journals, and financial statements.
+- [Cashier](../cashier/README.md) & [Wallet](../wallet/README.md) — Teller shift/POS and stored-value wallet starter scaffolds.

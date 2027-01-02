@@ -83,6 +83,7 @@ export function FinancePage() {
   const [walletBusy, setWalletBusy] = useState(false);
 
   const schoolId = activeContext?.schoolId;
+  const canManage = Boolean(user?.isPlatformAdmin) || hasPermission('finance.manage');
 
   // Derive sub-view from path
   const subView = useMemo(() => {
@@ -235,25 +236,27 @@ export function FinancePage() {
           title="Finance & Billing Ledger"
           subtitle="Manage student fee invoices, payment receipts, credit notes, surplus wallets, and fee schedule vote heads."
           actions={
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingSchedule(null);
-                  setScheduleName('');
-                  setScheduleBoarding('ALL');
-                  setScheduleItems([
-                    { voteHeadId: 'vh-tuition', name: 'Term Tuition', behavior: 'PRO_RATABLE', amount: 45000 },
-                    { voteHeadId: 'vh-levy', name: 'Activity & ICT Levy', behavior: 'TRACK_SPECIFIC', amount: 8500 },
-                  ]);
-                  setScheduleModalOpen(true);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white shadow-sm transition-colors"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Configure Fee Schedule</span>
-              </button>
-            </div>
+            canManage ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingSchedule(null);
+                    setScheduleName('');
+                    setScheduleBoarding('ALL');
+                    setScheduleItems([
+                      { voteHeadId: 'vh-tuition', name: 'Term Tuition', behavior: 'PRO_RATABLE', amount: 45000 },
+                      { voteHeadId: 'vh-levy', name: 'Activity & ICT Levy', behavior: 'TRACK_SPECIFIC', amount: 8500 },
+                    ]);
+                    setScheduleModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white shadow-sm transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Configure Fee Schedule</span>
+                </button>
+              </div>
+            ) : undefined
           }
         />
 
@@ -415,7 +418,7 @@ export function FinancePage() {
                         <th className="px-5 py-3">Paid</th>
                         <th className="px-5 py-3">Outstanding</th>
                         <th className="px-5 py-3">Status</th>
-                        <th className="px-5 py-3 text-right">Actions</th>
+                        {canManage && <th className="px-5 py-3 text-right">Actions</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -447,32 +450,34 @@ export function FinancePage() {
                               {inv.status}
                             </span>
                           </td>
-                          <td className="px-5 py-3 text-right space-x-2">
-                            {inv.status !== 'PAID' && inv.status !== 'VOID' && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setPaymentInvoice(inv);
-                                  setPayAmount(inv.outstandingBalance);
-                                }}
-                                className="px-2.5 py-1 text-xs font-medium rounded-md bg-[#228B22] text-white hover:bg-[#1B6E1B]"
-                              >
-                                Record Payment
-                              </button>
-                            )}
-                            {inv.status !== 'VOID' && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setCreditInvoice(inv);
-                                  setCreditAmount(inv.outstandingBalance);
-                                }}
-                                className="px-2.5 py-1 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-                              >
-                                Issue Credit Note
-                              </button>
-                            )}
-                          </td>
+                          {canManage && (
+                            <td className="px-5 py-3 text-right space-x-2">
+                              {inv.status !== 'PAID' && inv.status !== 'VOID' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPaymentInvoice(inv);
+                                    setPayAmount(inv.outstandingBalance);
+                                  }}
+                                  className="px-2.5 py-1 text-xs font-medium rounded-md bg-[#228B22] text-white hover:bg-[#1B6E1B]"
+                                >
+                                  Record Payment
+                                </button>
+                              )}
+                              {inv.status !== 'VOID' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCreditInvoice(inv);
+                                    setCreditAmount(inv.outstandingBalance);
+                                  }}
+                                  className="px-2.5 py-1 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                                >
+                                  Issue Credit Note
+                                </button>
+                              )}
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -604,7 +609,7 @@ export function FinancePage() {
                       <th className="px-5 py-3">Available Balance</th>
                       <th className="px-5 py-3">Disposition</th>
                       <th className="px-5 py-3">Notes</th>
-                      <th className="px-5 py-3 text-right">Actions</th>
+                      {canManage && <th className="px-5 py-3 text-right">Actions</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -614,20 +619,22 @@ export function FinancePage() {
                         <td className="px-5 py-3 font-mono text-xs font-bold text-purple-600">{currency} {cb.availableBalance.toLocaleString()}</td>
                         <td className="px-5 py-3 text-xs uppercase font-semibold">{cb.disposition}</td>
                         <td className="px-5 py-3 text-xs text-slate-600">{cb.notes ?? '—'}</td>
-                        <td className="px-5 py-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveWallet(cb);
-                              setWalletDisposition(cb.disposition);
-                              setWalletNotes(cb.notes ?? '');
-                              setWalletModalOpen(true);
-                            }}
-                            className="px-2.5 py-1 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50"
-                          >
-                            Manage Disposition
-                          </button>
-                        </td>
+                        {canManage && (
+                          <td className="px-5 py-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveWallet(cb);
+                                setWalletDisposition(cb.disposition);
+                                setWalletNotes(cb.notes ?? '');
+                                setWalletModalOpen(true);
+                              }}
+                              className="px-2.5 py-1 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50"
+                            >
+                              Manage Disposition
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>

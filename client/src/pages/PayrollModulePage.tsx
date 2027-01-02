@@ -42,6 +42,7 @@ import {
 } from '../components/payroll/StatutoryRatesPanel.tsx';
 import { BankChangeRequestsPanel } from '../components/payroll/BankChangeRequestsPanel.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import { DatePicker } from '../components/ui/index.ts';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
@@ -2122,14 +2123,13 @@ export function PayrollModulePage({ section }: { section: PayrollSection }) {
                                 </div>
                                 <div>
                                   <label className={LABEL_CLASS}>Payment Date</label>
-                                  <input
-                                    type="date"
+                                  <DatePicker
+                                    size="lg"
                                     required
                                     value={remitForm.paidDate}
-                                    onChange={(e) =>
-                                      setRemitForm((s) => ({ ...s, paidDate: e.target.value }))
+                                    onChange={(val) =>
+                                      setRemitForm((s) => ({ ...s, paidDate: val }))
                                     }
-                                    className={`${INPUT_CLASS} font-mono`}
                                   />
                                 </div>
                               </div>

@@ -28,6 +28,7 @@ import {
   useRoleStaffPreview,
 } from '../components/RoleStaffSwitcher.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import { DatePicker } from '../components/ui/index.ts';
 import type {
   StaffAppraisalRow,
   StaffDisciplinarySelfRow,
@@ -808,37 +809,36 @@ export function MyStaffPortalPage() {
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                        <label htmlFor="my-leave-start" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
                           Start Date
                         </label>
-                        <input
-                          type="date"
+                        <DatePicker
+                          id="my-leave-start"
+                          size="md"
                           required
                           value={startDate}
-                          onChange={(e) => {
-                            const nextStart = e.target.value;
+                          onChange={(nextStart) => {
                             setStartDate(nextStart);
-                            if (!endDate || endDate < nextStart) {
+                            if (nextStart && (!endDate || endDate < nextStart)) {
                               setEndDate(nextStart);
                             }
                           }}
-                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                        <label htmlFor="my-leave-end" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
                           End Date
                         </label>
-                        <input
-                          type="date"
+                        <DatePicker
+                          id="my-leave-end"
+                          size="md"
                           required
                           min={startDate || undefined}
                           value={endDate}
-                          onChange={(e) => {
-                            setEndDate(e.target.value);
-                            if (e.target.value !== startDate) setIsHalfDay(false);
+                          onChange={(nextEnd) => {
+                            setEndDate(nextEnd);
+                            if (nextEnd !== startDate) setIsHalfDay(false);
                           }}
-                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
                         />
                       </div>
                     </div>

@@ -254,7 +254,7 @@ export class FinancePdfService {
   ): { buffer: Buffer; filename: string; verificationHash: string } {
     let actor;
     try {
-      actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'parent', 'student']);
+      actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'auditor', 'parent', 'student']);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'FINANCE_FORBIDDEN') {
         actor = resolveParentFinanceActor(ctx, this.repo.getDb());
@@ -364,7 +364,7 @@ export class FinancePdfService {
     const db = this.repo.getDb();
     let actor;
     try {
-      actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'parent', 'student']);
+      actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'auditor', 'parent', 'student']);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'FINANCE_FORBIDDEN') {
         actor = resolveParentFinanceActor(ctx, db);

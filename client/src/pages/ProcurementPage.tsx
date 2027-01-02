@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import { BTN_OUTLINE, BTN_PRIMARY, DatePicker, INPUT_CLS } from '../components/ui/index.ts';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
@@ -163,13 +164,6 @@ function getTabFromSearch(): ProcurementTab {
   return allowed.includes(raw as ProcurementTab) ? (raw as ProcurementTab) : 'lpos';
 }
 
-const INPUT_CLS =
-  'h-10 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#228B22]/40';
-const BTN_PRIMARY =
-  'h-10 px-4 inline-flex items-center justify-center gap-2 rounded-lg bg-[#228B22] hover:bg-[#1B6E1B] text-white text-sm font-medium transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#228B22]/50';
-const BTN_OUTLINE =
-  'h-10 px-3.5 inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm font-medium transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#228B22]/40';
-
 export function ProcurementPage() {
   const { activeContext, hasPermission, user } = useAuth();
   const { navigate } = useRouter();
@@ -234,6 +228,12 @@ export function ProcurementPage() {
     unitPriceKes: '1000',
     vatRatePct: '16',
   });
+  const [supplierSearchQuery, setSupplierSearchQuery] = useState('');
+  const filteredVendors = vendors.filter((v) =>
+    v.legalName.toLowerCase().includes(supplierSearchQuery.toLowerCase()) ||
+    v.kraPin.toLowerCase().includes(supplierSearchQuery.toLowerCase()) ||
+    v.vendorCode.toLowerCase().includes(supplierSearchQuery.toLowerCase())
+  );
   const [grnForm, setGrnForm] = useState<{ deliveryNoteRef: string; delivered: Record<string, string>; rejected: Record<string, string> }>({
     deliveryNoteRef: '',
     delivered: {},
@@ -563,7 +563,7 @@ export function ProcurementPage() {
 
   const tabs: Array<{ id: ProcurementTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'lpos', label: 'LPOs & Receiving', icon: FileCheck2 },
-    { id: 'requisitions', label: 'Requisitions', icon: ClipboardList },
+    { id: 'requisitions', label: 'Internal Purchase Requisitions', icon: ClipboardList },
     { id: 'rfqs', label: 'RFQs & Bids', icon: FileSpreadsheet },
     { id: 'vendors', label: 'Suppliers (KYC)', icon: Building2 },
     { id: 'budgets', label: 'Votehead Budgets', icon: Wallet },
@@ -972,7 +972,7 @@ export function ProcurementPage() {
             <Field label="Legal Name"><input required className={INPUT_CLS} value={vendorForm.legalName} onChange={(e) => setVendorForm({ ...vendorForm, legalName: e.target.value })} /></Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label="KRA PIN (11 chars)"><input required className={INPUT_CLS} value={vendorForm.kraPin} onChange={(e) => setVendorForm({ ...vendorForm, kraPin: e.target.value.toUpperCase() })} placeholder="P051234567A" /></Field>
-              <Field label="TCC Expiry Date"><input required type="date" className={INPUT_CLS} value={vendorForm.taxComplianceCertExpiry} onChange={(e) => setVendorForm({ ...vendorForm, taxComplianceCertExpiry: e.target.value })} /></Field>
+              <Field label="TCC Expiry Date"><DatePicker size="lg" required value={vendorForm.taxComplianceCertExpiry} onChange={(val) => setVendorForm({ ...vendorForm, taxComplianceCertExpiry: val })} /></Field>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Phone"><input className={INPUT_CLS} value={vendorForm.phone} onChange={(e) => setVendorForm({ ...vendorForm, phone: e.target.value })} /></Field>
@@ -1021,7 +1021,7 @@ export function ProcurementPage() {
       )}
 
       {showReqModal && (
-        <Modal title="New Purchase Requisition" onClose={() => setShowReqModal(false)}>
+        <Modal title="New Internal Purchase Requisition" onClose={() => setShowReqModal(false)}>
           <form onSubmit={(e) => void handleCreateReq(e)} className="space-y-3">
             <Field label="Title"><input required className={INPUT_CLS} value={reqForm.title} onChange={(e) => setReqForm({ ...reqForm, title: e.target.value })} /></Field>
             <div className="grid grid-cols-2 gap-3">
@@ -1046,14 +1046,23 @@ export function ProcurementPage() {
         <Modal title="Create Draft LPO" onClose={() => setShowLpoModal(false)}>
           <form onSubmit={(e) => void handleCreateLpo(e)} className="space-y-3">
             <Field label="Supplier">
-              <select required className={INPUT_CLS} value={lpoForm.vendorId} onChange={(e) => setLpoForm({ ...lpoForm, vendorId: e.target.value })}>
-                <option value="">Select supplier</option>
-                {vendors.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.legalName} {v.isTccExpired ? '(TCC EXPIRED)' : ''}
-                  </option>
-                ))}
-              </select>
+              <div className="space-y-1.5">
+                <input
+                  type="text"
+                  placeholder="Search supplier by name, KRA PIN or code..."
+                  className={INPUT_CLS + " mb-1.5"}
+                  value={supplierSearchQuery}
+                  onChange={(e) => setSupplierSearchQuery(e.target.value)}
+                />
+                <select required className={INPUT_CLS} value={lpoForm.vendorId} onChange={(e) => setLpoForm({ ...lpoForm, vendorId: e.target.value })}>
+                  <option value="">Select supplier ({filteredVendors.length} available)</option>
+                  {filteredVendors.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.legalName} ({v.kraPin}) {v.isTccExpired ? '(TCC EXPIRED)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Votehead">
@@ -1061,7 +1070,7 @@ export function ProcurementPage() {
                   {budgets.map((b) => <option key={b.id} value={b.voteheadCode}>{b.voteheadCode} (Avail {fmtKes(b.availableCents)})</option>)}
                 </select>
               </Field>
-              <Field label="Delivery Due"><input type="date" className={INPUT_CLS} value={lpoForm.expectedDeliveryDate} onChange={(e) => setLpoForm({ ...lpoForm, expectedDeliveryDate: e.target.value })} /></Field>
+              <Field label="Delivery Due"><DatePicker size="lg" clearable value={lpoForm.expectedDeliveryDate} onChange={(val) => setLpoForm({ ...lpoForm, expectedDeliveryDate: val })} /></Field>
             </div>
             <Field label="Line Description"><input required className={INPUT_CLS} value={lpoForm.description} onChange={(e) => setLpoForm({ ...lpoForm, description: e.target.value })} /></Field>
             <div className="grid grid-cols-3 gap-3">

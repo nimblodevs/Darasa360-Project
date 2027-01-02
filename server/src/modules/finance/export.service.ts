@@ -19,7 +19,7 @@ export class FinanceExportService {
     ctx: AuthzContext,
     filters: { campusId?: string; academicTermId?: string }
   ): Generator<string> {
-    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin']);
+    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'auditor']);
     const studentsMap = this.repo.getStudentNameMap(actor.schoolId);
 
     yield [
@@ -82,7 +82,7 @@ export class FinanceExportService {
     ctx: AuthzContext,
     filters: { campusId?: string; minBalance?: number }
   ): Generator<string> {
-    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin']);
+    const actor = resolveFinanceActor(ctx, ['school_admin', 'bursar', 'campus_admin', 'auditor']);
     const studentsMap = this.repo.getStudentNameMap(actor.schoolId);
     const minCents = filters.minBalance !== undefined ? toCents(filters.minBalance) : 1;
 

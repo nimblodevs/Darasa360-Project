@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell.tsx';
 import { useToast } from '../components/ToastProvider.tsx';
+import { DatePicker } from '../components/ui/index.ts';
 import { apiFetch, apiFetchBlob, downloadBlob } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
@@ -651,10 +652,16 @@ export function LibraryPage() {
                   ))}
                 </select>
               </label>
-              <label className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
-                <span>Term return due date</span>
-                <input required type="date" value={bulkDueDate} onChange={(e) => setBulkDueDate(e.target.value)} className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-sm" />
-              </label>
+              <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
+                <label htmlFor="lib-bulk-due-date" className="block">Term return due date</label>
+                <DatePicker
+                  id="lib-bulk-due-date"
+                  size="lg"
+                  required
+                  value={bulkDueDate}
+                  onChange={setBulkDueDate}
+                />
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-3 pt-2">
               {canCirculate && (

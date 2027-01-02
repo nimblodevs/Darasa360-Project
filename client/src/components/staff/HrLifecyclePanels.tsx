@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { FormModal } from '../FormModal.tsx';
 import { useToast } from '../ToastProvider.tsx';
+import { DatePicker } from '../ui/index.ts';
 import { apiFetch } from '../../lib/api.ts';
 
 export interface LeavePolicyRow {
@@ -698,14 +699,13 @@ export function HrPoliciesHolidaysAccrualPanel({
         <form onSubmit={(e) => void handleCreateHoliday(e)} className="space-y-3 text-xs">
           <div>
             <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
-              Holiday Date (YYYY-MM-DD)
+              Holiday Date
             </label>
-            <input
-              type="date"
+            <DatePicker
+              size="md"
               required
               value={holidayForm.holidayDate}
-              onChange={(e) => setHolidayForm((f) => ({ ...f, holidayDate: e.target.value }))}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs"
+              onChange={(val) => setHolidayForm((f) => ({ ...f, holidayDate: val }))}
             />
           </div>
           <div>
@@ -1333,21 +1333,21 @@ export function StaffContractsAndOffboardingPanel({
           <div className="grid grid-cols-3 gap-2">
             <div>
               <label className="block font-medium mb-1">Start Date</label>
-              <input
-                type="date"
+              <DatePicker
+                size="md"
                 required
                 value={contractForm.startDate}
-                onChange={(e) => setContractForm((f) => ({ ...f, startDate: e.target.value }))}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
+                onChange={(val) => setContractForm((f) => ({ ...f, startDate: val }))}
               />
             </div>
             <div>
               <label className="block font-medium mb-1">End Date</label>
-              <input
-                type="date"
+              <DatePicker
+                size="md"
+                clearable
+                min={contractForm.startDate || undefined}
                 value={contractForm.endDate}
-                onChange={(e) => setContractForm((f) => ({ ...f, endDate: e.target.value }))}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
+                onChange={(val) => setContractForm((f) => ({ ...f, endDate: val }))}
               />
             </div>
             <div>
@@ -1418,12 +1418,11 @@ export function StaffContractsAndOffboardingPanel({
             </div>
             <div>
               <label className="block font-medium mb-1">Last Working Date</label>
-              <input
-                type="date"
+              <DatePicker
+                size="md"
                 required
                 value={offboardForm.exitDate}
-                onChange={(e) => setOffboardForm((f) => ({ ...f, exitDate: e.target.value }))}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2"
+                onChange={(val) => setOffboardForm((f) => ({ ...f, exitDate: val }))}
               />
             </div>
           </div>

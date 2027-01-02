@@ -8,7 +8,7 @@ Manages student records and guardian relationships within a school.
 - Create and update profiles; archive, restore, and filter archived records.
 - Link and unlink guardians and provide sample student data for development/testing.
 
-Academic years, classes, subjects, and enrollment transitions belong to [Academics](../academics/README.md); this module owns the student profile and guardian relationship.
+Academic years, classes, subjects, and enrollment transitions belong to [Academics](../academics/README.md); department exit checklists and leaving certificates live in [Student Clearance](../clearance/README.md). This module owns the student profile and guardian relationship.
 
 ## Request flow
 `StudentsController` validates inputs and checks the requested school scope and permissions. `StudentsService` performs the student operations and coordinates organizations and audit behavior.
